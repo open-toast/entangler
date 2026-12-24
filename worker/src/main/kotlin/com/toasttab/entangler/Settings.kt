@@ -33,6 +33,8 @@ internal class Settings(private val home: Home, environment: Map<String, String>
 
     val threads: Int = environment["ENTANGLER_THREADS"]?.toIntOrNull() ?: (Runtime.getRuntime().availableProcessors() * 2 / 3).coerceIn(2, 12)
 
+    val keepWarmMillis: Long = TimeUnit.SECONDS.toMillis(environment["ENTANGLER_KEEP_WARM_SECONDS"]?.toLongOrNull() ?: 0)
+
     private val switches = Fresh<Path, String>(FRESH_MILLIS)
 
     fun refresh() {

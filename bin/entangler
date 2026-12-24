@@ -28,10 +28,10 @@ start_worker() {
     if [ "${feature:-0}" -ge 24 ] 2>/dev/null; then
         access="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
     fi
-    nohup "$java_bin" $access ${ENTANGLER_JAVA_OPTS:-} \
+    nohup "$java_bin" $access \
         -Xms64m "-Xmx${ENTANGLER_HEAP:-2g}" -XX:MaxMetaspaceSize=1g \
-        -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \
-        -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true \
+        ${ENTANGLER_GC:--XX:+UseG1GC -XX:G1PeriodicGCInterval=60000} -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \
+        -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true ${ENTANGLER_JAVA_OPTS:-} \
         -cp "$home/build/dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$home/var/log/worker.out" 2>&1 </dev/null &
     tries=0

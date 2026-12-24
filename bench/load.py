@@ -94,7 +94,7 @@ def stage(sessions, seconds, report):
     cells.append("%.1f" % (statistics.mean(cpu) / 100 if cpu else 0))
     cells.append("%.1f%%" % (collecting / (elapsed * 10)))
     used, committed, metaspace = client.memory()
-    cells.append("%d / %d" % (used, metaspace))
+    cells.append("%d / %d / %d" % (used, metaspace, client.resident()))
     print("| " + " | ".join(cells) + " |", flush=True)
     for key, count in sorted(problems.items(), key=lambda item: -item[1])[:5]:
         print("<!-- %d x %s -->" % (count, key), flush=True)
@@ -103,7 +103,7 @@ def stage(sessions, seconds, report):
 counts = [int(value) for value in arguments.sessions.split(",")]
 if arguments.warm_seconds:
     stage(max(counts), arguments.warm_seconds, False)
-print("| Sessions | Checks/s | Wall p50 / p90 / p99 ms | ktlint | detekt | detekt-tr | lint | CPU cores | GC pauses | Heap / metaspace MB |")
+print("| Sessions | Checks/s | Wall p50 / p90 / p99 ms | ktlint | detekt | detekt-tr | lint | CPU cores | GC pauses | Heap / metaspace / resident MB |")
 print("|---|---|---|---|---|---|---|---|---|---|")
 for count in counts:
     stage(count, arguments.seconds, True)

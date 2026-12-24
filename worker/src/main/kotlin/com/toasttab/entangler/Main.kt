@@ -5,6 +5,7 @@ import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Host
+import com.toasttab.entangler.engine.KeepWarm
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
@@ -16,6 +17,7 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
+import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
@@ -85,7 +87,8 @@ internal class Worker(private val home: Home) {
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12))
     private val repoChecks = RepoChecks(host, Pool("repo-check", REPO_CHECK_THREADS, ::fail))
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings)
-    private val fronts = Fronts(guidance::handle, ::admin, ::timings, ::fail)
+    private val keepWarm = KeepWarm(TimeUnit.MILLISECONDS.toNanos(settings.keepWarmMillis))
+    private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
 
     fun serve() {
@@ -163,6 +166,11 @@ internal class Worker(private val home: Home) {
         return "${requested.lowercase()}\n"
     }
 
+    private fun hook(event: HookEvent): String {
+        keepWarm.touch()
+        return guidance.handle(event)
+    }
+
     private fun check(file: Path): String {
         val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
@@ -190,6 +198,7 @@ internal class Worker(private val home: Home) {
     }
 
     private fun timings(path: String, content: String): String {
+        keepWarm.touch()
         val (worktree, relPath) = worktrees.find(Path.of(path)) ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
         val start = System.nanoTime()
         val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)

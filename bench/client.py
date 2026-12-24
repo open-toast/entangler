@@ -54,6 +54,12 @@ def memory():
     return tuple(int(group) for group in match.groups()) if match else (0, 0, 0)
 
 
+def resident():
+    """The worker's resident memory in MB."""
+    value = subprocess.run(["ps", "-o", "rss=", "-p", worker_pid()], capture_output=True, text=True).stdout.strip()
+    return int(value) // 1024 if value else 0
+
+
 def gc_millis():
     """Total garbage collection time so far in ms, from the worker's status."""
     return sum(int(value) for value in re.findall(r"collections (\d+) ms", status()))
