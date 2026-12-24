@@ -3,8 +3,8 @@ package com.toasttab.entangler
 import com.toasttab.entangler.engine.Pool
 import com.toasttab.entangler.engine.SPECULATIVE
 import com.toasttab.entangler.engine.URGENT
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -63,7 +63,7 @@ class PoolTest {
     @Test
     fun `urgent jobs run before speculative jobs queued earlier`() {
         val pool = pool(1)
-        val order = Collections.synchronizedList(ArrayList<String>())
+        val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
         val done = CountDownLatch(3)
         pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
@@ -83,7 +83,7 @@ class PoolTest {
     @Test
     fun `a promoted job runs ahead of earlier jobs`() {
         val pool = pool(1)
-        val order = Collections.synchronizedList(ArrayList<String>())
+        val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
         val done = CountDownLatch(2)
         pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
@@ -126,7 +126,7 @@ class PoolTest {
     @Test
     fun `urgent jobs pass queued speculative jobs in the same lane`() {
         val pool = pool(1)
-        val order = Collections.synchronizedList(ArrayList<String>())
+        val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
         val done = CountDownLatch(2)
         pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
@@ -146,7 +146,7 @@ class PoolTest {
     @Test
     fun `a promoted job runs first among jobs waiting in its lane`() {
         val pool = pool(2)
-        val order = Collections.synchronizedList(ArrayList<String>())
+        val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
         val done = CountDownLatch(3)
         pool.submit(URGENT, "lane") { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }

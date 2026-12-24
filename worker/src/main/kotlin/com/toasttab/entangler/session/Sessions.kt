@@ -8,6 +8,7 @@ import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.locks.ReentrantLock
 
 internal class Snapshot(val content: String, val hash: String, val analyses: Map<String, CompletableFuture<Analysis>>)
 
@@ -17,18 +18,19 @@ internal class FileState(val worktree: Worktree, val relPath: String) {
     var current: Snapshot? = null
     var edited = false
 
-    val folded = HashSet<String>()
+    val folded = mutableSetOf<String>()
 
-    val delivered = LinkedHashMap<String, Finding>()
+    val delivered = mutableMapOf<String, Finding>()
 }
 
 internal class Session(val id: String, val harness: String) {
-    val files = LinkedHashMap<Path, FileState>()
+    val turn = ReentrantLock()
+    val files = mutableMapOf<Path, FileState>()
 
     @Volatile
     var lastEvent = 0L
     var repoBaseline: CompletableFuture<Analysis?>? = null
-    val repoDelivered = HashSet<String>()
+    val repoDelivered = mutableSetOf<String>()
 }
 
 internal class Sessions(idleLimitMillis: Long, private val ticker: Ticker) {
@@ -53,7 +55,7 @@ internal fun signature(finding: Finding, lines: List<String>): String =
     "${finding.analyzer}|${finding.rule}|${finding.message}|${lines.getOrNull(finding.line - 1)?.trim().orEmpty()}"
 
 internal fun keys(findings: List<Finding>, lines: List<String>): List<String> {
-    val seen = HashMap<String, Int>()
+    val seen = mutableMapOf<String, Int>()
     return findings.map { finding ->
         val base = signature(finding, lines)
         "$base#${seen.merge(base, 1, Int::plus)}"
@@ -61,7 +63,7 @@ internal fun keys(findings: List<Finding>, lines: List<String>): List<String> {
 }
 
 internal fun introduced(current: List<Finding>, currentText: String, baseline: List<Finding>, baselineText: String?): List<Finding> {
-    val accounted = HashMap<String, Int>()
+    val accounted = mutableMapOf<String, Int>()
     val baselineLines = baselineText?.lines().orEmpty()
     for (finding in baseline) {
         accounted.merge(signature(finding, baselineLines), 1, Int::plus)

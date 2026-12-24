@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.concurrent.withLock
 import kotlin.io.path.readText
 
 internal class Guidance(
@@ -41,7 +42,7 @@ internal class Guidance(
     private val metrics: Metrics,
 ) {
     private class Record {
-        val analyses = ArrayList<JsonObject>()
+        val analyses = mutableListOf<JsonObject>()
         var pending = 0
         var withheld = 0
         var unresolved = -1
@@ -61,10 +62,10 @@ internal class Guidance(
             return Replies.NONE
         }
         val session = sessions.get(event.session, event.harness)
-        synchronized(session) {
+        session.turn.withLock {
             val started = System.nanoTime()
             val record = Record()
-            val fresh = ArrayList<Pair<FileState, Finding>>()
+            val fresh = mutableListOf<Pair<FileState, Finding>>()
             var blocked: String? = null
             startSession(session, event)
             when (event.name) {
@@ -156,7 +157,7 @@ internal class Guidance(
 
     private fun gather(session: Session, waitMillis: Long, record: Record): List<Pair<FileState, Finding>> {
         val deadline = System.nanoTime() + waitMillis * 1_000_000
-        val fresh = ArrayList<Pair<FileState, Finding>>()
+        val fresh = mutableListOf<Pair<FileState, Finding>>()
         for (state in session.files.values) {
             val current = state.current ?: continue
             if (!state.edited) {
@@ -283,11 +284,8 @@ internal class Guidance(
     }
 
     private fun headContent(state: FileState): String? =
-        git(state.worktree, "show", "HEAD:${state.relPath}")
-
-    private fun git(worktree: Worktree, vararg args: String): String? =
         runCatching {
-            val process = ProcessBuilder(listOf("git", "-C", worktree.root.toString()) + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val process = ProcessBuilder("git", "-C", state.worktree.root.toString(), "show", "HEAD:${state.relPath}").redirectError(ProcessBuilder.Redirect.DISCARD).start()
             val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
             output.takeIf { process.waitFor() == 0 }
         }.getOrNull()

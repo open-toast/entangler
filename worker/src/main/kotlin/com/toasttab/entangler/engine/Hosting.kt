@@ -125,8 +125,8 @@ internal class Shadows(private val base: Path, private val disk: Disk) {
     }
 
     private class Kept(override val root: Path, private val disk: Disk) : Shadow {
-        private val written = HashMap<String, String>()
-        private val directories = HashSet<Path>()
+        private val written = mutableMapOf<String, String>()
+        private val directories = mutableSetOf<Path>()
 
         override lateinit var file: Path
             private set

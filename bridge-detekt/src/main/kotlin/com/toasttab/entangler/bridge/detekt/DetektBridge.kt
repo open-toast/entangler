@@ -36,7 +36,9 @@ import org.jetbrains.kotlin.idea.KotlinLanguage
 import org.jetbrains.kotlin.psi.KtFile
 import java.net.URLClassLoader
 import java.nio.file.Path
+import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Function
+import kotlin.concurrent.withLock
 
 /**
  * A detekt bridge that analyzes in-memory files and reuses compiler sessions across requests. Calls can overlap. Send only one
@@ -59,8 +61,9 @@ import java.util.function.Function
  * least recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
  */
 class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
-    private val slots = LinkedHashMap<String, Slot>(16, 0.75f, true)
-    private val pluginLoaders = HashMap<String, PluginLoader>()
+    private val pooling = ReentrantLock()
+    private val slots = mutableMapOf<String, Slot>()
+    private val pluginLoaders = mutableMapOf<String, PluginLoader>()
 
     init {
         EventThread.retire()
@@ -69,20 +72,20 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
     override fun apply(request: Map<String, Any?>): Map<String, Any?> =
         when (request["command"]) {
             "trim" -> mapOf("closed" to trim(request["full"] == true, request["idleMillis"] as Long, request["keep"] as Int))
-            "count" -> mapOf("count" to synchronized(slots) { slots.values.count { it.full == (request["full"] == true) } })
+            "count" -> mapOf("count" to pooling.withLock { slots.values.count { it.full == (request["full"] == true) } })
             else -> analyze(request)
         }
 
     override fun close() {
         val all =
-            synchronized(slots) {
+            pooling.withLock {
                 slots.values.toList().also { slots.clear() }
             }
         all.forEach(::dispose)
     }
 
     private fun analyze(request: Map<String, Any?>): Map<String, Any?> {
-        val phases = LinkedHashMap<String, Long>()
+        val phases = mutableMapOf<String, Long>()
         var mark = System.nanoTime()
 
         fun phase(name: String) {
@@ -105,7 +108,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             setup.join(listOf(target) + context)
             full = setup.takeIf { it.full }
             phase("parse")
-            val errors = ArrayList<List<String>>()
+            val errors = mutableListOf<List<String>>()
             val issues =
                 if (setup.full) {
                     analyze(target) {
@@ -124,7 +127,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             phase("baseline")
             return mapOf("issues" to kept.map(::describe), "errors" to errors, "phases" to phases, "reused" to reused)
         } catch (failure: Throwable) {
-            synchronized(slots) {
+            pooling.withLock {
                 slot.broken = true
                 slots.remove(slot.key, slot)
             }
@@ -136,7 +139,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
     }
 
     private fun acquire(request: Map<String, Any?>): Slot =
-        synchronized(slots) {
+        pooling.withLock {
             val key = request.text("setup")
             val slot = slots.getOrPut(key) { Slot(key, request["full"] == true) }
             slot.users++
@@ -146,10 +149,10 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
 
     private fun release(slot: Slot, limit: Int) {
         val closing =
-            synchronized(slots) {
+            pooling.withLock {
                 slot.users--
                 val excess = slots.values.count { it.full == slot.full } - limit
-                val evicted = slots.values.filter { it.full == slot.full && it.users == 0 }.take(excess.coerceAtLeast(0))
+                val evicted = slots.values.filter { it.full == slot.full && it.users == 0 }.sortedBy { it.usedAt }.take(excess.coerceAtLeast(0))
                 evicted.forEach { slots.remove(it.key) }
                 if (slot.broken && slot.users == 0) evicted + slot else evicted
             }
@@ -158,9 +161,9 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
 
     private fun trim(full: Boolean, idleMillis: Long, keep: Int): Int {
         val closing =
-            synchronized(slots) {
+            pooling.withLock {
                 val now = System.nanoTime()
-                val idle = slots.values.filter { it.full == full && it.users == 0 }
+                val idle = slots.values.filter { it.full == full && it.users == 0 }.sortedBy { it.usedAt }
                 val expired = idle.filter { now - it.usedAt > idleMillis * 1_000_000 }
                 val excess = slots.values.count { it.full == full } - expired.size - keep
                 val chosen = expired + (idle - expired.toSet()).take(excess.coerceAtLeast(0))
@@ -186,7 +189,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
         if (jars.isEmpty()) {
             return null
         }
-        return synchronized(slots) {
+        return pooling.withLock {
             pluginLoaders.getOrPut(request.text("pluginsName")) {
                 PluginLoader(request.text("pluginsName"), URLClassLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), javaClass.classLoader))
             }.also { it.users++ }
@@ -206,7 +209,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
         if (plugins == null) {
             return
         }
-        synchronized(slots) {
+        pooling.withLock {
             if (--plugins.users == 0) {
                 pluginLoaders.remove(plugins.name, plugins)
                 plugins.loader.close()
@@ -235,15 +238,14 @@ private class Slot(val key: String, val full: Boolean) {
     var users = 0
     var usedAt = 0L
     var broken = false
+    private val changing = ReentrantLock()
     private var setup: Setup? = null
 
-    @Synchronized
     fun setup(create: () -> Setup): Setup =
-        setup ?: create().also { setup = it }
+        changing.withLock { setup ?: create().also { setup = it } }
 
-    @Synchronized
     fun take(): Setup? =
-        setup.also { setup = null }
+        changing.withLock { setup.also { setup = null } }
 }
 
 private class Setup(request: Map<String, Any?>, val plugins: PluginLoader?) : AutoCloseable {

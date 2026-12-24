@@ -154,7 +154,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
                 }
             val descriptor = shadow.write("lint-project.xml", descriptor(shadow, target, classpath, inputs.checks, manifest))
             val cache = lintCache
-            val args = arrayListOf("--project", descriptor.toString(), "--xml", report.toString(), "--quiet", "--offline", "--nolines", "--exitcode", "--fullpath")
+            val args = mutableListOf("--project", descriptor.toString(), "--xml", report.toString(), "--quiet", "--offline", "--nolines", "--exitcode", "--fullpath")
             args += listOf("--cache-dir", cache.toString())
             if (config != null) {
                 args += listOf("--config", config.toString())

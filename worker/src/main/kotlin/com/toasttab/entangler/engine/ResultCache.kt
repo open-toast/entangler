@@ -88,7 +88,7 @@ internal class ResultCache(private val store: ResultStore?, memoryLimit: Int, pr
             val first = changes.poll(POLL_MILLIS, TimeUnit.MILLISECONDS)
             try {
                 if (first != null) {
-                    val batch = arrayListOf(first)
+                    val batch = mutableListOf(first)
                     changes.drainTo(batch, BATCH_LIMIT)
                     store.write(batch.mapNotNull { change -> change.analysis?.let { change.key to it } }, batch.filter { it.analysis == null }.map { it.key })
                 }

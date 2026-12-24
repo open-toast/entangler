@@ -11,38 +11,36 @@ import com.pinterest.ktlint.rule.engine.core.api.propertyTypes
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Function
 
 /**
- * A ktlint bridge that uses the same settings as Spotless, with every rule set on the classpath and defaults from the repository's
- * `.editorconfig`. Calls can overlap.
+ * A ktlint bridge that runs every rule set on the classpath with the repository's `.editorconfig` as defaults, matching Spotless.
+ * Calls may overlap.
  *
- * Pass the file content, the file's real path, the `.editorconfig` path and an identifier for the contents of `.editorconfig`.
+ * Each request supplies `content`, the file's real path in `path`, the path to `.editorconfig` in `editorConfig`, and a `settings`
+ * key identifying the config file contents.
  *
- * The first result is `dirty` if formatting would change the content or leave an error, otherwise `clean`. Each lint error follows
- * as a separate `line<TAB>column<TAB>rule<TAB>detail` entry.
+ * The reply sets `clean` to true only if formatting leaves the content unchanged and reports no errors. Otherwise, `errors` gives
+ * the line, column, rule and details of each lint error.
  */
-public class KtlintBridge : Function<Array<String>, Array<String>> {
+public class KtlintBridge : Function<Map<String, Any?>, Map<String, Any?>> {
     private val providers: Set<RuleProvider> =
         ServiceLoader.load(RuleSetProviderV3::class.java, javaClass.classLoader).flatMap { it.getRuleProviders() }.toSet()
-    private val engines =
-        object : LinkedHashMap<String, KtLintRuleEngine>(8, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, KtLintRuleEngine>): Boolean =
-                size > ENGINE_LIMIT
-        }
+    private val engines = ConcurrentHashMap<String, KtLintRuleEngine>()
 
-    override fun apply(input: Array<String>): Array<String> {
-        val (content, path, editorConfig, settings) = input
-        val engine = engine(Path.of(editorConfig), settings)
-        val code = Code.fromSnippetWithPath(content, Path.of(path))
+    override fun apply(request: Map<String, Any?>): Map<String, Any?> {
+        val content = request["content"] as String
+        val engine = engine(Path.of(request["editorConfig"] as String), request["settings"] as String)
+        val code = Code.fromSnippetWithPath(content, Path.of(request["path"] as String))
         if (formatsToItself(engine, code, content)) {
-            return arrayOf("clean")
+            return mapOf("clean" to true, "errors" to emptyList<List<String>>())
         }
-        val errors = ArrayList<String>()
+        val errors = mutableListOf<List<String>>()
         engine.lint(code) { error ->
-            errors += "${error.line}\t${error.col}\t${error.ruleId.value}\t${error.detail.replace('\n', ' ')}"
+            errors += listOf(error.line.toString(), error.col.toString(), error.ruleId.value, error.detail.replace('\n', ' '))
         }
-        return (listOf("dirty") + errors).toTypedArray()
+        return mapOf("clean" to false, "errors" to errors)
     }
 
     private fun formatsToItself(engine: KtLintRuleEngine, code: Code, content: String): Boolean {
@@ -62,18 +60,21 @@ public class KtlintBridge : Function<Array<String>, Array<String>> {
         return formatted == content
     }
 
-    private fun engine(editorConfig: Path, settings: String): KtLintRuleEngine =
-        synchronized(engines) {
-            engines.getOrPut(settings) {
-                val defaults =
-                    if (Files.exists(editorConfig)) {
-                        EditorConfigDefaults.load(editorConfig, providers.propertyTypes())
-                    } else {
-                        EditorConfigDefaults.EMPTY_EDITOR_CONFIG_DEFAULTS
-                    }
-                KtLintRuleEngine(providers, defaults, EditorConfigOverride.EMPTY_EDITOR_CONFIG_OVERRIDE, true, editorConfig.fileSystem)
-            }
+    private fun engine(editorConfig: Path, settings: String): KtLintRuleEngine {
+        engines[settings]?.let { return it }
+        if (engines.size >= ENGINE_LIMIT) {
+            engines.clear()
         }
+        return engines.computeIfAbsent(settings) {
+            val defaults =
+                if (Files.exists(editorConfig)) {
+                    EditorConfigDefaults.load(editorConfig, providers.propertyTypes())
+                } else {
+                    EditorConfigDefaults.EMPTY_EDITOR_CONFIG_DEFAULTS
+                }
+            KtLintRuleEngine(providers, defaults, EditorConfigOverride.EMPTY_EDITOR_CONFIG_OVERRIDE, true, editorConfig.fileSystem)
+        }
+    }
 }
 
 private class FirstError : RuntimeException() {

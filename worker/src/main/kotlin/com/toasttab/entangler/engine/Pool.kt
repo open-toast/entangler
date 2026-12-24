@@ -3,6 +3,8 @@ package com.toasttab.entangler.engine
 import java.util.PriorityQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal const val URGENT = 0
 
@@ -14,13 +16,14 @@ internal class Pool(private val threads: Int, private val executor: ExecutorServ
     constructor(name: String, threads: Int, onError: (String, Throwable) -> Unit) :
         this(threads, Executors.newFixedThreadPool(threads, Thread.ofPlatform().name("$name-", 1).daemon(true).factory()), onError)
 
-    private val running = HashMap<Any, PriorityQueue<Job>>()
-    private val startable = HashMap<Any, PriorityQueue<Job>>()
+    private val lock = ReentrantLock()
+    private val running = mutableMapOf<Any, PriorityQueue<Job>>()
+    private val startable = mutableMapOf<Any, PriorityQueue<Job>>()
     private var waiting = 0
     private var submitted = 0L
 
     fun submit(priority: Int, lane: String?, body: () -> Unit): Job =
-        synchronized(running) {
+        lock.withLock {
             val job = Job(priority, submitted++, lane, body)
             val behind = running[job.slot()]
             (behind ?: startable.getOrPut(job.slot()) { PriorityQueue(1, URGENCY) }) += job
@@ -32,7 +35,7 @@ internal class Pool(private val threads: Int, private val executor: ExecutorServ
         }
 
     fun promote(job: Job, priority: Int) {
-        synchronized(running) {
+        lock.withLock {
             val queue = running[job.slot()] ?: startable[job.slot()]
             if (priority < job.priority && queue != null && queue.remove(job)) {
                 job.priority = priority
@@ -42,10 +45,10 @@ internal class Pool(private val threads: Int, private val executor: ExecutorServ
     }
 
     fun backlog(): Int =
-        synchronized(running) { waiting }
+        lock.withLock { waiting }
 
     fun idle(): Int =
-        synchronized(running) { threads - running.size }
+        lock.withLock { threads - running.size }
 
     private fun startNext() {
         if (running.size >= threads) {
@@ -68,7 +71,7 @@ internal class Pool(private val threads: Int, private val executor: ExecutorServ
     }
 
     private fun ended(slot: Any) {
-        synchronized(running) {
+        lock.withLock {
             running.remove(slot)?.takeIf { it.isNotEmpty() }?.let { startable[slot] = it }
             startNext()
         }

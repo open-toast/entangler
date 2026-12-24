@@ -31,7 +31,7 @@ internal class Metrics(directory: Path, private val retainDays: Long, private va
 
     private val file = directory.resolve("metrics.sqlite")
     private val series = ConcurrentHashMap<String, Series>()
-    private val totals = HashMap<String, Histogram>()
+    private val totals = mutableMapOf<String, Histogram>()
     private val flushing = ReentrantLock()
     private var hour = -1L
     private var store: Store? = null

@@ -29,14 +29,13 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
         return Plan.Run("${disk.stamp(fetched)}#${disk.identity(built)}#$settings", null) {
             timed {
                 val hosted = loaders.get(fetched, built)
-                val bridge = hosted.part<Function<Array<String>, Array<String>>>("bridge", BRIDGE)
-                val lines = withContextLoader(hosted.loader) { bridge.apply(arrayOf(target.content, target.real.toString(), editorConfig.toString(), settings)) }
+                val bridge = hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE)
+                val request = mapOf("content" to target.content, "path" to target.real.toString(), "editorConfig" to editorConfig.toString(), "settings" to settings)
+                val reply = withContextLoader(hosted.loader) { bridge.apply(request) }
                 val findings =
-                    lines.drop(1).map { line ->
-                        val (row, column, rule, detail) = line.split('\t', limit = 4)
-                        Finding(id, rule, detail, row.toInt(), column.toInt())
-                    }
-                val all = if (findings.isEmpty() && lines.first() == "dirty") listOf(Finding(id, "format", "ktlint would reformat this file", 0, 0)) else findings
+                    (reply["errors"] as List<*>).map { it as List<*> }
+                        .map { Finding(id, it[2] as String, it[3] as String, (it[0] as String).toInt(), (it[1] as String).toInt()) }
+                val all = if (findings.isEmpty() && reply["clean"] != true) listOf(Finding(id, "format", "ktlint would reformat this file", 0, 0)) else findings
                 Verdict(Outcome.OK, all)
             }
         }

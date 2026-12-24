@@ -68,12 +68,12 @@ internal class ModuleModels {
         val libraries = directory.listDirectoryEntries("*-artifact-libraries.xml").firstOrNull() ?: return null
         val variant = libraries.fileName.toString().removeSuffix("-artifact-libraries.xml")
         val moduleElement = document(directory.resolve("module.xml"))
-        val compileNames = HashSet<String>()
+        val compileNames = mutableSetOf<String>()
         document(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
             compileNames += compile.getAttribute("roots").split(',').filter { it.isNotEmpty() }
             compile.descendants("dependency").forEach { compileNames += it.getAttribute("name") }
         }
-        val entries = LinkedHashSet<Path>()
+        val entries = mutableSetOf<Path>()
         for (library in document(libraries).children("library")) {
             if (library.getAttribute("name") !in compileNames) {
                 continue
@@ -138,17 +138,8 @@ internal class ModuleModels {
     private fun document(file: Path): Element =
         DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file.toFile()).documentElement
 
-    private fun Element.children(name: String): List<Element> {
-        val result = ArrayList<Element>()
-        var node = firstChild
-        while (node != null) {
-            if (node is Element && node.tagName == name) {
-                result += node
-            }
-            node = node.nextSibling
-        }
-        return result
-    }
+    private fun Element.children(name: String): List<Element> =
+        generateSequence(firstChild) { it.nextSibling }.filterIsInstance<Element>().filter { it.tagName == name }.toList()
 
     private fun Element.descendants(name: String): List<Element> {
         val nodes = getElementsByTagName(name)

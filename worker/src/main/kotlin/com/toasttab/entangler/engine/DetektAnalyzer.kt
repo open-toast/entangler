@@ -149,7 +149,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         host.shadows.create(inputs.target).use { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
-            val args = arrayListOf("--input", shadow.file.toString(), "--base-path", shadow.root.toString())
+            val args = mutableListOf("--input", shadow.file.toString(), "--base-path", shadow.root.toString())
             inputs.configs.forEach { args += listOf("--config", it.toString()) }
             if (inputs.buildUponDefaultConfig) {
                 args += "--build-upon-default-config"
