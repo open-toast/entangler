@@ -68,6 +68,15 @@ case "${1:-}" in
     start)
         printf 'CMD ping\n' | send >/dev/null || start_worker
         ;;
+    stop)
+        pid=$(printf 'CMD status\n' | send | sed -n 's/^pid \([0-9]*\).*/\1/p')
+        printf 'CMD stop\n' | send || exit 0
+        tries=0
+        while [ -n "$pid" ] && [ "$tries" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do
+            tries=$((tries + 1))
+            sleep 0.1
+        done
+        ;;
     build)
         cd "$home" && ./gradlew -q :worker:dist :tools:fetch
         ;;
