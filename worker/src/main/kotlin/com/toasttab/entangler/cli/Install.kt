@@ -29,7 +29,7 @@ internal class Install(private val home: Home, private val port: Int, private va
             hooks +
                 mapOf(
                     "SessionStart" to group(null, command(15)),
-                    "UserPromptSubmit" to group(null, http(5)),
+                    "UserPromptSubmit" to group(null, command(15)),
                     "PreToolUse" to group("Edit|Write|MultiEdit", http(5)),
                     "PostToolUse" to group(null, http(5)),
                     "Stop" to group(null, http(60)),

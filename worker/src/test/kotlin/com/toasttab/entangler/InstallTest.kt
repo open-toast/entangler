@@ -37,7 +37,8 @@ class InstallTest {
         install.claude(root)
         install.claude(root)
 
-        assertEquals(4, Regex("/hook/claude/token").findAll(settings.readText()).count())
+        assertEquals(3, Regex("/hook/claude/token").findAll(settings.readText()).count())
+        assertEquals(2, Regex("bin/entangler hook claude").findAll(settings.readText()).count())
     }
 
     @Test
