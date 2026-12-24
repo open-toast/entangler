@@ -37,7 +37,6 @@ internal class Settings(private val home: Home, environment: Map<String, String>
 
     val repoCheckThreads: Int = environment["ENTANGLER_REPO_CHECK_THREADS"]?.toIntOrNull() ?: 8
 
-
     private val switches = Fresh<Path, String>(FRESH_MILLIS)
 
     fun refresh() {
