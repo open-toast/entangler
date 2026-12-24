@@ -82,7 +82,7 @@ case "${1:-}" in
     update)
         git -C "$home" pull --ff-only || exit 1
         "$0" stop
-        "$0" build && "$0" start
+        "$0" build && "$0" start && "$0" reinstall
         ;;
     check)
         shift

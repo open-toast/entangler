@@ -3,6 +3,7 @@ package com.toasttab.entangler
 import com.toasttab.entangler.cli.Install
 import java.nio.file.Files
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -53,6 +54,27 @@ class InstallTest {
     }
 
     @Test
+    fun `refresh rewrites only installed harnesses`() {
+        install.claude(root)
+        settings.writeText(settings.readText().replace("47912", "1"))
+
+        install.refresh(root, listOf(root))
+
+        assertContains(settings.readText(), "http://127.0.0.1:47912/hook/claude/token")
+        assertFalse(root.resolve(".codex").exists())
+    }
+
+    @Test
+    fun `refresh leaves a checkout without handlers unchanged`() {
+        settings.parent.createDirectories()
+        settings.writeText(EXISTING)
+
+        assertEquals("", install.refresh(root, listOf(root)))
+
+        assertEquals(EXISTING, settings.readText())
+    }
+
+    @Test
     fun `codex gets hooks in the main checkout and a server entry in each worktree`() {
         val worktree = root.resolve("worktree")
         worktree.resolve(".codex").createDirectories()
@@ -61,6 +83,7 @@ class InstallTest {
         install.codex(root, listOf(root, worktree))
 
         assertContains(root.resolve(".codex/hooks.json").readText(), "\"mcp_tool\"")
+        assertContains(root.resolve(".codex/hooks.json").readText(), "bin/entangler hook codex")
         assertContains(worktree.resolve(".codex/config.toml").readText(), "[mcp_servers.entangler]")
         install.remove(root, listOf(root, worktree))
         assertEquals("model = \"x\"\n", worktree.resolve(".codex/config.toml").readText())

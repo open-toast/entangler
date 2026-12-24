@@ -7,7 +7,8 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | Command after `bin/entangler` | Behavior |
 |---|---|
 | `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
-| `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build and start it |
+| `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build, start it and `reinstall` |
+| `reinstall` | Write again the hooks of each harness already installed in a registered repository |
 | `start` | Start the worker if absent |
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |

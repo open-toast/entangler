@@ -43,9 +43,9 @@ Commands needing a worker start it automatically. `build` only builds; `stop` le
 bin/entangler update
 ```
 
-Pulls with `git pull --ff-only`, stops the worker, rebuilds and starts it. Installed hooks keep working.
+Pulls with `git pull --ff-only`, stops the worker, rebuilds, starts it and writes the installed hooks again, so a change to them arrives with the update. Codex asks to review a hook that changed.
 
-The worker compares its build commit with `main` on `origin` at most once an hour. A difference appears in `status` and once per agent session as a notice to the person, with the update command. Any different commit counts, including an installation ahead of `main`; uncommitted changes do not. There are no release numbers. Failed lookups retain the last answer; builds outside git are not compared.
+The worker compares its build commit with `main` on `origin` at most once an hour. A difference appears in `status` and once per agent session, at its start, as a notice to the person with the update command. Any different commit counts, including an installation ahead of `main`; uncommitted changes do not. There are no release numbers. Failed lookups retain the last answer; builds outside git are not compared.
 
 ## Why
 

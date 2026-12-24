@@ -8,6 +8,7 @@ One JVM serves the machine's registered repositories. Analysis reads worktrees a
 |---|---|---|
 | Loopback HTTP | Claude Code `http` hooks; URL token in `var/run/token` | Answer hooks without starting a JVM per event |
 | Unix socket | Codex MCP through `bin/entangler-mcp`, CLI and line requests | Share the same worker across clients |
+| Launcher | Session start in both harnesses and Claude Code's prompt, as `command` hooks | Start a worker that is not running; Codex has no MCP connection yet at session start |
 | Line protocol | `HOOK`, `CMD`, `CHECK <bytes> <path>` | Carry hook JSON, commands and synthetic file content |
 
 Transport uses JDK classes. A process lock prevents two workers using one installation. Hook errors fail open so analysis cannot fail an agent tool call.
@@ -88,7 +89,7 @@ Classpath identity includes when the module and its dependencies were built. Cha
 
 Metrics are hourly compressed HdrHistograms in SQLite, retained 400 days by default. Recording updates memory; housekeeping flushes every 30 seconds and shutdown flushes again. Aggregate metrics stay separate from the event log. Exact series and queries are in [operating](../docs/operating.md#metrics-store).
 
-A build records its commit. The update check compares it with `origin`'s `main` at most hourly, using `git ls-remote` with prompts disabled and a ten second limit. Failures keep the last answer. `var/update.json` ties the answer to the build; a new build triggers a fresh lookup. Differences appear in `status` and once per agent session as a notice to the person. Mode `off` suppresses session notices. `bin/entangler update` pulls with `--ff-only`, stops, builds and starts.
+A build records its commit. The update check compares it with `origin`'s `main` at most hourly, using `git ls-remote` with prompts disabled and a ten second limit. Failures keep the last answer. `var/update.json` ties the answer to the build; a new build triggers a fresh lookup. Differences appear in `status` and once per agent session as a notice to the person. Mode `off` suppresses session notices. `bin/entangler update` pulls with `--ff-only`, stops, builds, starts and writes the installed hooks again.
 
 ## Launcher JVM options
 
