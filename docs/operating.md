@@ -1,6 +1,6 @@
 # Operating entangler
 
-The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. Commands below run from the entangler checkout. Use absolute paths for repository and worktree arguments. State belongs to this entangler installation under `var/`.
+The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. A `<path>` below is any path in the repository, relative or not, and `install` and `uninstall` take the current directory when given none. State belongs to this entangler installation under `var/`.
 
 ## Commands
 
@@ -15,10 +15,10 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `format <file>...` | Rewrite files as Spotless would. A file with an error formatting cannot correct is left as it is, as Spotless leaves it |
 | `repo-check <worktree>` | Run repository checks now, with per-check timings |
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
-| `register <main checkout> <profile> [donor main checkout]` | Register a repository and optionally borrow missing build outputs from another checkout |
-| `unregister <main checkout>` | Remove a registration; installed harness entries are removed separately |
-| `install <main checkout> claude codex` | Install either or both named harness integrations |
-| `uninstall <main checkout>` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings |
+| `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both. The profile is the one named as the repository is on `origin` |
+| `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
+| `register <path> <profile> [donor main checkout]` | Register a repository under a profile `install` would not pick, and optionally borrow missing build outputs from another checkout |
+| `unregister <path>` | Remove a registration and leave the hooks |
 | `mode [on\|shadow\|off]` | Read or change guidance mode |
 | `detekt [bridge\|cli\|verify]` | Read or change the detekt execution path |
 | `lint [bridge\|cli\|verify]` | Read or change the lint execution path |

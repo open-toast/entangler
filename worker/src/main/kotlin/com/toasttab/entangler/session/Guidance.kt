@@ -484,7 +484,8 @@ internal class Guidance(
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks ${tasks.joinToString(", ")} check " +
             "each source file you change, by an edit or through the shell. Their findings on your changes reach you with a later tool call, and " +
             "anything left is reported before you finish. Do not run those tasks through Gradle to validate your changes: they repeat the same " +
-            "analyzers and take minutes. To verify files yourself, run $launcher check <file>... which prints what each analyzer finds, in seconds. " +
+            "analyzers and take minutes. The same goes for an umbrella task that includes them, such as check or build: run the tasks you do need, " +
+            "such as the tests, by name. To verify files yourself, run $launcher check <file>... which prints what each analyzer finds, in seconds. " +
             "To format a file as the repository's formatter would: $launcher format <file>\n"
     }
 

@@ -84,6 +84,28 @@ case "${1:-}" in
         "$0" stop
         "$0" build && "$0" start && "$0" reinstall
         ;;
+    install | uninstall)
+        command=$1
+        shift
+        case "${1:-}" in
+            "" | claude | codex) target=$PWD ;;
+            /*) target=$1 && shift ;;
+            *) target=$PWD/$1 && shift ;;
+        esac
+        if [ "$command" = install ] && [ ! -f "$home/build/dist/lib/worker.jar" ]; then
+            "$0" build || exit 1
+        fi
+        ask "CMD $command $target${*:+ $*}"
+        ;;
+    register | unregister | repo-check)
+        command=$1
+        shift
+        case "${1:-}" in
+            "" | /*) ;;
+            *) first=$PWD/$1 && shift && set -- "$first" "$@" ;;
+        esac
+        ask "CMD $command${*:+ $*}"
+        ;;
     check | format)
         command=$1
         shift

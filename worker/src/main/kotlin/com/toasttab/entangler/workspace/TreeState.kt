@@ -74,6 +74,15 @@ internal fun operationUnderWay(root: Path): Boolean {
     return directory != null && UNFINISHED.any { Files.exists(directory.resolve(it)) }
 }
 
+internal fun readMainCheckout(path: Path): Path? =
+    git(path, listOf("rev-parse", "--path-format=absolute", "--git-common-dir"))?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of)?.parent
+
+internal fun readOriginName(root: Path): String? =
+    git(root, listOf("config", "--get", "remote.origin.url"))?.trim()?.let(::repositoryName)
+
+internal fun repositoryName(address: String): String? =
+    address.trimEnd('/').removeSuffix(".git").substringAfterLast('/').substringAfterLast(':').takeIf(String::isNotEmpty)
+
 internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
 

@@ -5,7 +5,10 @@ import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
+import com.toasttab.entangler.workspace.readMainCheckout
+import com.toasttab.entangler.workspace.readOriginName
 import com.toasttab.entangler.workspace.readTreeState
+import com.toasttab.entangler.workspace.repositoryName
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -154,6 +157,28 @@ class TreeStateTest {
         assertFalse(operationUnderWay(main))
         git(root, "merge", "--abort")
         assertFalse(operationUnderWay(root))
+    }
+
+    @Test
+    fun `finds the main checkout from any repo path, including in a linked worktree`() {
+        val main = repository().toRealPath()
+        val linked = Files.createTempDirectory("linked").resolve("worktree")
+        git(main, "worktree", "add", "--quiet", "-b", "here", linked.toString())
+
+        assertEquals(main, readMainCheckout(main.resolve("src")))
+        assertEquals(main, readMainCheckout(linked.resolve("src")))
+        assertNull(readMainCheckout(Files.createTempDirectory("outside")))
+    }
+
+    @Test
+    fun `uses the repository name from origin`() {
+        val root = repository()
+        assertNull(readOriginName(root))
+        git(root, "remote", "add", "origin", "git@example.invalid:org/largeapp.git")
+
+        assertEquals("largeapp", readOriginName(root))
+        assertEquals("largeapp", repositoryName("https://example.invalid/org/largeapp/"))
+        assertEquals("largeapp", repositoryName("example.invalid:largeapp"))
     }
 
     @Test

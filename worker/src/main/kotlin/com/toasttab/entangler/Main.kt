@@ -28,6 +28,8 @@ import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readMainCheckout
+import com.toasttab.entangler.workspace.readOriginName
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -49,6 +51,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.system.exitProcess
@@ -163,10 +166,10 @@ internal class Worker(private val home: Home) {
             "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
             "lint" -> switch(home.lintPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.lintPath().name)
             "register" -> register(words.drop(1))
-            "unregister" -> saveRepos(repoEntries().filterNot { it.str("root") == words.getOrNull(1) })
+            "unregister" -> words.getOrNull(1)?.let { given -> saveRepos(repoEntries().filterNot { it.str("root") == (readMainCheckout(Path.of(given))?.toString() ?: given) }) } ?: "usage: unregister <path in the repository>\n"
             "install" -> install(words.drop(1))
             "reinstall" -> reinstall()
-            "uninstall" -> words.getOrNull(1)?.let { root -> Install(home, port(), token()).remove(Path.of(root), donors(Path.of(root))) + "\n" } ?: "usage: uninstall <main checkout>\n"
+            "uninstall" -> uninstall(words.drop(1))
             "stop" -> {
                 Thread.ofPlatform().start {
                     Thread.sleep(100)
@@ -328,8 +331,9 @@ internal class Worker(private val home: Home) {
         }
 
     private fun register(words: List<String>): String {
-        val root = words.getOrNull(0) ?: return "usage: register <main checkout> <profile> [donor main checkout]\n"
-        val profile = words.getOrNull(1) ?: return "usage: register <main checkout> <profile> [donor main checkout]\n"
+        val given = words.getOrNull(0) ?: return "usage: register <path in the repository> <profile> [donor main checkout]\n"
+        val profile = words.getOrNull(1) ?: return "usage: register <path in the repository> <profile> [donor main checkout]\n"
+        val root = readMainCheckout(Path.of(given))?.toString() ?: given
         if (!home.profiles.resolve("$profile.json").exists()) {
             return "no profile named $profile\n"
         }
@@ -343,15 +347,34 @@ internal class Worker(private val home: Home) {
     }
 
     private fun install(words: List<String>): String {
-        val root = words.getOrNull(0)?.let(Path::of) ?: return "usage: install <main checkout> <claude|codex>...\n"
-        val install = Install(home, port(), token())
-        return words.drop(1).joinToString("\n", postfix = "\n") { harness ->
-            when (harness) {
-                "claude" -> install.claude(root)
-                "codex" -> install.codex(root, donors(root))
-                else -> "unknown harness $harness"
-            }
+        val given = words.firstOrNull()?.takeIf { it !in HARNESSES } ?: return "usage: install <path in the repository> [claude] [codex]\n"
+        val root = readMainCheckout(Path.of(given)) ?: return "$given is not in a git repository\n"
+        val lines = mutableListOf<String>()
+        if (repoEntries().none { it.str("root") == root.toString() }) {
+            val profile =
+                listOfNotNull(readOriginName(root), root.name).firstOrNull { home.profiles.resolve("$it.json").exists() }
+                    ?: return "no profile is named for the repository at $root. Register it under one first: register $root <profile>\n"
+            register(listOf(root.toString(), profile))
+            lines += "registered $root under the $profile profile"
         }
+        val install = Install(home, port(), token())
+        words.drop(1).ifEmpty { HARNESSES }.forEach { harness ->
+            lines +=
+                when (harness) {
+                    "claude" -> install.claude(root)
+                    "codex" -> install.codex(root, donors(root))
+                    else -> "unknown harness $harness"
+                }
+        }
+        return lines.joinToString("\n", postfix = "\n")
+    }
+
+    private fun uninstall(words: List<String>): String {
+        val given = words.firstOrNull() ?: return "usage: uninstall <path in the repository>\n"
+        val root = readMainCheckout(Path.of(given)) ?: Path.of(given)
+        val removed = Install(home, port(), token()).remove(root, donors(root))
+        saveRepos(repoEntries().filterNot { it.str("root") == root.toString() })
+        return listOf(removed, "forgot $root").filter(String::isNotEmpty).joinToString("\n", postfix = "\n")
     }
 
     private fun reinstall(): String {
@@ -368,6 +391,7 @@ internal class Worker(private val home: Home) {
     private fun saveRepos(entries: List<JsonObject>): String {
         home.repos.parent.createDirectories()
         home.repos.writeText(JsonArray(entries).toString() + "\n")
+        worktrees.forget()
         return "registered: ${entries.map { it.str("root") }}\n"
     }
 
@@ -407,6 +431,7 @@ internal class Worker(private val home: Home) {
 }
 
 private const val DEFAULT_PORT = 47912
+private val HARNESSES = listOf("claude", "codex")
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val RESULTS_ON_DISK = 200_000
