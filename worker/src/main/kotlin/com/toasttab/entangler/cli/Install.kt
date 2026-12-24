@@ -24,17 +24,22 @@ internal class Install(private val home: Home, private val port: Int, private va
     private val pretty = Json { prettyPrint = true }
     private val url = "http://127.0.0.1:$port/hook/claude/$token"
 
-    fun claude(root: Path): String =
-        rewrite(root.resolve(".claude/settings.local.json")) { hooks ->
-            hooks +
-                mapOf(
-                    "SessionStart" to group(null, command("claude", 15)),
-                    "UserPromptSubmit" to group(null, command("claude", 15)),
-                    "PreToolUse" to group("Edit|Write|MultiEdit|Bash", http(30)),
-                    "PostToolUse" to group(null, http(5)),
-                    "Stop" to group(null, http(60)),
-                ).mapValues { (event, ours) -> JsonArray(hooks[event].orEmpty() + ours) }
-        }
+    fun claude(root: Path): String {
+        val file = root.resolve(".claude/settings.local.json")
+        val before = file.takeIf { it.exists() }?.readText()
+        val hooks =
+            rewrite(file) { hooks ->
+                hooks +
+                    mapOf(
+                        "SessionStart" to group(null, command("claude", 15)),
+                        "UserPromptSubmit" to group(null, command("claude", 15)),
+                        "PreToolUse" to group("Edit|Write|MultiEdit|Bash", http(30)),
+                        "PostToolUse" to group(null, http(5)),
+                        "Stop" to group(null, http(60)),
+                    ).mapValues { (event, ours) -> JsonArray(hooks[event].orEmpty() + ours) }
+            }
+        return listOfNotNull(hooks, CLAUDE_READY.takeIf { file.exists() && file.readText() != before }).joinToString("\n")
+    }
 
     /**
      * Use the launcher for session start because Codex hasn't connected to the MCP server yet.
@@ -154,6 +159,7 @@ internal class Install(private val home: Home, private val port: Int, private va
     }
 }
 
+private const val CLAUDE_READY = "Claude Code: no further setup. Its sessions take these hooks up, ones already running included."
 private const val CODEX_TRUST =
     "Codex: trust these hooks when Codex next opens in %s, with \"Trust all and continue\". Codex leaves them off until you do. " +
         "Trust is kept per Codex home, so answer in each one you launch Codex with."

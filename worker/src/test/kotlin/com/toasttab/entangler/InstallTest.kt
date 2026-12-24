@@ -87,6 +87,12 @@ class InstallTest {
     }
 
     @Test
+    fun `claude install says no action is needed for new hooks and stays silent for unchanged hooks`() {
+        assertContains(install.claude(root), "no further setup")
+        assertFalse("no further setup" in install.claude(root))
+    }
+
+    @Test
     fun `codex install prompts for trust only when hooks are new or changed`() {
         val hooks = root.resolve(".codex/hooks.json")
 
