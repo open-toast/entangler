@@ -33,12 +33,11 @@ start_worker() {
         marking="-XX:G1IHOP=70"
     fi
     # The kept compiler sessions fill enough of the heap that G1's own threshold keeps it marking without pause, so marking
-    # starts at a fixed 70%. The analysis API's caches hand their upkeep to the common pool, which otherwise wakes a thread per core.
-    GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $access \
-        -Xms64m "-Xmx${ENTANGLER_HEAP:-2g}" -XX:MaxMetaspaceSize=1g \
-        ${ENTANGLER_GC:--XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 $marking -XX:-G1UseAdaptiveIHOP} \
-        -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 \
-        -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true ${ENTANGLER_JAVA_OPTS:-} \
+    # starts at a fixed 70%. The heap starts at its limit, because one that shrinks to fit stays that full and marks without
+    # pause as well. The analysis API's caches hand their upkeep to the common pool, which otherwise wakes a thread per core.
+    DEFAULT_JVM_OPTS="-Xms2g -Xmx2g -XX:MaxMetaspaceSize=1g -XX:G1PeriodicGCInterval=60000 $marking -XX:-G1UseAdaptiveIHOP \
+        -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true $access"
+    GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
         -cp "$home/build/dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$home/var/log/worker.out" 2>&1 </dev/null &
     tries=0
