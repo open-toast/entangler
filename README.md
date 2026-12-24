@@ -4,8 +4,6 @@ Tells an AI coding agent, at the moment it edits a file, which static-analysis f
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
-The name is for spooky action at a distance: a rule defined far from a file acts on an edit to it, as measuring one particle of an EPR pair fixes the other.
-
 Status: demo. largeapp is the only profile.
 
 ## Why
