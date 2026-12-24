@@ -423,13 +423,13 @@ internal class Guidance(
 
     private fun stoodIn(worktree: Worktree, names: List<String>, covered: List<TaskProfile>, files: List<String>, findings: List<Pair<String, Finding>>): String =
         buildString {
-            val analyzers = covered.flatMap { it.analyzers }.distinct().joinToString(", ") { ANALYZER_NAMES[it] ?: it }
             val tasks = names.joinToString(", ")
-            append("entangler ran $analyzers in place of $tasks: the same analyzers, rules and configuration, on the source files this branch changes (${files.size}).\n")
+            val changed = if (files.size == 1) "1 source file" else "${files.size} source files"
             if (findings.isEmpty()) {
-                append("The branch introduces no problems.\n")
+                append("entangler: no need for $tasks. The same analyzers already ran on the $changed this branch changes and found no problems. ")
+                append("Run the command again without ${if (names.size == 1) "it" else "them"}.\n")
             } else {
-                append("The branch introduces these problems:\n")
+                append("entangler: fix these before $tasks can pass. The same analyzers ran on the $changed this branch changes:\n")
                 findings.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
                     append(path).append('\n')
                     list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
@@ -437,15 +437,13 @@ internal class Guidance(
                 if (findings.size > MAX_FINDINGS) {
                     append("and ${findings.size - MAX_FINDINGS} more\n")
                 }
+                val unformatted = findings.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
+                if (covered.any { it.formats } && unformatted.isNotEmpty()) {
+                    append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
+                }
+                append("Then run the command again without $tasks.\n")
             }
-            val unformatted = findings.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
-            if (covered.any { it.formats } && unformatted.isNotEmpty()) {
-                append("To format, run: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
-                append("It rewrites those files as ${names.filter { name -> covered.any { it.formats && name in it.names } }.joinToString(", ")} would.\n")
-            }
-            append(if (findings.isEmpty()) "Leave $tasks out" else "Fix them, then leave $tasks out")
-            append(" when you run this command again: through Gradle they would only repeat this.\n")
-            append("Only if the person asked for the Gradle run itself, put $OVERRIDE in front of the command.\n")
+            append("If the person asked for Gradle itself, put $OVERRIDE in front of the command.\n")
         }
 
     private fun state(session: Session, file: Path): FileState? {
@@ -565,4 +563,3 @@ private const val MAX_REVIEWED = 40
 private const val OVERRIDE = "ENTANGLER_RUN=1"
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java")
-private val ANALYZER_NAMES = mapOf("ktlint" to "ktlint as Spotless runs it", "detekt" to "detekt", "detekt-tr" to "detekt with type resolution", "lint" to "Android lint")

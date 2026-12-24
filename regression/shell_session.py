@@ -72,14 +72,14 @@ def main():
 
         kind, answer = hook("PreToolUse", gradle)
         checks.expect(kind == "refused", "%s are answered in place of running" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
-        checks.expect(all(task in answer for task in scratch.CHECK_TASKS) and "(1)" in answer, "the answer names the tasks and the one file the branch changes", answer)
+        checks.expect(all(task in answer for task in scratch.CHECK_TASKS) and "the 1 source file this branch changes" in answer, "the answer names the tasks and the one file the branch changes", answer)
         checks.expect(scratch.DETEKT_RULE in answer and scratch.LINT_RULE not in answer, "it holds detekt's findings and not those of lint, which was not asked for", answer)
         checks.expect(hook("PreToolUse", gradle) == (kind, answer), "the same command repeated unchanged gets the same answer")
         checks.expect(hook("PreToolUse", gradle.replace("./gradlew", "ENTANGLER_RUN=1 ./gradlew"))[0] != "refused", "a command that carries ENTANGLER_RUN=1 is let run")
 
         shell(scratch.CLEAN)
         kind, answer = hook("PreToolUse", gradle)
-        checks.expect(kind == "refused" and "introduces no problems" in answer, "once the file is clean the answer says the branch introduces no problems", (kind, answer))
+        checks.expect(kind == "refused" and "found no problems" in answer and len(answer.splitlines()) == 2, "once the file is clean the answer is two lines that say so", (kind, answer))
 
         shell(scratch.UNFORMATTED)
         kind, answer = hook("PreToolUse", apply)
@@ -88,7 +88,7 @@ def main():
         checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "the format command rewrites the file as Spotless would", output)
         hook("PostToolUse", "%s format %s" % (scratch.LAUNCHER, path))
         kind, answer = hook("PreToolUse", apply)
-        checks.expect(kind == "refused" and "introduces no problems" in answer, "after which %s has nothing left to do" % scratch.FORMAT_TASK, (kind, answer))
+        checks.expect(kind == "refused" and "found no problems" in answer, "after which %s has nothing left to do" % scratch.FORMAT_TASK, (kind, answer))
 
         kind, reason = hook("Stop")
         checks.expect(kind != "blocked", "a stop is not blocked once the file is clean", reason)

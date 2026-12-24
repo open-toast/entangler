@@ -99,11 +99,11 @@ This repository's static analysis reports problems this edit introduced. Fix the
 When a shell command asks Gradle for tasks the analyzers stand in for (in largeapp `spotlessCheck`, `spotlessApply`, `detekt`, `detektTyped`, `lintAll` and their aliases), the command is refused and the agent receives the answer instead:
 
 ```text
-entangler ran ktlint as Spotless runs it, detekt in place of spotlessCheck, detekt: the same analyzers, rules and configuration, on the source files this branch changes (3).
-The branch introduces no problems.
-Leave spotlessCheck, detekt out when you run this command again: through Gradle they would only repeat this.
-Only if the person asked for the Gradle run itself, put ENTANGLER_RUN=1 in front of the command.
+entangler: no need for spotlessCheck, detekt. The same analyzers already ran on the 3 source files this branch changes and found no problems. Run the command again without them.
+If the person asked for Gradle itself, put ENTANGLER_RUN=1 in front of the command.
 ```
+
+When the branch does introduce problems the answer lists them instead, in the form above, and names the format command where formatting would fix them.
 
 The branch is what differs from where it left the default branch of `origin`, committed or not. The tasks run as asked when the branch changes something they read and the analyzers do not, when an analyzer could not check a changed file, and when the command carries `ENTANGLER_RUN=1`. A refused command does not run at all, so an edit bundled into it has to be run again. For a formatting task the answer names `bin/entangler format <file>...`, which rewrites files as Spotless would.
 
