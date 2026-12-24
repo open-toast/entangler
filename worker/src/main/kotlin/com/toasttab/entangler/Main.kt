@@ -28,7 +28,6 @@ import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
-import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -158,7 +157,6 @@ internal class Worker(private val home: Home) {
             "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
-            "format-changed" -> words.getOrNull(1)?.let { formatChanged(Path.of(it)) } ?: "usage: format-changed <worktree>\n"
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
             "trim" -> trim(words.getOrNull(1)?.toIntOrNull() ?: 0)
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
@@ -176,7 +174,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report metrics check format format-changed repo-check trim mode detekt lint register unregister install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format repo-check trim mode detekt lint register unregister install reinstall uninstall stop\n"
         }
 
     private fun trim(keep: Int): String {
@@ -206,11 +204,6 @@ internal class Worker(private val home: Home) {
             metrics.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
             metrics.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
         }
-    }
-
-    private fun formatChanged(root: Path): String {
-        val changes = readTreeState(root)?.let { readBranchChanges(root, it) } ?: return "entangler cannot tell what the branch at $root changes\n"
-        return changes.files.joinToString("") { relPath -> format(root.resolve(relPath)).takeIf { FORMAT_NEWS.any(it::contains) }.orEmpty() }
     }
 
     private fun format(file: Path): String {
@@ -416,7 +409,6 @@ internal class Worker(private val home: Home) {
 private const val DEFAULT_PORT = 47912
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
-private val FORMAT_NEWS = listOf(": formatted", ": left as it is")
 private const val RESULTS_ON_DISK = 200_000
 private const val MEGABYTE = 1024 * 1024
 private const val HOUSEKEEPING_MILLIS = 30_000L

@@ -23,7 +23,6 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -60,11 +59,7 @@ internal class Guidance(
 
     private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?)
 
-    private sealed interface Answer {
-        class Refuse(val reason: String, val findings: List<Pair<String, Finding>>) : Answer
-
-        class LeaveOut(val command: String, val note: String) : Answer
-    }
+    private class Advice(val note: String, val told: List<Pair<String, Finding>>)
 
     private val background = Executors.newVirtualThreadPerTaskExecutor()
 
@@ -86,27 +81,19 @@ internal class Guidance(
             val record = Record()
             val fresh = mutableListOf<Pair<FileState, Finding>>()
             var blocked: String? = null
-            var denied: String? = null
-            var leftOut: Answer.LeaveOut? = null
+            var advice: String? = null
             val concerned = enter(session, event)
             when (event.name) {
+                "SessionStart" -> advice = concerned.firstOrNull()?.let { standing(it.worktree) }
                 "PreToolUse" -> {
                     before(session, event)
                     if (event.command != null) {
                         val deadline = System.nanoTime() + settings.editWaitMillis * 1_000_000
                         fold(session, deadline)
                         val found = gather(session, ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0), record)
-                        when (val answer = answer(event, concerned, record)) {
-                            is Answer.Refuse -> {
-                                denied = answer.reason
-                                fresh += found.filterNot { (state, finding) -> (state.relPath to finding) in answer.findings }
-                            }
-                            is Answer.LeaveOut -> {
-                                leftOut = answer
-                                fresh += found
-                            }
-                            null -> fresh += found
-                        }
+                        val advised = advise(session, event, concerned, record)
+                        advice = advised?.note
+                        fresh += found.filterNot { (state, finding) -> (state.relPath to finding) in advised?.told.orEmpty() }
                     }
                 }
                 "PostToolUse" -> {
@@ -125,7 +112,7 @@ internal class Guidance(
             if (event.name == "PostToolUse" && event.editsFiles && (record.analyses.isNotEmpty() || record.pending > 0)) {
                 metrics.record(if (record.late.isEmpty()) "edit replies|complete" else "edit replies|late|${record.late.joinToString("+")}", 1)
             }
-            val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null || denied != null || leftOut != null)
+            val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null || advice != null)
             log.append(entry(event, mode, started, record, fresh, blocked != null))
             if (told) {
                 fresh.groupingBy { it.second.analyzer }.eachCount().forEach { (analyzer, count) -> metrics.record("findings told|$analyzer", count.toLong()) }
@@ -133,12 +120,7 @@ internal class Guidance(
             return when {
                 !told -> Replies.NONE
                 blocked != null -> Replies.block(blocked)
-                denied != null -> Replies.deny(if (fresh.isEmpty()) denied else "$denied\n${render(EDIT_HEADER, fresh)}")
-                leftOut != null -> {
-                    val input = JsonObject(event.input.orEmpty() + ("command" to JsonPrimitive(leftOut.command)))
-                    Replies.rewrite(event.harness, input, if (fresh.isEmpty()) leftOut.note else "${leftOut.note}\n${render(EDIT_HEADER, fresh)}")
-                }
-                else -> Replies.context(event.name, render(EDIT_HEADER, fresh))
+                else -> Replies.context(event.name, listOfNotNull(advice, render(EDIT_HEADER, fresh).takeIf { fresh.isNotEmpty() }).joinToString("\n"))
             }
         }
     }
@@ -383,45 +365,39 @@ internal class Guidance(
         }
     }
 
-    private fun answer(event: HookEvent, concerned: List<Checkout>, record: Record): Answer? {
-        val command = event.command.orEmpty()
-        val asked = gradleTasks(command)
+    private fun advise(session: Session, event: HookEvent, concerned: List<Checkout>, record: Record): Advice? {
+        val asked = gradleTasks(event.command.orEmpty())
         val worktree = concerned.singleOrNull()?.worktree ?: return null
         val covered = worktree.profile.tasks.filter { task -> asked.any(task.names::contains) }
         if (covered.isEmpty()) {
             return null
         }
         val names = asked.filter { name -> covered.any { name in it.names } }.distinct()
-        val review = if (OVERRIDE in command) Review("the command carries $OVERRIDE", emptyList(), null) else review(worktree, covered)
-        val (formatting, checking) = covered.partition { it.formats }
-        val (formats, checks) = names.partition { name -> formatting.any { name in it.names } }
-        val corrected = formatting.flatMap { it.analyzers }
-        val problems = review.findings.orEmpty().filter { (_, finding) -> finding.analyzer !in corrected && checking.any { finding.analyzer in it.analyzers } }
-        val formatter = "${quoted(launcher.toString())} format-changed ${quoted(worktree.root.toString())}"
-        val answer =
+        val review = review(worktree, covered)
+        val findings = review.findings
+        val verdict =
             when {
-                review.findings == null -> null
-                problems.isNotEmpty() -> Answer.Refuse(refusal(worktree, checks, review.files, problems), problems)
-                else ->
-                    withoutTasks(command, checks.toSet(), formats.toSet(), formatter)
-                        ?.let { Answer.LeaveOut(it, leftOut(checks, formats, review.files)) }
-            }
-        val how =
-            when (answer) {
-                is Answer.Refuse -> "refused"
-                is Answer.LeaveOut -> "left out"
-                null -> "let run, ${review.why.ifEmpty { "the command could not be rewritten" }}"
+                findings == null -> "not checked, ${review.why}"
+                findings.isEmpty() -> "nothing found"
+                else -> "problems found"
             }
         record.tasks =
             buildJsonObject {
                 put("asked", names.joinToString(" "))
-                put("answered", answer != null)
-                put("how", how)
+                put("verdict", verdict)
                 put("files", review.files.size)
-                put("findings", problems.size)
+                put("findings", findings?.size ?: 0)
             }
-        metrics.record("gradle tasks|$how", 1)
-        return answer
+        metrics.record("gradle tasks|${verdict.substringBefore(',')}", 1)
+        if (findings == null) {
+            return null
+        }
+        if (findings.isEmpty()) {
+            return Advice(notNeeded(names, review.files), emptyList())
+        }
+        val corrected = covered.filter { it.formats }.flatMap { it.analyzers }
+        val untold = findings.filter { (path, finding) -> finding.analyzer !in corrected && session.reviewed.add("$path|$finding") }
+        return if (untold.isEmpty()) null else Advice(found(worktree, names, untold), untold)
     }
 
     private fun review(worktree: Worktree, covered: List<TaskProfile>): Review {
@@ -433,22 +409,24 @@ internal class Guidance(
             return Review("the branch changes $alsoRead", emptyList(), null)
         }
         val sources = changes.files.filter { source(it) && worktrees.find(root.resolve(it)) != null }
-        if (sources.size > MAX_REVIEWED) {
+        val asked = covered.flatMap { it.analyzers }.distinct()
+        if (sources.size > if (asked.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED) {
             return Review("the branch changes ${sources.size} source files", sources, null)
         }
+        val started = if ("lint" in asked) asked + "detekt-tr" else asked
         val before = readCommitted(root, changes.base, sources)
         val runs =
             sources.mapNotNull { relPath ->
                 read(root.resolve(relPath))?.let { content ->
                     val now = Target(worktree, relPath, content)
-                    val then = before[relPath]?.let { scheduler.submit(Target(worktree, relPath, it), URGENT) }
-                    Triple(relPath, Snapshot(content, now.hash, scheduler.submit(now, URGENT)), then)
+                    val then = before[relPath]?.let { scheduler.submit(Target(worktree, relPath, it), URGENT, started) }
+                    Triple(relPath, Snapshot(content, now.hash, scheduler.submit(now, URGENT, started)), then)
                 }
             }
         val deadline = System.nanoTime() + settings.taskWaitMillis * 1_000_000
         val findings = mutableListOf<Pair<String, Finding>>()
         for ((relPath, now, then) in runs) {
-            for (analyzer in covered.flatMap { it.analyzers }.distinct()) {
+            for (analyzer in asked) {
                 val analysis = await(now.analyses[analyzer] ?: continue, deadline) ?: return Review("$analyzer did not finish in time", sources, null)
                 if (analysis.outcome != Outcome.OK || trusted(now, analyzer, deadline) != true) {
                     return Review("$analyzer could not check $relPath", sources, null)
@@ -461,41 +439,40 @@ internal class Guidance(
         return Review("", sources, findings)
     }
 
-    private fun refusal(worktree: Worktree, tasks: List<String>, files: List<String>, problems: List<Pair<String, Finding>>): String =
+    private fun found(worktree: Worktree, tasks: List<String>, findings: List<Pair<String, Finding>>): String =
         buildString {
-            append("entangler: fix these before ${tasks.joinToString(", ")} can pass. The same analyzers ran on the ${counted(files)} this branch changes:\n")
-            problems.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
+            append("entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. ")
+            append("The tasks in that command may cover only some of these files:\n")
+            findings.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
                 append(path).append('\n')
                 list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
-            if (problems.size > MAX_FINDINGS) {
-                append("and ${problems.size - MAX_FINDINGS} more\n")
+            if (findings.size > MAX_FINDINGS) {
+                append("and ${findings.size - MAX_FINDINGS} more\n")
             }
-            val unformatted = problems.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
+            val unformatted = findings.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
             if (unformatted.isNotEmpty()) {
                 append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
             }
-            append("Then run the command again. If the person asked for Gradle itself, put $OVERRIDE in front of it.\n")
         }
 
-    private fun leftOut(checks: List<String>, formats: List<String>, files: List<String>): String =
-        buildString {
-            append("entangler:")
-            if (checks.isNotEmpty()) {
-                append(" ${checks.joinToString(", ")} did not run in that command, because the same analyzers had already run on the ${counted(files)} this branch")
-                append(" changes and found no problems.")
-            }
-            if (formats.isNotEmpty()) {
-                append(" In place of ${formats.joinToString(", ")} its own formatter rewrote the source files this branch changes as Spotless would.")
-            }
-            append(" If the person asked for Gradle itself, run it with $OVERRIDE in front.\n")
+    private fun notNeeded(tasks: List<String>, files: List<String>): String {
+        val changed = if (files.size == 1) "1 source file" else "${files.size} source files"
+        return "entangler: ${tasks.joinToString(", ")} in that command ${if (tasks.size == 1) "repeats" else "repeat"} analyzers that had already checked the " +
+            "$changed this branch changes and found no problems. Leave ${if (tasks.size == 1) "it" else "them"} out of later commands unless the person " +
+            "asks for ${if (tasks.size == 1) "it" else "them"}.\n"
+    }
+
+    private fun standing(worktree: Worktree): String? {
+        val tasks = worktree.profile.tasks.flatMap { it.names }
+        if (tasks.isEmpty()) {
+            return null
         }
-
-    private fun counted(files: List<String>): String =
-        if (files.size == 1) "1 source file" else "${files.size} source files"
-
-    private fun quoted(text: String): String =
-        "'" + text.replace("'", "'\\''") + "'"
+        return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks ${tasks.joinToString(", ")} check " +
+            "each source file you change, by an edit or through the shell. Their findings on your changes reach you with a later tool call, and " +
+            "anything left is reported before you finish. Running those tasks through Gradle to validate your changes repeats the same analyzers and " +
+            "takes minutes, so leave them out unless the person asks for them. To format a file as the repository's formatter would: $launcher format <file>\n"
+    }
 
     private fun state(session: Session, file: Path): FileState? {
         session.files[file]?.let { return it }
@@ -610,7 +587,8 @@ private const val STOP_HEADER = "This repository's static analysis still reports
 private const val MAX_FINDINGS = 15
 private const val MAX_MESSAGE = 300
 private const val MAX_DISCOVERED = 40
-private const val MAX_REVIEWED = 40
-private const val OVERRIDE = "ENTANGLER_RUN=1"
+private const val MAX_REVIEWED = 400
+private const val MAX_REVIEWED_COMPILING = 40
+private val COMPILING = setOf("detekt-tr", "lint")
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java")

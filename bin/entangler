@@ -97,13 +97,6 @@ case "${1:-}" in
         done
         ask "CMD $command$files"
         ;;
-    format-changed)
-        reply=$(ask "CMD $*")
-        [ -z "$reply" ] || printf '%s\n' "$reply"
-        case "$reply" in
-            *"left as it is"* | *"cannot tell"*) exit 1 ;;
-        esac
-        ;;
     "")
         ask "CMD help"
         ;;

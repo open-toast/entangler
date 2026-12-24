@@ -13,7 +13,6 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
 | `format <file>...` | Rewrite files as Spotless would. A file with an error formatting cannot correct is left as it is, as Spotless leaves it |
-| `format-changed <worktree>` | The same for the source files the branch changes. Prints only what it rewrote or could not, and fails when it could not. It is what a formatting task in an agent's command is swapped for |
 | `repo-check <worktree>` | Run repository checks now, with per-check timings |
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
 | `register <main checkout> <profile> [donor main checkout]` | Register a repository and optionally borrow missing build outputs from another checkout |
@@ -46,7 +45,7 @@ Commands that need a worker start it if absent. Bare `bin/entangler` prints the 
 | `cli` | Use the analyzer's stock command-line entry point |
 | `verify` | Run both, log differences and use the command-line answer |
 
-In mode `on`, a shell command that asks Gradle for tasks the profile lists runs without them when the branch introduces no problems, and is refused with the problems when it does. A command that carries `ENTANGLER_RUN=1`, as in `ENTANGLER_RUN=1 ./gradlew detekt`, runs as asked, and the event log records it. In mode `shadow` the answer is computed and logged, and the command runs as it is.
+A shell command that asks Gradle for tasks the profile lists runs as written in every mode. In mode `on` the agent is told what the analyzers find in the source files the branch changes. In mode `shadow` that is computed and logged, and nothing is said. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
 
 Mode and analyzer-path switches take effect while the worker runs. They apply to this worker, not one agent session. Startup environment settings require a worker restart.
 
@@ -75,7 +74,7 @@ Environment settings are read when the worker starts. After stopping it, use `EN
 | `ENTANGLER_RESULT_DAYS` | 14 | When an unused result leaves the store |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long a reply after an edit waits for analyses |
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits |
-| `ENTANGLER_TASK_WAIT_MS` | 15000 | How long an answer in place of Gradle tasks waits for the analyzers before the tasks run instead |
+| `ENTANGLER_TASK_WAIT_MS` | 15000 | How long advice about Gradle tasks waits for the analyzers before nothing is said |
 | `ENTANGLER_IDLE_MINUTES` | 120 | When an unused worker exits |
 | `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | Additional JVM options, applied in this order after launcher defaults |
 | `ENTANGLER_JAVA` | JDK discovery | The `java` executable to run |
@@ -157,9 +156,8 @@ Typed detekt is degraded on some Android tests and unit tests that reference an 
 
 - The first check of a worker that has just started is slow. In a live session seconds after a start it took 2.5 s (lint 2.45 s, typed detekt 1.80 s, detekt 1.03 s, ktlint 0.43 s), so the reply after that edit left after its 400 ms wait and the three findings blocked the stop instead.
 - A change made through the shell is found after the command ends, so its findings arrive with the next event, not with the command's own result. A commit made in the checkout counts as the session's change; a checkout, pull, rebase or reset does not.
-- A command that runs without its Gradle tasks looks the same to the person as one that ran them: Claude Code shows the command as the agent wrote it, and only the note to the agent, the event log and `report` say otherwise. Codex shows the command that ran.
-- An answer in place of Gradle tasks covers the source files the branch changes and nothing else. A check that needs the whole module, such as an unused resource, is left to CI. The tasks run when the branch changes more than 40 source files.
-- A task given an option of its own, as in `detekt --auto-correct`, a word that may be an option's value, and every task of a dry run are left to Gradle: a small share of requests for these tasks in local transcripts (`bench/tasks.py`).
+- Advice about Gradle tasks covers the source files the branch changes and nothing else, whatever part of the repository the command's tasks cover. A check that needs the whole module, such as an unused resource, is left to CI.
+- Advice reaches the agent with the command's result, so it cannot spare the command it is about, only later ones. In local transcripts agents often asked Gradle for these tasks (`bench/tasks.py`).
 - A file that does not compile against the last built classpath yields no type-aware findings. An edit that depends on another file changed in the same session is in this group, because analyzers do not receive the session's other changed files yet.
 - The worker looks for rebuilt modules after it answers a check, at most once a second, so the first check after a build may still use the kept session from before it. The stop re-analyzes every changed file.
 - A module that recompiles only Java is noticed when its jar is rebuilt, not before.

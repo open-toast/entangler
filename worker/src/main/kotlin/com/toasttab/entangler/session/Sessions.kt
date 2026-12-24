@@ -42,6 +42,8 @@ internal class Session(val id: String, val harness: String) {
     var lastEvent = 0L
     val repoDelivered = mutableSetOf<String>()
 
+    val reviewed = mutableSetOf<String>()
+
     val checkouts = mutableMapOf<Path, Checkout>()
 }
 

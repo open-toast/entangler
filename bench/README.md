@@ -470,7 +470,7 @@ Benchmarks drive the worker's read-only `CHECK` socket request with synthetic co
 | `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
 | `slices.py <worktree> ...` | Whether the baseline slices on disk equal the full baselines' entries, byte for byte |
 | `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
-| `tasks.py <transcript directory>...` | How agents ask Gradle for the tasks a profile lists: the options their commands carry, and how many requests the worker can stand in for |
+| `tasks.py <transcript directory>...` | How often agents ask Gradle for the tasks a profile lists, by harness and task, from local Claude Code and Codex transcripts |
 | `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
 | `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |

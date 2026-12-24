@@ -5,12 +5,12 @@ usage: regression/shell_session.py <worktree>
 Sends the worker the hook events an agent runtime would, as a session started in the repository's main checkout whose shell
 commands change into <worktree>, and writes the scratch file there as those commands would. Holds when:
 
+- a session that starts in the repository is told which Gradle tasks the analyzers repeat;
 - the problems a shell command wrote are told at a later shell command;
-- a command that asks Gradle for tasks the analyzers stand in for is refused with the problems the branch introduces;
-- the same command repeated unchanged gets the same answer, and one that carries ENTANGLER_RUN=1 is let run;
-- once the branch introduces nothing, the command runs without those tasks and only the agent is told;
-- the formatting task is swapped for the formatter, which rewrites the file as Spotless would;
-- a stop is not blocked once the file is clean.
+- a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
+- once the branch introduces nothing, the agent is told the tasks were not needed;
+- a formatting task is told nothing about what it is about to format;
+- no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
 Runs only against an installation with a registered repository and a worktree that has no changes of its own. No model is called.
 """
@@ -32,6 +32,7 @@ def main():
     started_in = scratch.main_checkout(worktree)
     session = "regression-%d" % int(time.time() * 1000)
     checks = scratch.Checks()
+    intervened = []
 
     def hook(name, command=None):
         event = {"session_id": session, "cwd": started_in, "hook_event_name": name}
@@ -39,12 +40,9 @@ def main():
             event.update({"tool_name": "Bash", "tool_input": {"command": command}})
         reply = json.loads(scratch.ask("HOOK claude\n" + json.dumps(event)) or "{}")
         specific = reply.get("hookSpecificOutput", {})
-        if specific.get("permissionDecision") == "deny":
-            return "refused", specific.get("permissionDecisionReason", "")
+        intervened.extend(key for key in ("permissionDecision", "updatedInput") if key in specific)
         if reply.get("decision") == "block":
             return "blocked", reply.get("reason", "")
-        if "updatedInput" in specific:
-            return "rewritten", "%s\n%s" % (specific["updatedInput"].get("command", ""), specific.get("additionalContext", ""))
         return "told" if specific.get("additionalContext") else "nothing", specific.get("additionalContext", "")
 
     def shell(content):
@@ -60,7 +58,8 @@ def main():
     gradle = "cd %s && ./gradlew %s %s:testDebugUnitTest 2>&1 | tail -5" % (worktree, tasks, scratch.MODULE)
     apply = "cd %s && ./gradlew %s:%s" % (worktree, scratch.MODULE, scratch.FORMAT_TASK)
     try:
-        hook("SessionStart")
+        kind, standing = hook("SessionStart")
+        checks.expect(kind == "told" and all(task in standing for task in scratch.CHECK_TASKS + (scratch.FORMAT_TASK,)), "a session that starts in the repository is told which Gradle tasks the analyzers repeat", standing)
         hook("UserPromptSubmit")
 
         shell(scratch.PROBLEMS)
@@ -74,32 +73,28 @@ def main():
         checks.expect(scratch.DETEKT_RULE in told and scratch.LINT_RULE in told, "with what detekt and lint say of it", told)
 
         kind, answer = hook("PreToolUse", gradle)
-        checks.expect(kind == "refused", "a command that asks for %s is refused while the branch has problems" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
-        checks.expect(all(task in answer for task in scratch.CHECK_TASKS) and "the 1 source file this branch changes" in answer, "the answer names the tasks and the one file the branch changes", answer)
-        checks.expect(scratch.DETEKT_RULE in answer and scratch.LINT_RULE not in answer, "it holds detekt's findings and not those of lint, which was not asked for", answer)
-        checks.expect(hook("PreToolUse", gradle) == (kind, answer), "the same command repeated unchanged gets the same answer")
-        checks.expect(hook("PreToolUse", gradle.replace("./gradlew", "ENTANGLER_RUN=1 ./gradlew"))[0] != "refused", "a command that carries ENTANGLER_RUN=1 is let run")
+        checks.expect(kind == "told" and all(task in answer for task in scratch.CHECK_TASKS), "a command that asks Gradle for %s is told what their analyzers find" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
+        checks.expect(scratch.DETEKT_RULE in answer and scratch.LINT_RULE not in answer, "which is detekt's findings and not those of lint, which was not asked for", answer)
+        checks.expect(hook("PreToolUse", gradle)[0] == "nothing", "the same command again is told nothing, the findings having been told")
 
         shell(scratch.CLEAN)
         kind, answer = hook("PreToolUse", gradle)
-        ran = answer.split("\n")[0]
-        checks.expect(kind == "rewritten" and "testDebugUnitTest" in ran and not any(task in ran for task in scratch.CHECK_TASKS), "once the file is clean the command runs without those tasks", (kind, answer))
-        checks.expect("found no problems" in answer.split("\n", 1)[-1], "and only the agent is told why", answer)
+        checks.expect(kind == "told" and "found no problems" in answer and "the 1 source file this branch changes" in answer, "once the file is clean the agent is told the tasks were not needed", (kind, answer))
 
         shell(scratch.UNFORMATTED)
         kind, answer = hook("PreToolUse", apply)
-        formatter = "'%s' format-changed '%s'" % (scratch.LAUNCHER, worktree)
-        checks.expect(kind == "rewritten" and answer.split("\n")[0] == "cd %s && %s" % (worktree, formatter), "%s is swapped for the formatter" % scratch.FORMAT_TASK, (kind, answer))
-        output = scratch.launcher("format-changed", worktree)
-        checks.expect(scratch.RELATIVE + ": formatted" in output and open(path).read() == scratch.CLEAN, "the formatter rewrites the file as Spotless would", output)
+        checks.expect("found no problems" not in answer and "analyzers behind" not in answer, "%s on an unformatted file is told nothing about what it is about to format" % scratch.FORMAT_TASK, (kind, answer))
+        output = scratch.launcher("format", path)
+        checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "the format command rewrites the file as Spotless would", output)
         hook("PostToolUse", apply)
-        checks.expect(scratch.launcher("format-changed", worktree).strip() == "", "and says nothing when there is nothing left to format")
+        kind, answer = hook("PreToolUse", apply)
+        checks.expect(kind == "told" and "found no problems" in answer, "after which the agent is told %s was not needed" % scratch.FORMAT_TASK, (kind, answer))
 
         kind, reason = hook("Stop")
         checks.expect(kind != "blocked", "a stop is not blocked once the file is clean", reason)
-        recorded = [event["tasks"] for event in scratch.events_of(session) if event.get("tasks")]
-        hows = sorted(tasks["how"].split(",")[0] for tasks in recorded)
-        checks.expect(hows == ["left out", "left out", "let run", "refused", "refused"], "the event log records two refusals, two commands run without the tasks and one let run", recorded)
+        checks.expect(not intervened, "no reply refused or changed a command", intervened)
+        verdicts = sorted(event["tasks"]["verdict"] for event in scratch.events_of(session) if event.get("tasks"))
+        checks.expect(verdicts == ["nothing found"] * 2 + ["problems found"] * 3, "the event log records what the analyzers found at each of the five requests", verdicts)
     finally:
         if os.path.exists(path):
             os.remove(path)
