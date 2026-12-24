@@ -20,6 +20,9 @@ dependencies {
 }
 
 kotlin {
+    sourceSets.main {
+        kotlin.srcDir(rootProject.file("bridge-shared/src/main/kotlin"))
+    }
     compilerOptions {
         freeCompilerArgs.addAll(
             detektRuntime.elements.map { jars ->

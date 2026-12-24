@@ -4,6 +4,7 @@ import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.testFramework.LightVirtualFile
+import com.toasttab.entangler.bridge.Leftovers
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer
@@ -84,12 +85,14 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             mark = now
         }
         val slot = acquire(request)
+        var full: Setup? = null
         try {
             val setup = slot.setup { create(request) }
             phase("setup")
             val target = setup.file(request.text("relPath"), request.text("content"))
             val context = request.pairs("context").map { (relPath, content) -> setup.file(relPath, content) }
             setup.join(listOf(target) + context)
+            full = setup.takeIf { it.full }
             phase("parse")
             val errors = ArrayList<List<String>>()
             val issues =
@@ -116,6 +119,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             }
             throw failure
         } finally {
+            full?.forget()
             release(slot, (request["limit"] as? Int) ?: DEFAULT_LIMIT)
         }
     }
@@ -290,6 +294,14 @@ private class Setup(request: Map<String, Any?>, val plugins: PluginLoader?) : Au
     fun join(files: List<KtFile>) {
         val dangling = KaDanglingFileModuleImpl(files, module, KaDanglingFileResolutionMode.PREFER_SELF)
         files.forEach { it.explicitModule = dangling }
+    }
+
+    /**
+     * Call only between requests on a setup that serves one request at a time. Clearing its caches also
+     * affects any other request still running.
+     */
+    fun forget() {
+        Leftovers.clear(module.project)
     }
 
     fun run(file: KtFile): List<Issue> =

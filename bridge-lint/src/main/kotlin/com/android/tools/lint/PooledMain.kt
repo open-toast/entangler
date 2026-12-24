@@ -9,6 +9,7 @@ import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.testFramework.LightVirtualFile
+import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.lint.Seat
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
@@ -57,6 +58,7 @@ class PooledMain(
     private val canonical = file.canonicalFile
     private var pooled = false
     private var pin: Any? = null
+    private var loaded: KtFile? = null
 
     override fun run(args: Array<String>): Int {
         try {
@@ -83,6 +85,7 @@ class PooledMain(
             seat.environment = null
             throw failure
         } finally {
+            seat.environment?.let { Leftovers.clear(it.ideaProject) }
             pin = null
         }
     }
@@ -132,14 +135,12 @@ class PooledMain(
             if (pooled) InMemoryParser(project) else super.getUastParser(project)
 
         private inner class InMemoryParser(project: Project?) : LintCliUastParser(project) {
-            private var psi: KtFile? = null
-
             override fun parse(context: JavaContext): UFile? {
                 if (context.uastFile != null) {
                     return context.uastFile
                 }
                 check(context.file.canonicalFile == canonical) { "lint asked for ${context.file}, which is not the file under analysis" }
-                val source = psi ?: load().also { psi = it }
+                val source = loaded ?: load().also { loaded = it }
                 served = true
                 val skipped = context.driver.skipAnnotations
                 if (skipped != null && isAnnotatedWithSkipAnnotation(source, skipped)) {

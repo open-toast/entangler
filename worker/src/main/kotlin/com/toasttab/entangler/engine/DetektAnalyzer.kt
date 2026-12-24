@@ -152,7 +152,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 args += "--build-upon-default-config"
             }
             if (inputs.plugins.isNotEmpty()) {
-                args += listOf("--plugins", inputs.plugins.joinToString(","))
+                args += listOf("--plugins", inputs.plugins.joinToString(File.pathSeparator))
             }
             if (inputs.baseline != null) {
                 args += listOf("--baseline", host.baselines.detekt(inputs.baseline, target.fileName).toString())
@@ -172,7 +172,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                     val run = runner.getMethod("run", Array<String>::class.java, Appendable::class.java, Appendable::class.java)
                     run.invoke(runner.getDeclaredConstructor().newInstance(), args.toTypedArray(), output, output)
                 }
-            val container = result?.call("getContainer") ?: return@use Verdict(Outcome.FAILED, emptyList(), "${result?.call("getError")} ${output.take(300)}")
+            val container = result?.call("getContainer") ?: return@use Verdict(Outcome.FAILED, emptyList(), "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}")
             val findings =
                 (container.call("getIssues") as List<*>).filterNotNull().mapNotNull { issue ->
                     val suppressed = (issue.call("getSuppressReasons") as List<*>).isNotEmpty()

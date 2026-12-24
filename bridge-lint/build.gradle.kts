@@ -26,6 +26,9 @@ dependencies {
 }
 
 kotlin {
+    sourceSets.main {
+        kotlin.srcDir(rootProject.file("bridge-shared/src/main/kotlin"))
+    }
     compilerOptions {
         apiVersion.set(KotlinVersion.KOTLIN_2_2)
         freeCompilerArgs.add("-Xsuppress-version-warnings")
