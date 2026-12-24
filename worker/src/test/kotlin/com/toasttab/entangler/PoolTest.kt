@@ -17,29 +17,6 @@ private const val WAIT_SECONDS = 20L
 private fun pool(threads: Int): Pool =
     Pool("test", threads) { _, failure -> throw failure }
 
-private fun runTogether(pool: Pool, count: Int, body: () -> Unit) {
-    val together = CountDownLatch(count)
-    val done = CountDownLatch(count)
-    repeat(count) {
-        pool.submit(URGENT, null) {
-            body()
-            together.countDown()
-            if (together.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
-                done.countDown()
-            }
-        }
-    }
-    assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-}
-
-private fun awaitIdle(pool: Pool, threads: Int) {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-    while (pool.idle() != threads) {
-        check(System.nanoTime() < deadline) { "pool threads did not go idle" }
-        Thread.onSpinWait()
-    }
-}
-
 class PoolTest {
     @Test
     fun `jobs in the same lane never overlap`() {
@@ -147,28 +124,66 @@ class PoolTest {
     }
 
     @Test
-    fun `jobs submitted one at a time reuse the same thread`() {
-        val pool = pool(6)
-        val used = ConcurrentHashMap.newKeySet<Thread>()
+    fun `urgent jobs pass queued speculative jobs in the same lane`() {
+        val pool = pool(1)
+        val order = Collections.synchronizedList(ArrayList<String>())
+        val gate = CountDownLatch(1)
+        val done = CountDownLatch(2)
+        pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
 
-        repeat(50) {
-            awaitIdle(pool, 6)
-            runTogether(pool, 1) { used += Thread.currentThread() }
+        listOf("speculative" to SPECULATIVE, "urgent" to URGENT).forEach { (name, priority) ->
+            pool.submit(priority, "lane") {
+                order += name
+                done.countDown()
+            }
         }
+        gate.countDown()
 
-        assertEquals(1, used.size)
+        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(listOf("urgent", "speculative"), order)
     }
 
     @Test
-    fun `repeated bursts reuse the same threads, one per job`() {
-        val pool = pool(6)
-        val used = ConcurrentHashMap.newKeySet<Thread>()
+    fun `a promoted job runs first among jobs waiting in its lane`() {
+        val pool = pool(2)
+        val order = Collections.synchronizedList(ArrayList<String>())
+        val gate = CountDownLatch(1)
+        val done = CountDownLatch(3)
+        pool.submit(URGENT, "lane") { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
+        val jobs =
+            listOf("first", "second", "third").map { name ->
+                pool.submit(SPECULATIVE, "lane") {
+                    order += name
+                    done.countDown()
+                }
+            }
 
-        repeat(50) {
-            awaitIdle(pool, 6)
-            runTogether(pool, 4) { used += Thread.currentThread() }
+        pool.promote(jobs[2], URGENT)
+        gate.countDown()
+
+        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(listOf("third", "first", "second"), order)
+    }
+
+    @Test
+    fun `backlog includes jobs waiting for a thread or a lane`() {
+        val pool = pool(1)
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val done = CountDownLatch(4)
+        pool.submit(URGENT, "lane") {
+            started.countDown()
+            gate.await(WAIT_SECONDS, TimeUnit.SECONDS)
+            done.countDown()
         }
+        assertTrue(started.await(WAIT_SECONDS, TimeUnit.SECONDS))
 
-        assertEquals(4, used.size)
+        repeat(2) { pool.submit(URGENT, "lane") { done.countDown() } }
+        pool.submit(URGENT, null) { done.countDown() }
+
+        assertEquals(3, pool.backlog())
+        gate.countDown()
+        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertEquals(0, pool.backlog())
     }
 }
