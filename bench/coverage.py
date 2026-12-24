@@ -10,6 +10,7 @@ import re
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUTCOMES = ("OK", "DEGRADED", "SKIPPED", "FAILED")
 parser = argparse.ArgumentParser()
 parser.add_argument("worktree")
 parser.add_argument("--per-set", type=int, default=120)
@@ -39,7 +40,7 @@ for source_set in args.sets.split(","):
         output = subprocess.run([os.path.join(HERE, "..", "bin", "entangler"), "check"] + batch, cwd=args.worktree, capture_output=True, text=True).stdout
         for line in output.split("\n"):
             parts = line.split(None, 4)
-            if not line.startswith("  ") or len(parts) < 4:
+            if not line.startswith("  ") or len(parts) < 4 or parts[1] not in OUTCOMES:
                 continue
             analyzer, outcome = parts[0], parts[1]
             if analyzer not in analyzers:
@@ -56,7 +57,7 @@ print("| Source set | Analyzer | OK | DEGRADED | SKIPPED | FAILED |")
 print("|---|---|---|---|---|---|")
 for source_set in args.sets.split(","):
     for analyzer in analyzers:
-        counts = [outcomes[(source_set, analyzer, outcome)] for outcome in ("OK", "DEGRADED", "SKIPPED", "FAILED")]
+        counts = [outcomes[(source_set, analyzer, outcome)] for outcome in OUTCOMES]
         if sum(counts):
             print(f"| {source_set} | {analyzer} | " + " | ".join(str(count) for count in counts) + " |")
 print()

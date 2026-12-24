@@ -1,6 +1,6 @@
 # entangler
 
-Tells an AI coding agent, at the moment it edits a file, which static-analysis failures the edit introduces. One warm worker per machine hosts the repository's real analyzers and answers harness hooks in tens of milliseconds, without running Gradle.
+Tells an AI coding agent, at the moment it edits a file, which static-analysis failures the edit introduces. One warm worker per machine hosts the repository's real analyzers and answers harness hooks in tens of milliseconds, without running Gradle for each check.
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
@@ -10,14 +10,14 @@ Status: demo. largeapp is the only profile.
 
 Share of static-analysis failures in a large project's pull request builds, by analyzer:
 
-| Check | Share of failures |
+| Requirement | Design decision |
 |---|---|
-| Android lint | about half |
-| detekt with type resolution | about a quarter |
-| detekt | about a fifth |
-| Repo checks | a few percent |
-
-Each rule lives outside the file being edited: in a rule jar, a config or a baseline. The goal is to surface these failures at edit time without running the heavy Gradle validation tasks.
+| Cover new and changed rules without maintaining per-rule guidance | Run the real analyzers and use their messages. |
+| Find failures as early as possible without heavy local validation tasks | Keep analysis warm and start it from harness events, including before an edit is written. |
+| Use the current worktree's rules wherever possible | Read its versions and configs; borrow missing build outputs from another worktree of the same repository. |
+| Demo independently of largeapp, with no git hooks | Keep a separate repository, a repository profile and opt-in harness installation. |
+| Share one executor safely while keeping RAM in the low gigs | Bound compiler sessions and heap, serialize access to each compiler session, and measure concurrent consistency. |
+| Learn how often guidance fires and whether it is right | Record events and operational metrics. Comparison with PR build results remains unbuilt. |
 
 ## Terms
 
@@ -33,7 +33,32 @@ Each rule lives outside the file being edited: in a rule jar, a config or a base
 | Lane | Something only one analysis may use at a time: a kept session. Analyses in one lane take turns. Analyses in different lanes, or in none, run side by side. |
 | Profile | A JSON file naming where a repository keeps its tool versions, configs, baselines, rule jars and build outputs. |
 | Finding | One problem an analyzer reports. |
+| Baseline | A repository-maintained list of accepted findings that its analyzer suppresses. |
+| Baseline slice | The entries in a repository baseline for one file. |
 | Starting content | A file's content before the session changed it. Findings already present there are never reported. |
+
+## What an agent experiences
+
+| Event | Worker action | Added wait |
+|---|---|---|
+| First event | Record the repo checks' starting findings and warm the analyzers in the background | 0 |
+| Read | Analyze at low priority and build the module's kept session | 0 |
+| Model composes the edit | No action; the model spends 2 to 25 s writing | 0 |
+| Before a Claude Code edit (`PreToolUse`) | Keep starting content, predict the edited content and start both analyses | About 5 ms |
+| After the edit (`PostToolUse`) | Analyze the on-disk content, usually already cached; wait at most 400 ms | 35 to 85 ms with a kept session |
+| Stop | Find shell edits with `git status`, recheck changed files and take the repo-check result; wait up to 20 s and block once with remaining findings | 200 ms when repo checks can be reused |
+
+The tool result carries this context:
+
+```text
+This repository's static analysis reports problems this edit introduced. Fix them now.
+<path>
+  <line>:<column> <analyzer> <rule>: <message>
+```
+
+A blocked stop begins: "This repository's static analysis still reports problems your changes introduced. Fix them before finishing." Findings already in the starting content or already delivered to the session are withheld. A result that misses the 400 ms window arrives on a later tool call, prompt or stop. Lint findings wait for detekt with type resolution to compile the same content without errors, because lint cannot detect invalid input itself.
+
+In 226 local agent transcripts covering 342 edits, the pause before an edit was 2.1 s at p10, 9.6 s at p50, 25.5 s at p90 and 60.4 s at p99. A 50 ms check adds 0.5% to the median step. That is fast enough for this loop; missing the reply window, source-set coverage and correctness in real sessions matter more to what the agent sees.
 
 ## Architecture
 
@@ -61,13 +86,14 @@ flowchart TB
         end
         RC["Repo checks<br/>own pool, a job per check"]
         WS["Workspace<br/>profile, worktrees, lint-model classpaths,<br/>sliced baselines, analyzer jars"]
-        CACHE[("Results<br/>memory in front of SQLite")]
+        CACHE[("Results<br/>Caffeine in front of SQLite")]
         LOG[("Event log")]
+        METRICS[("Metrics<br/>hourly histograms in SQLite")]
     end
 
     subgraph REPO["Repository worktrees, read only"]
         SRC["Configs, baselines, version catalog"]
-        OUT["Build outputs<br/>lint models, class directories, rule jars"]
+        OUT["Build outputs<br/>lint models, module jars and class directories, rule jars"]
     end
 
     CC --> HTTP
@@ -78,6 +104,8 @@ flowchart TB
     GUIDE --> SCHED
     GUIDE --> RC
     GUIDE --> LOG
+    GUIDE --> METRICS
+    SCHED --> METRICS
     SCHED --> CACHE
     SCHED --> POOL
     POOL --> KT
@@ -105,16 +133,19 @@ Replies travel back along the same path as hook output: added context after an e
 
 Design rules:
 
-- A result is a pure function of analyzer, rules, config, baseline, classpath, path and content. It is cached by content hash: 4,000 results in memory, 200,000 in SQLite as protokt messages, dropped 14 days after their last use.
-- Analyzers receive content from the hook, so a proposed edit is analyzed before it is written.
-- Each analyzer has its own class loader, so analyzers that embed different Kotlin compilers do not collide.
-- One pool runs every analysis. A job someone is waiting on goes before one started ahead of need, and a new job goes to the thread that went idle most recently.
-- A kept session forgets each request's files when the request ends, so its memory does not grow with use.
-- A worktree's last repo-check run answers while git's view of the worktree is what it was when that run started: the commit, the index, and the size and modification time of every untracked file and every file that differs from the commit.
-- Fail open: an error or a timeout produces no message and never fails a tool call.
-- Analysis reads registered worktrees and writes only under `var/`. There are no git hooks.
+- Cache `findings = f(analyzer, rules, config, baseline, classpath, path, content)` by content hash so identical requests share work across sessions and worktrees. Caffeine holds results and in-flight runs in front of SQLite's protokt messages.
+- Analyze proposed content from the hook so work can start before the write completes.
+- Isolate analyzer versions in class loaders so their embedded Kotlin compilers do not collide. The two detekt modes share a loader for their version.
+- Use a pool with lanes on `Executors.newFixedThreadPool` so Java manages threads while lanes protect kept sessions. Start the most urgent job whose lane is free; promote speculative work when a caller waits for it. ktlint and syntax-only detekt need no lane.
+- Keep 12 sessions per type-aware analyzer, close them after 30 idle minutes and forget request files after each run so compiler caches cannot retain every edit.
+- Name a kept session by everything it is built from, including when each module on its classpath was last built, so a rebuild gets a new session instead of stale types. The worker looks for rebuilds after it answers, because reading hundreds of file times would cost a paced check 6 to 9 ms.
+- Slice repository baselines per file because detekt and lint read baselines from paths; streaming the matching entries avoids handing them the whole baseline on each check.
+- Reuse repo-check results while the commit, index, differing files' sizes and modification times, untracked files and check jars are unchanged, so an unchanged stop avoids rerunning the checks.
+- Record hourly metrics separately from the event log so real usage can be compared with synthetic benchmarks.
+- Fail open on errors and timeouts so analysis cannot fail an agent tool call.
+- Keep analysis writes under `var/` so registered worktrees remain inputs. Installation only adds local harness configuration; there are no git hooks.
 
-## What It Runs
+## What it runs
 
 | Check | Runs here as | Inputs from the worktree |
 |---|---|---|
@@ -124,154 +155,49 @@ Design rules:
 | Android lint | Lint's command-line flow on a one-file project, with the compiler environment kept per module classpath | `lint.xml` files and baseline, `lint-checks.jar`, lint options and classpath from the lint model |
 | Repo checks | The repository's own check classes, a job per check, slowest first. A worktree's last run answers until git reports a change. | The `repo-checks` distribution |
 
-Analyzer versions come from the worktree's version catalog. Rule jars and lint models come from the session's worktree when it has built them, else from the most recently built worktree of the same repository. A detekt config the profile names and the worktree's commit lacks is left out, as that commit's own build would not use it.
+Analyzer versions come from the worktree's version catalog. Rule jars and lint models come from the session's worktree when it has built them, else from the most recently built worktree of the same repository. Another module of the repository is on a classpath as the jars its build made for the modules that depend on it, or as its class directories when it has compiled since. A detekt config the profile names and the worktree's commit lacks is left out, as that commit's own build would not use it.
 
-On 60 largeapp files from 60 modules, lint, detekt and detekt with type resolution were each compared with the tool's stock command-line entry point: 179 of 180 results were identical, and 119 of 120 on 40 of those files in a worktree whose commit predates one of the detekt configs. The other result in each differs by design: given one file, stock detekt sees a sealed class and its inheritor in different modules and reports a compiler error, which the bridge ignores. `bin/entangler detekt verify` and `bin/entangler lint verify` run both paths on every request and log any difference.
+Compared with the stock command-line entry points, 179 of 180 results agreed on 60 files from 60 modules, and 119 of 120 agreed in an older worktree. The difference is intentional: the detekt bridge ignores the sealed-inheritor compiler error caused by analyzing one file beside its module's compiled classes; these comparisons have not been rerun on the latest build.
 
-## Hook Flow
+## Install
 
-1. First event of a session: record what the repo checks report before the session changes anything, and warm the analyzers.
-2. Read: analyze the file at low priority, so its results are cached before an edit.
-3. Before an edit: keep the on-disk content as the file's starting content, compute the content the edit will produce (Claude Code), and start analyzing both.
-4. After a tool call: analyze what is on disk (a cache hit when step 3 predicted it), wait up to 400 ms, and report findings that are new relative to the starting content and not yet reported. Slower results go out with a later reply.
-5. Stop: ask git which files differ from the commit, which finds files changed through the shell. Re-analyze every changed file, take the repo checks' result and wait up to 20 s. Findings the session introduced block the stop once, with the list.
+Requirements: macOS, JDK 27, access to the artifact repository for analyzer jars, and one built worktree of the target repository. JDK 25 or 21 can also start the worker; `status` warns if its JDK differs from the repository's build JDK. Type-aware analysis needs a generated lint model and compiled module outputs in some worktree.
 
-Lint findings are held back unless detekt with type resolution compiled the same content without errors, because lint cannot tell that its input did not compile.
+Run these commands from the entangler checkout, using an absolute path for `<main checkout>`:
 
-`bin/entangler mode shadow` analyzes and logs without telling the agent anything. `bin/entangler report` summarizes the event log.
+1. Build the worker and bridges and fetch analyzer jars:
+   ```sh
+   bin/entangler build
+   ```
+2. Register the repository and its worktrees:
+   ```sh
+   bin/entangler register <main checkout> largeapp
+   ```
+3. Confirm that the worker finds analyzer jars and built rule jars, then check a source file in the registered repository:
+   ```sh
+   bin/entangler status
+   bin/entangler check <file>
+   ```
+   Check the per-analyzer outcomes and notes. A skipped type-aware check may mean that the module has no built lint model or classpath.
+4. Install the harness integrations you use:
+   ```sh
+   bin/entangler install <main checkout> claude codex
+   ```
+   This adds Claude Code handlers to `.claude/settings.local.json` and Codex handlers to `.codex/hooks.json` in the main checkout, plus an `entangler` MCP server entry in `.codex/config.toml` in each existing worktree. Other handlers and settings are retained. Rerun installation to add the MCP entry to newly created worktrees.
+5. Start an agent session and inspect its recorded activity:
+   ```sh
+   bin/entangler report
+   ```
+   The default mode is `on`. To observe analysis without sending findings or blocking stops, use `bin/entangler mode shadow`; return with `bin/entangler mode on`.
 
-## Speed and Memory
-
-Measured 2026-12-24 on an Apple M5 Max (18 cores, 128 GB) with JDK 27, in largeapp worktrees. A check is one file through all four analyzers. Every request carries content the worker has not seen, so nothing is answered from the cache. Session *i* checks file *i* of a list of ten files (not included) (81 to 596 lines). Alone, the ten files take 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms.
-
-### File checks
-
-Sessions sending their next check as soon as the last one returns (`bench/load.py`):
-
-| Sessions | Checks/s | Wall p50 / p90 / p99 ms | Slowdown against alone, median / worst session | CPU cores | Resident MB |
-|---|---|---|---|---|---|
-| 1 | 28.5 | 35 / 37 / 42 | 0.97 / 0.97 | 2.6 | 2696 |
-| 2 | 83.1 | 18 / 36 / 42 | 1.02 / 1.06 | 4.7 | 2549 |
-| 4 | 112.2 | 30 / 57 / 85 | 1.35 / 1.47 | 8.8 | 2437 |
-| 6 | 162.8 | 30 / 74 / 128 | 1.56 / 1.98 | 12.2 | 2615 |
-| 8 | 204.5 | 29 / 91 / 133 | 1.68 / 2.14 | 15.5 | 2615 |
-| 10 | 195.0 | 36 / 120 / 177 | 2.21 / 2.70 | 16.6 | 2804 |
-
-Sessions pausing 0.5 to 1.5 s between checks (`bench/load.py --think-ms 1000`), by default and with `ENTANGLER_KEEP_WARM_SECONDS=30`:
-
-| Sessions | Wall p50 / p90 / p99 ms | With one thread kept busy | CPU cores, default and kept busy |
-|---|---|---|---|
-| 2 | 35 / 56 / 62 | 26 / 42 / 62 | 0.2, 1.2 |
-| 6 | 40 / 80 / 97 | 31 / 75 / 96 | 0.6, 1.5 |
-| 10 | 49 / 81 / 95 | 45 / 85 / 101 | 1.0, 2.0 |
-
-One file, by analyzer, back to back and after the worker has been idle (`bench/idle.py`):
-
-| Idle before the check | Wall ms | ktlint | detekt | detekt with type resolution | lint |
-|---|---|---|---|---|---|
-| None | 32 | 9 | 7 | 30 | 32 |
-| 1 s | 55 | 18 | 17 | 48 | 52 |
-| 60 s | 59 | 18 | 17 | 48 | 54 |
-
-Outside the analyzers a check costs about 30 µs: 7 µs to hand its four jobs to the pool, 4 µs to parse the hook event, 6 µs to hash the content, 10 µs to stamp a classpath and 1.4 µs for a result-store miss (`./gradlew :worker:benchmark`).
-
-### End of a turn
-
-| Stop | Wall p50 / p90 ms |
-|---|---|
-| The stop hook, worktree as the last repo-check run found it (`bench/turns.py`) | 471 / 476 |
-| The stop hook, repo checks run | 1127 (one run) |
-| Repo checks alone, 1 worktree (`bench/stops.py`) | 684 / 962 |
-| Repo checks alone, 4 worktrees at once | 1959 / 2831 |
-| Repo checks alone, 10 worktrees at once | 4399 / 7572 |
-
-One stop's repo checks slow file checks in four other sessions from 27 / 53 ms to 40 / 85 ms (p50 / p90) while they run.
-
-### What limits it
-
-| Load | Limit |
-|---|---|
-| One session | The analyzers: lint 34 ms and detekt with type resolution 30 ms, side by side. |
-| Many sessions back to back | Allocation. At 6 sessions a check uses 1.4 times the processor time it needs alone, and `bench/Cores.java` shows allocating threads on this machine keep 0.88 of their speed at 6 threads and 0.71 at 18. |
-| Paced sessions | Cores that slowed down while idle. One thread kept busy buys back about a quarter of the median for a few sessions and nothing at ten, so it is off by default. |
-| Stops | `git status`, 0.42 s in a largeapp worktree, then two checks that run `git grep` over the tree. |
-
-### Memory
-
-The heap limit is 2 GB. With 10 kept sessions per type-aware analyzer after the runs above: 1.3 GB of heap in use, 271 MB of metaspace, 2.4 to 2.8 GB resident. G1 starts marking at a fixed 70% of the heap, because the kept sessions hold the heap near its adaptive threshold and marking would otherwise run back to back.
-
-## Benchmarks
-
-Every number above comes from a script in `bench/`. They talk to the running worker over its socket and never write to a worktree.
-
-| Script | Answers |
-|---|---|
-| `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
-| `stops.py <worktree>...` | Repo checks for 1 to 10 sessions stopping at once, alone or with `--busy` sessions checking files |
-| `turns.py <worktree>` | The stop hook end to end for a session that has edited a file |
-| `idle.py <file>` | What a check costs after the worker has been idle |
-| `latency.py <file>` | One session, per analyzer |
-| `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
-| `jvm.sh` | `load.py` under different JVM settings and pool sizes |
-| `threads.py` | Cores in use per kind of thread, from a native sample |
-| `rules.py <worktree>` | What each lint detector, detekt rule and ktlint rule costs per check, from a profile taken while sessions check files |
-| `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
-| `slices.py <worktree> ...` | Whether the baseline slices on disk equal the full baselines' entries, byte for byte |
-| `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
-| `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
-| `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
-| `Holders.java` | What keeps instances of a class alive, from a heap dump |
-| `Cores.java`, `Ramp.java`, `pulse.py` | The machine alone: per-thread speed with N threads busy, and speed after idle |
-| `./gradlew :worker:benchmark` | JMH: pool handoff, result store, baseline slices, file facts, version catalog, hook parsing |
-
-## Use
-
-Requirements: macOS, JDK 27 (25 or 21 also start, and `status` warns when the worker's JDK differs from the repository's build JDK), access to the artifact repository, and one built worktree of the repository. A module gets type-aware analysis once some worktree has generated its lint model and compiled it.
+To remove the installed handlers and MCP entries, unregister the repository and stop the worker:
 
 ```sh
-bin/entangler build                                  # worker, bridges and analyzer jars
-bin/entangler register <main checkout> largeapp   # serve this repository and its worktrees
-bin/entangler status                                 # worker, pool, analyzers and rule jars found
-bin/entangler check <file>...                        # run every analyzer on these files now
-bin/entangler repo-check <worktree> [reuse]          # run the repo checks now, or with reuse answer as a stop would
-bin/entangler install <main checkout> claude codex   # point the harnesses at the worker
-bin/entangler mode on|shadow|off
-bin/entangler report
 bin/entangler uninstall <main checkout>
+bin/entangler unregister <main checkout>
 bin/entangler stop
 ```
 
-`install` writes hook handlers to `.claude/settings.local.json` and `.codex/hooks.json` in the main checkout and an MCP server entry to `.codex/config.toml` in each worktree. `uninstall` removes exactly those entries.
+Uninstall preserves other harness settings. Stopping leaves the local state on disk. Commands that contact an absent worker start it automatically, except `stop`; `build` builds without starting it.
 
-Any command starts the worker when it is not running. Its state lives under `var/`: registered repositories, analyzer jars, the result store, logs and the token that Claude Code hook URLs carry.
-
-Settings are environment variables read when the worker starts:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `ENTANGLER_THREADS` | A third more than the cores, at most 32 | Analyses at once |
-| `ENTANGLER_REPO_CHECK_THREADS` | 8 | Repo checks at once |
-| `ENTANGLER_HEAP` | `2g` | Heap limit |
-| `ENTANGLER_SESSIONS` | 12 | Kept sessions per type-aware analyzer |
-| `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | When an unused kept session is closed |
-| `ENTANGLER_RESULT_DAYS` | 14 | When an unused result leaves the store |
-| `ENTANGLER_EDIT_WAIT_MS` | 400 | How long a reply after an edit waits for analyses |
-| `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits |
-| `ENTANGLER_KEEP_WARM_SECONDS` | 0 | Keep one thread busy this long after each hook event |
-| `ENTANGLER_IDLE_MINUTES` | 120 | When an unused worker exits |
-| `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS`, `ENTANGLER_JAVA` | | Collector flags, extra JVM flags, the `java` to run |
-
-## Limits
-
-- Type-aware analyzers cover `main` and unit-test source sets. `testFixtures` and `androidTest` source sets, and dependencies on another module's test fixtures, are not resolved yet.
-- A file that does not compile against the last built classpath yields no type-aware findings. An edit that depends on another file changed in the same session is in this group, because analyzers do not receive the session's other changed files yet.
-- A kept session does not notice class outputs rebuilt on disk until the module's lint model changes.
-- Lint analyzes a one-file copy of the module, so a check that reads the module directory itself sees only that file. largeapp's `a custom check` reads `src/testFixtures` this way and cannot fire here.
-- Repo checks that list files through git do not see a file the session created and has not added.
-- A file that already differed from the commit when a session started counts as the session's from its first stop on.
-- Java sources go through lint's stock entry point.
-- XML resources, PR size, dependency and feature-flag checks, compile errors and test failures are not covered.
-- That analyses running at once do not disturb each other is tested (`bench/consistency.py`), not proven.
-- Configs, baselines and jars are re-read at most once a second.
-- Four of the caches a kept session clears between requests are reached by private field name. A version that renames one is reported once in `var/log/worker.out`, and that cache then waits for the JVM to drop it.
-- The event log records what fired. Scoring it against PR build results is not built.
+See [operating](docs/operating.md) for commands, settings, stored data and limits, and the [performance record](bench/README.md) for measurements and attempted optimizations.

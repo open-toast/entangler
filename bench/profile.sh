@@ -4,7 +4,7 @@
 #   bench/profile.sh stop <name>      writes var/tmp/<name>.jfr
 #   bench/profile.sh samples <name>   every sample with its stack, the input of jfr_tree.py and jfr_owners.py
 #   bench/profile.sh threads <name>   sample counts per thread
-#   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth]
+#   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth] [cut class regex]
 #   bench/profile.sh view <name> <jfr view name>
 #   bench/profile.sh lock-start <name>   every contended monitor enter and every park, instead of samples
 #   bench/profile.sh locks <name> <thread regex> [rows]   time blocked, by the code that was waiting
@@ -35,7 +35,7 @@ case "${1:-}" in
         samples | python3 "$home/bench/jfr_tree.py" -
         ;;
     tree)
-        samples | python3 "$home/bench/jfr_tree.py" "$3" "${4:-2}" "${5:-}" "${6:-60}"
+        samples | python3 "$home/bench/jfr_tree.py" "$3" "${4:-2}" "${5:-}" "${6:-60}" "${7:-}"
         ;;
     locks)
         "$tools/jfr" print --events jdk.JavaMonitorEnter,jdk.ThreadPark --stack-depth 48 "$file" | python3 "$home/bench/locks.py" "$3" "${4:-25}"

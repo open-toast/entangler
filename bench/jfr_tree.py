@@ -1,8 +1,11 @@
 """Call tree of JFR samples, Java and native, for the threads whose whole name matches a regex.
 
-usage: jfr print --events jdk.ExecutionSample,jdk.NativeMethodSample --stack-depth 2048 file.jfr | python3 jfr_tree.py <thread regex> [min percent] [root frame regex] [max depth]
+usage: jfr print --events jdk.ExecutionSample,jdk.NativeMethodSample --stack-depth 2048 file.jfr | python3 jfr_tree.py <thread regex> [min percent] [root frame regex] [max depth] [cut class regex]
 With "-" as the thread regex, lists sample counts per thread instead. Analyzers share the analysis-N threads, so pick one analyzer
 with the root frame regex, for example: jfr_tree.py 'analysis-.*' 2 'LintBridge.apply'
+A stack is cut at the first frame below the root whose class matches the cut regex, and everything from there on counts as
+"(cut)". With "!" before the regex, such stacks are left out instead, which leaves the tree of the analyzer's own time when the
+regex names the rule classes.
 """
 import collections
 import re
@@ -11,7 +14,8 @@ import sys
 thread = sys.argv[1]
 threshold = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else 2.0
 root_pattern = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
-max_depth = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+max_depth = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 60
+cut_pattern = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else None
 
 by_thread = collections.Counter()
 native = collections.Counter()
@@ -62,6 +66,19 @@ if root_pattern:
     samples = trimmed
 else:
     print("samples on %s: %d (%d in native code)" % (thread, len(samples), selected_native))
+if cut_pattern:
+    drop = cut_pattern.startswith("!")
+    pattern = cut_pattern.lstrip("!")
+    kept = []
+    for stack in samples:
+        index = next((index for index, frame in enumerate(stack[1:], 1) if re.search(pattern, frame.rsplit(".", 1)[0])), None)
+        if index is None:
+            kept.append(stack)
+        elif not drop:
+            kept.append(stack[:index] + ["(cut)"])
+    if drop:
+        print("left out %d of %d samples with a frame matching %s" % (len(samples) - len(kept), len(samples), pattern))
+    samples = kept
 total = len(samples) or 1
 
 
