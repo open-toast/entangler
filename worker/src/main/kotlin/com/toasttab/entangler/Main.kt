@@ -6,7 +6,6 @@ import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Host
-import com.toasttab.entangler.engine.KeepWarm
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
@@ -95,7 +94,6 @@ internal class Worker(private val home: Home) {
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
     private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings, metrics)
-    private val keepWarm = KeepWarm(TimeUnit.MILLISECONDS.toNanos(settings.keepWarmMillis))
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
@@ -193,7 +191,6 @@ internal class Worker(private val home: Home) {
     }
 
     private fun hook(event: HookEvent): String {
-        keepWarm.touch()
         val started = System.nanoTime()
         try {
             val reply = guidance.handle(event)
@@ -236,7 +233,6 @@ internal class Worker(private val home: Home) {
     }
 
     private fun timings(path: String, content: String): String {
-        keepWarm.touch()
         val (worktree, relPath) = worktrees.find(Path.of(path)) ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
         val start = System.nanoTime()
         val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
