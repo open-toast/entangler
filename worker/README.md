@@ -72,7 +72,7 @@ Classpath identity includes when the module and its dependencies were built. Cha
 ## Workspace: `workspace`
 
 - A [profile](../profiles/README.md) names version-catalog keys, file scopes, configs, baselines, custom artifacts and model locations. Repository-specific paths stay outside analyzer code.
-- Registrations map a main checkout to a profile and optional donor checkout. Worktrees are discovered from git bookkeeping. Build-output lookup prefers the current worktree, then available donors; missing artifacts can come from another built worktree.
+- Registrations map a main checkout to a profile. Worktrees are discovered from git bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
 - The file's owning module is found by walking toward its build file. Lint models list their own source directories and test-source flags; the model naming the file's source directory supplies its classpath. No source-set regex list is needed. Test fixtures are not test sources.
 - Non-main models add their compiled classes, when present, beside main classes. `models.variants` and `models.locations` control which built models are considered.
 - Other modules use the jars their builds made for dependents. If a newer `META-INF/*.kotlin_module` shows compilation since the jar, use class directories instead. The analyzed module's own classes remain directories. This avoids repeated directory listings during new compiler setup.

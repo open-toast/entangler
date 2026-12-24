@@ -17,12 +17,10 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
 | `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both. The profile is the one named as the repository is on `origin` |
 | `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
-| `register <path> <profile> [donor main checkout]` | Register a repository under a profile `install` would not pick, and optionally borrow missing build outputs from another checkout |
-| `unregister <path>` | Remove a registration and leave the hooks |
+| `register <path> <profile>` | Register a repository under a profile `install` would not pick |
 | `mode [on\|shadow\|off]` | Read or change guidance mode |
 | `detekt [bridge\|cli\|verify]` | Read or change the detekt execution path |
 | `lint [bridge\|cli\|verify]` | Read or change the lint execution path |
-| `trim [keep]` | Close idle compiler sessions and keep at most this many per analyzer; defaults to 0 |
 | `report` | Summarize the current event log |
 | `metrics [hours]` | Merge hourly metrics over the requested window; defaults to 24 hours |
 | `stop` | Stop the worker and wait for exit; never starts a worker |
@@ -81,7 +79,7 @@ Environment settings are read when the worker starts. After stopping it, use `EN
 
 Without `ENTANGLER_JAVA`, the launcher looks for JDK 27, then 25, then 21, then uses `java` on `PATH`. Defaults set equal initial and maximum heaps, bound metaspace, allow periodic G1 collection, fix marking at 70%, cap the common fork-join pool at 2, exit on out-of-memory errors and run headless. JDK 24+ also gets unsafe/native-access permissions. See [launcher options](../worker/README.md#launcher-jvm-options) for each flag and its reason. JDK 27 enables compact object headers by default.
 
-The former `ENTANGLER_HEAP`, `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS` and `ENTANGLER_KEEP_WARM_SECONDS` settings are removed. No thread is kept busy between events. The worker exits after its idle interval when no MCP connections remain.
+The worker exits after its idle interval when no MCP connections remain.
 
 ## State on disk
 
@@ -89,7 +87,7 @@ The former `ENTANGLER_HEAP`, `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS` and `ENTANGLE
 |---|---|
 | `profiles/` | Repository profiles naming tool versions, configs and build artifacts |
 | `build/dist/` | Built worker and bridge jars |
-| `var/repos.json` | Registered repositories and donor configuration |
+| `var/repos.json` | Registered repositories |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
 | `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
 | `var/mode`, `var/detekt-path`, `var/lint-path` | Live switches; defaults apply if absent |

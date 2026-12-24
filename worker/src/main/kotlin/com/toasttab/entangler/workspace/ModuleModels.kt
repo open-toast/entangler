@@ -3,7 +3,6 @@ package com.toasttab.entangler.workspace
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor

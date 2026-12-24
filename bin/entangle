@@ -97,7 +97,7 @@ case "${1:-}" in
         fi
         ask "CMD $command $target${*:+ $*}"
         ;;
-    register | unregister | repo-check)
+    register | repo-check)
         command=$1
         shift
         case "${1:-}" in

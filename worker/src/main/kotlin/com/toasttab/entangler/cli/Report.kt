@@ -20,7 +20,7 @@ internal object Report {
         val told = events.flatMap { it.list("told") }.filterIsInstance<JsonObject>()
         val analyses = events.flatMap { it.list("analyses") }.filterIsInstance<JsonObject>()
         val stops = events.filter { it.str("event") == "Stop" }
-        val asking = events.filter { it.obj("tasks") != null }
+        val asking = events.filter { it.obj("tasks")?.str("verdict") != null }
         val sessions = events.mapNotNull { it.str("session") }.distinct().size
         return buildString {
             append("events ${events.size}, sessions $sessions\n")
@@ -38,7 +38,7 @@ internal object Report {
             append("\nfindings told to the agent: ${told.size}, withheld for compile errors: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
             told.groupingBy { "${it.str("analyzer")} ${it.str("rule")}" }.eachCount().entries.sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nGradle asked for tasks the analyzers repeat: ${asking.size} times, in ${asking.mapNotNull { it.str("session") }.distinct().size} of $sessions sessions\n")
-            asking.mapNotNull { it.obj("tasks") }.groupingBy { "${it.str("verdict") ?: it.str("how") ?: "no verdict recorded"}: ${it.str("asked")}" }.eachCount().entries
+            asking.mapNotNull { it.obj("tasks") }.groupingBy { "${it.str("verdict")}: ${it.str("asked")}" }.eachCount().entries
                 .sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nturn ends ${stops.size}, blocked ${stops.count { it.bool("blocked") }}, ")
             append("findings fixed before the turn ended ${stops.sumOf { it.int("resolved") ?: 0 }}, still present ${stops.sumOf { it.int("unresolved") ?: 0 }}\n")

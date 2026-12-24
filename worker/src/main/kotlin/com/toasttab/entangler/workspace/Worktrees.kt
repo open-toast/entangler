@@ -17,28 +17,23 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 
-internal class Repo(val main: Path, val profile: Profile, private val donorMain: Path) {
+internal class Repo(val main: Path, val profile: Profile) {
     @Volatile
     private var listed: Pair<Long, List<Path>> = 0L to emptyList()
 
-    fun donors(): List<Path> {
+    fun checkouts(): List<Path> {
         val (at, known) = listed
         if (System.currentTimeMillis() - at < 60_000) {
             return known
         }
-        val all = checkouts(donorMain)
+        val all =
+            listOf(main) +
+                main.resolve(".git/worktrees").takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty().mapNotNull { entry ->
+                    entry.resolve("gitdir").takeIf { it.isRegularFile() }?.readText()?.trim()?.let { Path.of(it).parent }?.takeIf { it.isDirectory() }
+                }
         listed = System.currentTimeMillis() to all
         return all
     }
-
-    fun own(): List<Path> =
-        if (donorMain == main) donors() else checkouts(main)
-
-    private fun checkouts(main: Path): List<Path> =
-        listOf(main) +
-            main.resolve(".git/worktrees").takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty().mapNotNull { entry ->
-                entry.resolve("gitdir").takeIf { it.isRegularFile() }?.readText()?.trim()?.let { Path.of(it).parent }?.takeIf { it.isDirectory() }
-            }
 }
 
 internal class Worktree(val root: Path, val repo: Repo) {
@@ -46,7 +41,7 @@ internal class Worktree(val root: Path, val repo: Repo) {
     private val modules = Fresh<String, String>(FRESH_MILLIS)
 
     fun buildRoots(): List<Path> =
-        listOf(root) + repo.donors().filter { it != root }
+        listOf(root) + repo.checkouts().filter { it != root }
 
     fun moduleOf(relPath: String): String? =
         modules.get(relPath.substringBeforeLast('/', "")) { start ->
@@ -78,7 +73,7 @@ internal class Worktrees(private val home: Home) {
             entries.filterIsInstance<JsonObject>().mapNotNull { entry ->
                 val root = entry.str("root")?.let(Path::of) ?: return@mapNotNull null
                 val profile = home.profiles.resolve("${entry.str("profile")}.json").takeIf { it.exists() }?.let { parseObject(it.readText()) } ?: return@mapNotNull null
-                Repo(root, Profile(profile), entry.str("donorsFrom")?.let(Path::of) ?: root)
+                Repo(root, Profile(profile))
             }
         byRoot.clear()
         loaded = stamp to parsed
@@ -113,7 +108,7 @@ internal class Worktrees(private val home: Home) {
 
     fun named(text: String): List<Worktree> {
         val expanded = text.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
-        return repos().flatMap { it.own() }.filter { names(expanded, it.toString()) }.mapNotNull(::at)
+        return repos().flatMap { it.checkouts() }.filter { names(expanded, it.toString()) }.mapNotNull(::at)
     }
 
     private fun names(text: String, root: String): Boolean {

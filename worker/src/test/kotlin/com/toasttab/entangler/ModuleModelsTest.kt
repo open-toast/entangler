@@ -35,7 +35,7 @@ private const val COMPILED = 1_700_000_000_000L
 
 private class Checkout {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
-    val worktree = Worktree(root, Repo(root, Profile(parseObject(PROFILE)!!), root))
+    val worktree = Worktree(root, Repo(root, Profile(parseObject(PROFILE)!!)))
     val external: Path = file("external/external.jar", COMPILED)
     val models = ModuleModels(0, Runnable::run)
 

@@ -161,12 +161,10 @@ internal class Worker(private val home: Home) {
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
-            "trim" -> trim(words.getOrNull(1)?.toIntOrNull() ?: 0)
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
             "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
             "lint" -> switch(home.lintPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.lintPath().name)
             "register" -> register(words.drop(1))
-            "unregister" -> words.getOrNull(1)?.let { given -> saveRepos(repoEntries().filterNot { it.str("root") == (readMainCheckout(Path.of(given))?.toString() ?: given) }) } ?: "usage: unregister <path in the repository>\n"
             "install" -> install(words.drop(1))
             "reinstall" -> reinstall()
             "uninstall" -> uninstall(words.drop(1))
@@ -177,13 +175,8 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report metrics check format repo-check trim mode detekt lint register unregister install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format repo-check mode detekt lint register install reinstall uninstall stop\n"
         }
-
-    private fun trim(keep: Int): String {
-        scheduler.trim(settings.sessionIdleMillis, keep)
-        return "kept: ${scheduler.kept().joinToString(", ")}\n"
-    }
 
     private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
         if (requested == null) {
@@ -301,7 +294,7 @@ internal class Worker(private val home: Home) {
             append("heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, ")
             append("metaspace ${pools["Metaspace"]} MB, threads ${Thread.activeCount()}\n")
             for (repo in worktrees.repos()) {
-                append("repository ${repo.main} (${repo.profile.name}), ${repo.donors().size} worktrees searched for build outputs\n")
+                append("repository ${repo.main} (${repo.profile.name}), ${repo.checkouts().size} worktrees searched for build outputs\n")
                 val buildJava = buildJava(repo.main)
                 if (buildJava != null && buildJava != Runtime.version().feature()) {
                     append("  WARNING: this repository builds on Java $buildJava and the worker runs on ${Runtime.version().feature()}; JDK symbols can resolve differently than in the build\n")
@@ -331,8 +324,8 @@ internal class Worker(private val home: Home) {
         }
 
     private fun register(words: List<String>): String {
-        val given = words.getOrNull(0) ?: return "usage: register <path in the repository> <profile> [donor main checkout]\n"
-        val profile = words.getOrNull(1) ?: return "usage: register <path in the repository> <profile> [donor main checkout]\n"
+        val given = words.getOrNull(0) ?: return "usage: register <path in the repository> <profile>\n"
+        val profile = words.getOrNull(1) ?: return "usage: register <path in the repository> <profile>\n"
         val root = readMainCheckout(Path.of(given))?.toString() ?: given
         if (!home.profiles.resolve("$profile.json").exists()) {
             return "no profile named $profile\n"
@@ -341,7 +334,6 @@ internal class Worker(private val home: Home) {
             buildJsonObject {
                 put("root", root)
                 put("profile", profile)
-                words.getOrNull(2)?.let { put("donorsFrom", it) }
             }
         return saveRepos(repoEntries().filterNot { it.str("root") == root } + entry)
     }
@@ -362,7 +354,7 @@ internal class Worker(private val home: Home) {
             lines +=
                 when (harness) {
                     "claude" -> install.claude(root)
-                    "codex" -> install.codex(root, donors(root))
+                    "codex" -> install.codex(root, checkouts(root))
                     else -> "unknown harness $harness"
                 }
         }
@@ -372,18 +364,18 @@ internal class Worker(private val home: Home) {
     private fun uninstall(words: List<String>): String {
         val given = words.firstOrNull() ?: return "usage: uninstall <path in the repository>\n"
         val root = readMainCheckout(Path.of(given)) ?: Path.of(given)
-        val removed = Install(home, port(), token()).remove(root, donors(root))
+        val removed = Install(home, port(), token()).remove(root, checkouts(root))
         saveRepos(repoEntries().filterNot { it.str("root") == root.toString() })
         return listOf(removed, "forgot $root").filter(String::isNotEmpty).joinToString("\n", postfix = "\n")
     }
 
     private fun reinstall(): String {
         val install = Install(home, port(), token())
-        return worktrees.repos().map { install.refresh(it.main, it.own()) }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+        return worktrees.repos().map { install.refresh(it.main, it.checkouts()) }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
     }
 
-    private fun donors(root: Path): List<Path> =
-        worktrees.repos().firstOrNull { it.main == root }?.own() ?: listOf(root)
+    private fun checkouts(root: Path): List<Path> =
+        worktrees.repos().firstOrNull { it.main == root }?.checkouts() ?: listOf(root)
 
     private fun repoEntries(): List<JsonObject> =
         (home.repos.takeIf { it.exists() }?.let { runCatching { json.parseToJsonElement(it.readText()) }.getOrNull() } as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
