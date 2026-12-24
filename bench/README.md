@@ -435,7 +435,7 @@ The feedback loop tolerates 50 ms: it adds 0.5% to the measured median agent ste
 | Where | Size | Status |
 |---|---|---|
 | Files that refer to an uncompiled sibling in test source sets | 68 of 120 androidTest files, 20 of 120 unit tests get no type-aware findings | Next piece of work |
-| The first checks of a worker's life | 468 ms for the first dozen, 97 ms by the 24th, 33 ms by the 768th | JIT warm-up. A burst of checks at start would hide it at the cost of CPU. Not done. |
+| The first checks of a worker's life | 2.5 s for the very first in a live session, 468 ms for the first dozen, 97 ms by the 24th, 33 ms by the 768th | Class loading, then JIT warm-up. The first edit's findings arrive with the next event or the stop. A burst of checks at start would hide it at the cost of CPU. Not done. |
 | A check after a pause | 50 ms against 29 ms back to back | The machine's cores slow down when idle. The busy thread that hid it was removed. |
 | Lint's K2 resolution of the file | 27% of lint | Intrinsic. Reusing it across edits of one file is a large piece of work. |
 | Lint's setup per run | About 6% of lint | Small, inside lint's package |
