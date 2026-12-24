@@ -5,6 +5,8 @@
 #   bench/profile.sh threads <name>   sample counts per thread
 #   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth]
 #   bench/profile.sh view <name> <jfr view name>
+#   bench/profile.sh lock-start <name>   every contended monitor enter and every park, instead of samples
+#   bench/profile.sh locks <name> <thread regex> [rows]   time blocked, by the code that was waiting
 home=$(cd "$(dirname "$0")/.." && pwd)
 file="$home/var/tmp/$2.jfr"
 pid=$("$home/bin/entangler" status | sed -n 's/^pid \([0-9]*\).*/\1/p')
@@ -17,6 +19,11 @@ case "${1:-}" in
         "$tools/jcmd" "$pid" JFR.configure stackdepth=2048 >/dev/null
         "$tools/jcmd" "$pid" JFR.start "name=$2" settings=profile 'jdk.ExecutionSample#period=1ms' 'jdk.NativeMethodSample#period=1ms' "filename=$file" | tail -1
         ;;
+    lock-start)
+        "$tools/jcmd" "$pid" JFR.configure stackdepth=64 >/dev/null
+        "$tools/jcmd" "$pid" JFR.start "name=$2" 'jdk.JavaMonitorEnter#enabled=true' 'jdk.JavaMonitorEnter#threshold=0ns' 'jdk.JavaMonitorEnter#stackTrace=true' \
+            'jdk.ThreadPark#enabled=true' 'jdk.ThreadPark#threshold=0ns' 'jdk.ThreadPark#stackTrace=true' "filename=$file" | tail -1
+        ;;
     stop)
         "$tools/jcmd" "$pid" JFR.stop "name=$2" | tail -1
         ;;
@@ -26,10 +33,13 @@ case "${1:-}" in
     tree)
         samples | python3 "$home/bench/jfr_tree.py" "$3" "${4:-2}" "${5:-}" "${6:-60}"
         ;;
+    locks)
+        "$tools/jfr" print --events jdk.JavaMonitorEnter,jdk.ThreadPark --stack-depth 48 "$file" | python3 "$home/bench/locks.py" "$3" "${4:-25}"
+        ;;
     view)
         "$tools/jfr" view "$3" "$file"
         ;;
     *)
-        sed -n '2,7p' "$0"
+        sed -n '2,9p' "$0"
         ;;
 esac
