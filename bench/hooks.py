@@ -2,15 +2,17 @@
 
 usage: bench/hooks.py <worktree> [--rounds 12] [--think-ms 2000] [--files bench/files.txt]
 
-Each round is a new session on the next file of the list. Events go to the worker's HTTP endpoint, as Claude Code sends them,
-with a pause before each one as an agent has. Nothing in the worktree is written, so the reply after the edit has nothing new to
-wait for. What that reply waits for in a real session is the check of the edited content, which is measured here with the
-worker's CHECK request on content it has not seen. The first round is left out.
+Each round is a new session on the next file of the list. Events travel as the installed Claude Code hooks send them: the
+session start and the prompt through the launcher, which starts a process, and the rest to the worker's HTTP endpoint. Each has
+a pause before it as an agent has. Nothing in the worktree is written, so the reply after the edit has nothing new to wait for.
+What that reply waits for in a real session is the check of the edited content, which is measured here with the worker's CHECK
+request on content it has not seen. The first round is left out.
 """
 import argparse
 import json
 import os
 import statistics
+import subprocess
 import time
 import urllib.request
 import uuid
@@ -23,6 +25,12 @@ def post(url, event):
     started = time.perf_counter()
     with urllib.request.urlopen(request, timeout=120) as response:
         response.read()
+    return (time.perf_counter() - started) * 1000
+
+
+def launch(_, event):
+    started = time.perf_counter()
+    subprocess.run([client.LAUNCHER, "hook", "claude"], input=json.dumps(event).encode(), stdout=subprocess.DEVNULL, check=True)
     return (time.perf_counter() - started) * 1000
 
 
@@ -48,15 +56,15 @@ def main():
         edited = content + "\n// hooks %d %d\n" % (os.getpid(), round_number)
         session = {"session_id": "bench-" + uuid.uuid4().hex, "cwd": worktree}
         events = [
-            ("Session start", {"hook_event_name": "SessionStart"}),
-            ("Prompt", {"hook_event_name": "UserPromptSubmit", "prompt": "bench"}),
-            ("Read", {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}),
-            ("Before an edit", {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": path, "content": edited}}),
+            ("Session start", launch, {"hook_event_name": "SessionStart"}),
+            ("Prompt", launch, {"hook_event_name": "UserPromptSubmit", "prompt": "bench"}),
+            ("Read", post, {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}),
+            ("Before an edit", post, {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": path, "content": edited}}),
         ]
         measured = []
-        for name, event in events:
+        for name, send, event in events:
             time.sleep(think)
-            measured.append((name, post(url, {**session, **event})))
+            measured.append((name, send(url, {**session, **event})))
         measured.append(("After an edit, nothing new to wait for", post(url, {**session, "hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": path}})))
         time.sleep(think)
         started = time.perf_counter()
