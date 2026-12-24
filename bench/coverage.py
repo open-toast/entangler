@@ -1,7 +1,7 @@
 """How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED or FAILED, with the reasons.
 
 usage: coverage.py <worktree> [--per-set N] [--sets main,test,...] [--seed N] [--exclude prefix,...]
-Samples tracked Kotlin files under src/<source set>/ and sends them through `bin/entangler check`."""
+Samples tracked Kotlin files under src/<source set>/ and sends them through `bin/entangle check`."""
 import argparse
 import collections
 import os
@@ -37,7 +37,7 @@ for source_set in args.sets.split(","):
     sample = random.Random(args.seed).sample(files, min(args.per_set, len(files)))
     for start in range(0, len(sample), args.batch):
         batch = sample[start:start + args.batch]
-        output = subprocess.run([os.path.join(HERE, "..", "bin", "entangler"), "check"] + batch, cwd=args.worktree, capture_output=True, text=True).stdout
+        output = subprocess.run([os.path.join(HERE, "..", "bin", "entangle"), "check"] + batch, cwd=args.worktree, capture_output=True, text=True).stdout
         for line in output.split("\n"):
             parts = line.split(None, 4)
             if not line.startswith("  ") or len(parts) < 4 or parts[1] not in OUTCOMES:

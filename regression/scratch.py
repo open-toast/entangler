@@ -8,7 +8,7 @@ import time
 
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
-LAUNCHER = os.path.join(HOME, "bin", "entangler")
+LAUNCHER = os.path.join(HOME, "bin", "entangle")
 EVENTS = os.path.join(HOME, "var", "log", "events.jsonl")
 
 # The scratch file goes into a module every worktree of the project can analyze with types, and comes out again at the end.
@@ -59,7 +59,7 @@ def require_worker_telling():
     subprocess.run([LAUNCHER, "start"], check=True)
     mode = launcher("mode").strip()
     if "ON" not in mode.upper():
-        sys.exit("the worker's mode is %r: run `bin/entangler mode on` first" % mode)
+        sys.exit("the worker's mode is %r: run `bin/entangle mode on` first" % mode)
 
 
 def main_checkout(worktree):

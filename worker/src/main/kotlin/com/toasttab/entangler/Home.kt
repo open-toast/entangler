@@ -21,6 +21,6 @@ internal class Home(val root: Path) {
     val scratch: Path = root.resolve("var/tmp")
     val profiles: Path = root.resolve("profiles")
     val bridges: Path = root.resolve("build/dist/bridges")
-    val launcher: Path = root.resolve("bin/entangler")
-    val mcpLauncher: Path = root.resolve("bin/entangler-mcp")
+    val launcher: Path = root.resolve("bin/entangle")
+    val mcpLauncher: Path = root.resolve("bin/entangle-mcp")
 }

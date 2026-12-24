@@ -4,7 +4,7 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 
 ## Commands
 
-| Command after `bin/entangler` | Behavior |
+| Command after `bin/entangle` | Behavior |
 |---|---|
 | `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
 | `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build, start it and `reinstall` |
@@ -27,7 +27,7 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `metrics [hours]` | Merge hourly metrics over the requested window; defaults to 24 hours |
 | `stop` | Stop the worker and wait for exit; never starts a worker |
 
-Commands that need a worker start it if absent. Bare `bin/entangler` prints the worker command list. Hook integrations use `hook claude` or the `bin/entangler-mcp` transport; these are installation endpoints, not commands needed during ordinary operation.
+Commands that need a worker start it if absent. Bare `bin/entangle` prints the worker command list. Hook integrations use `hook claude` or the `bin/entangle-mcp` transport; these are installation endpoints, not commands needed during ordinary operation.
 
 `check` prints each analyzer's outcome, whether its result was cached or its run time, notes and findings. Outcome names are `OK`, `DEGRADED`, `SKIPPED` and `FAILED`. Read notes before interpreting an empty result as a clean file: a missing build model or unresolved classpath can prevent analysis.
 
@@ -51,7 +51,7 @@ Mode and analyzer-path switches take effect while the worker runs. They apply to
 
 ## Report
 
-`bin/entangler report` reads `var/log/events.jsonl`. It reports:
+`bin/entangle report` reads `var/log/events.jsonl`. It reports:
 
 - Event and session counts, hook timing by harness and event.
 - Analyzer run timings, cached counts and outcomes.
@@ -62,7 +62,7 @@ The report reads the current log only. Rotation keeps the preceding log as `even
 
 ## Settings
 
-Environment settings are read when the worker starts. After stopping it, use `ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangler start` to change the heap. JVM options follow the start-script pattern: `DEFAULT_JVM_OPTS` in `bin/entangler`, then `JAVA_OPTS`, then `ENTANGLER_OPTS`. Later values for the same option win. For example, `ENTANGLER_OPTS=-XX:+UseZGC` switches collectors; the defaults do not explicitly select one. The measured default remains G1 with a 2 GB heap starting at its limit.
+Environment settings are read when the worker starts. After stopping it, use `ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangle start` to change the heap. JVM options follow the start-script pattern: `DEFAULT_JVM_OPTS` in `bin/entangle`, then `JAVA_OPTS`, then `ENTANGLER_OPTS`. Later values for the same option win. For example, `ENTANGLER_OPTS=-XX:+UseZGC` switches collectors; the defaults do not explicitly select one. The measured default remains G1 with a 2 GB heap starting at its limit.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -111,7 +111,7 @@ Installation writes local harness configuration outside `var/`: `.claude/setting
 A series is a metric name plus dimensions, separated by `|`, such as `analysis µs|lint|OK|kept session`. Each series has one compressed HdrHistogram per hour in SQLite. Recording updates an in-memory recorder without waiting; housekeeping flushes every 30 s and shutdown also flushes. Histograms use two significant digits.
 
 ```sh
-bin/entangler metrics 6
+bin/entangle metrics 6
 ```
 
 The table merges histograms over that window and shows value count, mean, p50, p90, p99 and highest. Names containing `µs` are displayed in milliseconds. Counting series show their count rather than percentiles. Recent events may still be awaiting the next flush.

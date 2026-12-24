@@ -13,11 +13,11 @@ Requirements: macOS, JDK 27, artifact repository access for analyzer jars, and a
 From the entangler checkout, with an absolute path for `<main checkout>`:
 
 ```sh
-bin/entangler build
-bin/entangler register <main checkout> largeapp
-bin/entangler status
-bin/entangler check <file>
-bin/entangler install <main checkout> claude codex
+bin/entangle build
+bin/entangle register <main checkout> largeapp
+bin/entangle status
+bin/entangle check <file>
+bin/entangle install <main checkout> claude codex
 ```
 
 Read the per-analyzer outcomes and notes before treating an empty result as clean. Installation adds local Claude Code and Codex hooks in the main checkout and an MCP entry in each existing worktree. Other settings are retained; rerun installation for new worktrees. Sessions started afterward pick the hooks up.
@@ -26,14 +26,14 @@ Read the per-analyzer outcomes and notes before treating an empty result as clea
 - Codex runs its session-start hook when the first turn begins, so what entangler says at the start of a session appears with the first prompt.
 - The files written are `.claude/settings.local.json`, `.codex/hooks.json` and `.codex/config.toml`. largeapp ignores the first; add `.codex/` to `.git/info/exclude` if git does not already ignore it.
 
-Start an agent session, then use `bin/entangler report` to inspect its activity. The default mode is `on`; `bin/entangler mode shadow` analyzes and logs without delivering findings or blocking stops.
+Start an agent session, then use `bin/entangle report` to inspect its activity. The default mode is `on`; `bin/entangle mode shadow` analyzes and logs without delivering findings or blocking stops.
 
 To remove the integration:
 
 ```sh
-bin/entangler uninstall <main checkout>
-bin/entangler unregister <main checkout>
-bin/entangler stop
+bin/entangle uninstall <main checkout>
+bin/entangle unregister <main checkout>
+bin/entangle stop
 ```
 
 Commands needing a worker start it automatically. `build` only builds; `stop` leaves stored state on disk.
@@ -41,7 +41,7 @@ Commands needing a worker start it automatically. `build` only builds; `stop` le
 ## Updating
 
 ```sh
-bin/entangler update
+bin/entangle update
 ```
 
 Pulls with `git pull --ff-only`, stops the worker, rebuilds, starts it and writes the installed hooks again, so a change to them arrives with the update. Codex asks to review a hook that changed.
@@ -114,7 +114,7 @@ flowchart TB
     subgraph HARNESS["Agent harnesses"]
         CC["Claude Code<br/>http hooks"]
         CX["Codex<br/>mcp_tool hooks"]
-        CLI["bin/entangler<br/>check, status, report"]
+        CLI["bin/entangle<br/>check, status, report"]
     end
 
     subgraph WORKER["Worker: one warm JVM per machine"]

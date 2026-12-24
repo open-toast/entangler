@@ -28,7 +28,7 @@ The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside de
 
 ## Checking against stock detekt
 
-`bin/entangler detekt verify` runs bridge and stock entry point, logs differences and uses the stock answer. Restore `bin/entangler detekt bridge` afterward. The recorded stock comparisons, not rerun on the latest build, agreed on 179 of 180 results across lint and both detekt modes on 60 files, and 119 of 120 in an older worktree. The difference in each comparison was the intentional sealed-inheritor exception.
+`bin/entangle detekt verify` runs bridge and stock entry point, logs differences and uses the stock answer. Restore `bin/entangle detekt bridge` afterward. The recorded stock comparisons, not rerun on the latest build, agreed on 179 of 180 results across lint and both detekt modes on 60 files, and 119 of 120 in an older worktree. The difference in each comparison was the intentional sealed-inheritor exception.
 
 ## Shared compiler helpers
 

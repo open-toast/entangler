@@ -9,7 +9,7 @@ send() {
 
 start_worker() {
     if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
-        echo "entangler: not built yet. Run: $home/bin/entangler build" >&2
+        echo "entangler: not built yet. Run: $home/bin/entangle build" >&2
         return 1
     fi
     mkdir -p "$home/var/run" "$home/var/log"

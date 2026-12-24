@@ -10,7 +10,7 @@
 #   bench/profile.sh locks <name> <thread regex> [rows]   time blocked, by the code that was waiting
 home=$(cd "$(dirname "$0")/.." && pwd)
 file="$home/var/tmp/$2.jfr"
-pid=$("$home/bin/entangler" status | sed -n 's/^pid \([0-9]*\).*/\1/p')
+pid=$("$home/bin/entangle" status | sed -n 's/^pid \([0-9]*\).*/\1/p')
 tools=$(dirname "$(ps -o comm= -p "$pid")")
 samples() {
     "$tools/jfr" print --events jdk.ExecutionSample,jdk.NativeMethodSample --stack-depth 2048 "$file"

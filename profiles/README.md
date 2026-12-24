@@ -1,6 +1,6 @@
 # Repository profiles
 
-A profile is JSON naming a repository's analysis inputs and build-output locations. Register its filename without `.json`, for example `bin/entangler register <main checkout> largeapp`. Paths are relative to a worktree unless noted. Analyzer versions are keys in the worktree's version catalog, not pinned versions in this repository.
+A profile is JSON naming a repository's analysis inputs and build-output locations. Register its filename without `.json`, for example `bin/entangle register <main checkout> largeapp`. Paths are relative to a worktree unless noted. Analyzer versions are keys in the worktree's version catalog, not pinned versions in this repository.
 
 The table covers every key in [largeapp.json](largeapp.json). Parsing and defaults live in `worker`'s `workspace/Profile.kt`.
 

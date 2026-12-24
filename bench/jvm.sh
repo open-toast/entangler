@@ -13,12 +13,12 @@ for spec in "$@"; do
     label=$(printf '%s' "$spec" | cut -d';' -f1)
     options=$(printf '%s' "$spec" | cut -d';' -f2)
     threads=$(printf '%s' "$spec" | cut -d';' -f3)
-    "$home/bin/entangler" stop >/dev/null 2>&1
+    "$home/bin/entangle" stop >/dev/null 2>&1
     sleep 2
-    env ${options:+"ENTANGLER_OPTS=$options"} ${threads:+"ENTANGLER_THREADS=$threads"} "$home/bin/entangler" start || continue
+    env ${options:+"ENTANGLER_OPTS=$options"} ${threads:+"ENTANGLER_THREADS=$threads"} "$home/bin/entangle" start || continue
     printf '\n### %s\n\n' "$label"
     python3 "$home/bench/load.py" "$worktree" --sessions "$sessions" --seconds "$seconds" --think-ms "$think"
 done
-"$home/bin/entangler" stop >/dev/null 2>&1
+"$home/bin/entangle" stop >/dev/null 2>&1
 sleep 2
-"$home/bin/entangler" start
+"$home/bin/entangle" start

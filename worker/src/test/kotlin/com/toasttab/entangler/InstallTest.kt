@@ -30,7 +30,7 @@ class InstallTest {
         assertContains(written, "/other/tool")
         assertContains(written, "Bash(ls)")
         assertContains(written, "http://127.0.0.1:47912/hook/claude/token")
-        assertContains(written, "bin/entangler hook claude")
+        assertContains(written, "bin/entangle hook claude")
         assertContains(written, "Edit|Write|MultiEdit|Bash")
     }
 
@@ -40,7 +40,18 @@ class InstallTest {
         install.claude(root)
 
         assertEquals(3, Regex("/hook/claude/token").findAll(settings.readText()).count())
-        assertEquals(2, Regex("bin/entangler hook claude").findAll(settings.readText()).count())
+        assertEquals(2, Regex("bin/entangle hook claude").findAll(settings.readText()).count())
+    }
+
+    @Test
+    fun `replaces hooks installed under the launcher's old name`() {
+        install.claude(root)
+        settings.writeText(settings.readText().replace("bin/entangle hook", "bin/entangler hook"))
+
+        install.claude(root)
+
+        assertFalse("bin/entangler hook" in settings.readText())
+        assertEquals(2, Regex("bin/entangle hook claude").findAll(settings.readText()).count())
     }
 
     @Test
@@ -84,7 +95,7 @@ class InstallTest {
         install.codex(root, listOf(root, worktree))
 
         assertContains(root.resolve(".codex/hooks.json").readText(), "\"mcp_tool\"")
-        assertContains(root.resolve(".codex/hooks.json").readText(), "bin/entangler hook codex")
+        assertContains(root.resolve(".codex/hooks.json").readText(), "bin/entangle hook codex")
         assertContains(worktree.resolve(".codex/config.toml").readText(), "[mcp_servers.entangler]")
         install.remove(root, listOf(root, worktree))
         assertEquals("model = \"x\"\n", worktree.resolve(".codex/config.toml").readText())
