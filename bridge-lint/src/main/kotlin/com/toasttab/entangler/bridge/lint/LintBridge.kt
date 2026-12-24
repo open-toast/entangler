@@ -2,6 +2,7 @@ package com.toasttab.entangler.bridge.lint
 
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
+import com.toasttab.entangler.bridge.EventThread
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Function
@@ -23,6 +24,10 @@ import java.util.function.Function
  */
 class LintBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
     private val environments = Environments()
+
+    init {
+        EventThread.retire()
+    }
 
     override fun apply(request: Map<String, Any?>): Map<String, Any?> =
         when (request["command"]) {

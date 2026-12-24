@@ -4,6 +4,7 @@ import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.testFramework.LightVirtualFile
+import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
@@ -59,6 +60,10 @@ import java.util.function.Function
 class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
     private val slots = LinkedHashMap<String, Slot>(16, 0.75f, true)
     private val pluginLoaders = HashMap<String, PluginLoader>()
+
+    init {
+        EventThread.retire()
+    }
 
     override fun apply(request: Map<String, Any?>): Map<String, Any?> =
         when (request["command"]) {
