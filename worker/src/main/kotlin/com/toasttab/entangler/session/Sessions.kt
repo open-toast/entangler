@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
+import com.toasttab.entangler.workspace.TreeState
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 import java.time.Duration
@@ -23,14 +24,27 @@ internal class FileState(val worktree: Worktree, val relPath: String) {
     val delivered = mutableMapOf<String, Finding>()
 }
 
+internal class Survey(val tree: TreeState?, val changed: Map<String, String?>)
+
+internal class Checkout(val worktree: Worktree) {
+    var commit: String? = null
+
+    var survey: CompletableFuture<Survey>? = null
+
+    var repoBaseline: CompletableFuture<Analysis?>? = null
+
+    var answered: String? = null
+}
+
 internal class Session(val id: String, val harness: String) {
     val turn = ReentrantLock()
     val files = mutableMapOf<Path, FileState>()
 
     @Volatile
     var lastEvent = 0L
-    var repoBaseline: CompletableFuture<Analysis?>? = null
     val repoDelivered = mutableSetOf<String>()
+
+    val checkouts = mutableMapOf<Path, Checkout>()
 }
 
 internal class Sessions(idleLimitMillis: Long, private val ticker: Ticker) {

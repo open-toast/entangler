@@ -23,6 +23,9 @@ import java.util.function.Function
  *
  * The reply sets `clean` to true only if formatting leaves the content unchanged and reports no errors. Otherwise, `errors` gives
  * the line, column, rule and details of each lint error.
+ *
+ * With `format` set, the reply contains `formatted`, the content Spotless would write, and `errors`, the errors ktlint can't fix.
+ * These errors cause Spotless to fail instead of rewriting the file.
  */
 public class KtlintBridge : Function<Map<String, Any?>, Map<String, Any?>> {
     private val providers: Set<RuleProvider> =
@@ -33,6 +36,9 @@ public class KtlintBridge : Function<Map<String, Any?>, Map<String, Any?>> {
         val content = request["content"] as String
         val engine = engine(Path.of(request["editorConfig"] as String), request["settings"] as String)
         val code = Code.fromSnippetWithPath(content, Path.of(request["path"] as String))
+        if (request["format"] == true) {
+            return format(engine, code)
+        }
         if (formatsToItself(engine, code, content)) {
             return mapOf("clean" to true, "errors" to emptyList<List<String>>())
         }
@@ -41,6 +47,18 @@ public class KtlintBridge : Function<Map<String, Any?>, Map<String, Any?>> {
             errors += listOf(error.line.toString(), error.col.toString(), error.ruleId.value, error.detail.replace('\n', ' '))
         }
         return mapOf("clean" to false, "errors" to errors)
+    }
+
+    private fun format(engine: KtLintRuleEngine, code: Code): Map<String, Any?> {
+        val errors = mutableListOf<List<String>>()
+        val formatted =
+            engine.format(code, true, true) { error ->
+                if (!error.canBeAutoCorrected) {
+                    errors += listOf(error.line.toString(), error.col.toString(), error.ruleId.value, error.detail.replace('\n', ' '))
+                }
+                AutocorrectDecision.ALLOW_AUTOCORRECT
+            }
+        return mapOf("formatted" to formatted, "errors" to errors)
     }
 
     private fun formatsToItself(engine: KtLintRuleEngine, code: Code, content: String): Boolean {

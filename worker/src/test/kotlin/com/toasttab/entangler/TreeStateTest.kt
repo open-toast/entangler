@@ -1,6 +1,9 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.workspace.readBranchChanges
+import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,8 +95,65 @@ class TreeStateTest {
     fun `reads several files as they were at the commit`() {
         val root = repository()
         root.resolve("src/Kept.kt").writeText("class Changed\n")
-        val committed = readCommitted(root, listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
+        val committed = readCommitted(root, "HEAD", listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
         assertEquals(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"), committed)
+    }
+
+    @Test
+    fun `lists commits since a known commit oldest first with their changed files`() {
+        val root = repository()
+        val start = readHead(root)!!
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "second")
+        root.resolve("src/Added.kt").writeText("class Added\n")
+        root.resolve("src/Gone.kt").deleteExisting()
+        git(root, "add", ".")
+        git(root, "commit", "--quiet", "-m", "third")
+
+        val commits = readCommitsSince(root, start)
+
+        assertEquals(listOf(listOf("src/Kept.kt"), listOf("src/Added.kt")), commits.map { it.files })
+        assertEquals(readHead(root), commits.last().id)
+        assertEquals(readHead(root), readTreeState(root)!!.commit)
+        assertEquals(mapOf("src/Kept.kt" to "class Kept\n"), readCommitted(root, "${commits.first().id}^", listOf("src/Kept.kt", "src/Added.kt")))
+    }
+
+    @Test
+    fun `switching branches does not count as a local commit`() {
+        val root = repository()
+        val start = readHead(root)!!
+        git(root, "checkout", "--quiet", "-b", "other")
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "on other")
+        val other = readHead(root)!!
+        git(root, "checkout", "--quiet", "-")
+        git(root, "merge", "--quiet", "--ff-only", "other")
+
+        assertEquals(emptyList(), readCommitsSince(root, start).flatMap { it.files })
+        assertEquals(emptyList(), readCommitsSince(root, other))
+    }
+
+    @Test
+    fun `includes committed and uncommitted changes since branching off the default branch`() {
+        val origin = repository()
+        val root = Files.createTempDirectory("clone")
+        git(root, "clone", "--quiet", origin.toString(), ".")
+        git(root, "checkout", "--quiet", "-b", "feature")
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "on feature")
+        root.resolve("src/New.kt").writeText("class New\n")
+
+        val changes = readBranchChanges(root, readTreeState(root)!!)!!
+
+        assertEquals(setOf("src/Kept.kt", "src/New.kt"), changes.files.toSet())
+        assertEquals(mapOf("src/Kept.kt" to "class Kept\n"), readCommitted(root, changes.base, changes.files))
+    }
+
+    @Test
+    fun `returns no branch changes when origin has no default branch`() {
+        val root = repository()
+
+        assertNull(readBranchChanges(root, readTreeState(root)!!))
     }
 
     @Test

@@ -12,6 +12,7 @@ The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside kt
 |---|---|
 | `content`, `path` | Proposed source and real file path |
 | `editorConfig`, `settings` | `.editorconfig` path and a name for its content |
+| `format` | Rewrite instead of checking: the reply is `formatted`, the content as Spotless would write it, and `errors`, the errors formatting cannot correct |
 
 | Reply keys | Meaning |
 |---|---|

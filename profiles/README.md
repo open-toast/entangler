@@ -38,6 +38,11 @@ The table covers every key in [largeapp.json](largeapp.json). Parsing and defaul
 | `ktlint.files` | Regex scopes matched against worktree-relative paths |
 | `ktlint.rules`, `ktlint.rules.path` | Custom rule artifact and its worktree-relative jar path |
 | `ktlint.editorConfig` | Repository editor configuration |
+| `tasks` | Gradle tasks the analyzers stand in for, one entry per group of tasks |
+| `tasks[].names` | Task names without a project path |
+| `tasks[].analyzers` | Analyzers whose findings answer for the tasks: `ktlint`, `detekt`, `detekt-tr` or `lint` |
+| `tasks[].formats` | The tasks rewrite files; the answer names the `format` command |
+| `tasks[].alsoReads` | Regexes for files the tasks read and the analyzers do not. A branch that changes one gets the tasks run |
 | `repoChecks` | Built repository-check integration |
 | `repoChecks.distribution`, `repoChecks.distribution.path` | Artifact and directory containing the check distribution's jars |
 | `repoChecks.checksHolder` | Class holding the repository's checks |

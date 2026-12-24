@@ -22,7 +22,8 @@ bin/entangler install <main checkout> claude codex
 
 Read the per-analyzer outcomes and notes before treating an empty result as clean. Installation adds local Claude Code and Codex hooks in the main checkout and an MCP entry in each existing worktree. Other settings are retained; rerun installation for new worktrees. Sessions started afterward pick the hooks up.
 
-- Codex skips new or changed hooks until they are trusted: open `/hooks` in a Codex session once.
+- Codex skips new or changed hooks until they are trusted: open `/hooks` in a Codex session once. Trust is kept per Codex home, so do it once for each one you launch Codex with.
+- Codex runs its session-start hook when the first turn begins, so what entangler says at the start of a session appears with the first prompt.
 - The files written are `.claude/settings.local.json`, `.codex/hooks.json` and `.codex/config.toml`. largeapp ignores the first; add `.codex/` to `.git/info/exclude` if git does not already ignore it.
 
 Start an agent session, then use `bin/entangler report` to inspect its activity. The default mode is `on`; `bin/entangler mode shadow` analyzes and logs without delivering findings or blocking stops.
@@ -60,16 +61,20 @@ Share of static-analysis failures in a large project's pull request builds, by a
 
 ## How it works for an agent
 
-Hooks are events sent by the agent runtime. Wall times below are measured through HTTP with a two second pause before each event, across 12 sessions checking one file each (`bench/hooks.py`).
+Hooks are events sent by the agent runtime. A session works in every checkout it edits a file in or names in a shell command, the main checkout and linked worktrees alike, wherever it was started.
 
 | Step | What the worker does | Wall p50 | p90 |
 |---|---|---|---|
-| Session start | Records what the repo checks report before the session changes anything and warms the analyzers | 7 ms | 14 ms |
-| Prompt | Hands over results that finished after the last reply | 1 ms | 3 ms |
+| Session start | Records what the repo checks report before the session changes anything and warms the analyzers | 82 ms | 90 ms |
+| Prompt | Hands over results that finished after the last reply | 78 ms | 84 ms |
 | Read | Starts analyzing the file at low priority, which also builds the module's compiler session | 5 ms | 10 ms |
 | Before an edit | Keeps the starting content and starts analyzing it and the content the edit will produce | 5 ms | 8 ms |
 | After an edit | Waits for that check, at most 400 ms, and returns the findings the edit introduced | 50 ms | 89 ms |
-| Stop | Finds files changed through the shell, re-analyzes changed files, takes the repo checks' result, blocks once with what is left | 197 ms | 300 ms |
+| Before a shell command | Hands over findings from files an earlier command changed. Answers the Gradle tasks that would repeat the analyzers, in place of running them | not measured | |
+| After a shell command | Looks, without holding the reply, for files the command changed or committed in the checkouts it names | not measured | |
+| Stop | Looks at every checkout the session worked in, re-analyzes changed files, takes the repo checks' result, blocks once with what is left | 197 ms | 300 ms |
+
+Wall times are with a pause before each event, as an agent has, across 12 sessions checking one file each (`bench/hooks.py`). Session start and prompt run the launcher, which can start a worker that is not running, so their time is process starts; they were measured with a 1.5 s pause and the rest with 2 s.
 
 Analyzers run side by side, so the check takes as long as the slowest. A compiler session keeps a module's compiler state alive between requests.
 
@@ -90,6 +95,16 @@ This repository's static analysis reports problems this edit introduced. Fix the
 <path>
   <line>:<column> <analyzer> <rule>: <message>
 ```
+
+When a shell command asks Gradle for tasks the analyzers stand in for (in largeapp `spotlessCheck`, `spotlessApply`, `detekt`, `detektTyped`, `lintAll` and their aliases), the command is refused and the agent receives the answer instead:
+
+```text
+entangler ran ktlint as Spotless runs it, detekt in place of spotlessCheck, detekt: the same analyzers, rules and configuration, on the source files this branch changes (3).
+The branch introduces no problems.
+Leave spotlessCheck, detekt out when you run this command again: through Gradle they would only repeat this. To run them anyway, repeat the command as it is.
+```
+
+The branch is what differs from where it left the default branch of `origin`, committed or not. The tasks run as asked when the branch changes something they read and the analyzers do not, when an analyzer could not check a changed file, and when the same command is repeated unchanged. For a formatting task the answer names `bin/entangler format <file>...`, which rewrites files as Spotless would.
 
 A blocked stop begins: “This repository's static analysis still reports problems your changes introduced. Fix them before finishing.” Findings present in the starting content or already delivered are withheld. Late results arrive with a later tool call, prompt or stop. Lint findings are withheld when typed detekt finds compiler errors in the same content.
 
@@ -160,6 +175,7 @@ flowchart TB
 - Share one warm worker per machine.
 - Start analysis before the agent needs its answer.
 - Report only what the session introduced.
+- Answer in place of the Gradle tasks that would repeat the analyzers.
 - Fail open on errors and timeouts.
 - Write analysis state outside worktrees; installation adds only local agent configuration.
 

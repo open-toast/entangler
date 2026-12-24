@@ -1,6 +1,7 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.bool
+import com.toasttab.entangler.list
 import com.toasttab.entangler.lists
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.str
@@ -16,6 +17,14 @@ internal class Profile(source: JsonObject) {
     val lint: LintProfile? = source.obj("lint")?.let(::LintProfile)
     val ktlint: KtlintProfile? = source.obj("ktlint")?.let(::KtlintProfile)
     val repoChecks: RepoCheckProfile? = source.obj("repoChecks")?.let(::RepoCheckProfile)
+    val tasks: List<TaskProfile> = source.list("tasks").filterIsInstance<JsonObject>().map(::TaskProfile)
+}
+
+internal class TaskProfile(source: JsonObject) {
+    val names: Set<String> = source.strings("names").toSet()
+    val analyzers: Set<String> = source.strings("analyzers").toSet()
+    val formats: Boolean = source.bool("formats")
+    val alsoReads: Scope = Scope(source.strings("alsoReads"))
 }
 
 internal class BuiltArtifact(source: JsonObject) {

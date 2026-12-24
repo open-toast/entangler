@@ -84,7 +84,8 @@ case "${1:-}" in
         "$0" stop
         "$0" build && "$0" start && "$0" reinstall
         ;;
-    check)
+    check | format)
+        command=$1
         shift
         files=""
         for file in "$@"; do
@@ -94,7 +95,7 @@ case "${1:-}" in
             esac
             files="$files $file"
         done
-        ask "CMD check$files"
+        ask "CMD $command$files"
         ;;
     "")
         ask "CMD help"

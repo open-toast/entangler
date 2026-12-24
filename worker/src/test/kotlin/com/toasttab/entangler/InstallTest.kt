@@ -31,6 +31,7 @@ class InstallTest {
         assertContains(written, "Bash(ls)")
         assertContains(written, "http://127.0.0.1:47912/hook/claude/token")
         assertContains(written, "bin/entangler hook claude")
+        assertContains(written, "Edit|Write|MultiEdit|Bash")
     }
 
     @Test

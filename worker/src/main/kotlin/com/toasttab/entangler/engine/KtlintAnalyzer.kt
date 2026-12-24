@@ -1,45 +1,82 @@
 package com.toasttab.entangler.engine
 
+import java.nio.file.Path
 import java.util.function.Function
 
 internal class KtlintAnalyzer(private val host: Host) : Analyzer {
+    private sealed interface Prepared
+
+    private class Setup(val fetched: List<Path>, val built: List<Path>, val editorConfig: Path, val settings: String) : Prepared
+
+    private class Unable(val plan: Plan) : Prepared
+
     override val id = "ktlint"
     private val loaders = Loaders(LOADER_LIMIT, host.disk)
 
     override fun plan(target: Target): Plan {
-        val worktree = target.worktree
-        val disk = host.disk
-        val profile = worktree.profile.ktlint ?: return Plan.NotApplicable
-        if (!profile.files.covers(target.relPath)) {
-            return Plan.NotApplicable
-        }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("tool", "ktlint is not fetched yet")
-        val rules = host.toolchain.built(worktree, profile.rules)
-        if (profile.rules != null && rules == null) {
-            return Plan.Skip("rules", "no worktree has built ${profile.rules.path}")
-        }
-        val bridge = host.home.bridges.resolve("bridge-ktlint.jar")
-        if (!disk.exists(bridge)) {
-            return Plan.Skip("bridge", "the ktlint bridge is not built")
-        }
-        val editorConfig = worktree.root.resolve(profile.editorConfig)
-        val fetched = disk.jars(tool) + listOf(bridge)
-        val built = listOfNotNull(rules)
-        val settings = disk.identity(listOf(editorConfig))
-        return Plan.Run("${disk.stamp(fetched)}#${disk.identity(built)}#$settings", null, null) {
+        val setup =
+            when (val prepared = prepare(target)) {
+                is Unable -> return prepared.plan
+                is Setup -> prepared
+            }
+        return Plan.Run("${host.disk.stamp(setup.fetched)}#${host.disk.identity(setup.built)}#${setup.settings}", null, null) {
             timed {
-                val hosted = loaders.get(fetched, built)
-                val bridge = hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE)
-                val request = mapOf("content" to target.content, "path" to target.real.toString(), "editorConfig" to editorConfig.toString(), "settings" to settings)
-                val reply = withContextLoader(hosted.loader) { bridge.apply(request) }
-                val findings =
-                    (reply["errors"] as List<*>).map { it as List<*> }
-                        .map { Finding(id, it[2] as String, it[3] as String, (it[0] as String).toInt(), (it[1] as String).toInt()) }
+                val reply = ask(setup, target, false)
+                val findings = errors(reply)
                 val all = if (findings.isEmpty() && reply["clean"] != true) listOf(Finding(id, "format", "ktlint would reformat this file", 0, 0)) else findings
                 Verdict(Outcome.OK, all)
             }
         }
     }
+
+    fun format(target: Target): Formatting =
+        when (val prepared = prepare(target)) {
+            is Unable -> Formatting.Unable((prepared.plan as? Plan.Skip)?.reason ?: "ktlint does not cover this file")
+            is Setup -> ask(prepared, target, true).let { reply -> Formatting.Done(reply["formatted"] as String, errors(reply)) }
+        }
+
+    private fun prepare(target: Target): Prepared {
+        val worktree = target.worktree
+        val disk = host.disk
+        val profile = worktree.profile.ktlint ?: return Unable(Plan.NotApplicable)
+        if (!profile.files.covers(target.relPath)) {
+            return Unable(Plan.NotApplicable)
+        }
+        val tool = host.toolchain.tool(worktree, profile.version) ?: return Unable(Plan.Skip("tool", "ktlint is not fetched yet"))
+        val rules = host.toolchain.built(worktree, profile.rules)
+        if (profile.rules != null && rules == null) {
+            return Unable(Plan.Skip("rules", "no worktree has built ${profile.rules.path}"))
+        }
+        val bridge = host.home.bridges.resolve("bridge-ktlint.jar")
+        if (!disk.exists(bridge)) {
+            return Unable(Plan.Skip("bridge", "the ktlint bridge is not built"))
+        }
+        val editorConfig = worktree.root.resolve(profile.editorConfig)
+        return Setup(disk.jars(tool) + listOf(bridge), listOfNotNull(rules), editorConfig, disk.identity(listOf(editorConfig)))
+    }
+
+    private fun ask(setup: Setup, target: Target, format: Boolean): Map<String, Any?> {
+        val hosted = loaders.get(setup.fetched, setup.built)
+        val bridge = hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE)
+        val request =
+            mapOf(
+                "content" to target.content,
+                "path" to target.real.toString(),
+                "editorConfig" to setup.editorConfig.toString(),
+                "settings" to setup.settings,
+                "format" to format,
+            )
+        return withContextLoader(hosted.loader) { bridge.apply(request) }
+    }
+
+    private fun errors(reply: Map<String, Any?>): List<Finding> =
+        (reply["errors"] as List<*>).map { it as List<*> }.map { Finding(id, it[2] as String, it[3] as String, (it[0] as String).toInt(), (it[1] as String).toInt()) }
+}
+
+internal sealed interface Formatting {
+    class Unable(val reason: String) : Formatting
+
+    class Done(val content: String, val uncorrected: List<Finding>) : Formatting
 }
 
 private const val BRIDGE = "com.toasttab.entangler.bridge.ktlint.KtlintBridge"

@@ -32,7 +32,7 @@ internal class Repo(val main: Path, val profile: Profile, private val donorMain:
     }
 
     fun own(): List<Path> =
-        checkouts(main)
+        if (donorMain == main) donors() else checkouts(main)
 
     private fun checkouts(main: Path): List<Path> =
         listOf(main) +
@@ -107,6 +107,23 @@ internal class Worktrees(private val home: Home) {
     fun at(directory: Path): Worktree? =
         find(directory.resolve("probe"))?.first
 
+    fun named(text: String): List<Worktree> {
+        val expanded = text.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
+        return repos().flatMap { it.own() }.filter { names(expanded, it.toString()) }.mapNotNull(::at)
+    }
+
+    private fun names(text: String, root: String): Boolean {
+        var index = text.indexOf(root)
+        while (index >= 0) {
+            val next = text.getOrNull(index + root.length)
+            if (next == null || !(next.isLetterOrDigit() || next in PATH_NAME_CHARACTERS)) {
+                return true
+            }
+            index = text.indexOf(root, index + 1)
+        }
+        return false
+    }
+
     private fun worktree(root: Path, marker: Path): Worktree? {
         val repos = repos()
         byRoot[root]?.let { return it }
@@ -123,3 +140,5 @@ internal class Worktrees(private val home: Home) {
 }
 
 private val NOWHERE: Path = Path.of("")
+private val USER_HOME: String = System.getProperty("user.home")
+private const val PATH_NAME_CHARACTERS = "-_."

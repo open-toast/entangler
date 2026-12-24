@@ -6,6 +6,7 @@ import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Host
+import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
@@ -74,6 +75,7 @@ internal class Worker(private val home: Home) {
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
     private val pool = Pool("analysis", settings.threads, ::fail)
+    private val ktlint = KtlintAnalyzer(host)
     private val scheduler =
         Scheduler(
             analyzers =
@@ -81,7 +83,7 @@ internal class Worker(private val home: Home) {
                     LintAnalyzer(host),
                     DetektAnalyzer("detekt-tr", true, host, detektLoaders),
                     DetektAnalyzer("detekt", false, host, detektLoaders),
-                    KtlintAnalyzer(host),
+                    ktlint,
                 ),
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
@@ -93,7 +95,7 @@ internal class Worker(private val home: Home) {
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
     private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
-    private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings, metrics)
+    private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings, metrics, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
@@ -154,6 +156,7 @@ internal class Worker(private val home: Home) {
             "report" -> Report.render(events.file)
             "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
+            "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
             "trim" -> trim(words.getOrNull(1)?.toIntOrNull() ?: 0)
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
@@ -171,7 +174,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report metrics check repo-check trim mode detekt lint register unregister install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format repo-check trim mode detekt lint register unregister install reinstall uninstall stop\n"
         }
 
     private fun trim(keep: Int): String {
@@ -201,6 +204,26 @@ internal class Worker(private val home: Home) {
             metrics.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
             metrics.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
         }
+    }
+
+    private fun format(file: Path): String {
+        val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
+        val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
+        val target = Target(worktree, relPath, content)
+        val done =
+            when (val result = runCatching { ktlint.format(target) }.getOrElse { return "$relPath: ${it.toString().take(240)}\n" }) {
+                is Formatting.Unable -> return "$relPath: ${result.reason}\n"
+                is Formatting.Done -> result
+            }
+        if (done.uncorrected.isNotEmpty()) {
+            return "$relPath: left as it is, because formatting cannot correct:\n" +
+                done.uncorrected.joinToString("") { "  ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n" }
+        }
+        if (done.content == content) {
+            return "$relPath: already formatted\n"
+        }
+        file.writeText(done.content)
+        return "$relPath: formatted\n"
     }
 
     private fun check(file: Path): String {

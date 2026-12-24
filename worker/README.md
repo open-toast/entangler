@@ -19,7 +19,10 @@ Transport uses JDK classes. A process lock prevents two workers using one instal
 - `session` keeps each file's starting content, current content and delivered findings. Comparing starting and current results reports only problems introduced by the session.
 - Reads start speculative analysis. Before an edit, guidance keeps starting content and predicts the edited content so analysis can overlap the write.
 - After an edit, guidance waits up to the edit budget. Late findings can leave with a later event. Lint findings wait for typed detekt's compile verdict for the same content.
-- Stop discovers shell edits through git, rechecks changed files and uses the repo-check result. Remaining findings block once, avoiding an endless stop loop.
+- A session keeps a record of each checkout it works in: the one it was started in, the ones its edits are in and the ones its shell commands name. The main checkout and linked worktrees are treated alike.
+- After a shell command, each checkout it concerns is looked at off the event's thread: files that differ from the commit, and files changed by commits made there since the last look, read from git's record of where HEAD has been. What a file held before becomes its baseline. The result is folded in when the look ends or at the next event, whichever is first.
+- Before a shell command, finished looks are folded in and their findings handed over. If the command asks Gradle for tasks the profile lists, the analyzers run on the files the branch changes, against their content where the branch left the default branch, and the answer replaces the command. The same request repeated unchanged is let through.
+- Stop looks at every checkout the session worked in, rechecks changed files and uses the repo-check result. Remaining findings block once, avoiding an endless stop loop.
 - Session state expires after 12 idle hours. The event log records guidance separately from aggregate metrics so individual events remain inspectable.
 
 ## Engine: `engine`

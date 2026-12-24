@@ -23,6 +23,8 @@ internal class HookEvent(
 ) {
     val editsFiles: Boolean = tool in EDIT_TOOLS
 
+    val command: String? = if (tool == "Bash") input?.str("command") else null
+
     fun editedFiles(): List<Path> =
         when (tool) {
             "Edit", "Write", "MultiEdit" -> listOfNotNull(input?.str("file_path")?.let(::resolve))
@@ -84,6 +86,15 @@ internal object Replies {
         buildJsonObject {
             put("decision", "block")
             put("reason", reason)
+        }.toString()
+
+    fun deny(reason: String): String =
+        buildJsonObject {
+            putJsonObject("hookSpecificOutput") {
+                put("hookEventName", "PreToolUse")
+                put("permissionDecision", "deny")
+                put("permissionDecisionReason", reason)
+            }
         }.toString()
 
     fun notice(reply: String, message: String): String =

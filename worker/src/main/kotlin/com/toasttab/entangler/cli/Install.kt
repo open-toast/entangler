@@ -30,7 +30,7 @@ internal class Install(private val home: Home, private val port: Int, private va
                 mapOf(
                     "SessionStart" to group(null, command("claude", 15)),
                     "UserPromptSubmit" to group(null, command("claude", 15)),
-                    "PreToolUse" to group("Edit|Write|MultiEdit", http(5)),
+                    "PreToolUse" to group("Edit|Write|MultiEdit|Bash", http(30)),
                     "PostToolUse" to group(null, http(5)),
                     "Stop" to group(null, http(60)),
                 ).mapValues { (event, ours) -> JsonArray(hooks[event].orEmpty() + ours) }
@@ -44,7 +44,7 @@ internal class Install(private val home: Home, private val port: Int, private va
                     mapOf(
                         "SessionStart" to group(null, command("codex", 15)),
                         "UserPromptSubmit" to group(null, mcp(10, "prompt", "turn_id")),
-                        "PreToolUse" to group("apply_patch", mcp(10, "tool_name", "tool_input", "tool_use_id", "turn_id")),
+                        "PreToolUse" to group("Bash|apply_patch", mcp(30, "tool_name", "tool_input", "tool_use_id", "turn_id")),
                         "PostToolUse" to group("Bash|apply_patch", mcp(10, "tool_name", "tool_input", "tool_response", "tool_use_id", "turn_id")),
                         "Stop" to group(null, mcp(60, "stop_hook_active", "turn_id")),
                     ).mapValues { (event, ours) -> JsonArray(hooks[event].orEmpty() + ours) }

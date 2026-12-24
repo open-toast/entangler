@@ -3,6 +3,7 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.int
 import com.toasttab.entangler.list
+import com.toasttab.entangler.obj
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +20,7 @@ internal object Report {
         val told = events.flatMap { it.list("told") }.filterIsInstance<JsonObject>()
         val analyses = events.flatMap { it.list("analyses") }.filterIsInstance<JsonObject>()
         val stops = events.filter { it.str("event") == "Stop" }
+        val tasks = events.mapNotNull { it.obj("tasks") }
         return buildString {
             append("events ${events.size}, sessions ${events.mapNotNull { it.str("session") }.distinct().size}\n")
             append("\nhook time by event (ms)\n")
@@ -34,6 +36,9 @@ internal object Report {
             }
             append("\nfindings told to the agent: ${told.size}, withheld for compile errors: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
             told.groupingBy { "${it.str("analyzer")} ${it.str("rule")}" }.eachCount().entries.sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
+            append("\nGradle tasks answered in place of running: ${tasks.count { it.bool("answered") }}, let run: ${tasks.count { !it.bool("answered") }}\n")
+            tasks.groupingBy { "${if (it.bool("answered")) "answered" else "let run, ${it.str("why")}"}: ${it.str("asked")}" }.eachCount().entries
+                .sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nturn ends ${stops.size}, blocked ${stops.count { it.bool("blocked") }}, ")
             append("findings fixed before the turn ended ${stops.sumOf { it.int("resolved") ?: 0 }}, still present ${stops.sumOf { it.int("unresolved") ?: 0 }}\n")
         }

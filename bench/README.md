@@ -14,12 +14,14 @@ Final build, HTTP endpoint, two second pause before each event, 12 sessions with
 
 | Step | Wall p50 | p90 |
 |---|---|---|
-| Session start | 7 ms | 14 ms |
-| Prompt | 1 ms | 3 ms |
+| Session start | 82 ms | 90 ms |
+| Prompt | 78 ms | 84 ms |
 | Read | 5 ms | 10 ms |
 | Before an edit | 5 ms | 8 ms |
 | After an edit | 50 ms | 89 ms |
 | Stop | 197 ms | 300 ms |
+
+Session start and prompt are installed as command hooks that run the launcher, so they pay for process starts: 82 and 78 ms at p50, measured over 12 sessions with a 1.5 s pause. Sent straight to the HTTP endpoint the same two events took 7 and 1 ms. The hooks before and after a shell command are not measured.
 
 The script never writes to the worktree, so it measures the two parts of a reply after an edit separately: the HTTP reply with nothing new to wait for (2 ms, p90 4 ms) and a check of unseen content over the socket (50 ms, p90 89 ms). The After an edit row is the check. It is the most a reply waits, because the check starts before the edit is written. The first round is excluded. Stop is almost all `git status`.
 

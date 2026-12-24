@@ -12,6 +12,15 @@ private fun event(harness: String, payload: String): HookEvent =
 
 class HookEventTest {
     @Test
+    fun `only shell tool calls include a command`() {
+        val shell = event("codex", """{"event":"PostToolUse","tool_name":"Bash","tool_input":{"command":"cd /repo && ls"}}""")
+        val edit = event("claude", """{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/r/B.kt","old_string":"x","new_string":"y"}}""")
+
+        assertEquals("cd /repo && ls", shell.command)
+        assertNull(edit.command)
+    }
+
+    @Test
     fun `an edit replaces only the first match`() {
         val edit = event("claude", """{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/repo","tool_name":"Edit","tool_input":{"file_path":"a/B.kt","old_string":"x","new_string":"y"}}""")
 
