@@ -29,6 +29,8 @@ CLEAN = (
     "    fun now(): Long = instantSource.millis()\n}\n"
 ) % (PACKAGE, NAME)
 UNFORMATTED = CLEAN.replace("fun now(): Long = instantSource.millis()", "fun now( ) : Long   =  instantSource.millis()")
+# The same class as a merge leaves it when both sides changed the function: nothing an analyzer says of it holds.
+CONFLICTED = PROBLEMS.replace("    fun now", "<<<<<<< HEAD\n    fun now").replace("}\n", "=======\n    fun now(): Long = 0\n>>>>>>> other\n}\n")
 CHECK_TASKS = ("spotlessCheck", "detekt")
 FORMAT_TASK = "spotlessApply"
 

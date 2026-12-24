@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
@@ -12,8 +13,10 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private fun git(root: Path, vararg args: String) {
     val settings = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
@@ -131,6 +134,26 @@ class TreeStateTest {
 
         assertEquals(emptyList(), readCommitsSince(root, start).flatMap { it.files })
         assertEquals(emptyList(), readCommitsSince(root, other))
+    }
+
+    @Test
+    fun `detects a conflicted merge until it ends, including in linked worktrees`() {
+        val main = repository()
+        val root = Files.createTempDirectory("linked").resolve("worktree")
+        git(main, "worktree", "add", "--quiet", "-b", "here", root.toString())
+        git(main, "checkout", "--quiet", "-b", "other")
+        main.resolve("src/Kept.kt").writeText("class Kept { val other = 1 }\n")
+        git(main, "commit", "--quiet", "-am", "on other")
+        root.resolve("src/Kept.kt").writeText("class Kept { val here = 1 }\n")
+        git(root, "commit", "--quiet", "-am", "here")
+        assertFalse(operationUnderWay(root))
+
+        assertTrue(runCatching { git(root, "merge", "--quiet", "other") }.isFailure)
+
+        assertTrue(operationUnderWay(root))
+        assertFalse(operationUnderWay(main))
+        git(root, "merge", "--abort")
+        assertFalse(operationUnderWay(root))
     }
 
     @Test

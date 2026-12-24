@@ -12,7 +12,7 @@ Both stop before writing anything when the worktree has changes of its own, beca
 What `shell_session.py` holds the worker to:
 
 1. A session that starts in the repository is told which Gradle tasks the analyzers repeat.
-2. Problems a shell command wrote are told at a later shell command.
+2. Nothing is told about a file with conflict markers in it. Problems a shell command wrote are told at a later shell command.
 3. A command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, each finding once.
 4. Once the branch introduces nothing, the agent is told the tasks were not needed.
 5. A formatting task is told nothing about what it is about to format.

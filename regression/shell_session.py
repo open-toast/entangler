@@ -6,6 +6,7 @@ Sends the worker the hook events an agent runtime would, as a session started in
 commands change into <worktree>, and writes the scratch file there as those commands would. Holds when:
 
 - a session that starts in the repository is told which Gradle tasks the analyzers repeat;
+- nothing is told about a file with conflict markers in it;
 - the problems a shell command wrote are told at a later shell command;
 - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
 - once the branch introduces nothing, the agent is told the tasks were not needed;
@@ -61,6 +62,15 @@ def main():
         kind, standing = hook("SessionStart")
         checks.expect(kind == "told" and all(task in standing for task in scratch.CHECK_TASKS + (scratch.FORMAT_TASK,)), "a session that starts in the repository is told which Gradle tasks the analyzers repeat", standing)
         hook("UserPromptSubmit")
+
+        shell(scratch.CONFLICTED)
+        told = ""
+        for _ in range(4):
+            scratch.wait(1)
+            told += hook("PreToolUse", look)[1]
+            told += hook("PostToolUse", look)[1]
+        analyzed = [analysis for event in scratch.events_of(session) for analysis in event.get("analyses", []) if analysis.get("analyzer") == "ktlint"]
+        checks.expect(told == "" and any(analysis.get("outcome") == "FAILED" for analysis in analyzed), "nothing is told about a file with conflict markers in it", (told, analyzed))
 
         shell(scratch.PROBLEMS)
         told = ""

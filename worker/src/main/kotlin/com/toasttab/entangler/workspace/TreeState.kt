@@ -62,6 +62,18 @@ internal fun readTreeState(root: Path): TreeState? {
     return TreeState(commit, HexFormat.of().formatHex(digest.digest()), present)
 }
 
+internal fun operationUnderWay(root: Path): Boolean {
+    val dotGit = root.resolve(".git")
+    val directory =
+        when {
+            Files.isDirectory(dotGit) -> dotGit
+            Files.isRegularFile(dotGit) ->
+                runCatching { Files.readAllLines(dotGit) }.getOrDefault(emptyList()).firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let(root::resolve)
+            else -> null
+        }
+    return directory != null && UNFINISHED.any { Files.exists(directory.resolve(it)) }
+}
+
 internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
 
@@ -148,6 +160,8 @@ private const val UNTRACKED_LIMIT = 5_000
 private const val RENAMED = '2'
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "
+private const val GIT_DIRECTORY = "gitdir: "
+private val UNFINISHED = listOf("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 private const val REFLOG_LIMIT = 40
 private val COMMIT_ID = Regex("[a-f0-9]{40,64}")
 private val COMMIT_MOVES = listOf("commit", "cherry-pick")
