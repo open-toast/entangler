@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 
 private const val DETEKT =
     """<?xml version="1.0" ?>
@@ -59,10 +60,29 @@ class BaselinesTest {
     }
 
     @Test
+    fun `preserves entry bytes for files with non-ASCII names`() {
+        val entry = "<ID>MagicNumber:Café.kt:Café${'$'}naïve(): Int</ID>"
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT.replace("<ID>MagicNumber:Bar.kt:Bar${'$'}5</ID>", entry)) }
+
+        val slice = baselines.detekt(baseline, "Café.kt").readText()
+
+        assertContains(slice, entry)
+        assertFalse("Foo.kt" in slice)
+    }
+
+    @Test
     fun `detekt returns an empty baseline for a file with no entries`() {
         val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
 
         assertFalse("<ID>" in baselines.detekt(baseline, "Other.kt").readText())
+    }
+
+    @Test
+    fun `files with no entries share one slice`() {
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
+
+        assertEquals(baselines.detekt(baseline, "Other.kt"), baselines.detekt(baseline, "Another.kt"))
+        assertNotEquals(baselines.detekt(baseline, "Other.kt"), baselines.detekt(baseline, "Foo.kt"))
     }
 
     @Test
