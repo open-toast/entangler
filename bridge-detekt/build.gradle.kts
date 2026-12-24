@@ -17,6 +17,12 @@ dependencies {
     detektRuntime(libs.detekt.cli)
 
     compileOnly(files(detektRuntime))
+
+    testImplementation(libs.kotlin.test)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 kotlin {

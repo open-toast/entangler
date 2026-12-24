@@ -7,8 +7,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 
@@ -20,7 +18,6 @@ internal class Baselines(private val scratch: Path, private val disk: Disk) {
     }
 
     private val indexes = ConcurrentHashMap<Path, Index>()
-    private val writing = ReentrantLock()
 
     fun detekt(baseline: Path, fileName: String): Path =
         slice(baseline, fileName, ::indexDetekt)
@@ -35,37 +32,35 @@ internal class Baselines(private val scratch: Path, private val disk: Disk) {
 
     private fun slice(baseline: Path, key: String, build: (String, String) -> Index): Path {
         val stamp = disk.stamp(baseline)
-        indexes[baseline]?.takeIf { it.stamp == stamp }?.slices?.get(key)?.let { return it }
-        return write(baseline, stamp, key, build)
+        val index =
+            indexes[baseline]?.takeIf { it.stamp == stamp }
+                ?: indexes.compute(baseline) { _, known -> known?.takeIf { it.stamp == stamp } ?: build(stamp, Files.readString(baseline, Charsets.ISO_8859_1)) }!!
+        return index.slices[key] ?: write(baseline, index, key).also { index.slices[key] = it }
     }
 
-    private fun write(baseline: Path, stamp: String, key: String, build: (String, String) -> Index): Path =
-        writing.withLock {
-            val index = indexes[baseline]?.takeIf { it.stamp == stamp } ?: build(stamp, Files.readString(baseline, Charsets.ISO_8859_1)).also { indexes[baseline] = it }
-            index.slices[key]?.let { return it }
-            val slice = scratch.resolve("baseline/${sha256("$stamp|$key").take(24)}.xml")
-            slice.parent.createDirectories()
-            val pending = slice.resolveSibling("${slice.fileName}.${Thread.currentThread().threadId()}")
-            Files.newOutputStream(pending).use { out ->
-                out.write(index.head.toByteArray(Charsets.ISO_8859_1))
-                val spans = index.spans[key].orEmpty()
-                if (spans.isNotEmpty()) {
-                    RandomAccessFile(baseline.toFile(), "r").use { source ->
-                        for (span in spans) {
-                            val chunk = ByteArray((span.end - span.start).toInt())
-                            source.seek(span.start)
-                            source.readFully(chunk)
-                            out.write(chunk)
-                            out.write('\n'.code)
-                        }
+    private fun write(baseline: Path, index: Index, key: String): Path {
+        val slice = scratch.resolve("baseline/${sha256("${index.stamp}|$key").take(24)}.xml")
+        slice.parent.createDirectories()
+        val pending = slice.resolveSibling("${slice.fileName}.${Thread.currentThread().threadId()}")
+        Files.newOutputStream(pending).use { out ->
+            out.write(index.head.toByteArray(Charsets.ISO_8859_1))
+            val spans = index.spans[key].orEmpty()
+            if (spans.isNotEmpty()) {
+                RandomAccessFile(baseline.toFile(), "r").use { source ->
+                    for (span in spans) {
+                        val chunk = ByteArray((span.end - span.start).toInt())
+                        source.seek(span.start)
+                        source.readFully(chunk)
+                        out.write(chunk)
+                        out.write('\n'.code)
                     }
                 }
-                out.write(index.tail.toByteArray(Charsets.ISO_8859_1))
             }
-            Files.move(pending, slice, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            index.slices[key] = slice
-            slice
+            out.write(index.tail.toByteArray(Charsets.ISO_8859_1))
         }
+        Files.move(pending, slice, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        return slice
+    }
 
     private fun indexDetekt(stamp: String, text: String): Index {
         val spans = mutableMapOf<String, MutableList<Span>>()

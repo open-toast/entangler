@@ -2,10 +2,13 @@ package com.toasttab.entangler
 
 import com.toasttab.entangler.engine.Baselines
 import java.nio.file.Files
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 private const val DETEKT =
@@ -36,6 +39,8 @@ private const val LINT =
     </issue>
 </issues>
 """
+
+private val FILES = listOf("Foo.kt", "Bar.kt")
 
 class BaselinesTest {
     private val directory = Files.createTempDirectory("baselines")
@@ -71,5 +76,18 @@ class BaselinesTest {
         assertFalse("id=\"Other\"" in slice)
         assertContains(slice, "<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">")
         assertContains(slice, "</issues>")
+    }
+
+    @Test
+    fun `concurrent requests for the same slices read identical contents`() {
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
+        val alone = Baselines(directory.resolve("alone"), Disk())
+        val expected = List(64) { alone.detekt(baseline, FILES[it % 2]).readText() }
+        val threads = Executors.newFixedThreadPool(16)
+
+        val slices = threads.invokeAll(List(64) { Callable { baselines.detekt(baseline, FILES[it % 2]).readText() } }).map { it.get() }
+        threads.shutdown()
+
+        assertEquals(expected, slices)
     }
 }
