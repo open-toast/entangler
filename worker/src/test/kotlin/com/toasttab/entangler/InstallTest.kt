@@ -87,6 +87,16 @@ class InstallTest {
     }
 
     @Test
+    fun `codex install prompts for trust only when hooks are new or changed`() {
+        val hooks = root.resolve(".codex/hooks.json")
+
+        assertContains(install.codex(root, listOf(root)), "trust these hooks")
+        assertFalse("trust these hooks" in install.codex(root, listOf(root)))
+        hooks.writeText(hooks.readText().replace("bin/entangle hook", "bin/entangler hook"))
+        assertContains(install.codex(root, listOf(root)), "trust these hooks")
+    }
+
+    @Test
     fun `codex gets hooks in the main checkout and a server entry in each worktree`() {
         val worktree = root.resolve("worktree")
         worktree.resolve(".codex").createDirectories()
