@@ -80,6 +80,11 @@ case "${1:-}" in
     build)
         cd "$home" && ./gradlew -q :worker:dist :tools:fetch
         ;;
+    update)
+        git -C "$home" pull --ff-only || exit 1
+        "$0" stop
+        "$0" build && "$0" start
+        ;;
     check)
         shift
         files=""

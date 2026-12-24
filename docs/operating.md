@@ -7,6 +7,7 @@ The [root README](../README.md) defines the worker, analyzers, kept sessions, la
 | Command after `bin/entangler` | Behavior |
 |---|---|
 | `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
+| `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build and start it |
 | `start` | Start the worker if absent |
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
@@ -85,6 +86,8 @@ Keep-warm runs one busy thread for the configured interval after events; it is o
 | `profiles/` | Repository profiles naming tool versions, configs and build artifacts |
 | `build/dist/` | Built worker and bridge jars |
 | `var/repos.json` | Registered repositories and donor configuration |
+| `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
+| `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
 | `var/mode`, `var/detekt-path`, `var/lint-path` | Live switches; defaults apply if absent |
 | `var/run/worker.sock`, `var/run/worker.lock` | Unix endpoint and single-worker lock |
 | `var/port`, `var/run/token` | HTTP port and token used in Claude Code hook URLs |

@@ -3,8 +3,10 @@ package com.toasttab.entangler.harness
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.list
 import com.toasttab.entangler.obj
+import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -83,6 +85,9 @@ internal object Replies {
             put("decision", "block")
             put("reason", reason)
         }.toString()
+
+    fun notice(reply: String, message: String): String =
+        JsonObject(parseObject(reply).orEmpty() + ("systemMessage" to JsonPrimitive(message))).toString()
 }
 
 private val EDIT_TOOLS = setOf("Edit", "Write", "MultiEdit", "apply_patch")

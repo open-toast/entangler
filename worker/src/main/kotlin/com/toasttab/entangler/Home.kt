@@ -12,6 +12,8 @@ internal class Home(val root: Path) {
     val detektPath: Path = root.resolve("var/detekt-path")
     val lintPath: Path = root.resolve("var/lint-path")
     val repos: Path = root.resolve("var/repos.json")
+    val update: Path = root.resolve("var/update.json")
+    val commit: Path = root.resolve("build/dist/commit")
     val cache: Path = root.resolve("var/cache")
     val logs: Path = root.resolve("var/log")
     val metrics: Path = root.resolve("var/metrics")

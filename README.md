@@ -6,6 +6,62 @@ Tells an AI coding agent, at the moment it edits a file, which static-analysis f
 
 Status: demo. largeapp is the only profile.
 
+## Install
+
+Requirements: macOS, JDK 27, access to the artifact repository for analyzer jars, and one built worktree of the target repository. JDK 25 or 21 can also start the worker; `status` warns if its JDK differs from the repository's build JDK. Type-aware analysis needs a generated lint model and compiled module outputs in some worktree.
+
+Run these commands from the entangler checkout, using an absolute path for `<main checkout>`:
+
+1. Build the worker and bridges and fetch analyzer jars:
+   ```sh
+   bin/entangler build
+   ```
+2. Register the repository and its worktrees:
+   ```sh
+   bin/entangler register <main checkout> largeapp
+   ```
+3. Confirm that the worker finds analyzer jars and built rule jars, then check a source file in the registered repository:
+   ```sh
+   bin/entangler status
+   bin/entangler check <file>
+   ```
+   Check the per-analyzer outcomes and notes. A skipped type-aware check may mean that the module has no built lint model or classpath.
+4. Install the harness integrations you use:
+   ```sh
+   bin/entangler install <main checkout> claude codex
+   ```
+   This adds Claude Code handlers to `.claude/settings.local.json` and Codex handlers to `.codex/hooks.json` in the main checkout, plus an `entangler` MCP server entry in `.codex/config.toml` in each existing worktree. Other handlers and settings are retained. Rerun installation to add the MCP entry to newly created worktrees.
+5. Start an agent session and inspect its recorded activity:
+   ```sh
+   bin/entangler report
+   ```
+   The default mode is `on`. To observe analysis without sending findings or blocking stops, use `bin/entangler mode shadow`; return with `bin/entangler mode on`.
+
+To remove the installed handlers and MCP entries, unregister the repository and stop the worker:
+
+```sh
+bin/entangler uninstall <main checkout>
+bin/entangler unregister <main checkout>
+bin/entangler stop
+```
+
+Uninstall preserves other harness settings. Stopping leaves the local state on disk. Commands that contact an absent worker start it automatically, except `stop`; `build` builds without starting it.
+
+## Updating
+
+```sh
+bin/entangler update
+```
+
+This pulls the checkout with `git pull --ff-only`, stops the worker, rebuilds and starts it again. Installed harness handlers keep working.
+
+The worker tells you when to run it. A build records the commit it was made from, and the worker compares that with `main` on the checkout's `origin` at most once an hour. While they differ:
+
+- Each agent session shows one line when it starts: `entangler on main (<commit>) differs from this installation (<commit>)`, with the command above. The agent does not see it.
+- `bin/entangler status` shows the same line.
+
+A different commit counts even when the checkout is ahead of `main` or has diverged from it, and uncommitted changes are not tracked. There are no releases or version numbers. When `origin` cannot be reached, nothing is shown. A build made outside a git checkout records no commit and is never compared.
+
 ## Why
 
 Share of static-analysis failures in a large project's pull request builds, by analyzer:
@@ -158,46 +214,5 @@ Design rules:
 Analyzer versions come from the worktree's version catalog. Rule jars and lint models come from the session's worktree when it has built them, else from the most recently built worktree of the same repository. Another module of the repository is on a classpath as the jars its build made for the modules that depend on it, or as its class directories when it has compiled since. A detekt config the profile names and the worktree's commit lacks is left out, as that commit's own build would not use it.
 
 Compared with the stock command-line entry points, 179 of 180 results agreed on 60 files from 60 modules, and 119 of 120 agreed in an older worktree. The difference is intentional: the detekt bridge ignores the sealed-inheritor compiler error caused by analyzing one file beside its module's compiled classes; these comparisons have not been rerun on the latest build.
-
-## Install
-
-Requirements: macOS, JDK 27, access to the artifact repository for analyzer jars, and one built worktree of the target repository. JDK 25 or 21 can also start the worker; `status` warns if its JDK differs from the repository's build JDK. Type-aware analysis needs a generated lint model and compiled module outputs in some worktree.
-
-Run these commands from the entangler checkout, using an absolute path for `<main checkout>`:
-
-1. Build the worker and bridges and fetch analyzer jars:
-   ```sh
-   bin/entangler build
-   ```
-2. Register the repository and its worktrees:
-   ```sh
-   bin/entangler register <main checkout> largeapp
-   ```
-3. Confirm that the worker finds analyzer jars and built rule jars, then check a source file in the registered repository:
-   ```sh
-   bin/entangler status
-   bin/entangler check <file>
-   ```
-   Check the per-analyzer outcomes and notes. A skipped type-aware check may mean that the module has no built lint model or classpath.
-4. Install the harness integrations you use:
-   ```sh
-   bin/entangler install <main checkout> claude codex
-   ```
-   This adds Claude Code handlers to `.claude/settings.local.json` and Codex handlers to `.codex/hooks.json` in the main checkout, plus an `entangler` MCP server entry in `.codex/config.toml` in each existing worktree. Other handlers and settings are retained. Rerun installation to add the MCP entry to newly created worktrees.
-5. Start an agent session and inspect its recorded activity:
-   ```sh
-   bin/entangler report
-   ```
-   The default mode is `on`. To observe analysis without sending findings or blocking stops, use `bin/entangler mode shadow`; return with `bin/entangler mode on`.
-
-To remove the installed handlers and MCP entries, unregister the repository and stop the worker:
-
-```sh
-bin/entangler uninstall <main checkout>
-bin/entangler unregister <main checkout>
-bin/entangler stop
-```
-
-Uninstall preserves other harness settings. Stopping leaves the local state on disk. Commands that contact an absent worker start it automatically, except `stop`; `build` builds without starting it.
 
 See [operating](docs/operating.md) for commands, settings, stored data and limits, and the [performance record](bench/README.md) for measurements and attempted optimizations.

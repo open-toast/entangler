@@ -1,3 +1,7 @@
+import org.gradle.process.ExecOperations
+import java.io.ByteArrayOutputStream
+import javax.inject.Inject
+
 plugins {
     alias(libs.plugins.kotlin.allopen)
     alias(libs.plugins.kotlin.jvm)
@@ -71,10 +75,46 @@ tasks.test {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+/** A value source for the checkout's current commit, or an empty string if Git or its metadata is missing. */
+abstract class HeadCommit : ValueSource<String, HeadCommit.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val checkout: DirectoryProperty
+    }
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    override fun obtain(): String =
+        try {
+            val output = ByteArrayOutputStream()
+            val result =
+                exec.exec {
+                    commandLine("git", "-C", parameters.checkout.get().asFile.path, "rev-parse", "HEAD")
+                    standardOutput = output
+                    errorOutput = ByteArrayOutputStream()
+                    isIgnoreExitValue = true
+                }
+            if (result.exitValue == 0) output.toString().trim() else ""
+        } catch (_: Exception) {
+            ""
+        }
+}
+
+val stampCommit by tasks.registering {
+    val commit = providers.of(HeadCommit::class) { parameters.checkout.set(rootProject.layout.projectDirectory) }
+    val stamp = layout.buildDirectory.file("stamp/commit")
+    inputs.property("commit", commit)
+    outputs.file(stamp)
+    doLast {
+        stamp.get().asFile.writeText(commit.get() + "\n")
+    }
+}
+
 tasks.register<Sync>("dist") {
     group = "distribution"
     description = "Assembles the worker and its analyzer bridges under the root build/dist directory."
     into(rootProject.layout.buildDirectory.dir("dist"))
+    from(stampCommit)
     into("lib") {
         from(configurations.runtimeClasspath)
         from(tasks.jar)

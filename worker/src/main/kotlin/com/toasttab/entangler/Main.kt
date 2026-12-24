@@ -20,6 +20,7 @@ import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.session.EventLog
+import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -96,6 +97,8 @@ internal class Worker(private val home: Home) {
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
     private var collected = 0L
+    private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
+    private val howToUpdate = "To update, run: ${home.launcher} update"
 
     fun serve() {
         listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
@@ -125,6 +128,7 @@ internal class Worker(private val home: Home) {
         while (true) {
             Thread.sleep(HOUSEKEEPING_MILLIS)
             if (fronts.mcpConnections.get() == 0 && System.currentTimeMillis() - guidance.lastEventMillis > idleLimitMillis) {
+            Thread.ofVirtual().name("updates").start(updates::refresh)
                 log("idle exit")
                 exitProcess(0)
             }
@@ -190,7 +194,9 @@ internal class Worker(private val home: Home) {
         keepWarm.touch()
         val started = System.nanoTime()
         try {
-            return guidance.handle(event)
+            val reply = guidance.handle(event)
+            val difference = if (event.name in SESSION_OPENERS && settings.mode() != Mode.OFF) updates.tell(event.session) else null
+            return if (difference == null) reply else Replies.notice(reply, "$difference. $howToUpdate")
         } finally {
             metrics.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
             metrics.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
@@ -260,7 +266,9 @@ internal class Worker(private val home: Home) {
         val runtime = Runtime.getRuntime()
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
         return buildString {
-            append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, detekt ${settings.detektPath()}, lint ${settings.lintPath()}\n")
+            append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, detekt ${settings.detektPath()}, lint ${settings.lintPath()}, ")
+            append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
+            updates.difference()?.let { append("$it. $howToUpdate\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${settings.threads} threads (${pool.idle()} idle, ${pool.backlog()} jobs waiting)\n")
@@ -379,3 +387,5 @@ private const val MEGABYTE = 1024 * 1024
 private const val HOUSEKEEPING_MILLIS = 30_000L
 private const val ACTIVE_MILLIS = 60_000L
 private const val METRIC_HOURS = 24L
+private const val SHORT_COMMIT = 7
+private val SESSION_OPENERS = setOf("SessionStart", "UserPromptSubmit")
