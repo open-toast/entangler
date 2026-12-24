@@ -104,7 +104,15 @@ The former `ENTANGLER_HEAP`, `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS` and `ENTANGLE
 
 Caffeine keeps 4,000 results in memory in front of SQLite and shares identical in-flight runs. SQLite result writes happen in batches on a separate thread. Configs and jars are checked at most once a second. Model choice and classpath rebuild checks refresh after replies, so the first check after a build may use the previous compiler session. Agent session state expires after 12 idle hours; compiler sessions have their separate count and idle limits.
 
-Installation writes local harness configuration outside `var/`: `.claude/settings.local.json` and `.codex/hooks.json` in the main checkout, and a marked `entangler` MCP server block in each existing worktree's `.codex/config.toml`. Uninstall removes those entries without deleting the local state above.
+Installation writes local harness configuration outside `var/`: `.claude/settings.local.json` and `.codex/hooks.json` in the main checkout, and a marked `entangler` MCP server block in each existing worktree's `.codex/config.toml`. Other settings in those files are kept. Run `install` again for worktrees created since; `update` does. Where git does not ignore `.codex/`, add it to `.git/info/exclude`. Uninstall removes those entries without deleting the local state above.
+
+What the machine needs beyond the README's line:
+
+- Artifact repository access, for `build` to fetch the analyzer jars.
+- Generated lint models and compiled module outputs in some worktree, for type-aware analysis. `status` lists what it found, and `check <file>` shows each analyzer's outcome for a file.
+- JDK 27 to build. JDK 25 or 21 can also run the worker, and `status` warns when the worker's JDK differs from the one the repository builds on.
+
+Codex runs its session-start hook when the first turn begins, so what entangler says at the start of a session appears with the first prompt.
 
 ## Metrics store
 

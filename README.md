@@ -8,25 +8,15 @@ Status: demo. largeapp is the only profile.
 
 ## Install
 
-Requirements: macOS, JDK 27, artifact repository access for analyzer jars, and a built worktree of the target repository. JDK 25 or 21 can also start the worker; `status` warns when the worker's JDK differs from the one the repository builds on. Type-aware analysis needs generated lint models and compiled module outputs in some worktree.
-
-From the entangler checkout, with an absolute path for `<main checkout>`:
+Requires macOS, JDK 27 and a built worktree of the repository. From the entangler checkout, with an absolute path for `<main checkout>`:
 
 ```sh
 bin/entangle build
 bin/entangle register <main checkout> largeapp
-bin/entangle status
-bin/entangle check <file>
 bin/entangle install <main checkout> claude codex
 ```
 
-Read the per-analyzer outcomes and notes before treating an empty result as clean. Installation adds local Claude Code and Codex hooks in the main checkout and an MCP entry in each existing worktree. Other settings are retained; rerun installation for new worktrees. Sessions started afterward pick the hooks up.
-
-- Codex: trust the hooks when it opens. The next time Codex opens in the repository it asks about the new hooks: choose `Trust all and continue`, or `Review hooks` and trust each one. `Continue without trusting` leaves entangler off in Codex until you trust them from `/hooks`. Trust is kept per Codex home, so answer once in each one you launch Codex with.
-- Codex runs its session-start hook when the first turn begins, so what entangler says at the start of a session appears with the first prompt.
-- The files written are `.claude/settings.local.json`, `.codex/hooks.json` and `.codex/config.toml`. largeapp ignores the first; add `.codex/` to `.git/info/exclude` if git does not already ignore it.
-
-Start an agent session, then use `bin/entangle report` to inspect its activity. The default mode is `on`; `bin/entangle mode shadow` analyzes and logs without delivering findings or blocking stops.
+Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. `bin/entangle report` shows what they were told.
 
 To remove the integration:
 
@@ -36,17 +26,13 @@ bin/entangle unregister <main checkout>
 bin/entangle stop
 ```
 
-Commands needing a worker start it automatically. `build` only builds; `stop` leaves stored state on disk.
-
 ## Updating
 
 ```sh
 bin/entangle update
 ```
 
-Pulls with `git pull --ff-only`, stops the worker, rebuilds, starts it and writes the installed hooks again, so a change to them arrives with the update. When an update changes a hook, Codex asks about it the next time it opens: trust it again.
-
-The worker compares its build commit with `main` on `origin` at most once an hour. A difference appears in `status` and once per agent session, at its start, as a notice to the person with the update command. Any different commit counts, including an installation ahead of `main`; uncommitted changes do not. There are no release numbers. Failed lookups retain the last answer; builds outside git are not compared.
+Pulls, rebuilds, restarts the worker and writes the installed hooks again. When an update changes a hook, Codex asks about it the next time it opens: trust it again. The worker compares its build commit with `main` on `origin` at most once an hour.
 
 ## Why
 
