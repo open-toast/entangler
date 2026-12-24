@@ -1,30 +1,30 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.EnginePath
+import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import java.io.File
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 
-internal class DetektAnalyzer(override val id: String, private val full: Boolean, private val host: Host) : Analyzer {
+internal class DetektAnalyzer(override val id: String, private val full: Boolean, private val host: Host, private val loaders: Loaders) : Analyzer {
     private class Inputs(
         val target: Target,
         val toolClasspath: List<Path>,
+        val plugins: List<Path>,
         val configs: List<Path>,
         val baseline: Path?,
         val buildUponDefaultConfig: Boolean,
         val classpath: ModuleClasspath?,
         val jvmTarget: String,
+        val setup: String,
     )
 
-    private val loaders = Loaders(2)
-    private val bridgeFailures = AtomicInteger()
+    private val breaker = Breaker(BRIDGE_FAILURE_LIMIT, BRIDGE_REST_MILLIS)
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
+        val disk = host.disk
         val profile = worktree.profile.detekt ?: return Plan.NotApplicable
         val mode = (if (full) profile.full else profile.light) ?: return Plan.NotApplicable
         if (!mode.files.covers(target.relPath)) {
@@ -37,21 +37,27 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         }
         val module = worktree.moduleOf(target.relPath)
         val marker = profile.composeMarker
-        val compose = module != null && marker != null && worktree.root.resolve("$module/build.gradle.kts").let { it.exists() && marker in it.readText() }
+        val compose = module != null && marker != null && disk.text(worktree.root.resolve("$module/build.gradle.kts"))?.contains(marker) == true
         val composeTool = if (compose) profile.composeVersion?.let { host.toolchain.tool(worktree, it) ?: return Plan.Skip("compose rules are not fetched yet") } else null
         val classpath = if (full) host.classpath(target).getOrElse { return Plan.Skip(it.message.orEmpty()) } else null
         val configs = (mode.configs + if (compose) listOfNotNull(mode.composeConfig) else emptyList()).map { worktree.root.resolve(it) }
-        configs.firstOrNull { !it.exists() }?.let { return Plan.Skip("missing config $it") }
-        val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf { it.exists() }
-        val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf { it.exists() }
-        val path = if (bridge == null || bridgeFailures.get() >= BRIDGE_FAILURE_LIMIT) EnginePath.CLI else host.settings.detektPath()
-        val toolClasspath = jars(tool) + listOfNotNull(rules) + composeTool?.let(::jars).orEmpty() + listOfNotNull(bridge)
-        val inputs = Inputs(target, toolClasspath, configs, baseline, mode.buildUponDefaultConfig, classpath, profile.jvmTarget)
+        configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("missing config $it") }
+        val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
+        val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
+        val path = if (bridge == null || !breaker.allows()) EnginePath.CLI else host.settings.detektPath()
+        val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val plugins = listOfNotNull(rules) + composeTool?.let(disk::jars).orEmpty()
+        val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), mode.buildUponDefaultConfig, classpath?.identity, profile.jvmTarget).joinToString("|"))
+        val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, mode.buildUponDefaultConfig, classpath, profile.jvmTarget, setup)
         val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
-        val fingerprint =
-            listOf(path.name, stamp(*toolClasspath.toTypedArray()), stamp(*configs.toTypedArray()), stamp(baseline), classpath?.stamp, profile.jvmTarget, context)
-                .joinToString("#")
-        return Plan.Run(fingerprint) {
+        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
+        val lane =
+            when {
+                path != EnginePath.BRIDGE -> CLI_LANE
+                full -> "detekt:$setup"
+                else -> null
+            }
+        return Plan.Run(fingerprint, lane) {
             timed {
                 when (path) {
                     EnginePath.CLI -> cli(inputs)
@@ -62,12 +68,22 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         }
     }
 
+    override fun trim(idleMillis: Long, keep: Int) {
+        command(mapOf("command" to "trim", "full" to full, "idleMillis" to idleMillis, "keep" to if (full) keep else LIGHT_SETUP_LIMIT))
+    }
+
+    override fun kept(): String =
+        "${command(mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
+
+    private fun command(request: Map<String, Any?>): List<Map<String, Any?>> =
+        loaders.all().map { hosted -> withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) } }
+
     private fun bridgeOrCli(inputs: Inputs): Verdict =
         try {
-            bridge(inputs, inputs.target.context).also { bridgeFailures.set(0) }
+            bridge(inputs, inputs.target.context).also { breaker.succeeded() }
         } catch (failure: Throwable) {
             host.report("detekt bridge failed on ${inputs.target.relPath}, using the command-line runner: ${describe(failure)}")
-            bridgeFailures.incrementAndGet()
+            breaker.failed()
             cli(inputs)
         }
 
@@ -92,26 +108,26 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
 
     private fun bridge(inputs: Inputs, context: List<Source>): Verdict {
         val target = inputs.target
-        val root = target.worktree.root
         val classpath = inputs.classpath
-        val setup = listOf(full, root, stamp(*inputs.configs.toTypedArray()), inputs.buildUponDefaultConfig, classpath?.stamp, inputs.jvmTarget).joinToString("|")
         val request =
             mapOf(
-                "setup" to sha256(setup),
+                "setup" to inputs.setup,
                 "limit" to if (full) host.settings.sessionLimit else LIGHT_SETUP_LIMIT,
                 "full" to full,
-                "basePath" to root.toString(),
+                "basePath" to target.worktree.root.toString(),
                 "configs" to inputs.configs.map { it.toString() },
                 "buildUponDefaultConfig" to inputs.buildUponDefaultConfig,
+                "plugins" to inputs.plugins.map { it.toString() },
+                "pluginsName" to host.disk.identity(inputs.plugins),
                 "classpath" to classpath?.let { (it.boot + it.entries).map(Path::toString) }.orEmpty(),
                 "friends" to classpath?.friends.orEmpty().map { it.toString() },
                 "jvmTarget" to inputs.jvmTarget,
-                "path" to target.real.toString(),
+                "relPath" to target.relPath,
                 "content" to target.content,
-                "context" to context.filter { it.relPath.endsWith(".kt") }.map { listOf(root.resolve(it.relPath).toString(), it.content) },
+                "context" to context.filter { it.relPath.endsWith(".kt") }.map { listOf(it.relPath, it.content) },
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
-        val hosted = loaders.get(inputs.toolClasspath)
+        val hosted = loaders.get(inputs.toolClasspath, emptyList())
         val reply = withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
         val findings =
             (reply["issues"] as List<*>).map { it as List<*> }
@@ -135,6 +151,9 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
             if (inputs.buildUponDefaultConfig) {
                 args += "--build-upon-default-config"
             }
+            if (inputs.plugins.isNotEmpty()) {
+                args += listOf("--plugins", inputs.plugins.joinToString(","))
+            }
             if (inputs.baseline != null) {
                 args += listOf("--baseline", host.baselines.detekt(inputs.baseline, target.fileName).toString())
             }
@@ -145,7 +164,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                     args += "-Xfriend-paths=${classpath.friends.joinToString(",")}"
                 }
             }
-            val loader = loaders.get(inputs.toolClasspath).loader
+            val loader = loaders.get(inputs.toolClasspath, emptyList()).loader
             val output = StringBuilder()
             val result =
                 withContextLoader(loader) {
@@ -176,5 +195,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
 private val COMPILER_ERRORS = Regex("""There were (\d+) compiler errors""")
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 private const val BRIDGE = "com.toasttab.entangler.bridge.detekt.DetektBridge"
+private const val CLI_LANE = "detekt-cli"
 private const val BRIDGE_FAILURE_LIMIT = 3
+private const val BRIDGE_REST_MILLIS = 300_000L
 private const val LIGHT_SETUP_LIMIT = 4

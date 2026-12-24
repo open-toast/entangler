@@ -1,5 +1,7 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.json
 import com.toasttab.entangler.parseObject
@@ -41,31 +43,32 @@ internal class Repo(val main: Path, val profile: Profile, private val donorMain:
 
 internal class Worktree(val root: Path, val repo: Repo) {
     val profile: Profile = repo.profile
+    private val modules = Fresh<String, String>(FRESH_MILLIS)
 
     fun buildRoots(): List<Path> =
         listOf(root) + repo.donors().filter { it != root }
 
-    fun moduleOf(relPath: String): String? {
-        var directory = relPath.substringBeforeLast('/', "")
-        while (directory.isNotEmpty()) {
-            if (root.resolve("$directory/build.gradle.kts").exists() || root.resolve("$directory/build.gradle").exists()) {
-                return directory
+    fun moduleOf(relPath: String): String? =
+        modules.get(relPath.substringBeforeLast('/', "")) { start ->
+            var directory = start
+            while (directory.isNotEmpty() && !root.resolve("$directory/build.gradle.kts").exists() && !root.resolve("$directory/build.gradle").exists()) {
+                directory = directory.substringBeforeLast('/', "")
             }
-            directory = directory.substringBeforeLast('/', "")
-        }
-        return null
-    }
+            directory
+        }.ifEmpty { null }
 }
 
 internal class Worktrees(private val home: Home) {
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
+    private val roots = Fresh<Path, Path>(FRESH_MILLIS)
+    private val stamps = Fresh<Path, String>(FRESH_MILLIS)
 
     @Volatile
     private var loaded: Pair<String, List<Repo>> = "" to emptyList()
 
     fun repos(): List<Repo> {
         val file = home.repos
-        val stamp = if (file.exists()) "${Files.getLastModifiedTime(file).toMillis()}:${Files.size(file)}" else ""
+        val stamp = stamps.get(file) { if (it.exists()) "${Files.getLastModifiedTime(it).toMillis()}:${Files.size(it)}" else "" }
         val (known, repos) = loaded
         if (stamp == known) {
             return repos
@@ -84,20 +87,21 @@ internal class Worktrees(private val home: Home) {
 
     fun find(file: Path): Pair<Worktree, String>? {
         val absolute = file.toAbsolutePath().normalize()
-        var directory = absolute.parent
-        while (directory != null) {
-            val marker = directory.resolve(".git")
-            if (marker.exists()) {
-                val worktree = worktree(directory, marker) ?: return null
-                val relPath = directory.relativize(absolute).toString()
-                if (worktree.profile.exclude.any { relPath.startsWith(it) } || "/build/" in "/$relPath") {
-                    return null
-                }
-                return worktree to relPath
-            }
+        val root = roots.get(absolute.parent ?: return null, ::checkout).takeIf { it != NOWHERE } ?: return null
+        val worktree = worktree(root, root.resolve(".git")) ?: return null
+        val relPath = root.relativize(absolute).toString()
+        if (worktree.profile.exclude.any { relPath.startsWith(it) } || "/build/" in "/$relPath") {
+            return null
+        }
+        return worktree to relPath
+    }
+
+    private fun checkout(start: Path): Path {
+        var directory: Path? = start
+        while (directory != null && !directory.resolve(".git").exists()) {
             directory = directory.parent
         }
-        return null
+        return directory ?: NOWHERE
     }
 
     fun at(directory: Path): Worktree? =
@@ -117,3 +121,5 @@ internal class Worktrees(private val home: Home) {
         return Worktree(root, repo).also { byRoot[root] = it }
     }
 }
+
+private val NOWHERE: Path = Path.of("")

@@ -3,11 +3,13 @@ package com.toasttab.entangler.bridge.lint
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
 import java.io.File
+import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Function
 
 /**
  * A bridge to lint's command-line entry point for a single Kotlin file. It caches the compiler environment for the file's
- * classpath between requests.
+ * classpath between requests. Requests for the same environment run one at a time. Requests for different environments can run
+ * concurrently.
  *
  * Pass the lint arguments in `args`, a key identifying all compiler environment inputs in `environment`, the maximum number of
  * cached environments in `limit` and an existing empty directory in `empty`. Use the path listed in the lint project for `path`
@@ -15,55 +17,105 @@ import java.util.function.Function
  *
  * The reply contains lint's exit code in `exit`. The `reused` flag indicates whether the environment came from an earlier run.
  * Discard the reply unless `served` is true, since lint may have skipped the in-memory content.
+ *
+ * Set `command` to `trim` to close environments idle for `idleMillis` milliseconds, then close the least recently used ones until
+ * at most `keep` remain. Set it to `count` to get the number of live environments.
  */
 class LintBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
     private val environments = Environments()
 
-    @Synchronized
-    override fun apply(request: Map<String, Any?>): Map<String, Any?> {
-        val main =
-            PooledMain(
-                environments = environments,
-                key = request["environment"] as String,
-                limit = request["limit"] as Int,
-                emptyDirectory = File(request["empty"] as String),
-                file = File(request["path"] as String),
-                content = request["content"] as String,
-            )
-        val exit = main.run((request["args"] as List<*>).map { it as String }.toTypedArray())
-        return mapOf("exit" to exit, "reused" to main.reused, "served" to main.served)
-    }
+    override fun apply(request: Map<String, Any?>): Map<String, Any?> =
+        when (request["command"]) {
+            "trim" -> mapOf("closed" to environments.trim(request["idleMillis"] as Long, request["keep"] as Int))
+            "count" -> mapOf("count" to environments.count())
+            else -> analyze(request)
+        }
 
-    @Synchronized
     override fun close() {
         environments.close()
         UastEnvironment.disposeApplicationEnvironment()
     }
+
+    private fun analyze(request: Map<String, Any?>): Map<String, Any?> {
+        val seat = environments.enter(request["environment"] as String)
+        try {
+            val main = PooledMain(seat, File(request["empty"] as String), File(request["path"] as String), request["content"] as String)
+            val exit = main.run((request["args"] as List<*>).map { it as String }.toTypedArray())
+            return mapOf("exit" to exit, "reused" to main.reused, "served" to main.served)
+        } finally {
+            environments.leave(seat, request["limit"] as Int)
+        }
+    }
+}
+
+/** A slot for a compiler environment that only one run can use at a time. */
+class Seat internal constructor(internal val key: String) {
+    internal val turn = ReentrantLock()
+    internal var users = 0
+    internal var usedAt = 0L
+
+    /** The compiler environment from a previous run, or null before the first run builds one and after a failed run. */
+    var environment: UastEnvironment? = null
 }
 
 /** A cache of compiler environments shared across lint runs, ordered from least to most recently used. */
 class Environments : AutoCloseable {
-    private val kept = LinkedHashMap<String, UastEnvironment>(8, 0.75f, true)
+    private val seats = LinkedHashMap<String, Seat>(16, 0.75f, true)
 
-    fun find(key: String): UastEnvironment? =
-        kept[key]
-
-    /** Caches [environment] under [key] and disposes of the least recently used environments until at most [limit] remain. */
-    fun keep(key: String, environment: UastEnvironment, limit: Int) {
-        kept[key] = environment
-        while (kept.size > limit) {
-            val eldest = kept.entries.first()
-            kept.remove(eldest.key)
-            eldest.value.dispose()
-        }
+    /** Waits for exclusive access to the environment named [key] and returns its seat. */
+    fun enter(key: String): Seat {
+        val seat =
+            synchronized(seats) {
+                seats.getOrPut(key) { Seat(key) }.also { it.users++ }
+            }
+        seat.turn.lock()
+        return seat
     }
 
-    fun drop(key: String) {
-        kept.remove(key)?.dispose()
+    /**
+     * Releases the seat. If the pool exceeds [limit], disposes of idle environments in order of
+     * least recent use until the pool meets the limit or none are idle.
+     */
+    fun leave(seat: Seat, limit: Int) {
+        seat.turn.unlock()
+        val closing =
+            synchronized(seats) {
+                seat.users--
+                seat.usedAt = System.nanoTime()
+                val evicted = seats.values.filter { it.users == 0 }.take((seats.size - limit).coerceAtLeast(0))
+                evicted.forEach { seats.remove(it.key) }
+                evicted
+            }
+        closing.forEach(::dispose)
     }
+
+    fun trim(idleMillis: Long, keep: Int): Int {
+        val closing =
+            synchronized(seats) {
+                val now = System.nanoTime()
+                val idle = seats.values.filter { it.users == 0 }
+                val expired = idle.filter { now - it.usedAt > idleMillis * 1_000_000 }
+                val chosen = expired + (idle - expired.toSet()).take((seats.size - expired.size - keep).coerceAtLeast(0))
+                chosen.forEach { seats.remove(it.key) }
+                chosen
+            }
+        closing.forEach(::dispose)
+        return closing.size
+    }
+
+    fun count(): Int =
+        synchronized(seats) { seats.values.count { it.environment != null } }
 
     override fun close() {
-        kept.values.forEach { it.dispose() }
-        kept.clear()
+        val all =
+            synchronized(seats) {
+                seats.values.toList().also { seats.clear() }
+            }
+        all.forEach(::dispose)
+    }
+
+    private fun dispose(seat: Seat) {
+        seat.environment?.dispose()
+        seat.environment = null
     }
 }

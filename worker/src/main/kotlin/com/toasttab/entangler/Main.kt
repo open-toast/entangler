@@ -7,13 +7,15 @@ import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
+import com.toasttab.entangler.engine.Loaders
+import com.toasttab.entangler.engine.Pool
 import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.ResultCache
+import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
-import com.toasttab.entangler.engine.stamp
 import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
@@ -23,6 +25,7 @@ import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -35,6 +38,7 @@ import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -57,17 +61,29 @@ internal class Worker(private val home: Home) {
     private val worktrees = Worktrees(home)
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(home, ::log)
-    private val host = Host(home, settings, toolchain, ModuleModels(), Baselines(home.scratch), Shadows(home.scratch), ::log)
+    private val disk = Disk()
+    private val baselines = Baselines(home.scratch, disk)
+    private val shadows = Shadows(home.scratch, disk)
+    private val host = Host(home, settings, toolchain, ModuleModels(), baselines, shadows, disk, ::log)
+    private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT, disk)
+    private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val scheduler =
         Scheduler(
-            analyzers = listOf(KtlintAnalyzer(host), DetektAnalyzer("detekt", false, host), DetektAnalyzer("detekt-tr", true, host), LintAnalyzer(host)),
-            cache = ResultCache(home.cache, 4_000),
-            buildStamp = stamp(home.root.resolve("build/dist/lib/worker.jar")),
+            analyzers =
+                listOf(
+                    LintAnalyzer(host),
+                    DetektAnalyzer("detekt-tr", true, host, detektLoaders),
+                    DetektAnalyzer("detekt", false, host, detektLoaders),
+                    KtlintAnalyzer(host),
+                ),
+            cache = cache,
+            buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
+            pool = Pool("analysis", settings.threads, ::fail),
             onError = ::fail,
         )
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12))
-    private val repoChecks = RepoChecks(host)
+    private val repoChecks = RepoChecks(host, Pool("repo-check", REPO_CHECK_THREADS, ::fail))
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings)
     private val fronts = Fronts(guidance::handle, ::admin, ::timings, ::fail)
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
@@ -81,7 +97,14 @@ internal class Worker(private val home: Home) {
         System.setProperty("java.awt.headless", "true")
         System.setProperty("kotlin.environment.keepalive", "true")
         System.setProperty("android.lint.skip.bytecode.verifier", "true")
-        Runtime.getRuntime().addShutdownHook(Thread { home.socket.deleteIfExists() })
+        shadows.clear()
+        baselines.clear()
+        Runtime.getRuntime().addShutdownHook(
+            Thread {
+                home.socket.deleteIfExists()
+                cache.close()
+            }
+        )
         fronts.listenUnix(home.socket)
         try {
             fronts.listenHttp(port(), token())
@@ -95,6 +118,7 @@ internal class Worker(private val home: Home) {
                 log("idle exit")
                 exitProcess(0)
             }
+            scheduler.trim(settings.sessionIdleMillis, settings.sessionLimit)
         }
     }
 
@@ -104,6 +128,7 @@ internal class Worker(private val home: Home) {
             "report" -> Report.render(events.file)
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it)) } ?: "usage: repo-check <worktree>\n"
+            "trim" -> trim(words.getOrNull(1)?.toIntOrNull() ?: 0)
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
             "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
             "lint" -> switch(home.lintPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.lintPath().name)
@@ -118,8 +143,13 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report check repo-check mode detekt lint register unregister install uninstall stop\n"
+            else -> "commands: status report check repo-check trim mode detekt lint register unregister install uninstall stop\n"
         }
+
+    private fun trim(keep: Int): String {
+        scheduler.trim(settings.sessionIdleMillis, keep)
+        return "kept: ${scheduler.kept().joinToString(", ")}\n"
+    }
 
     private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
         if (requested == null) {
@@ -129,6 +159,7 @@ internal class Worker(private val home: Home) {
             return "expected one of ${allowed.joinToString(" ") { it.lowercase() }}\n"
         }
         file.writeText("$requested\n")
+        settings.refresh()
         return "${requested.lowercase()}\n"
     }
 
@@ -149,8 +180,8 @@ internal class Worker(private val home: Home) {
 
     private fun repoCheck(directory: Path): String {
         val worktree = worktrees.at(directory) ?: return "$directory: not in a registered repository\n"
-        val checks = ArrayList<Pair<String, Long>>()
-        val analysis = repoChecks.run(worktree) { name, micros -> checks += name to micros } ?: return "no repo checks are built for ${worktree.root}\n"
+        val checks = ConcurrentLinkedQueue<Pair<String, Long>>()
+        val analysis = repoChecks.start(worktree, URGENT) { name, micros -> checks += name to micros }.get(5, TimeUnit.MINUTES) ?: return "no repo checks are built for ${worktree.root}\n"
         return buildString {
             append("repo-check %s %.1f ms, %d findings%s\n".format(analysis.outcome, analysis.micros / 1000.0, analysis.findings.size, analysis.note?.let { ", $it" }.orEmpty()))
             checks.sortedByDescending { it.second }.forEach { (name, micros) -> append("  %8.1f ms  %s\n".format(micros / 1000.0, name)) }
@@ -179,6 +210,7 @@ internal class Worker(private val home: Home) {
                         put("totalMicros", ((finished[analyzer] ?: System.nanoTime()) - start) / 1_000)
                         put("findings", analysis.findings.size)
                         put("note", analysis.note)
+                        putJsonArray("found") { analysis.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
                     }
                 }
             }
@@ -191,7 +223,8 @@ internal class Worker(private val home: Home) {
         return buildString {
             append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, detekt ${settings.detektPath()}, lint ${settings.lintPath()}\n")
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
-            append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}\n")
+            append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ${settings.threads} threads\n")
+            append("kept: ${scheduler.kept().joinToString(", ")}, ${results()}\n")
             append("heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, ")
             append("metaspace ${pools["Metaspace"]} MB, threads ${Thread.activeCount()}\n")
             for (repo in worktrees.repos()) {
@@ -212,6 +245,9 @@ internal class Worker(private val home: Home) {
             }
         }
     }
+
+    private fun results(): String =
+        cache.rows().let { if (it < 0) "results in memory only" else "$it results on disk" }
 
     private fun gc(): String =
         ManagementFactory.getGarbageCollectorMXBeans().joinToString(", ") { "${it.name} ${it.collectionCount} collections ${it.collectionTime} ms" }
@@ -260,6 +296,18 @@ internal class Worker(private val home: Home) {
         return "registered: ${entries.map { it.str("root") }}\n"
     }
 
+    private fun openStore(): ResultStore? =
+        try {
+            System.setProperty("org.sqlite.tmpdir", home.scratch.resolve("sqlite").createDirectories().toString())
+            ResultStore.open(home.cache, settings.resultTtlMillis, RESULTS_ON_DISK, System::currentTimeMillis)
+        } catch (failure: Exception) {
+            fail("result store", failure)
+            null
+        } catch (failure: LinkageError) {
+            fail("result store", failure)
+            null
+        }
+
     private fun port(): Int =
         home.port.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: DEFAULT_PORT.also { home.port.writeText("$it\n") }
 
@@ -284,4 +332,8 @@ internal class Worker(private val home: Home) {
 }
 
 private const val DEFAULT_PORT = 47912
+private const val DETEKT_LOADER_LIMIT = 2
+private const val RESULTS_IN_MEMORY = 4_000
+private const val RESULTS_ON_DISK = 200_000
+private const val REPO_CHECK_THREADS = 8
 private const val MEGABYTE = 1024 * 1024

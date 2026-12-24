@@ -1,50 +1,39 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.sha256
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.PriorityBlockingQueue
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
-internal const val URGENT = 0
-
-internal const val SPECULATIVE = 2
-
-private const val BACKLOG_LIMIT = 24
+private const val BACKLOG_LIMIT = 48
 
 internal class Scheduler(
     private val analyzers: List<Analyzer>,
     private val cache: ResultCache,
     private val buildStamp: String,
+    private val pool: Pool,
     private val onError: (String, Throwable) -> Unit,
 ) {
-    private class Job(val priority: Int, val order: Long, val started: AtomicBoolean, val body: () -> Unit) : Comparable<Job> {
-        override fun compareTo(other: Job): Int =
-            compareValuesBy(this, other, Job::priority, Job::order)
-    }
+    private class Flight(val future: CompletableFuture<Analysis>, val job: Pool.Job)
 
-    private class Flight(val future: CompletableFuture<Analysis>, val started: AtomicBoolean, val body: () -> Unit)
-
-    private val order = AtomicLong()
     private val inFlight = ConcurrentHashMap<String, Flight>()
-    private val lanes =
-        analyzers.associate { analyzer ->
-            val queue = PriorityBlockingQueue<Job>()
-            Thread.ofPlatform().name("lane-${analyzer.id}").daemon(true).start {
-                while (true) {
-                    val job = queue.take()
-                    if (job.started.compareAndSet(false, true)) {
-                        job.body()
-                    }
-                }
-            }
-            analyzer.id to queue
-        }
 
     val ids: List<String> = analyzers.map { it.id }
 
     fun submit(target: Target, priority: Int): Map<String, CompletableFuture<Analysis>> =
         analyzers.mapNotNull { analyzer -> submit(analyzer, target, priority)?.let { analyzer.id to it } }.toMap()
+
+    fun trim(idleMillis: Long, keep: Int) {
+        for (analyzer in analyzers) {
+            try {
+                analyzer.trim(idleMillis, keep)
+            } catch (failure: Exception) {
+                onError("${analyzer.id} trim", failure)
+            }
+        }
+    }
+
+    fun kept(): List<String> =
+        analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
     private fun submit(analyzer: Analyzer, target: Target, priority: Int): CompletableFuture<Analysis>? {
         val plan =
@@ -63,35 +52,32 @@ internal class Scheduler(
 
     private fun run(analyzer: Analyzer, target: Target, plan: Plan.Run, priority: Int): CompletableFuture<Analysis> {
         val key = sha256("$buildStamp|${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")
-        cache.get(key)?.let { return CompletableFuture.completedFuture(it) }
-        val queue = lanes.getValue(analyzer.id)
-        val created = AtomicBoolean()
-        val flight =
-            inFlight.computeIfAbsent(key) {
-                created.set(true)
-                val future = CompletableFuture<Analysis>()
-                Flight(future, AtomicBoolean()) {
-                    val analysis =
-                        try {
-                            plan.body()
-                        } catch (failure: Throwable) {
-                            onError(analyzer.id, failure)
-                            Analysis(Outcome.FAILED, emptyList(), failure.toString().take(300), 0, false)
-                        }
-                    try {
-                        cache.put(key, analysis)
-                    } catch (failure: Exception) {
-                        onError("cache", failure)
-                    }
-                    inFlight.remove(key)
-                    future.complete(analysis)
-                }
+        val known = inFlight[key]
+        if (known == null) {
+            cache.get(key)?.let { return CompletableFuture.completedFuture(it) }
+            if (priority >= SPECULATIVE && pool.backlog() > BACKLOG_LIMIT) {
+                return CompletableFuture.completedFuture(Analysis(Outcome.SKIPPED, emptyList(), "backlog", 0, false))
             }
-        if (created.get() && priority >= SPECULATIVE && queue.size > BACKLOG_LIMIT) {
-            inFlight.remove(key, flight)
-            return CompletableFuture.completedFuture(Analysis(Outcome.SKIPPED, emptyList(), "backlog", 0, false))
         }
-        queue.add(Job(priority, order.incrementAndGet(), flight.started, flight.body))
+        val flight =
+            known ?: inFlight.computeIfAbsent(key) {
+                val future = CompletableFuture<Analysis>()
+                Flight(future, pool.submit(priority, plan.lane) { future.complete(finish(analyzer, key, plan)) })
+            }
+        pool.promote(flight.job, priority)
         return flight.future
+    }
+
+    private fun finish(analyzer: Analyzer, key: String, plan: Plan.Run): Analysis {
+        val analysis =
+            try {
+                plan.body()
+            } catch (failure: Throwable) {
+                onError(analyzer.id, failure)
+                Analysis(Outcome.FAILED, emptyList(), failure.toString().take(300), 0, false)
+            }
+        cache.put(key, analysis)
+        inFlight.remove(key)
+        return analysis
     }
 }

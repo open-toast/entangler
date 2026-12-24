@@ -1,16 +1,21 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.Disk
+import com.toasttab.entangler.sha256
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
+import kotlin.io.path.deleteRecursively
 
-internal class Baselines(private val scratch: Path) {
-    private class Index(val stamp: String, val head: String, val tail: String, val ranges: Map<String, LongArray>)
+internal class Baselines(private val scratch: Path, private val disk: Disk) {
+    private class Index(val stamp: String, val head: String, val tail: String, val ranges: Map<String, LongArray>) {
+        val slices = ConcurrentHashMap<String, Path>()
+    }
 
-    private val indexes = HashMap<Path, Index>()
+    private val indexes = ConcurrentHashMap<Path, Index>()
 
     fun detekt(baseline: Path, fileName: String): Path =
         slice(baseline, fileName, ::indexDetekt)
@@ -18,14 +23,22 @@ internal class Baselines(private val scratch: Path) {
     fun lint(baseline: Path, relPath: String): Path =
         slice(baseline, relPath, ::indexLint)
 
-    @Synchronized
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    fun clear() {
+        scratch.resolve("baseline").deleteRecursively()
+    }
+
     private fun slice(baseline: Path, key: String, build: (String, String) -> Index): Path {
-        val stamp = stamp(baseline)
+        val stamp = disk.stamp(baseline)
+        indexes[baseline]?.takeIf { it.stamp == stamp }?.slices?.get(key)?.let { return it }
+        return write(baseline, stamp, key, build)
+    }
+
+    @Synchronized
+    private fun write(baseline: Path, stamp: String, key: String, build: (String, String) -> Index): Path {
         val index = indexes[baseline]?.takeIf { it.stamp == stamp } ?: build(stamp, Files.readString(baseline, Charsets.ISO_8859_1)).also { indexes[baseline] = it }
+        index.slices[key]?.let { return it }
         val slice = scratch.resolve("baseline/${sha256("$stamp|$key").take(24)}.xml")
-        if (slice.exists()) {
-            return slice
-        }
         slice.parent.createDirectories()
         val pending = slice.resolveSibling("${slice.fileName}.${Thread.currentThread().threadId()}")
         Files.newOutputStream(pending).use { out ->
@@ -45,6 +58,7 @@ internal class Baselines(private val scratch: Path) {
             out.write(index.tail.toByteArray(Charsets.ISO_8859_1))
         }
         Files.move(pending, slice, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        index.slices[key] = slice
         return slice
     }
 

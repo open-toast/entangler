@@ -24,11 +24,11 @@ start_worker() {
         done
     fi
     feature=$("$java_bin" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')
-    unsafe_access=""
+    access=""
     if [ "${feature:-0}" -ge 24 ] 2>/dev/null; then
-        unsafe_access="--sun-misc-unsafe-memory-access=allow"
+        access="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
     fi
-    nohup "$java_bin" $unsafe_access ${ENTANGLER_JAVA_OPTS:-} \
+    nohup "$java_bin" $access ${ENTANGLER_JAVA_OPTS:-} \
         -Xms64m "-Xmx${ENTANGLER_HEAP:-2g}" -XX:MaxMetaspaceSize=1g \
         -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \
         -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true \

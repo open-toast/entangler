@@ -5,17 +5,26 @@ detekt = "2.0.0-alpha.8"
 java-target = "21"
 java-toolchain = "27"
 kotlin = "2.5.0"
+kotlinx-benchmark = "0.4.16"
 kotlinx-serialization = "1.13.0"
 ktlint = "1.8.0"
+protokt = "1.0.0-beta.13"
 slf4j = "2.0.17"
+sqlite-jdbc = "3.50.3.0"
 
 [libraries]
 android-lint-cli = { module = "com.android.tools.lint:lint", version.ref = "android-lint" }
 detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test" }
+kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinx-benchmark" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 ktlint-cliRulesetCore = { module = "com.pinterest.ktlint:ktlint-cli-ruleset-core", version.ref = "ktlint" }
 ktlint-ruleEngine = { module = "com.pinterest.ktlint:ktlint-rule-engine", version.ref = "ktlint" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 
 [plugins]
+kotlin-allopen = { id = "org.jetbrains.kotlin.plugin.allopen", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlinx-benchmark = { id = "org.jetbrains.kotlinx.benchmark", version.ref = "kotlinx-benchmark" }
+protokt = { id = "com.toasttab.protokt.v1", version.ref = "protokt" }

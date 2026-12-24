@@ -1,37 +1,33 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.int
-import com.toasttab.entangler.list
-import com.toasttab.entangler.parseObject
-import com.toasttab.entangler.str
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
-internal class ResultCache(private val directory: Path, private val memoryLimit: Int) {
+internal class ResultCache(private val store: ResultStore?, private val memoryLimit: Int, private val onError: (String, Throwable) -> Unit) : AutoCloseable {
+    private class Change(val key: String, val analysis: Analysis?)
+
     private val memory =
         object : LinkedHashMap<String, Analysis>(256, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Analysis>): Boolean =
                 size > memoryLimit
         }
+    private val changes = LinkedBlockingQueue<Change>(QUEUE_LIMIT)
+    private val failures = AtomicInteger()
+
+    @Volatile
+    private var persisting = store != null
+
+    @Volatile
+    private var closed = false
+
+    private val writer = store?.let { Thread.ofPlatform().name("result-store").daemon(true).start { write(it) } }
 
     fun get(key: String): Analysis? {
         synchronized(memory) { memory[key] }?.let { return it }
-        val file = file(key)
-        if (!file.exists()) {
-            return null
-        }
-        val stored = runCatching { parseObject(file.readText())?.let(::decode) }.getOrNull() ?: return null
+        val stored = read(key) ?: return null
         synchronized(memory) { memory[key] = stored }
+        changes.offer(Change(key, null))
         return stored
     }
 
@@ -41,43 +37,80 @@ internal class ResultCache(private val directory: Path, private val memoryLimit:
         }
         val stored = analysis.asCached()
         synchronized(memory) { memory[key] = stored }
-        val file = file(key)
-        file.parent.createDirectories()
-        val pending = file.resolveSibling("${file.fileName}.${Thread.currentThread().threadId()}")
-        pending.writeText(encode(stored).toString())
-        Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        if (persisting) {
+            changes.offer(Change(key, stored))
+        }
     }
 
-    private fun file(key: String): Path =
-        directory.resolve("results/${key.take(2)}/$key.json")
+    fun rows(): Long {
+        if (store == null || !persisting) {
+            return -1
+        }
+        return try {
+            store.rows()
+        } catch (failure: Exception) {
+            failed("result store count", failure)
+            -1
+        }
+    }
 
-    private fun encode(analysis: Analysis): JsonObject =
-        buildJsonObject {
-            put("outcome", analysis.outcome.name)
-            put("note", analysis.note)
-            put("micros", analysis.micros)
-            putJsonArray("findings") {
-                for (finding in analysis.findings) {
-                    addJsonObject {
-                        put("analyzer", finding.analyzer)
-                        put("rule", finding.rule)
-                        put("message", finding.message)
-                        put("line", finding.line)
-                        put("column", finding.column)
-                    }
+    override fun close() {
+        closed = true
+        writer?.join(CLOSE_WAIT_MILLIS)
+        store?.close()
+    }
+
+    private fun read(key: String): Analysis? {
+        if (store == null || !persisting) {
+            return null
+        }
+        return try {
+            store.read(key).also { succeeded() }
+        } catch (failure: Exception) {
+            failed("result store read", failure)
+            null
+        }
+    }
+
+    private fun write(store: ResultStore) {
+        var purgedAt = 0L
+        while (persisting && (!closed || changes.isNotEmpty())) {
+            val first = changes.poll(POLL_MILLIS, TimeUnit.MILLISECONDS)
+            try {
+                if (first != null) {
+                    val batch = arrayListOf(first)
+                    changes.drainTo(batch, BATCH_LIMIT)
+                    store.write(batch.mapNotNull { change -> change.analysis?.let { change.key to it } }, batch.filter { it.analysis == null }.map { it.key })
                 }
+                if (System.currentTimeMillis() - purgedAt > PURGE_INTERVAL_MILLIS) {
+                    purgedAt = System.currentTimeMillis()
+                    store.purge()
+                }
+                succeeded()
+            } catch (failure: Exception) {
+                failed("result store write", failure)
             }
         }
+    }
 
-    private fun decode(stored: JsonObject): Analysis =
-        Analysis(
-            outcome = Outcome.valueOf(stored.str("outcome") ?: "FAILED"),
-            findings =
-                stored.list("findings").filterIsInstance<JsonObject>().map {
-                    Finding(it.str("analyzer").orEmpty(), it.str("rule").orEmpty(), it.str("message").orEmpty(), it.int("line") ?: 0, it.int("column") ?: 0)
-                },
-            note = stored.str("note"),
-            micros = (stored.int("micros") ?: 0).toLong(),
-            cached = true,
-        )
+    private fun succeeded() {
+        if (failures.get() != 0) {
+            failures.set(0)
+        }
+    }
+
+    private fun failed(what: String, failure: Exception) {
+        onError(what, failure)
+        if (failures.incrementAndGet() >= FAILURE_LIMIT) {
+            persisting = false
+            changes.clear()
+        }
+    }
 }
+
+private const val BATCH_LIMIT = 512
+private const val QUEUE_LIMIT = 10_000
+private const val POLL_MILLIS = 200L
+private const val CLOSE_WAIT_MILLIS = 2_000L
+private const val PURGE_INTERVAL_MILLIS = 3_600_000L
+private const val FAILURE_LIMIT = 5

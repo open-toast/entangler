@@ -1,5 +1,8 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,30 +29,39 @@ internal class ModuleClasspath(
     val lint: LintOptions,
     val origin: Path,
     val stamp: String,
-)
+) {
+    /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
+    val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
+}
 
 internal class ModuleModels {
     private class Parsed(val stamp: String, val classpath: ModuleClasspath)
 
+    private class Located(val root: Path, val directory: Path, val stamp: String)
+
     private val cache = ConcurrentHashMap<String, Parsed>()
+    private val located = Fresh<String, Located?>(FRESH_MILLIS)
     private val outputs = ConcurrentHashMap<String, List<Path>>()
 
     fun find(worktree: Worktree, module: String, test: Boolean): ModuleClasspath? {
+        val key = "${worktree.root}|$module|$test"
+        val model = located.get(key) { locate(worktree, module, test) } ?: return null
+        cache[key]?.takeIf { it.stamp == model.stamp }?.let { return it.classpath }
+        val classpath = parse(worktree, model.root, module, model.directory, test, model.stamp) ?: return null
+        cache[key] = Parsed(model.stamp, classpath)
+        return classpath
+    }
+
+    private fun locate(worktree: Worktree, module: String, test: Boolean): Located? {
         val models = worktree.profile.models
         val candidates = if (test) models.test else models.main
-        val located =
+        val (root, directory) =
             worktree.buildRoots()
                 .flatMap { root -> candidates.map { root to root.resolve("$module/$it") } }
                 .filter { it.second.resolve("module.xml").isRegularFile() }
                 .maxByOrNull { (root, directory) -> (if (root == worktree.root) Long.MAX_VALUE else Files.getLastModifiedTime(directory.resolve("module.xml")).toMillis()) }
                 ?: return null
-        val (root, directory) = located
-        val stamp = "${directory}:${Files.getLastModifiedTime(directory.resolve("module.xml")).toMillis()}"
-        val key = "${worktree.root}|$module|$test"
-        cache[key]?.takeIf { it.stamp == stamp }?.let { return it.classpath }
-        val classpath = parse(worktree, root, module, directory, test, stamp) ?: return null
-        cache[key] = Parsed(stamp, classpath)
-        return classpath
+        return Located(root, directory, "${directory}:${Files.getLastModifiedTime(directory.resolve("module.xml")).toMillis()}")
     }
 
     private fun parse(worktree: Worktree, root: Path, module: String, directory: Path, test: Boolean, stamp: String): ModuleClasspath? {

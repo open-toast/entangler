@@ -1,5 +1,7 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,22 +14,26 @@ internal class Toolchain(private val home: Home, private val log: (String) -> Un
     private class Versions(val stamp: Long, val values: Map<String, String>)
 
     private val versions = ConcurrentHashMap<Path, Versions>()
+    private val catalogs = Fresh<Path, Versions?>(FRESH_MILLIS)
+    private val directories = Fresh<Path, Boolean>(FRESH_MILLIS)
+    private val artifacts = Fresh<Pair<Path, String>, Path?>(FRESH_MILLIS)
     private val fetching = ConcurrentHashMap.newKeySet<String>()
 
-    fun version(worktree: Worktree, key: String): String? {
-        val catalog = worktree.root.resolve(worktree.profile.versionCatalog)
+    fun version(worktree: Worktree, key: String): String? =
+        catalogs.get(worktree.root.resolve(worktree.profile.versionCatalog), ::read)?.values?.get(key)
+
+    private fun read(catalog: Path): Versions? {
         if (!catalog.exists()) {
             return null
         }
         val stamp = Files.getLastModifiedTime(catalog).toMillis()
-        val known = versions[catalog]?.takeIf { it.stamp == stamp } ?: Versions(stamp, parse(catalog)).also { versions[catalog] = it }
-        return known.values[key]
+        return versions[catalog]?.takeIf { it.stamp == stamp } ?: Versions(stamp, parse(catalog)).also { versions[catalog] = it }
     }
 
     fun tool(worktree: Worktree, key: String): Path? {
         val version = version(worktree, key) ?: return null
         val directory = home.tools.resolve("$key-$version")
-        if (directory.isDirectory()) {
+        if (directories.get(directory) { it.isDirectory() }) {
             return directory
         }
         if (fetching.add("$key-$version")) {
@@ -49,9 +55,11 @@ internal class Toolchain(private val home: Home, private val log: (String) -> Un
         if (artifact == null) {
             return null
         }
-        val roots = worktree.buildRoots()
-        roots.first().resolve(artifact.path).takeIf { it.exists() }?.let { return it }
-        return roots.map { it.resolve(artifact.path) }.filter { it.exists() }.maxByOrNull { Files.getLastModifiedTime(it).toMillis() }
+        return artifacts.get(worktree.root to artifact.path) {
+            val roots = worktree.buildRoots()
+            roots.first().resolve(artifact.path).takeIf { it.exists() }
+                ?: roots.map { it.resolve(artifact.path) }.filter { it.exists() }.maxByOrNull { Files.getLastModifiedTime(it).toMillis() }
+        }
     }
 
     private fun parse(catalog: Path): Map<String, String> {

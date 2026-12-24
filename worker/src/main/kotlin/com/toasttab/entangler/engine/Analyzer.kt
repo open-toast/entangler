@@ -1,8 +1,8 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
-import java.security.MessageDigest
 
 internal data class Finding(val analyzer: String, val rule: String, val message: String, val line: Int, val column: Int)
 
@@ -38,23 +38,21 @@ internal sealed interface Plan {
 
     class Skip(val reason: String) : Plan
 
-    class Run(val fingerprint: String, val body: () -> Analysis) : Plan
+    class Run(val fingerprint: String, val lane: String?, val body: () -> Analysis) : Plan
 }
 
 internal interface Analyzer {
     val id: String
 
     fun plan(target: Target): Plan
-}
 
-internal fun sha256(text: String): String =
-    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
-
-internal fun stamp(vararg files: Path?): String =
-    files.joinToString("|") { file ->
-        val probe = file?.toFile()
-        if (probe == null || !probe.exists()) "-" else "${probe.path}:${probe.lastModified()}:${probe.length()}"
+    fun trim(idleMillis: Long, keep: Int) {
     }
+
+    /** Returns a description of the resources the analyzer keeps between requests, or null if it keeps none. */
+    fun kept(): String? =
+        null
+}
 
 internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null)
 

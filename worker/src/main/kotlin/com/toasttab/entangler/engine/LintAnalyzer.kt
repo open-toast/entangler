@@ -5,12 +5,11 @@ import com.toasttab.entangler.workspace.LintProfile
 import com.toasttab.entangler.workspace.ModuleClasspath
 import org.w3c.dom.Element
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
-import kotlin.io.path.writeText
 
 internal class LintAnalyzer(private val host: Host) : Analyzer {
     override val id = "lint"
@@ -22,17 +21,21 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         val checks: Path?,
         val baseline: Path?,
         val classpath: ModuleClasspath,
+        val lane: String,
     )
 
     private data class Issue(val id: String, val severity: String, val message: String, val file: String, val line: Int, val column: Int)
 
     private class Report(val exit: Int, val issues: List<Issue>?)
 
-    private val loaders = Loaders(1)
-    private val bridgeFailures = AtomicInteger()
+    private val loaders = Loaders(LOADER_LIMIT, host.disk)
+    private val breaker = Breaker(BRIDGE_FAILURE_LIMIT, BRIDGE_REST_MILLIS)
+    private val lintCache = host.home.cache.resolve("lint").createDirectories()
+    private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
+        val disk = host.disk
         val profile = worktree.profile.lint ?: return Plan.NotApplicable
         if (!profile.files.covers(target.relPath)) {
             return Plan.NotApplicable
@@ -43,15 +46,17 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             return Plan.Skip("no worktree has built ${profile.checks.path}")
         }
         val classpath = host.classpath(target).getOrElse { return Plan.Skip(it.message.orEmpty()) }
-        val baseline = profile.baseline?.let { worktree.root.resolve(it) }?.takeIf { it.exists() }
+        val baseline = profile.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = profile.config?.let { worktree.root.resolve(it) }
-        val bridge = host.home.bridges.resolve("bridge-lint.jar").takeIf { it.exists() }
-        val pooling = bridge != null && target.relPath.endsWith(".kt") && bridgeFailures.get() < BRIDGE_FAILURE_LIMIT
+        val bridge = host.home.bridges.resolve("bridge-lint.jar").takeIf(disk::exists)
+        val pooling = bridge != null && target.relPath.endsWith(".kt") && breaker.allows()
         val path = if (pooling) host.settings.lintPath() else EnginePath.CLI
-        val toolClasspath = jars(tool) + listOfNotNull(bridge)
-        val inputs = Inputs(target, profile, toolClasspath, checks, baseline, classpath)
-        val fingerprint = listOf(path.name, stamp(*toolClasspath.toTypedArray()), stamp(checks, config, baseline), classpath.stamp).joinToString("#")
-        return Plan.Run(fingerprint) {
+        val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val lane = if (path == EnginePath.BRIDGE) "lint:${classpath.identity}" else CLI_LANE
+        val inputs = Inputs(target, profile, toolClasspath, checks, baseline, classpath, lane)
+        val settings = listOf(checks, config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
+        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), disk.identity(settings), classpath.identity).joinToString("#")
+        return Plan.Run(fingerprint, lane) {
             timed {
                 when (path) {
                     EnginePath.CLI -> verdict(inputs, run(inputs, pooled = false))
@@ -62,24 +67,37 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         }
     }
 
+    override fun trim(idleMillis: Long, keep: Int) {
+        command(mapOf("command" to "trim", "idleMillis" to idleMillis, "keep" to keep))
+    }
+
+    override fun kept(): String =
+        "${command(mapOf("command" to "count")).sumOf { it["count"] as Int }} sessions"
+
+    private fun command(request: Map<String, Any?>): List<Map<String, Any?>> =
+        loaders.all().map { hosted -> withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) } }
+
+    private fun directoryConfigs(target: Target): List<String> =
+        generateSequence(target.relPath.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }.map { "$it/lint.xml" }.toList()
+
     private fun bridgeOrCli(inputs: Inputs): Verdict {
         val fast =
             try {
                 run(inputs, pooled = true)
             } catch (failure: Throwable) {
                 host.report("lint bridge failed on ${inputs.target.relPath}, using the command-line entry point: ${describe(failure)}")
-                bridgeFailures.incrementAndGet()
+                breaker.failed()
                 return verdict(inputs, run(inputs, pooled = false))
             }
         val internal = fast.issues?.filter { it.id == INTERNAL_ERROR }
         if (internal != null && internal.isEmpty()) {
-            bridgeFailures.set(0)
+            breaker.succeeded()
             return verdict(inputs, fast)
         }
         val reference = run(inputs, pooled = false)
         if (reference.issues?.filter { it.id == INTERNAL_ERROR } != internal) {
             host.report("lint bridge hit an internal error on ${inputs.target.relPath} that the command-line entry point did not: ${internal?.firstOrNull()?.message?.take(300)}")
-            bridgeFailures.incrementAndGet()
+            breaker.failed()
         }
         return verdict(inputs, reference)
     }
@@ -115,30 +133,27 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         return Verdict(Outcome.OK, findings)
     }
 
+    /**
+     * Run the bridge only in the lane the plan named. Jobs in that lane share the same tree and compiler environment.
+     */
     private fun run(inputs: Inputs, pooled: Boolean): Report =
-        host.shadows.create(inputs.target).use { shadow ->
+        (if (pooled) host.shadows.kept(inputs.lane, inputs.target) else host.shadows.create(inputs.target)).use { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
             val root = target.worktree.root
-            val config = inputs.profile.config?.let { host.shadows.mirror(shadow, root, it) }
-            var directory = target.relPath.substringBeforeLast('/', "")
-            while (directory.isNotEmpty()) {
-                host.shadows.mirror(shadow, root, "$directory/lint.xml")
-                directory = directory.substringBeforeLast('/', "")
-            }
+            val config = inputs.profile.config?.let { shadow.mirror(root.resolve(it), it) }
+            directoryConfigs(target).forEach { shadow.mirror(root.resolve(it), it) }
             val report = shadow.root.resolve("lint-report.xml")
-            val descriptor = shadow.root.resolve("lint-project.xml")
             val manifest =
                 classpath.manifest?.let { facts ->
-                    shadow.root.resolve("${classpath.module}/AndroidManifest.xml").also {
-                        it.writeText(
-                            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"${escape(facts.packageName)}\">" +
-                                "<uses-sdk android:minSdkVersion=\"${escape(facts.minSdk)}\" android:targetSdkVersion=\"${escape(facts.targetSdk)}\"/></manifest>\n"
-                        )
-                    }
+                    shadow.write(
+                        "${classpath.module}/AndroidManifest.xml",
+                        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"${escape(facts.packageName)}\">" +
+                            "<uses-sdk android:minSdkVersion=\"${escape(facts.minSdk)}\" android:targetSdkVersion=\"${escape(facts.targetSdk)}\"/></manifest>\n",
+                    )
                 }
-            descriptor.writeText(descriptor(shadow, target, classpath, inputs.checks, manifest))
-            val cache = host.home.cache.resolve("lint").createDirectories()
+            val descriptor = shadow.write("lint-project.xml", descriptor(shadow, target, classpath, inputs.checks, manifest))
+            val cache = lintCache
             val args = arrayListOf("--project", descriptor.toString(), "--xml", report.toString(), "--quiet", "--offline", "--nolines", "--exitcode", "--fullpath")
             args += listOf("--cache-dir", cache.toString())
             if (config != null) {
@@ -161,16 +176,16 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             if (options.warningsAsErrors) {
                 args += "-Werror"
             }
-            val hosted = loaders.get(inputs.toolClasspath)
+            val hosted = loaders.get(inputs.toolClasspath, emptyList())
             val exit =
                 withContextLoader(hosted.loader) {
                     if (pooled) {
                         val request =
                             mapOf(
                                 "args" to args,
-                                "environment" to environment(classpath),
+                                "environment" to classpath.identity,
                                 "limit" to host.settings.sessionLimit,
-                                "empty" to host.home.scratch.resolve("empty").createDirectories().toString(),
+                                "empty" to emptyDirectory.toString(),
                                 "path" to shadow.file.toString(),
                                 "content" to target.content,
                             )
@@ -182,7 +197,9 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
                         main.getMethod("run", Array<String>::class.java).invoke(main.getDeclaredConstructor().newInstance(), args.toTypedArray()) as Int
                     }
                 }
-            Report(exit, if (report.exists()) issues(report, shadow) else null)
+            val issues = if (report.exists()) issues(report, shadow) else null
+            report.deleteIfExists()
+            Report(exit, issues)
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {
@@ -200,9 +217,6 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             )
         }
     }
-
-    private fun environment(classpath: ModuleClasspath): String =
-        sha256(listOf(classpath.stamp, classpath.module, classpath.test, classpath.android, classpath.compileTarget, classpath.boot, classpath.entries).joinToString("|"))
 
     private fun descriptor(shadow: Shadow, target: Target, classpath: ModuleClasspath, checks: Path?, manifest: Path?): String =
         buildString {
@@ -240,5 +254,8 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val BRIDGE = "com.toasttab.entangler.bridge.lint.LintBridge"
+private const val CLI_LANE = "lint-cli"
 private const val INTERNAL_ERROR = "LintError"
 private const val BRIDGE_FAILURE_LIMIT = 3
+private const val BRIDGE_REST_MILLIS = 300_000L
+private const val LOADER_LIMIT = 2

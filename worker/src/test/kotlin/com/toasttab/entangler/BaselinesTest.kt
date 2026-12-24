@@ -39,7 +39,7 @@ private const val LINT =
 
 class BaselinesTest {
     private val directory = Files.createTempDirectory("baselines")
-    private val baselines = Baselines(directory.resolve("scratch"))
+    private val baselines = Baselines(directory.resolve("scratch"), Disk())
 
     @Test
     fun `detekt copies only ids that name the file byte for byte`() {
