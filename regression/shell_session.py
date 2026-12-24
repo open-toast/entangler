@@ -7,7 +7,7 @@ commands change into <worktree>, and writes the scratch file there as those comm
 
 - the problems a shell command wrote are told at a later shell command;
 - Gradle tasks the analyzers stand in for are answered in place of running, with the problems the branch introduces;
-- the same command repeated unchanged is let run;
+- the same command repeated unchanged gets the same answer, and one that carries ENTANGLER_RUN=1 is let run;
 - the formatting task is answered with the format command, and that command rewrites the file as Spotless would;
 - a stop is not blocked once the file is clean.
 
@@ -74,7 +74,8 @@ def main():
         checks.expect(kind == "refused", "%s are answered in place of running" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
         checks.expect(all(task in answer for task in scratch.CHECK_TASKS) and "(1)" in answer, "the answer names the tasks and the one file the branch changes", answer)
         checks.expect(scratch.DETEKT_RULE in answer and scratch.LINT_RULE not in answer, "it holds detekt's findings and not those of lint, which was not asked for", answer)
-        checks.expect(hook("PreToolUse", gradle)[0] != "refused", "the same command repeated unchanged is let run")
+        checks.expect(hook("PreToolUse", gradle) == (kind, answer), "the same command repeated unchanged gets the same answer")
+        checks.expect(hook("PreToolUse", gradle.replace("./gradlew", "ENTANGLER_RUN=1 ./gradlew"))[0] != "refused", "a command that carries ENTANGLER_RUN=1 is let run")
 
         shell(scratch.CLEAN)
         kind, answer = hook("PreToolUse", gradle)
@@ -92,7 +93,7 @@ def main():
         kind, reason = hook("Stop")
         checks.expect(kind != "blocked", "a stop is not blocked once the file is clean", reason)
         recorded = [event["tasks"] for event in scratch.events_of(session) if event.get("tasks")]
-        checks.expect(sum(1 for tasks in recorded if tasks["answered"]) == 4 and sum(1 for tasks in recorded if not tasks["answered"]) == 1, "the event log records four answers and one request let run", recorded)
+        checks.expect(sum(1 for tasks in recorded if tasks["answered"]) == 5 and sum(1 for tasks in recorded if not tasks["answered"]) == 1, "the event log records five answers and one request let run", recorded)
     finally:
         if os.path.exists(path):
             os.remove(path)

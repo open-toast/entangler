@@ -32,8 +32,6 @@ internal class Checkout(val worktree: Worktree) {
     var survey: CompletableFuture<Survey>? = null
 
     var repoBaseline: CompletableFuture<Analysis?>? = null
-
-    var answered: String? = null
 }
 
 internal class Session(val id: String, val harness: String) {

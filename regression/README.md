@@ -13,7 +13,7 @@ What `shell_session.py` holds the worker to:
 
 1. Problems a shell command wrote are told at a later shell command.
 2. Gradle tasks the analyzers stand in for are answered in place of running, with the problems the branch introduces and only those of the analyzers asked for.
-3. The same command repeated unchanged is let run.
+3. The same command repeated unchanged gets the same answer, and one that carries `ENTANGLER_RUN=1` is let run.
 4. The formatting task is answered with the format command, which rewrites the file as Spotless would.
 5. A stop is not blocked once the file is clean.
 

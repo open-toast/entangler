@@ -371,21 +371,17 @@ internal class Guidance(
             return null
         }
         val names = asked.filter { name -> covered.any { name in it.names } }.distinct()
-        val review = review(checkout.worktree, covered)
-        val request = "${names.sorted()}|${review.files.sorted()}|${review.findings?.size}"
-        val insisted = review.findings != null && checkout.answered == request
-        checkout.answered = if (review.findings == null || insisted) null else request
-        val why = if (insisted) "asked again" else review.why
+        val review = if (OVERRIDE in event.command.orEmpty()) Review("the command carries $OVERRIDE", emptyList(), null) else review(checkout.worktree, covered)
         record.tasks =
             buildJsonObject {
                 put("asked", names.joinToString(" "))
-                put("answered", review.findings != null && !insisted)
-                put("why", why)
+                put("answered", review.findings != null)
+                put("why", review.why)
                 put("files", review.files.size)
                 put("findings", review.findings?.size ?: 0)
             }
-        metrics.record("gradle tasks|${if (review.findings != null && !insisted) "answered" else "let run, $why"}", 1)
-        return review.findings?.takeUnless { insisted }?.let { stoodIn(checkout.worktree, names, covered, review.files, it) to it }
+        metrics.record("gradle tasks|${if (review.findings != null) "answered" else "let run, ${review.why}"}", 1)
+        return review.findings?.let { stoodIn(checkout.worktree, names, covered, review.files, it) to it }
     }
 
     private fun review(worktree: Worktree, covered: List<TaskProfile>): Review {
@@ -448,7 +444,8 @@ internal class Guidance(
                 append("It rewrites those files as ${names.filter { name -> covered.any { it.formats && name in it.names } }.joinToString(", ")} would.\n")
             }
             append(if (findings.isEmpty()) "Leave $tasks out" else "Fix them, then leave $tasks out")
-            append(" when you run this command again: through Gradle they would only repeat this. To run them anyway, repeat the command as it is.\n")
+            append(" when you run this command again: through Gradle they would only repeat this.\n")
+            append("Only if the person asked for the Gradle run itself, put $OVERRIDE in front of the command.\n")
         }
 
     private fun state(session: Session, file: Path): FileState? {
@@ -565,6 +562,7 @@ private const val MAX_FINDINGS = 15
 private const val MAX_MESSAGE = 300
 private const val MAX_DISCOVERED = 40
 private const val MAX_REVIEWED = 40
+private const val OVERRIDE = "ENTANGLER_RUN=1"
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java")
 private val ANALYZER_NAMES = mapOf("ktlint" to "ktlint as Spotless runs it", "detekt" to "detekt", "detekt-tr" to "detekt with type resolution", "lint" to "Android lint")

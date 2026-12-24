@@ -45,6 +45,8 @@ Commands that need a worker start it if absent. Bare `bin/entangler` prints the 
 | `cli` | Use the analyzer's stock command-line entry point |
 | `verify` | Run both, log differences and use the command-line answer |
 
+In mode `on`, a shell command that asks Gradle for tasks the profile lists is answered in place of running. A command that carries `ENTANGLER_RUN=1`, as in `ENTANGLER_RUN=1 ./gradlew detekt`, runs as asked, and the event log records it. In mode `shadow` the answer is computed and logged, and the command runs.
+
 Mode and analyzer-path switches take effect while the worker runs. They apply to this worker, not one agent session. Startup environment settings require a worker restart.
 
 ## Report

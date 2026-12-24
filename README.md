@@ -101,10 +101,11 @@ When a shell command asks Gradle for tasks the analyzers stand in for (in largea
 ```text
 entangler ran ktlint as Spotless runs it, detekt in place of spotlessCheck, detekt: the same analyzers, rules and configuration, on the source files this branch changes (3).
 The branch introduces no problems.
-Leave spotlessCheck, detekt out when you run this command again: through Gradle they would only repeat this. To run them anyway, repeat the command as it is.
+Leave spotlessCheck, detekt out when you run this command again: through Gradle they would only repeat this.
+Only if the person asked for the Gradle run itself, put ENTANGLER_RUN=1 in front of the command.
 ```
 
-The branch is what differs from where it left the default branch of `origin`, committed or not. The tasks run as asked when the branch changes something they read and the analyzers do not, when an analyzer could not check a changed file, and when the same command is repeated unchanged. For a formatting task the answer names `bin/entangler format <file>...`, which rewrites files as Spotless would.
+The branch is what differs from where it left the default branch of `origin`, committed or not. The tasks run as asked when the branch changes something they read and the analyzers do not, when an analyzer could not check a changed file, and when the command carries `ENTANGLER_RUN=1`. A refused command does not run at all, so an edit bundled into it has to be run again. For a formatting task the answer names `bin/entangler format <file>...`, which rewrites files as Spotless would.
 
 A blocked stop begins: “This repository's static analysis still reports problems your changes introduced. Fix them before finishing.” Findings present in the starting content or already delivered are withheld. Late results arrive with a later tool call, prompt or stop. Lint findings are withheld when typed detekt finds compiler errors in the same content.
 
