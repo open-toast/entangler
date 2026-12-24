@@ -55,7 +55,7 @@ internal class ResultCache(private val directory: Path, private val memoryLimit:
         buildJsonObject {
             put("outcome", analysis.outcome.name)
             put("note", analysis.note)
-            put("millis", analysis.millis)
+            put("micros", analysis.micros)
             putJsonArray("findings") {
                 for (finding in analysis.findings) {
                     addJsonObject {
@@ -77,7 +77,7 @@ internal class ResultCache(private val directory: Path, private val memoryLimit:
                     Finding(it.str("analyzer").orEmpty(), it.str("rule").orEmpty(), it.str("message").orEmpty(), it.int("line") ?: 0, it.int("column") ?: 0)
                 },
             note = stored.str("note"),
-            millis = (stored.int("millis") ?: 0).toLong(),
+            micros = (stored.int("micros") ?: 0).toLong(),
             cached = true,
         )
 }

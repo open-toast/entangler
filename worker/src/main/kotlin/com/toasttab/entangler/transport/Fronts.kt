@@ -16,6 +16,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.addJsonObject
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -30,7 +31,12 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class Fronts(private val hook: (HookEvent) -> String, private val admin: (List<String>) -> String, private val onError: (String, Throwable) -> Unit) {
+internal class Fronts(
+    private val hook: (HookEvent) -> String,
+    private val admin: (List<String>) -> String,
+    private val check: (String, String) -> String,
+    private val onError: (String, Throwable) -> Unit,
+) {
     private val pool = Executors.newCachedThreadPool { Thread.ofPlatform().name("front").daemon(true).unstarted(it) }
 
     val mcpConnections = AtomicInteger()
@@ -96,11 +102,13 @@ internal class Fronts(private val hook: (HookEvent) -> String, private val admin
             }
             return
         }
-        val words = readLine(input).split(' ').filter { it.isNotEmpty() }
+        val line = readLine(input)
+        val words = line.split(' ').filter { it.isNotEmpty() }
         val reply =
             when (words.firstOrNull()) {
                 "HOOK" -> readJsonObject(input)?.let(::parseObject)?.let { answer(words.getOrElse(1) { "claude" }, it) } ?: "{}"
                 "CMD" -> admin(words.drop(1))
+                "CHECK" -> checkContent(line, input)
                 else -> ""
             }
         output.write(reply.toByteArray())
@@ -171,6 +179,12 @@ internal class Fronts(private val hook: (HookEvent) -> String, private val admin
             }
         }
 
+    private fun checkContent(line: String, input: InputStream): String {
+        val header = line.removePrefix("CHECK").trim()
+        val length = header.substringBefore(' ').toIntOrNull() ?: return ""
+        return check(header.substringAfter(' '), input.readNBytes(length).toString(Charsets.UTF_8))
+    }
+
     private fun answer(harness: String, payload: JsonObject): String =
         try {
             hook(HookEvent.parse(harness, payload))
@@ -180,13 +194,13 @@ internal class Fronts(private val hook: (HookEvent) -> String, private val admin
         }
 
     private fun readLine(input: InputStream): String {
-        val line = StringBuilder()
+        val line = ByteArrayOutputStream()
         while (true) {
             val byte = input.read()
             if (byte < 0 || byte == '\n'.code) {
-                return line.toString()
+                return line.toString(Charsets.UTF_8)
             }
-            line.append(byte.toChar())
+            line.write(byte)
         }
     }
 }

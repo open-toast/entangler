@@ -7,7 +7,7 @@ internal class RepoChecks(private val host: Host) {
     private val loaders = Loaders(1)
 
     @Synchronized
-    fun run(worktree: Worktree): Analysis? {
+    fun run(worktree: Worktree, observe: (String, Long) -> Unit): Analysis? {
         val profile = worktree.profile.repoChecks ?: return null
         val distribution = host.toolchain.built(worktree, profile.distribution) ?: return null
         val loader = loaders.get(jars(distribution)).loader
@@ -22,6 +22,7 @@ internal class RepoChecks(private val host: Host) {
                 val failures = ArrayList<String>()
                 for (check in checks.filterNotNull()) {
                     val name = check.call("getName").toString()
+                    val started = System.nanoTime()
                     try {
                         val result = check.javaClass.getMethod("run", contextClass, Path::class.java).invoke(check, context, worktree.root)!!
                         (result.call("getViolations") as List<*>).filterNotNull().mapTo(findings) { violation ->
@@ -30,6 +31,7 @@ internal class RepoChecks(private val host: Host) {
                     } catch (failure: ReflectiveOperationException) {
                         failures += "$name: ${failure.cause ?: failure}"
                     }
+                    observe(name, (System.nanoTime() - started) / 1_000)
                 }
                 Verdict(Outcome.OK, findings, failures.takeIf { it.isNotEmpty() }?.joinToString("; "))
             }

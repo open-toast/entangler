@@ -15,9 +15,9 @@ internal enum class Outcome {
     FAILED,
 }
 
-internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val millis: Long, val cached: Boolean) {
+internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val micros: Long, val cached: Boolean) {
     fun asCached(): Analysis =
-        Analysis(outcome, findings, note, millis, true)
+        Analysis(outcome, findings, note, micros, true)
 }
 
 internal class Source(val relPath: String, val content: String) {
@@ -61,5 +61,5 @@ internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val no
 internal inline fun timed(block: () -> Verdict): Analysis {
     val start = System.nanoTime()
     val verdict = block()
-    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000_000, false)
+    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false)
 }

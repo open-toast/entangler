@@ -23,8 +23,10 @@ import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -32,6 +34,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -64,8 +67,9 @@ internal class Worker(private val home: Home) {
         )
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12))
-    private val guidance = Guidance(worktrees, scheduler, RepoChecks(host), sessions, events, settings)
-    private val fronts = Fronts(guidance::handle, ::admin, ::fail)
+    private val repoChecks = RepoChecks(host)
+    private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings)
+    private val fronts = Fronts(guidance::handle, ::admin, ::timings, ::fail)
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
 
     fun serve() {
@@ -99,6 +103,7 @@ internal class Worker(private val home: Home) {
             "status" -> status()
             "report" -> Report.render(events.file)
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
+            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it)) } ?: "usage: repo-check <worktree>\n"
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
             "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
             "lint" -> switch(home.lintPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.lintPath().name)
@@ -113,7 +118,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report check mode detekt lint register unregister install uninstall stop\n"
+            else -> "commands: status report check repo-check mode detekt lint register unregister install uninstall stop\n"
         }
 
     private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
@@ -135,11 +140,49 @@ internal class Worker(private val home: Home) {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
                 val analysis = future.get(5, TimeUnit.MINUTES)
-                val source = if (analysis.cached) "cached" else "${analysis.millis} ms"
+                val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.micros / 1000.0)
                 append("  %-10s %-9s %-9s %s\n".format(analyzer, analysis.outcome, source, analysis.note.orEmpty()))
                 analysis.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }
         }
+    }
+
+    private fun repoCheck(directory: Path): String {
+        val worktree = worktrees.at(directory) ?: return "$directory: not in a registered repository\n"
+        val checks = ArrayList<Pair<String, Long>>()
+        val analysis = repoChecks.run(worktree) { name, micros -> checks += name to micros } ?: return "no repo checks are built for ${worktree.root}\n"
+        return buildString {
+            append("repo-check %s %.1f ms, %d findings%s\n".format(analysis.outcome, analysis.micros / 1000.0, analysis.findings.size, analysis.note?.let { ", $it" }.orEmpty()))
+            checks.sortedByDescending { it.second }.forEach { (name, micros) -> append("  %8.1f ms  %s\n".format(micros / 1000.0, name)) }
+            analysis.findings.take(20).forEach { append("    ${it.rule}: ${it.message.take(200)}\n") }
+        }
+    }
+
+    private fun timings(path: String, content: String): String {
+        val (worktree, relPath) = worktrees.find(Path.of(path)) ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
+        val start = System.nanoTime()
+        val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
+        val planned = System.nanoTime()
+        val finished = ConcurrentHashMap<String, Long>()
+        analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = System.nanoTime() } }
+        return buildJsonObject {
+            put("path", relPath)
+            put("planMicros", (planned - start) / 1_000)
+            putJsonArray("analyses") {
+                for ((analyzer, future) in analyses) {
+                    val analysis = future.get(5, TimeUnit.MINUTES)
+                    addJsonObject {
+                        put("analyzer", analyzer)
+                        put("outcome", analysis.outcome.name)
+                        put("cached", analysis.cached)
+                        put("runMicros", analysis.micros)
+                        put("totalMicros", ((finished[analyzer] ?: System.nanoTime()) - start) / 1_000)
+                        put("findings", analysis.findings.size)
+                        put("note", analysis.note)
+                    }
+                }
+            }
+        }.toString()
     }
 
     private fun status(): String {
