@@ -10,7 +10,9 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.locks.ReentrantLock
 
-internal class Snapshot(val content: String, val hash: String, val analyses: Map<String, CompletableFuture<Analysis>>)
+internal class Snapshot(val content: String, val hash: String, val analyses: Map<String, CompletableFuture<Analysis>>) {
+    var compileCheck: CompletableFuture<Analysis>? = null
+}
 
 internal class FileState(val worktree: Worktree, val relPath: String) {
     var baseline: Snapshot? = null

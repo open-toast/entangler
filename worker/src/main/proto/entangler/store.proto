@@ -8,6 +8,7 @@ message StoredAnalysis {
   optional string note = 2;
   int64 micros = 3;
   repeated StoredFinding findings = 4;
+  optional bool compiles = 5;
 }
 
 enum StoredOutcome {

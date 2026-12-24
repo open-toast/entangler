@@ -172,18 +172,22 @@ internal class Guidance(
                 val analysis = await(future, deadline)
                 val baselineFuture = state.baseline?.analyses?.get(analyzer)
                 val baseline = baselineFuture?.let { await(it, deadline) }
-                val trusted = trusted(current, analyzer, deadline)
-                if (analysis == null || (baselineFuture != null && baseline == null) || trusted == null) {
+                if (analysis == null || (baselineFuture != null && baseline == null)) {
+                    record.pending++
+                    continue
+                }
+                val new = introduced(analysis.findings, current.content, baseline?.findings.orEmpty(), state.baseline?.content)
+                val trusted = if (new.isEmpty()) analysis.outcome != Outcome.DEGRADED else trusted(state, current, analyzer, analysis, deadline)
+                if (trusted == null) {
                     record.pending++
                     continue
                 }
                 state.folded += key
                 record.analyses += describe(state, analyzer, analysis)
-                if (analysis.outcome == Outcome.DEGRADED || !trusted) {
+                if (!trusted) {
                     record.withheld += analysis.findings.size
                     continue
                 }
-                val new = introduced(analysis.findings, current.content, baseline?.findings.orEmpty(), state.baseline?.content)
                 new.zip(keys(new, lines)).forEach { (finding, key) ->
                     if (state.delivered.putIfAbsent(key, finding) == null) {
                         fresh += state to finding
@@ -197,22 +201,28 @@ internal class Guidance(
     private fun unresolved(state: FileState): List<Finding> {
         val current = state.current ?: return emptyList()
         return current.analyses.flatMap { (analyzer, future) ->
-            val analysis = future.getNow(null)
-            val trusted = trusted(current, analyzer, 0)
-            if (analysis == null || analysis.outcome == Outcome.DEGRADED || trusted != true) {
-                emptyList()
-            } else {
-                introduced(analysis.findings, current.content, state.baseline?.analyses?.get(analyzer)?.getNow(null)?.findings.orEmpty(), state.baseline?.content)
-            }
+            val analysis = future.getNow(null) ?: return@flatMap emptyList()
+            val new = introduced(analysis.findings, current.content, state.baseline?.analyses?.get(analyzer)?.getNow(null)?.findings.orEmpty(), state.baseline?.content)
+            if (new.isNotEmpty() && trusted(state, current, analyzer, analysis, 0) == true) new else emptyList()
         }
     }
 
-    private fun trusted(snapshot: Snapshot, analyzer: String, deadline: Long): Boolean? {
+    private fun trusted(state: FileState, snapshot: Snapshot, analyzer: String, analysis: Analysis, deadline: Long): Boolean? {
+        if (analysis.outcome == Outcome.DEGRADED) {
+            return false
+        }
         if (analyzer != "lint") {
             return true
         }
-        val gate = snapshot.analyses["detekt-tr"] ?: return true
-        return await(gate, deadline)?.let { it.outcome == Outcome.OK }
+        val typed = await(snapshot.analyses[TYPED] ?: return true, deadline) ?: return null
+        if (typed.outcome != Outcome.OK || typed.compiles == true) {
+            return typed.outcome == Outcome.OK
+        }
+        val check =
+            snapshot.compileCheck
+                ?: scheduler.submit(TYPED, Target(state.worktree, state.relPath, snapshot.content, compileCheck = true), URGENT)?.also { snapshot.compileCheck = it }
+                ?: return false
+        return await(check, deadline)?.let { it.outcome == Outcome.OK }
     }
 
     private fun repoIntroduced(session: Session, worktree: Worktree, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
@@ -326,6 +336,7 @@ internal class Guidance(
             put("cached", analysis.cached)
             put("findings", analysis.findings.size)
             put("note", analysis.note)
+            analysis.compiles?.let { put("compiles", it) }
         }
 
     private fun entry(event: HookEvent, mode: Mode, started: Long, record: Record, fresh: List<Pair<FileState, Finding>>, blocked: Boolean): JsonObject =
@@ -361,6 +372,7 @@ internal class Guidance(
         }
 }
 
+private const val TYPED = "detekt-tr"
 private const val EDIT_HEADER = "This repository's static analysis reports problems this edit introduced. Fix them now."
 private const val STOP_HEADER = "This repository's static analysis still reports problems your changes introduced. Fix them before finishing."
 private const val MAX_FINDINGS = 15

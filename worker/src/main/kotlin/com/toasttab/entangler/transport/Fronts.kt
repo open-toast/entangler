@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class Fronts(
     private val hook: (HookEvent) -> String,
     private val admin: (List<String>) -> String,
-    private val check: (String, String) -> String,
+    private val check: (String, String, Boolean) -> String,
     private val onError: (String, Throwable) -> Unit,
 ) {
     private val pool = Executors.newCachedThreadPool { Thread.ofPlatform().name("front").daemon(true).unstarted(it) }
@@ -180,9 +180,10 @@ internal class Fronts(
         }
 
     private fun checkContent(line: String, input: InputStream): String {
-        val header = line.removePrefix("CHECK").trim()
+        val words = line.removePrefix("CHECK").trim()
+        val header = words.removePrefix("compiled ")
         val length = header.substringBefore(' ').toIntOrNull() ?: return ""
-        return check(header.substringAfter(' '), input.readNBytes(length).toString(Charsets.UTF_8))
+        return check(header.substringAfter(' '), input.readNBytes(length).toString(Charsets.UTF_8), header != words)
     }
 
     private fun answer(harness: String, payload: JsonObject): String =

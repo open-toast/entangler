@@ -33,6 +33,9 @@ internal class Scheduler(
         return analyzers.mapNotNull { analyzer -> submit(analyzer, target, priority)?.let { analyzer.id to it } }.toMap()
     }
 
+    fun submit(id: String, target: Target, priority: Int): CompletableFuture<Analysis>? =
+        analyzers.firstOrNull { it.id == id }?.let { submit(it, target, priority) }
+
     fun trim(idleMillis: Long, keep: Int) {
         for (analyzer in analyzers) {
             try {

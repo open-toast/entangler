@@ -200,7 +200,7 @@ internal class Worker(private val home: Home) {
     private fun check(file: Path): String {
         val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
-        val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
+        val analyses = scheduler.submit(Target(worktree, relPath, content, compileCheck = true), URGENT)
         return buildString {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
@@ -227,11 +227,11 @@ internal class Worker(private val home: Home) {
         }
     }
 
-    private fun timings(path: String, content: String): String {
+    private fun timings(path: String, content: String, compileCheck: Boolean): String {
         keepWarm.touch()
         val (worktree, relPath) = worktrees.find(Path.of(path)) ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
         val start = System.nanoTime()
-        val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
+        val analyses = scheduler.submit(Target(worktree, relPath, content, compileCheck = compileCheck), URGENT)
         val planned = System.nanoTime()
         val finished = ConcurrentHashMap<String, Long>()
         analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = System.nanoTime() } }
