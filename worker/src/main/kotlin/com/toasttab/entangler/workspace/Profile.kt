@@ -23,7 +23,6 @@ internal class Profile(source: JsonObject) {
 internal class TaskProfile(source: JsonObject) {
     val names: Set<String> = source.strings("names").toSet()
     val analyzers: Set<String> = source.strings("analyzers").toSet()
-    val formats: Boolean = source.bool("formats")
     val alsoReads: Scope = Scope(source.strings("alsoReads"))
 }
 

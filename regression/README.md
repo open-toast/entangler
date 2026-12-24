@@ -15,8 +15,7 @@ What `shell_session.py` holds the worker to:
 2. Nothing is told about a file with conflict markers in it. Problems a shell command wrote are told at a later shell command.
 3. A command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, each finding once.
 4. Once the branch introduces nothing, the agent is told the tasks were not needed.
-5. A formatting task is told nothing about what it is about to format.
-6. No reply refuses or changes a command, and a stop is not blocked once the file is clean.
+5. No reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
 `agent_session.py` holds when the file the agent leaves has no problems and the agent never asked Gradle for those tasks. The agent decides what it does, so read its run (`--transcript <file>` saves it) before treating a failure as a regression.
 

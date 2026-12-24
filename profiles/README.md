@@ -41,7 +41,6 @@ The table covers every key in [largeapp.json](largeapp.json). Parsing and defaul
 | `tasks` | Gradle tasks that repeat the analyzers, one entry per group of tasks |
 | `tasks[].names` | Task names without a project path |
 | `tasks[].analyzers` | Analyzers the tasks repeat: `ktlint`, `detekt`, `detekt-tr` or `lint` |
-| `tasks[].formats` | The tasks rewrite files, so a command that asks for one is not told its analyzers' findings |
 | `tasks[].alsoReads` | Regexes for files the tasks read and the analyzers do not. Nothing is said about the tasks on a branch that changes one |
 | `repoChecks` | Built repository-check integration |
 | `repoChecks.distribution`, `repoChecks.distribution.path` | Artifact and directory containing the check distribution's jars |

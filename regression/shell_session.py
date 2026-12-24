@@ -10,7 +10,6 @@ commands change into <worktree>, and writes the scratch file there as those comm
 - the problems a shell command wrote are told at a later shell command;
 - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
 - once the branch introduces nothing, the agent is told the tasks were not needed;
-- a formatting task is told nothing about what it is about to format;
 - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
 Runs only against an installation with a registered repository and a worktree that has no changes of its own. No model is called.
@@ -93,7 +92,7 @@ def main():
 
         shell(scratch.UNFORMATTED)
         kind, answer = hook("PreToolUse", apply)
-        checks.expect("found no problems" not in answer and "analyzers behind" not in answer, "%s on an unformatted file is told nothing about what it is about to format" % scratch.FORMAT_TASK, (kind, answer))
+        checks.expect(kind == "told" and "ktlint" in answer and "found no problems" not in answer, "%s on an unformatted file is told what ktlint finds" % scratch.FORMAT_TASK, (kind, answer))
         output = scratch.launcher("format", path)
         checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "the format command rewrites the file as Spotless would", output)
         hook("PostToolUse", apply)

@@ -84,9 +84,9 @@ Some Gradle tasks repeat the analyzers: in largeapp `spotlessCheck`, `spotlessAp
 | The analyzers find | The agent is told |
 |---|---|
 | Nothing | That the tasks repeated a check that had found no problems, and to leave them out of later commands |
-| Problems | The problems, each once. A formatting task in the command will correct formatting findings, so those are left out |
+| Problems | The problems, each once |
 
-Hooks only advise: no command is refused or changed, and the person at the keyboard sees none of this. Nothing is said when the branch changes something the tasks read and the analyzers do not, when it changes more than 400 source files (40 when a task needs the compiler, as `detektTyped` and lint do), or when an analyzer could not check a changed file.
+Hooks only advise: no command is refused or changed, and the person at the keyboard sees none of this. Nothing is said about a task when the branch changes something it reads and its analyzers do not, when the branch changes more than 400 source files (40 for a task that needs the compiler, as `detektTyped` and lint do), or when an analyzer could not check a changed file.
 
 A blocked stop begins: “This repository's static analysis still reports problems your changes introduced. Fix them before finishing.” Findings present in the starting content or already delivered are withheld. Late results arrive with a later tool call, prompt or stop. Lint findings are withheld when typed detekt finds compiler errors in the same content.
 

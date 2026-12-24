@@ -58,7 +58,7 @@ internal class Guidance(
         var tasks: JsonObject? = null
     }
 
-    private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?)
+    private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?, val answered: List<TaskProfile>)
 
     private class Advice(val note: String, val told: List<Pair<String, Finding>>)
 
@@ -385,6 +385,7 @@ internal class Guidance(
         val names = asked.filter { name -> covered.any { name in it.names } }.distinct()
         val review = review(worktree, covered)
         val findings = review.findings
+        val about = names.filter { name -> review.answered.any { name in it.names } }
         val verdict =
             when {
                 findings == null -> "not checked, ${review.why}"
@@ -395,6 +396,7 @@ internal class Guidance(
             buildJsonObject {
                 put("asked", names.joinToString(" "))
                 put("verdict", verdict)
+                put("about", about.joinToString(" "))
                 put("files", review.files.size)
                 put("findings", findings?.size ?: 0)
             }
@@ -403,29 +405,34 @@ internal class Guidance(
             return null
         }
         if (findings.isEmpty()) {
-            return Advice(notNeeded(names, review.files), emptyList())
+            return Advice(notNeeded(about, review.files), emptyList())
         }
-        val corrected = covered.filter { it.formats }.flatMap { it.analyzers }
-        val untold = findings.filter { (path, finding) -> finding.analyzer !in corrected && session.reviewed.add("$path|$finding") }
-        return if (untold.isEmpty()) null else Advice(found(worktree, names, untold), untold)
+        val untold = findings.filter { (path, finding) -> session.reviewed.add("$path|$finding") }
+        return if (untold.isEmpty()) null else Advice(found(worktree, about, untold), untold)
     }
 
     private fun review(worktree: Worktree, covered: List<TaskProfile>): Review {
         val root = worktree.root
         if (operationUnderWay(root)) {
-            return Review("a merge or rebase is unfinished", emptyList(), null)
+            return Review("a merge or rebase is unfinished", emptyList(), null, emptyList())
         }
-        val tree = readTreeState(root) ?: return Review("git could not report on the checkout", emptyList(), null)
-        val changes = readBranchChanges(root, tree) ?: return Review("the branch has no base to compare with", emptyList(), null)
-        val alsoRead = changes.files.firstOrNull { file -> covered.any { it.alsoReads.covers(file) } }
-        if (alsoRead != null) {
-            return Review("the branch changes $alsoRead", emptyList(), null)
-        }
+        val tree = readTreeState(root) ?: return Review("git could not report on the checkout", emptyList(), null, emptyList())
+        val changes = readBranchChanges(root, tree) ?: return Review("the branch has no base to compare with", emptyList(), null, emptyList())
         val sources = changes.files.filter { source(it) && worktrees.find(root.resolve(it)) != null }
-        val asked = covered.flatMap { it.analyzers }.distinct()
-        if (sources.size > if (asked.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED) {
-            return Review("the branch changes ${sources.size} source files", sources, null)
+        val unable =
+            covered.associateWith { task ->
+                val alsoRead = changes.files.firstOrNull(task.alsoReads::covers)
+                when {
+                    alsoRead != null -> "the branch changes $alsoRead"
+                    sources.size > (if (task.analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED) -> "the branch changes ${sources.size} source files"
+                    else -> null
+                }
+            }
+        val able = covered.filter { unable[it] == null }
+        if (able.isEmpty()) {
+            return Review(unable.values.firstNotNullOf { it }, sources, null, emptyList())
         }
+        val asked = able.flatMap { it.analyzers }.distinct()
         val started = asked + "ktlint" + listOfNotNull("detekt-tr".takeIf { "lint" in asked })
         val before = readCommitted(root, changes.base, sources)
         val runs =
@@ -437,19 +444,28 @@ internal class Guidance(
                 }
             }
         val deadline = System.nanoTime() + settings.taskWaitMillis * 1_000_000
+        val failed = mutableMapOf<String, String>()
         val findings = mutableListOf<Pair<String, Finding>>()
         for ((relPath, now, then) in runs) {
-            for (analyzer in asked) {
-                val analysis = await(now.analyses[analyzer] ?: continue, deadline) ?: return Review("$analyzer did not finish in time", sources, null)
-                if (analysis.outcome != Outcome.OK || trusted(now, analyzer, deadline) != true) {
-                    return Review("$analyzer could not check $relPath", sources, null)
+            for (analyzer in asked.filterNot(failed::containsKey)) {
+                val analysis = await(now.analyses[analyzer] ?: continue, deadline)
+                val baseline = then?.get(analyzer)?.let { await(it, deadline) }
+                when {
+                    analysis == null || (then?.get(analyzer) != null && baseline == null) -> failed[analyzer] = "$analyzer did not finish in time"
+                    analysis.outcome != Outcome.OK || trusted(now, analyzer, deadline) != true -> failed[analyzer] = "$analyzer could not check $relPath"
+                    else -> {
+                        val known = baseline?.takeIf { it.outcome == Outcome.OK }?.findings.orEmpty()
+                        findings += introduced(analysis.findings, now.content, known, before[relPath]).map { relPath to it }
+                    }
                 }
-                val baseline = then?.get(analyzer)?.let { await(it, deadline) ?: return Review("$analyzer did not finish in time", sources, null) }
-                val known = baseline?.takeIf { it.outcome == Outcome.OK }?.findings.orEmpty()
-                findings += introduced(analysis.findings, now.content, known, before[relPath]).map { relPath to it }
             }
         }
-        return Review("", sources, findings)
+        val answered = able.filter { it.analyzers.none(failed::containsKey) }
+        if (answered.isEmpty()) {
+            return Review(failed.values.first(), sources, null, emptyList())
+        }
+        val answering = answered.flatMap { it.analyzers }
+        return Review("", sources, findings.filter { it.second.analyzer in answering }, answered)
     }
 
     private fun found(worktree: Worktree, tasks: List<String>, findings: List<Pair<String, Finding>>): String =
