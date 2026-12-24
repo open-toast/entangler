@@ -11,7 +11,7 @@ Status: demo. largeapp is the only profile.
 Requires macOS, JDK 27 and a built worktree of the repository.
 
 ```sh
-bin/entangle install <largeapp checkout>
+bin/entangle install <path to largeapp>
 ```
 
 The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. `bin/entangle report` shows what they were told.
@@ -19,7 +19,7 @@ The first run builds entangler. Any path in the repository will do, and from ins
 To remove it:
 
 ```sh
-bin/entangle uninstall <largeapp checkout>
+bin/entangle uninstall <path to largeapp>
 bin/entangle stop
 ```
 
