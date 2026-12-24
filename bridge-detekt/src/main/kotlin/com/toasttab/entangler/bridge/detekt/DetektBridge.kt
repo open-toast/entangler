@@ -10,7 +10,6 @@ import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
-import dev.detekt.api.Severity
 import dev.detekt.core.Analyzer
 import dev.detekt.core.ProcessingSettings
 import dev.detekt.core.RuleDescriptor
@@ -55,12 +54,11 @@ import kotlin.concurrent.withLock
  *
  * The request contains `setup`, `limit` (number of setups of this kind to keep), `full`, `basePath`, `configs`,
  * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifier for their contents), `classpath`, `friends`,
- * `jvmTarget`, `relPath`, `content`, `context` (relative path and content pairs for files the analyzed file may reference),
- * `baseline` and `errors`. Set `errors` to `always` to check for compiler errors on every request with type resolution. By
- * default, detekt checks only when a rule reports an error.
+ * `jvmTarget`, `relPath`, `content`, `context` (relative path and content pairs for files the analyzed file may reference) and
+ * `baseline`.
  *
  * The reply contains `issues` (rule, message, line, column, severity, suppressed), `errors` (line, column and message for each
- * compiler error in the file, or null if the check was skipped) and `reused` (whether an earlier request built the setup).
+ * compiler error in the file) and `reused` (whether an earlier request built the setup).
  *
  * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the
  * least recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
@@ -104,8 +102,10 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             val context = request.pairs("context").map { (relPath, content) -> setup.file(relPath, content) }
             setup.join(listOf(target) + context)
             full = setup.takeIf { it.full }
-            val checked = if (setup.full) typed(setup, target, request) else Checked(unbaselined(setup.run(target), request), null)
-            return mapOf("issues" to checked.issues.map(::describe), "errors" to checked.errors, "reused" to reused)
+            val errors = mutableListOf<List<String>>()
+            val issues = if (setup.full) typed(setup, target, errors) else setup.run(target)
+            val kept = request["baseline"]?.let { BaselineResultMapping().filterByBaseline(Path.of(it.toString()), issues) } ?: issues
+            return mapOf("issues" to kept.map(::describe), "errors" to errors, "reused" to reused)
         } catch (failure: Throwable) {
             slots.drop(slot)
             throw failure
@@ -115,23 +115,14 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
         }
     }
 
-    private fun typed(setup: Setup, target: KtFile, request: Map<String, Any?>): Checked =
+    private fun typed(setup: Setup, target: KtFile, errors: MutableList<List<String>>): List<Issue> =
         analyze(target) {
-            val issues = unbaselined(setup.run(target), request)
-            val errors =
-                if (request["errors"] == "always" || issues.any { it.severity == Severity.Error && it.suppressReasons.isEmpty() }) {
-                    target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter { it.severity == KaSeverity.ERROR && it.factoryName !in ONE_FILE_ERRORS }.map { diagnostic ->
-                        val start = getLineAndColumnRangeInPsiFile(diagnostic.psi.containingFile, diagnostic.psi.textRange).start
-                        listOf(start.line.toString(), start.column.toString(), diagnostic.defaultMessage)
-                    }
-                } else {
-                    null
-                }
-            Checked(issues, errors)
+            target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter { it.severity == KaSeverity.ERROR && it.factoryName !in ONE_FILE_ERRORS }.forEach { diagnostic ->
+                val start = getLineAndColumnRangeInPsiFile(diagnostic.psi.containingFile, diagnostic.psi.textRange).start
+                errors += listOf(start.line.toString(), start.column.toString(), diagnostic.defaultMessage)
+            }
+            setup.run(target)
         }
-
-    private fun unbaselined(issues: List<Issue>, request: Map<String, Any?>): List<Issue> =
-        request["baseline"]?.let { BaselineResultMapping().filterByBaseline(Path.of(it.toString()), issues) } ?: issues
 
     private fun create(request: Map<String, Any?>): Setup {
         val plugins = plugins(request)
@@ -194,8 +185,6 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
 private class PluginLoader(val name: String, val loader: URLClassLoader) {
     val users = AtomicInteger()
 }
-
-private class Checked(val issues: List<Issue>, val errors: List<List<String>>?)
 
 private class Slot(key: String) : Place(key) {
     private val changing = ReentrantLock()

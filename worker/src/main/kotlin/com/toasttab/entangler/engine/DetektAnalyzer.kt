@@ -52,8 +52,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), mode.buildUponDefaultConfig, classpath?.identity, profile.jvmTarget).joinToString("|"))
         val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, mode.buildUponDefaultConfig, classpath, profile.jvmTarget, setup)
         val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
-        val errors = if (full && target.compileCheck) ERRORS_ALWAYS else ""
-        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context, errors).joinToString("#")
+        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
         val lane =
             when {
                 path != EnginePath.BRIDGE -> CLI_LANE
@@ -83,7 +82,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
 
     private fun bridgeOrCli(inputs: Inputs): Verdict =
         try {
-            bridge(inputs, inputs.target.context, inputs.target.compileCheck).also { breaker.succeeded() }
+            bridge(inputs, inputs.target.context).also { breaker.succeeded() }
         } catch (failure: Throwable) {
             host.report("detekt bridge failed on ${inputs.target.relPath}, using the command-line runner: ${describe(failure)}")
             breaker.failed()
@@ -94,7 +93,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val reference = cli(inputs)
         val difference =
             try {
-                val fast = bridge(inputs, emptyList(), compileCheck = true)
+                val fast = bridge(inputs, emptyList())
                 when {
                     fast.outcome != reference.outcome -> "outcome ${fast.outcome} (${fast.note}), reference ${reference.outcome} (${reference.note})"
                     fast.findings != reference.findings -> "only bridge ${fast.findings - reference.findings.toSet()}, only reference ${reference.findings - fast.findings.toSet()}"
@@ -109,7 +108,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         return Verdict(reference.outcome, reference.findings, listOfNotNull(reference.note, difference?.let { "MISMATCH $it" } ?: "verified").joinToString("; "))
     }
 
-    private fun bridge(inputs: Inputs, context: List<Source>, compileCheck: Boolean): Verdict {
+    private fun bridge(inputs: Inputs, context: List<Source>): Verdict {
         val target = inputs.target
         val classpath = inputs.classpath
         val request =
@@ -129,7 +128,6 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 "content" to target.content,
                 "context" to context.filter { it.relPath.endsWith(".kt") }.map { listOf(it.relPath, it.content) },
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
-                "errors" to if (compileCheck) ERRORS_ALWAYS else null,
             )
         val hosted = loaders.get(inputs.toolClasspath, emptyList())
         val reply = withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
@@ -138,13 +136,13 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 .filter { it[4] == "Error" && it[5] == "false" }
                 .map { Finding(id, it[0] as String, it[1] as String, (it[2] as String).toInt(), (it[3] as String).toInt()) }
                 .sortedWith(FINDING_ORDER)
-        val errors = (reply["errors"] as List<*>?)?.map { it as List<*> }
+        val errors = (reply["errors"] as List<*>).map { it as List<*> }
         val cold = reply["reused"] == false
-        if (errors.isNullOrEmpty()) {
-            return Verdict(Outcome.OK, findings, cold = cold, compiles = errors?.isEmpty())
+        if (errors.isEmpty()) {
+            return Verdict(Outcome.OK, findings, cold = cold)
         }
         val first = errors.first()
-        return Verdict(Outcome.DEGRADED, findings, "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}", cold, compiles = false)
+        return Verdict(Outcome.DEGRADED, findings, "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}", cold)
     }
 
     private fun cli(inputs: Inputs): Verdict =
@@ -188,7 +186,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                     Finding(id, issue.call("getRuleInstance")!!.call("getId").toString(), issue.call("getMessage").toString(), source.call("getLine") as Int, source.call("getColumn") as Int)
                 }.sortedWith(FINDING_ORDER)
             val compilerErrors = COMPILER_ERRORS.find(output)?.groupValues?.get(1)?.toInt() ?: 0
-            if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors", compiles = false) else Verdict(Outcome.OK, findings, compiles = full.takeIf { it })
+            if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors") else Verdict(Outcome.OK, findings)
         }
 
     private fun describe(failure: Throwable): String {
@@ -197,7 +195,6 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
     }
 }
 
-private const val ERRORS_ALWAYS = "always"
 private val COMPILER_ERRORS = Regex("""There were (\d+) compiler errors""")
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 private const val BRIDGE = "com.toasttab.entangler.bridge.detekt.DetektBridge"

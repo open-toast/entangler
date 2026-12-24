@@ -114,7 +114,6 @@ internal class ResultStore private constructor(
                 }
             note = analysis.note
             micros = analysis.micros
-            compiles = analysis.compiles
             findings =
                 analysis.findings.map {
                     StoredFinding {
@@ -135,7 +134,7 @@ internal class ResultStore private constructor(
                 StoredOutcome.DEGRADED -> Outcome.DEGRADED
                 else -> return null
             }
-        return Analysis(outcome, stored.findings.map { Finding(it.analyzer, it.rule, it.message, it.line, it.column) }, stored.note, stored.micros, true, compiles = stored.compiles)
+        return Analysis(outcome, stored.findings.map { Finding(it.analyzer, it.rule, it.message, it.line, it.column) }, stored.note, stored.micros, true)
     }
 
     companion object {

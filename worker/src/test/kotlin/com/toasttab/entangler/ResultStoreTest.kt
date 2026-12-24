@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 private const val DAY_MILLIS = 86_400_000L
 private const val MEMORY_LIMIT = 20
 
-private val FOUND = Analysis(Outcome.OK, listOf(Finding("detekt", "MagicNumber", "This expression contains a magic number.", 7, 12)), "one finding", 1_234, false, compiles = true)
+private val FOUND = Analysis(Outcome.OK, listOf(Finding("detekt", "MagicNumber", "This expression contains a magic number.", 7, 12)), "one finding", 1_234, false)
 private val CLEAN = Analysis(Outcome.OK, emptyList(), null, 50, false)
 
 class ResultStoreTest {
@@ -39,10 +39,8 @@ class ResultStoreTest {
             assertEquals("one finding", found.note)
             assertEquals(1_234, found.micros)
             assertTrue(found.cached)
-            assertEquals(true, found.compiles)
             assertTrue(clean.findings.isEmpty())
             assertNull(clean.note)
-            assertNull(clean.compiles)
             assertNull(store.read(sha256("c")))
         }
     }

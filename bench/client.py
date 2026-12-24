@@ -29,12 +29,10 @@ def command(*words):
     return ask(("CMD " + " ".join(words) + "\n").encode())
 
 
-def check(path, content, compiled=False):
-    """Analyzes content as the file at path, as a hook would. Returns the worker's timings.
-
-    With compiled, type resolution always says whether the content compiles, which it otherwise does only when it reports a finding."""
+def check(path, content):
+    """Analyzes content as the file at path. Returns the worker's timings."""
     body = content.encode()
-    return json.loads(ask(("CHECK %s%d %s\n" % ("compiled " if compiled else "", len(body), path)).encode() + body))
+    return json.loads(ask(("CHECK %d %s\n" % (len(body), path)).encode() + body))
 
 
 def start():

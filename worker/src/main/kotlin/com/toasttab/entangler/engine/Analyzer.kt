@@ -15,24 +15,16 @@ internal enum class Outcome {
     FAILED,
 }
 
-internal class Analysis(
-    val outcome: Outcome,
-    val findings: List<Finding>,
-    val note: String?,
-    val micros: Long,
-    val cached: Boolean,
-    val cold: Boolean = false,
-    val compiles: Boolean? = null,
-) {
+internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val micros: Long, val cached: Boolean, val cold: Boolean = false) {
     fun asCached(): Analysis =
-        Analysis(outcome, findings, note, micros, true, compiles = compiles)
+        Analysis(outcome, findings, note, micros, true)
 }
 
 internal class Source(val relPath: String, val content: String) {
     val hash: String = sha256(content)
 }
 
-internal class Target(val worktree: Worktree, val relPath: String, val content: String, val context: List<Source> = emptyList(), val compileCheck: Boolean = false) {
+internal class Target(val worktree: Worktree, val relPath: String, val content: String, val context: List<Source> = emptyList()) {
     val hash: String = sha256(content)
     val fileName: String = relPath.substringAfterLast('/')
     val real: Path = worktree.root.resolve(relPath)
@@ -62,10 +54,10 @@ internal interface Analyzer {
         null
 }
 
-internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null, val cold: Boolean = false, val compiles: Boolean? = null)
+internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null, val cold: Boolean = false)
 
 internal inline fun timed(block: () -> Verdict): Analysis {
     val start = System.nanoTime()
     val verdict = block()
-    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false, verdict.cold, verdict.compiles)
+    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false, verdict.cold)
 }

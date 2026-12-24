@@ -37,7 +37,7 @@ def results(path):
     with counter_lock:
         counter[0] += 1
         nonce = "%08x%08x" % (os.getpid(), counter[0])
-    reply = client.check(path, contents[path] + "\n// consistency %s\n" % nonce, compiled=True)
+    reply = client.check(path, contents[path] + "\n// consistency %s\n" % nonce)
     for analysis in reply.get("analyses", []):
         if analysis["outcome"] != "OK":
             notes[(path, analysis["analyzer"])] = "%s %s" % (analysis["outcome"], analysis.get("note"))
