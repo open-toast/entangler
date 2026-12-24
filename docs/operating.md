@@ -1,6 +1,6 @@
 # Operating entangler
 
-The [root README](../README.md) defines the worker, analyzers, kept sessions, lanes and profiles, and describes installation. Commands below run from the entangler checkout. Use absolute paths for repository and worktree arguments. State belongs to this entangler installation under `var/`.
+The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. Commands below run from the entangler checkout. Use absolute paths for repository and worktree arguments. State belongs to this entangler installation under `var/`.
 
 ## Commands
 
@@ -58,26 +58,25 @@ The report reads the current log only. Rotation keeps the preceding log as `even
 
 ## Settings
 
-Environment variables are read when the worker starts. For example, after stopping it, `ENTANGLER_HEAP=3g bin/entangler start` changes the heap for that worker. The measured default remains 2 GB; see the [performance record](../bench/README.md) before comparing settings.
+Environment settings are read when the worker starts. After stopping it, use `ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangler start` to change the heap. JVM options follow the start-script pattern: `DEFAULT_JVM_OPTS` in `bin/entangler`, then `JAVA_OPTS`, then `ENTANGLER_OPTS`. Later values for the same option win. For example, `ENTANGLER_OPTS=-XX:+UseZGC` switches collectors; the defaults do not explicitly select one. The measured default remains G1 with a 2 GB heap starting at its limit.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ENTANGLER_THREADS` | A third more than the cores, at most 32 | Analyses at once |
 | `ENTANGLER_REPO_CHECK_THREADS` | 8 | Repo checks at once |
-| `ENTANGLER_HEAP` | `2g` | Heap limit |
 | `ENTANGLER_SESSIONS` | 12 | Kept sessions per type-aware analyzer |
 | `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | When an unused kept session is closed |
 | `ENTANGLER_METRIC_DAYS` | 400 | Days of hourly metrics retained |
 | `ENTANGLER_RESULT_DAYS` | 14 | When an unused result leaves the store |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long a reply after an edit waits for analyses |
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits |
-| `ENTANGLER_KEEP_WARM_SECONDS` | 0 | Keep one thread busy this long after each hook event |
 | `ENTANGLER_IDLE_MINUTES` | 120 | When an unused worker exits |
-| `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS`, `ENTANGLER_JAVA` | | Collector flags, extra JVM flags, the `java` to run |
+| `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | Additional JVM options, applied in this order after launcher defaults |
+| `ENTANGLER_JAVA` | JDK discovery | The `java` executable to run |
 
-`ENTANGLER_GC` replaces the launcher's collector flags. `ENTANGLER_JAVA_OPTS` comes after default JVM options so it can override them. Without `ENTANGLER_JAVA`, the launcher looks for JDK 27, then 25, then 21, then uses `java` on `PATH`. Default G1 settings use a fixed 70% marking threshold and a common fork-join pool of 2 threads. JDK 27's compact object headers need no explicit flag.
+Without `ENTANGLER_JAVA`, the launcher looks for JDK 27, then 25, then 21, then uses `java` on `PATH`. Defaults set equal initial and maximum heaps, bound metaspace, allow periodic G1 collection, fix marking at 70%, cap the common fork-join pool at 2, exit on out-of-memory errors and run headless. JDK 24+ also gets unsafe/native-access permissions. See [launcher options](../worker/README.md#launcher-jvm-options) for each flag and its reason. JDK 27 enables compact object headers by default.
 
-Keep-warm runs one busy thread for the configured interval after events; it is off by default. The worker exits after the configured idle interval when no MCP connections remain.
+The former `ENTANGLER_HEAP`, `ENTANGLER_GC`, `ENTANGLER_JAVA_OPTS` and `ENTANGLER_KEEP_WARM_SECONDS` settings are removed. No thread is kept busy between events. The worker exits after its idle interval when no MCP connections remain.
 
 ## State on disk
 
@@ -98,7 +97,7 @@ Keep-warm runs one busy thread for the configured interval after events; it is o
 | `var/log/events.jsonl`, `var/log/events.1.jsonl` | Append-only event log, rotated at 64 MB |
 | `var/tmp/` | Baseline slices and one-file analysis projects; scratch is cleared at worker startup |
 
-Caffeine keeps 4,000 results in memory in front of SQLite and shares identical in-flight runs. SQLite result writes happen in batches on a separate thread. Configs and jars are checked at most once a second. Agent session state expires after 12 idle hours; compiler sessions have their separate count and idle limits.
+Caffeine keeps 4,000 results in memory in front of SQLite and shares identical in-flight runs. SQLite result writes happen in batches on a separate thread. Configs and jars are checked at most once a second. Model choice and classpath rebuild checks refresh after replies, so the first check after a build may use the previous compiler session. Agent session state expires after 12 idle hours; compiler sessions have their separate count and idle limits.
 
 Installation writes local harness configuration outside `var/`: `.claude/settings.local.json` and `.codex/hooks.json` in the main checkout, and a marked `entangler` MCP server block in each existing worktree's `.codex/config.toml`. Uninstall removes those entries without deleting the local state above.
 
@@ -118,8 +117,8 @@ The table merges histograms over that window and shows value count, mean, p50, p
 | `analysis µs` by analyzer, outcome and kept/new session | Separate warm analysis from compiler-session setup |
 | `wait for a thread µs` by analyzer and priority | Distinguish scheduling delay from analyzer work |
 | `requests` by analyzer and answer source | Compare memory hits, shared runs, disk hits, actual runs and skip reasons |
-| `sessions built` by analyzer, reason and whether a reply was waiting | Count compiler sessions built and why: `first use`, `inputs changed` (the module or something on its classpath was rebuilt, or rules or config changed), `closed idle`, `evicted`. `waited on` means an agent's reply needed the result; `ahead of need` means a read started it. |
-| `edit replies` | Count replies after an edit that went out `complete`, and those that went out `late` with the analyzers still running |
+| `sessions built\|<analyzer>\|<reason>\|<need>` | Count compiler sessions built and why: `first use`, `inputs changed` (the module or something on its classpath was rebuilt, or rules or config changed), `closed idle`, `evicted`. `waited on` means an agent's reply needed the result; `ahead of need` means a read started it. |
+| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Count replies after an edit that went out `complete`, and those that went out `late` with the analyzers still running |
 | `gap before an urgent check ms`, `jobs waiting at an urgent check` | Relate idle gaps and backlog to latency |
 | `sessions active within a minute`, `content bytes` | Describe load; `content bytes` currently records the Kotlin string length |
 | `tree state at stop µs`, `repo checks at stop µs` | Distinguish git scanning from reused or rerun repo checks |
@@ -142,11 +141,13 @@ Coverage measured with 120 files per source set in one worktree:
 | Source set | Lint | Detekt with type resolution |
 |---|---|---|
 | `main` | 107 OK, 13 skipped | 103 OK, 4 degraded, 13 skipped |
-| `test` | 101 OK, 19 skipped | 73 OK, 28 degraded, 19 skipped |
-| `testFixtures` | 120 skipped | 120 skipped |
-| `androidTest` | 120 skipped | 120 skipped |
+| `test` | 101 OK, 19 skipped | 81 OK, 20 degraded, 19 skipped |
+| `testFixtures` | 115 OK, 5 skipped | 115 OK, 5 skipped |
+| `androidTest` | 86 OK, 34 skipped | 18 OK, 68 degraded, 34 skipped |
 
-Ktlint and syntax-only detekt were OK on all 120 files in every source set. Skipped main/test modules had no built model in any worktree. All 28 degraded tests referenced another test file in the same source set; sibling tests are almost never compiled locally. Generalizing source sets, including `customTest`, and supplying sibling source files as context are planned after analyzer performance work.
+Ktlint and syntax-only detekt were OK on all 120 files in every source set. Models now name their covered source directories, including test fixtures, Android tests, variant directories and added test directories. Test fixtures are not test sources. A `customTest` directory is covered when a built model names it.
+
+Typed detekt is degraded on some Android tests and unit tests that reference an uncompiled sibling in the same source set; lint's findings for those files are withheld even when lint reports OK. Passing sibling sources as context is the next work. Most skipped Android tests are in the app module, which has no `debug` variant. `models.variants` can list its variants once their models have been built. Other missing models still prevent type-aware coverage.
 
 - A file that does not compile against the last built classpath yields no type-aware findings. An edit that depends on another file changed in the same session is in this group, because analyzers do not receive the session's other changed files yet.
 - The worker looks for rebuilt modules after it answers a check, at most once a second, so the first check after a build may still use the kept session from before it. The stop re-analyzes every changed file.
@@ -158,7 +159,7 @@ Ktlint and syntax-only detekt were OK on all 120 files in every source set. Skip
 - XML resources, PR size, dependency and feature-flag checks, compile errors and test failures are not covered.
 - That analyses running at once do not disturb each other is tested (`bench/consistency.py`), not proven.
 - Configs, baselines and jars are re-read at most once a second.
-- Four of the caches a kept session clears between requests are reached by private field name. A version that renames one is reported once in `var/log/worker.out`, and that cache then waits for the JVM to drop it.
+- Some compiler caches cleared between requests are reached by private field name. A version that renames one is reported once in `var/log/worker.out`, and that cache then waits for the JVM to drop it.
 - The event log records what fired. Scoring it against PR build results is not built.
 
-See the [performance record](../bench/README.md#what-is-left) for remaining levers and decisions about keep-warm, the file watcher, heap and session limits, repository lint configuration, event-log storage and repo-check pool sizing.
+See the [performance record](../bench/README.md#what-is-left) for remaining source coverage and latency work. The busy thread is removed; the heap stays 2 GB and starts there; G1 stays.
