@@ -68,7 +68,7 @@ internal class Worker(private val home: Home) {
     private val disk = Disk()
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk)
-    private val host = Host(home, settings, toolchain, ModuleModels(), baselines, shadows, disk, ::log)
+    private val host = Host(home, settings, toolchain, ModuleModels(FRESH_MILLIS) { Thread.ofVirtual().name("classpaths").start(it) }, baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT, disk)
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)

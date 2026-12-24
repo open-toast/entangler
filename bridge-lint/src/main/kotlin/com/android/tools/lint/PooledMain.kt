@@ -10,6 +10,7 @@ import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.testFramework.LightVirtualFile
 import com.toasttab.entangler.bridge.Leftovers
+import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.lint.Seat
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
@@ -104,6 +105,7 @@ class PooledMain(
                 projects.forEach { it.ideaProject = kept.ideaProject }
                 reused = true
             } else {
+                RebuiltJars.forget(manual.flatMap { it.getJavaLibraries(true) + it.testLibraries }.map { it.path })
                 val folders = manual.map { Folders(it.javaSourceFolders, it.testSourceFolders, it.generatedSourceFolders) }
                 manual.forEach {
                     it.setSources(listOf(emptyDirectory), emptyList())

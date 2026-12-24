@@ -1,6 +1,7 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.bool
+import com.toasttab.entangler.lists
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.str
 import com.toasttab.entangler.strings
@@ -32,6 +33,8 @@ internal class ModelProfile(source: JsonObject) {
     val main: List<String> = source.strings("main")
     val test: List<String> = source.strings("test")
     val fallbackClasses: List<String> = source.strings("fallbackClasses")
+
+    val dependencyJars: List<List<String>> = source.lists("dependencyJars")
     val mainSourceSet: Regex = Regex(source.str("mainSourceSet") ?: "main")
     val testSourceSet: Regex = Regex(source.str("testSourceSet") ?: "test")
 }

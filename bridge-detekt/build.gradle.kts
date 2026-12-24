@@ -18,11 +18,13 @@ dependencies {
 
     compileOnly(files(detektRuntime))
 
+    testImplementation(files(detektRuntime))
     testImplementation(libs.kotlin.test)
 }
 
 tasks.test {
     useJUnitPlatform()
+    jvmArgs("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED")
 }
 
 kotlin {

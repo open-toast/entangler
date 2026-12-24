@@ -8,6 +8,7 @@ import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
+import com.toasttab.entangler.bridge.RebuiltJars
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer
@@ -127,6 +128,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
     private fun create(request: Map<String, Any?>): Setup {
         val plugins = plugins(request)
         try {
+            RebuiltJars.forget(request.texts("classpath"))
             return Setup(request, plugins)
         } catch (failure: Throwable) {
             forget(plugins)

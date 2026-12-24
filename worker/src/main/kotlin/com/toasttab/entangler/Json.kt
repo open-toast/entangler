@@ -34,6 +34,9 @@ internal fun JsonObject.list(key: String): List<JsonElement> =
 internal fun JsonObject.strings(key: String): List<String> =
     list(key).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
+internal fun JsonObject.lists(key: String): List<List<String>> =
+    list(key).filterIsInstance<JsonArray>().map { inner -> inner.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }
+
 internal fun readJsonObject(input: InputStream): String? {
     val buffer = ByteArrayOutputStream()
     var depth = 0
