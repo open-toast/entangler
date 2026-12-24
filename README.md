@@ -200,3 +200,4 @@ Versions come from the worktree's version catalog; configs and baselines come fr
 - [Ktlint bridge](bridge-ktlint/README.md): Spotless behavior and protocol.
 - [Profiles](profiles/README.md): repository configuration keys.
 - [Performance record](bench/README.md): measurements, profiles and optimization history.
+- [Regression tests](regression/README.md): tests that run only locally, against a registered repository and a worktree.
