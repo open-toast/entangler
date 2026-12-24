@@ -18,7 +18,7 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both. The profile is the one named as the repository is on `origin` |
 | `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
 | `register <path> <profile>` | Register a repository under a profile `install` would not pick |
-| `mode [on\|shadow\|off]` | Read or change guidance mode |
+| `mode [on\|off]` | Read or change guidance mode |
 | `detekt [bridge\|cli\|verify]` | Read or change the detekt execution path |
 | `lint [bridge\|cli\|verify]` | Read or change the lint execution path |
 | `report` | Summarize the current event log |
@@ -34,7 +34,6 @@ Commands that need a worker start it if absent. Bare `bin/entangle` prints the w
 | Guidance mode | Effect |
 |---|---|
 | `on` (default) | Analyze, log, deliver new findings and block a stop once when findings remain |
-| `shadow` | Analyze and log without sending findings or blocking the agent |
 | `off` | Disable hook analysis and guidance |
 
 | Analyzer path | Effect |
@@ -43,7 +42,7 @@ Commands that need a worker start it if absent. Bare `bin/entangle` prints the w
 | `cli` | Use the analyzer's stock command-line entry point |
 | `verify` | Run both, log differences and use the command-line answer |
 
-A shell command that asks Gradle for tasks the profile lists runs as written in every mode. In mode `on` the agent is told what the analyzers find in the source files the branch changes. In mode `shadow` that is computed and logged, and nothing is said. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
+A shell command that asks Gradle for tasks the profile lists runs as written, and the agent is told what the analyzers find in the source files the branch changes. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
 
 Mode and analyzer-path switches take effect while the worker runs. They apply to this worker, not one agent session. Startup environment settings require a worker restart.
 

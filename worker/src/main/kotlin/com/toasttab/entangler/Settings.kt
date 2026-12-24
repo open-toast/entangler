@@ -7,8 +7,6 @@ import kotlin.io.path.readText
 
 internal enum class Mode {
     ON,
-
-    SHADOW,
     OFF,
 }
 

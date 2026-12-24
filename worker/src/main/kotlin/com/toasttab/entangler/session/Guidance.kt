@@ -72,8 +72,7 @@ internal class Guidance(
 
     fun handle(event: HookEvent): String {
         lastEventMillis = System.currentTimeMillis()
-        val mode = settings.mode()
-        if (mode == Mode.OFF) {
+        if (settings.mode() == Mode.OFF) {
             return Replies.NONE
         }
         val session = sessions.get(event.session, event.harness)
@@ -113,8 +112,8 @@ internal class Guidance(
             if (event.name == "PostToolUse" && event.editsFiles && (record.analyses.isNotEmpty() || record.pending > 0)) {
                 metrics.record(if (record.late.isEmpty()) "edit replies|complete" else "edit replies|late|${record.late.joinToString("+")}", 1)
             }
-            val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null || advice != null)
-            log.append(entry(event, mode, started, record, fresh, blocked != null))
+            val told = fresh.isNotEmpty() || blocked != null || advice != null
+            log.append(entry(event, started, record, fresh, blocked != null))
             if (told) {
                 fresh.groupingBy { it.second.analyzer }.eachCount().forEach { (analyzer, count) -> metrics.record("findings told|$analyzer", count.toLong()) }
             }
@@ -579,14 +578,13 @@ internal class Guidance(
             put("note", analysis.note)
         }
 
-    private fun entry(event: HookEvent, mode: Mode, started: Long, record: Record, fresh: List<Pair<FileState, Finding>>, blocked: Boolean): JsonObject =
+    private fun entry(event: HookEvent, started: Long, record: Record, fresh: List<Pair<FileState, Finding>>, blocked: Boolean): JsonObject =
         buildJsonObject {
             put("at", System.currentTimeMillis())
             put("session", event.session)
             put("harness", event.harness)
             put("event", event.name)
             put("tool", event.tool)
-            put("mode", mode.name)
             put("micros", (System.nanoTime() - started) / 1_000)
             put("pending", record.pending)
             put("withheld", record.withheld)
