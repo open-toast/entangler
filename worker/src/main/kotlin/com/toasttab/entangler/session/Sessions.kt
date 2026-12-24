@@ -24,11 +24,14 @@ internal class FileState(val worktree: Worktree, val relPath: String) {
 
 internal class Session(val id: String, val harness: String) {
     val files = LinkedHashMap<Path, FileState>()
+
+    @Volatile
+    var lastEvent = 0L
     var repoBaseline: CompletableFuture<Analysis?>? = null
     val repoDelivered = HashSet<String>()
 }
 
-internal class Sessions(idleLimitMillis: Long, ticker: Ticker) {
+internal class Sessions(idleLimitMillis: Long, private val ticker: Ticker) {
     private val sessions = Caffeine.newBuilder().expireAfterAccess(Duration.ofMillis(idleLimitMillis)).ticker(ticker).executor(Runnable::run).build<String, Session>()
 
     val size: Int
@@ -38,7 +41,12 @@ internal class Sessions(idleLimitMillis: Long, ticker: Ticker) {
         }
 
     fun get(id: String, harness: String): Session =
-        sessions.get(id) { Session(id, harness) }
+        sessions.get(id) { Session(id, harness) }.also { it.lastEvent = ticker.read() }
+
+    fun active(millis: Long): Int {
+        val since = ticker.read() - millis * 1_000_000
+        return sessions.asMap().values.count { it.lastEvent >= since }
+    }
 }
 
 internal fun signature(finding: Finding, lines: List<String>): String =

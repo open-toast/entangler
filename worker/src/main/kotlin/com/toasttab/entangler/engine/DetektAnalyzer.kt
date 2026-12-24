@@ -30,19 +30,19 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         if (!mode.files.covers(target.relPath)) {
             return Plan.NotApplicable
         }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("detekt is not fetched yet")
+        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("tool", "detekt is not fetched yet")
         val rules = host.toolchain.built(worktree, profile.rules)
         if (profile.rules != null && rules == null) {
-            return Plan.Skip("no worktree has built ${profile.rules.path}")
+            return Plan.Skip("rules", "no worktree has built ${profile.rules.path}")
         }
         val module = worktree.moduleOf(target.relPath)
         val marker = profile.composeMarker
         val compose = module != null && marker != null && disk.text(worktree.root.resolve("$module/build.gradle.kts"))?.contains(marker) == true
-        val composeTool = if (compose) profile.composeVersion?.let { host.toolchain.tool(worktree, it) ?: return Plan.Skip("compose rules are not fetched yet") } else null
-        val classpath = if (full) host.classpath(target).getOrElse { return Plan.Skip(it.message.orEmpty()) } else null
+        val composeTool = if (compose) profile.composeVersion?.let { host.toolchain.tool(worktree, it) ?: return Plan.Skip("tool", "compose rules are not fetched yet") } else null
+        val classpath = if (full) host.classpath(target) { return it } else null
         val configs = (mode.configs + if (compose) listOfNotNull(mode.composeConfig) else emptyList()).map { worktree.root.resolve(it) }.filter(disk::exists)
         if (configs.isEmpty()) {
-            return Plan.Skip("${worktree.root} has none of the profile's detekt configs")
+            return Plan.Skip("config", "${worktree.root} has none of the profile's detekt configs")
         }
         val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
@@ -137,11 +137,12 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 .map { Finding(id, it[0] as String, it[1] as String, (it[2] as String).toInt(), (it[3] as String).toInt()) }
                 .sortedWith(FINDING_ORDER)
         val errors = (reply["errors"] as List<*>).map { it as List<*> }
+        val cold = reply["reused"] == false
         if (errors.isEmpty()) {
-            return Verdict(Outcome.OK, findings)
+            return Verdict(Outcome.OK, findings, cold = cold)
         }
         val first = errors.first()
-        return Verdict(Outcome.DEGRADED, findings, "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}")
+        return Verdict(Outcome.DEGRADED, findings, "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}", cold)
     }
 
     private fun cli(inputs: Inputs): Verdict =

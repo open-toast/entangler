@@ -17,19 +17,22 @@ internal class Host(
     val disk: Disk,
     val report: (String) -> Unit,
 ) {
-    fun classpath(target: Target): Result<ModuleClasspath> {
+    /**
+     * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is
+     * unavailable.
+     */
+    inline fun classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
         val worktree = target.worktree
-        val module = worktree.moduleOf(target.relPath) ?: return Result.failure(IllegalStateException("not inside a Gradle module"))
+        val module = worktree.moduleOf(target.relPath) ?: otherwise(Plan.Skip("module", "not inside a Gradle module"))
         val sourceSet = target.relPath.removePrefix("$module/").removePrefix("src/").substringBefore('/')
-        val models = worktree.profile.models
+        val profile = worktree.profile.models
         val test =
             when {
-                models.mainSourceSet.matches(sourceSet) -> false
-                models.testSourceSet.matches(sourceSet) -> true
-                else -> return Result.failure(IllegalStateException("no classpath model for source set $sourceSet"))
+                profile.mainSourceSet.matches(sourceSet) -> false
+                profile.testSourceSet.matches(sourceSet) -> true
+                else -> otherwise(Plan.Skip("source set", "no classpath model for source set $sourceSet"))
             }
-        val classpath = this.models.find(worktree, module, test) ?: return Result.failure(IllegalStateException("no built classpath for $module in any worktree"))
-        return Result.success(classpath)
+        return models.find(worktree, module, test) ?: otherwise(Plan.Skip("classpath", "no built classpath for $module in any worktree"))
     }
 }
 

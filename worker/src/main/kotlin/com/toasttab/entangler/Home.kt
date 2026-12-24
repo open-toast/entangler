@@ -14,6 +14,7 @@ internal class Home(val root: Path) {
     val repos: Path = root.resolve("var/repos.json")
     val cache: Path = root.resolve("var/cache")
     val logs: Path = root.resolve("var/log")
+    val metrics: Path = root.resolve("var/metrics")
     val tools: Path = root.resolve("var/tools")
     val scratch: Path = root.resolve("var/tmp")
     val profiles: Path = root.resolve("profiles")

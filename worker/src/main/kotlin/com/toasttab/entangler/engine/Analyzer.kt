@@ -15,7 +15,7 @@ internal enum class Outcome {
     FAILED,
 }
 
-internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val micros: Long, val cached: Boolean) {
+internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val micros: Long, val cached: Boolean, val cold: Boolean = false) {
     fun asCached(): Analysis =
         Analysis(outcome, findings, note, micros, true)
 }
@@ -36,7 +36,7 @@ internal sealed interface Plan {
     /** A file outside the analyzer's scope. */
     data object NotApplicable : Plan
 
-    class Skip(val reason: String) : Plan
+    class Skip(val code: String, val reason: String) : Plan
 
     class Run(val fingerprint: String, val lane: String?, val body: () -> Analysis) : Plan
 }
@@ -54,10 +54,10 @@ internal interface Analyzer {
         null
 }
 
-internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null)
+internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null, val cold: Boolean = false)
 
 internal inline fun timed(block: () -> Verdict): Analysis {
     val start = System.nanoTime()
     val verdict = block()
-    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false)
+    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false, verdict.cold)
 }

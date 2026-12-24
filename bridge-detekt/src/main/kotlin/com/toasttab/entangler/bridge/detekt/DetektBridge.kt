@@ -52,7 +52,8 @@ import java.util.function.Function
  * `baseline`.
  *
  * The reply contains `issues` (rule, message, line, column, severity, suppressed), `errors` (line, column and message for each
- * compiler error in the file) and `phases` (time in microseconds per phase).
+ * compiler error in the file), `phases` (time in microseconds per phase) and `reused` (whether an earlier request built the
+ * setup).
  *
  * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the
  * least recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
@@ -92,7 +93,12 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
         val slot = acquire(request)
         var full: Setup? = null
         try {
-            val setup = slot.setup { create(request) }
+            var reused = true
+            val setup =
+                slot.setup {
+                    reused = false
+                    create(request)
+                }
             phase("setup")
             val target = setup.file(request.text("relPath"), request.text("content"))
             val context = request.pairs("context").map { (relPath, content) -> setup.file(relPath, content) }
@@ -116,7 +122,7 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             phase("rules")
             val kept = request["baseline"]?.let { BaselineResultMapping().filterByBaseline(Path.of(it.toString()), issues) } ?: issues
             phase("baseline")
-            return mapOf("issues" to kept.map(::describe), "errors" to errors, "phases" to phases)
+            return mapOf("issues" to kept.map(::describe), "errors" to errors, "phases" to phases, "reused" to reused)
         } catch (failure: Throwable) {
             synchronized(slots) {
                 slot.broken = true

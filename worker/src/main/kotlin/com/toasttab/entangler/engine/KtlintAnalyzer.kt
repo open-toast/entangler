@@ -13,14 +13,14 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
         if (!profile.files.covers(target.relPath)) {
             return Plan.NotApplicable
         }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("ktlint is not fetched yet")
+        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("tool", "ktlint is not fetched yet")
         val rules = host.toolchain.built(worktree, profile.rules)
         if (profile.rules != null && rules == null) {
-            return Plan.Skip("no worktree has built ${profile.rules.path}")
+            return Plan.Skip("rules", "no worktree has built ${profile.rules.path}")
         }
         val bridge = host.home.bridges.resolve("bridge-ktlint.jar")
         if (!disk.exists(bridge)) {
-            return Plan.Skip("the ktlint bridge is not built")
+            return Plan.Skip("bridge", "the ktlint bridge is not built")
         }
         val editorConfig = worktree.root.resolve(profile.editorConfig)
         val fetched = disk.jars(tool) + listOf(bridge)

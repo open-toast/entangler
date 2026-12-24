@@ -1,5 +1,6 @@
 package com.toasttab.entangler.session
 
+import com.toasttab.entangler.Metrics
 import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.engine.Analysis
@@ -37,6 +38,7 @@ internal class Guidance(
     private val sessions: Sessions,
     private val log: EventLog,
     private val settings: Settings,
+    private val metrics: Metrics,
 ) {
     private class Record {
         val analyses = ArrayList<JsonObject>()
@@ -73,6 +75,9 @@ internal class Guidance(
             }
             val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null)
             log.append(entry(event, mode, started, record, fresh, blocked != null))
+            if (told) {
+                fresh.groupingBy { it.second.analyzer }.eachCount().forEach { (analyzer, count) -> metrics.record("findings told|$analyzer", count.toLong()) }
+            }
             return when {
                 !told -> Replies.NONE
                 blocked != null -> Replies.block(blocked)
@@ -211,11 +216,13 @@ internal class Guidance(
 
     private fun repoIntroduced(session: Session, worktree: Worktree, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
         val baseline = session.repoBaseline?.let { await(it, deadline) }
+        val asked = System.nanoTime()
         val now = await(repoChecks.current(worktree, URGENT, tree), deadline)
         if (now == null) {
             record.pending++
             return emptyList()
         }
+        metrics.record("repo checks at stop µs|${if (now.cached) "reused" else "ran"}", (System.nanoTime() - asked) / 1_000)
         record.analyses += describe(null, "repo-check", now)
         val known = baseline?.findings.orEmpty().map { "${it.rule}|${it.message}" }.toSet()
         return now.findings.filter { "${it.rule}|${it.message}" !in known }.onEach { session.repoDelivered += "${it.rule}|${it.message}" }
@@ -233,7 +240,9 @@ internal class Guidance(
     }
 
     private fun discover(session: Session, worktree: Worktree): TreeState? {
+        val asked = System.nanoTime()
         val tree = readTreeState(worktree.root) ?: return null
+        metrics.record("tree state at stop µs", (System.nanoTime() - asked) / 1_000)
         val states =
             tree.present.asSequence()
                 .filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }
