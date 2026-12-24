@@ -31,7 +31,9 @@ internal class Settings(private val home: Home, environment: Map<String, String>
 
     val resultTtlMillis: Long = TimeUnit.DAYS.toMillis(environment["ENTANGLER_RESULT_DAYS"]?.toLongOrNull() ?: 14)
 
-    val threads: Int = environment["ENTANGLER_THREADS"]?.toIntOrNull() ?: (Runtime.getRuntime().availableProcessors() * 2 / 3).coerceIn(2, 12)
+    val threads: Int = environment["ENTANGLER_THREADS"]?.toIntOrNull() ?: (Runtime.getRuntime().availableProcessors() * 4 / 3).coerceIn(2, 32)
+
+    val repoCheckThreads: Int = environment["ENTANGLER_REPO_CHECK_THREADS"]?.toIntOrNull() ?: 8
 
     val keepWarmMillis: Long = TimeUnit.SECONDS.toMillis(environment["ENTANGLER_KEEP_WARM_SECONDS"]?.toLongOrNull() ?: 0)
 

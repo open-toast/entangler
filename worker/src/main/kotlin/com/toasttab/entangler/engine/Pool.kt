@@ -1,5 +1,6 @@
 package com.toasttab.entangler.engine
 
+import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -11,14 +12,16 @@ internal class Pool(name: String, threads: Int, private val onError: (String, Th
     class Job(var priority: Int, val order: Long, val lane: String?, val body: () -> Unit)
 
     private val lock = ReentrantLock()
-    private val changed = lock.newCondition()
     private val waiting = ArrayList<Job>()
     private val busy = HashSet<String>()
+    private val resting = ArrayDeque<Condition>()
+    private var woken = 0
     private var submitted = 0L
 
     init {
         repeat(threads) { index ->
-            Thread.ofPlatform().name("$name-${index + 1}").daemon(true).start(::serve)
+            val parked = lock.newCondition()
+            Thread.ofPlatform().name("$name-${index + 1}").daemon(true).start { serve(parked) }
         }
     }
 
@@ -26,7 +29,7 @@ internal class Pool(name: String, threads: Int, private val onError: (String, Th
         lock.withLock {
             val job = Job(priority, submitted++, lane, body)
             waiting += job
-            changed.signal()
+            wakeIfNeeded()
             job
         }
 
@@ -41,9 +44,12 @@ internal class Pool(name: String, threads: Int, private val onError: (String, Th
     fun backlog(): Int =
         lock.withLock { waiting.size }
 
-    private fun serve() {
+    fun idle(): Int =
+        lock.withLock { resting.size }
+
+    private fun serve(parked: Condition) {
         while (true) {
-            val job = take()
+            val job = take(parked)
             try {
                 job.body()
             } catch (failure: Throwable) {
@@ -54,17 +60,48 @@ internal class Pool(name: String, threads: Int, private val onError: (String, Th
         }
     }
 
-    private fun take(): Job =
+    private fun take(parked: Condition): Job =
         lock.withLock {
             var job = next()
             while (job == null) {
-                changed.await()
+                resting.addLast(parked)
+                try {
+                    parked.await()
+                } finally {
+                    if (!resting.remove(parked)) {
+                        woken--
+                    }
+                }
                 job = next()
             }
             waiting.remove(job)
             job.lane?.let(busy::add)
+            wakeIfNeeded()
             job
         }
+
+    private fun wakeIfNeeded() {
+        if (startable() > woken) {
+            resting.removeLastOrNull()?.let {
+                woken++
+                it.signal()
+            }
+        }
+    }
+
+    private fun startable(): Int {
+        var count = 0
+        var lanes: HashSet<String>? = null
+        for (job in waiting) {
+            val lane = job.lane
+            if (lane == null) {
+                count++
+            } else if (lane !in busy && (lanes ?: HashSet<String>().also { lanes = it }).add(lane)) {
+                count++
+            }
+        }
+        return count
+    }
 
     private fun next(): Job? {
         var best: Job? = null
@@ -80,7 +117,7 @@ internal class Pool(name: String, threads: Int, private val onError: (String, Th
         val lane = job.lane ?: return
         lock.withLock {
             busy.remove(lane)
-            changed.signal()
+            wakeIfNeeded()
         }
     }
 }

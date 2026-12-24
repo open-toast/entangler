@@ -7,7 +7,7 @@ import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.State
 import java.util.concurrent.CompletableFuture
 
-private const val THREADS = 12
+private const val THREADS = 24
 
 @State(Scope.Benchmark)
 class PoolBenchmark {

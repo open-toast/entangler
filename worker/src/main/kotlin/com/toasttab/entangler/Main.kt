@@ -69,6 +69,7 @@ internal class Worker(private val home: Home) {
     private val host = Host(home, settings, toolchain, ModuleModels(), baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT, disk)
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
+    private val pool = Pool("analysis", settings.threads, ::fail)
     private val scheduler =
         Scheduler(
             analyzers =
@@ -80,12 +81,12 @@ internal class Worker(private val home: Home) {
                 ),
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
-            pool = Pool("analysis", settings.threads, ::fail),
+            pool = pool,
             onError = ::fail,
         )
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12))
-    private val repoChecks = RepoChecks(host, Pool("repo-check", REPO_CHECK_THREADS, ::fail))
+    private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings)
     private val keepWarm = KeepWarm(TimeUnit.MILLISECONDS.toNanos(settings.keepWarmMillis))
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
@@ -232,7 +233,8 @@ internal class Worker(private val home: Home) {
         return buildString {
             append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, detekt ${settings.detektPath()}, lint ${settings.lintPath()}\n")
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
-            append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ${settings.threads} threads\n")
+            append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
+            append("${settings.threads} threads (${pool.idle()} idle, ${pool.backlog()} jobs waiting)\n")
             append("kept: ${scheduler.kept().joinToString(", ")}, ${results()}\n")
             append("heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, ")
             append("metaspace ${pools["Metaspace"]} MB, threads ${Thread.activeCount()}\n")
@@ -344,5 +346,4 @@ private const val DEFAULT_PORT = 47912
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val RESULTS_ON_DISK = 200_000
-private const val REPO_CHECK_THREADS = 8
 private const val MEGABYTE = 1024 * 1024
