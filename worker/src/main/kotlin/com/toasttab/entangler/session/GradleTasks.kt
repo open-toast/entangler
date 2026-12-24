@@ -1,16 +1,19 @@
 package com.toasttab.entangler.session
 
 internal fun gradleTasks(command: String): List<String> =
-    GRADLE.findAll(command).flatMap { invocation ->
-        val words = WORD.findAll(invocation.groupValues[1]).map { it.value }.toList()
+    GRADLE.findAll(command.replace(HEREDOC, " $3\n").replace(QUOTED, " quoted ")).flatMap { invocation ->
+        val words = invocation.groupValues[1].split(SPACE).filter(String::isNotEmpty)
         words.filterIndexed { index, word -> !word.startsWith("-") && words.getOrNull(index - 1) !in OPTIONS_WITH_A_VALUE && TASK.matches(word) }
-    }.map { it.substringAfterLast(':') }.toList()
+    }.filterNot { it == "quoted" }.map { it.substringAfterLast(':') }.toList()
 
-private val GRADLE = Regex("""(?:^|[\s;&|(/])gradlew?(?=\s)([^;&|\n<>]*)""")
-private val WORD = Regex("""'[^']*'|"[^"]*"|\S+""")
+private val HEREDOC = Regex("""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2(?=\n|$)""", RegexOption.DOT_MATCHES_ALL)
+private val QUOTED = Regex("""'[^']*'|"(?:\\.|[^"\\])*"""")
+private val GRADLE =
+    Regex("""(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:time|nohup|exec|command|caffeinate(?:\s+-\w+)*|timeout\s+\S+)\s+)*(?:\S*/)?gradlew?(?=\s)([^;&|\n<>()]*)""")
+private val SPACE = Regex("""\s+""")
 private val TASK = Regex("""[:A-Za-z][:\w.-]*""")
 private val OPTIONS_WITH_A_VALUE =
     """
     -p --project-dir -x --exclude-task --tests -I --init-script -g --gradle-user-home -b --build-file -c --settings-file
     --max-workers --priority --console --warning-mode --project-cache-dir --include-build --configuration --dependency
-    """.split(Regex("""\s+""")).filter(String::isNotEmpty).toSet()
+    """.split(SPACE).filter(String::isNotEmpty).toSet()
