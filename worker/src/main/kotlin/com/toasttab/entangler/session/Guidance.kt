@@ -472,8 +472,8 @@ internal class Guidance(
     private fun notNeeded(tasks: List<String>, files: List<String>): String {
         val changed = if (files.size == 1) "1 source file" else "${files.size} source files"
         return "entangler: ${tasks.joinToString(", ")} in that command ${if (tasks.size == 1) "repeats" else "repeat"} analyzers that had already checked the " +
-            "$changed this branch changes and found no problems. Leave ${if (tasks.size == 1) "it" else "them"} out of later commands unless the person " +
-            "asks for ${if (tasks.size == 1) "it" else "them"}.\n"
+            "$changed this branch changes and found no problems. Leave ${if (tasks.size == 1) "it" else "them"} out of later commands. To see for " +
+            "yourself what the analyzers find in a file, in seconds: $launcher check <file>...\n"
     }
 
     private fun standing(worktree: Worktree): String? {
@@ -483,8 +483,9 @@ internal class Guidance(
         }
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks ${tasks.joinToString(", ")} check " +
             "each source file you change, by an edit or through the shell. Their findings on your changes reach you with a later tool call, and " +
-            "anything left is reported before you finish. Running those tasks through Gradle to validate your changes repeats the same analyzers and " +
-            "takes minutes, so leave them out unless the person asks for them. To format a file as the repository's formatter would: $launcher format <file>\n"
+            "anything left is reported before you finish. Do not run those tasks through Gradle to validate your changes: they repeat the same " +
+            "analyzers and take minutes. To verify files yourself, run $launcher check <file>... which prints what each analyzer finds, in seconds. " +
+            "To format a file as the repository's formatter would: $launcher format <file>\n"
     }
 
     private fun state(session: Session, file: Path): FileState? {
