@@ -40,8 +40,10 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val compose = module != null && marker != null && disk.text(worktree.root.resolve("$module/build.gradle.kts"))?.contains(marker) == true
         val composeTool = if (compose) profile.composeVersion?.let { host.toolchain.tool(worktree, it) ?: return Plan.Skip("compose rules are not fetched yet") } else null
         val classpath = if (full) host.classpath(target).getOrElse { return Plan.Skip(it.message.orEmpty()) } else null
-        val configs = (mode.configs + if (compose) listOfNotNull(mode.composeConfig) else emptyList()).map { worktree.root.resolve(it) }
-        configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("missing config $it") }
+        val configs = (mode.configs + if (compose) listOfNotNull(mode.composeConfig) else emptyList()).map { worktree.root.resolve(it) }.filter(disk::exists)
+        if (configs.isEmpty()) {
+            return Plan.Skip("${worktree.root} has none of the profile's detekt configs")
+        }
         val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
         val path = if (bridge == null || !breaker.allows()) EnginePath.CLI else host.settings.detektPath()
