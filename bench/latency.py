@@ -19,6 +19,7 @@ run = {}
 total = {}
 plan = []
 wall = []
+unexpected = 0
 for index in range(rounds):
     begin = time.perf_counter()
     reply = client.check(path, original + "\n// bench %d %d\n" % (os.getpid(), index))
@@ -29,7 +30,9 @@ for index in range(rounds):
     plan.append(reply["planMicros"] / 1000)
     for analysis in reply["analyses"]:
         if analysis["outcome"] != "OK" or analysis["cached"]:
-            print("unexpected:", analysis, file=sys.stderr)
+            unexpected += 1
+            if unexpected <= 3:
+                print("unexpected:", analysis, file=sys.stderr)
         run.setdefault(analysis["analyzer"], []).append(analysis["runMicros"] / 1000)
         total.setdefault(analysis["analyzer"], []).append(analysis["totalMicros"] / 1000)
 
@@ -41,5 +44,7 @@ for analyzer in client.ANALYZERS:
         print("| %s | %.1f ms | %.1f ms | %.1f ms |" % (analyzer, statistics.median(values), client.percentile(values, 0.9), min(values)))
 print("| plan (before any analyzer starts) | %.2f ms | %.2f ms | %.2f ms |" % (statistics.median(plan), client.percentile(plan, 0.9), min(plan)))
 print("| wall, all analyzers, client side | %.1f ms | %.1f ms | %.1f ms |" % (statistics.median(wall), client.percentile(wall, 0.9), min(wall)))
+if unexpected:
+    print("\n%d analyses were not a fresh OK" % unexpected)
 used, committed, metaspace = client.memory()
 print("\nheap %d MB used of %d MB committed, metaspace %d MB" % (used, committed, metaspace))

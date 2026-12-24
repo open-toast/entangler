@@ -1,7 +1,8 @@
-"""Call tree of JFR samples for one thread, Java and native.
+"""Call tree of JFR samples, Java and native, for the threads whose whole name matches a regex.
 
-usage: jfr print --events jdk.ExecutionSample,jdk.NativeMethodSample --stack-depth 2048 file.jfr | python3 jfr_tree.py <thread> [min percent] [root frame regex] [max depth]
-With "-" as the thread, lists sample counts per thread instead.
+usage: jfr print --events jdk.ExecutionSample,jdk.NativeMethodSample --stack-depth 2048 file.jfr | python3 jfr_tree.py <thread regex> [min percent] [root frame regex] [max depth]
+With "-" as the thread regex, lists sample counts per thread instead. Analyzers share the analysis-N threads, so pick one analyzer
+with the root frame regex, for example: jfr_tree.py 'analysis-.*' 2 'LintBridge.apply'
 """
 import collections
 import re
@@ -15,6 +16,7 @@ max_depth = int(sys.argv[4]) if len(sys.argv) > 4 else 60
 by_thread = collections.Counter()
 native = collections.Counter()
 samples = []
+selected_native = 0
 current = None
 name = None
 kind = None
@@ -39,7 +41,8 @@ for line in sys.stdin:
             by_thread[name] += 1
             if kind == "jdk.NativeMethodSample":
                 native[name] += 1
-            if name == thread:
+            if thread != "-" and re.fullmatch(thread, name):
+                selected_native += kind == "jdk.NativeMethodSample"
                 samples.append(list(reversed(current)))
         current = None
 
@@ -55,10 +58,10 @@ if root_pattern:
             if re.search(root_pattern, frame):
                 trimmed.append(stack[index:])
                 break
-    print("samples on %s: %d (%d in native code), under %s: %d" % (thread, len(samples), native[thread], root_pattern, len(trimmed)))
+    print("samples on %s: %d (%d in native code), under %s: %d" % (thread, len(samples), selected_native, root_pattern, len(trimmed)))
     samples = trimmed
 else:
-    print("samples on %s: %d (%d in native code)" % (thread, len(samples), native[thread]))
+    print("samples on %s: %d (%d in native code)" % (thread, len(samples), selected_native))
 total = len(samples) or 1
 
 

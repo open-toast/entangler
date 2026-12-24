@@ -2,3 +2,4 @@
 .kotlin/
 build/
 var/
+__pycache__/

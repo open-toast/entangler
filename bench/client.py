@@ -54,6 +54,11 @@ def memory():
     return tuple(int(group) for group in match.groups()) if match else (0, 0, 0)
 
 
+def gc_millis():
+    """Total garbage collection time so far in ms, from the worker's status."""
+    return sum(int(value) for value in re.findall(r"collections (\d+) ms", status()))
+
+
 def percentile(values, fraction):
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))] if ordered else 0.0
