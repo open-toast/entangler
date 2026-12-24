@@ -97,6 +97,22 @@ internal object Replies {
             }
         }.toString()
 
+    /**
+     * Codex requires `allow` to accept [input] but grants no permission for it. Omit it in Claude Code because it approves the
+     * tool call.
+     */
+    fun rewrite(harness: String, input: JsonObject, note: String): String =
+        buildJsonObject {
+            putJsonObject("hookSpecificOutput") {
+                put("hookEventName", "PreToolUse")
+                if (harness == "codex") {
+                    put("permissionDecision", "allow")
+                }
+                put("updatedInput", input)
+                put("additionalContext", note)
+            }
+        }.toString()
+
     fun notice(reply: String, message: String): String =
         JsonObject(parseObject(reply).orEmpty() + ("systemMessage" to JsonPrimitive(message))).toString()
 }

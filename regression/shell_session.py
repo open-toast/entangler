@@ -6,9 +6,10 @@ Sends the worker the hook events an agent runtime would, as a session started in
 commands change into <worktree>, and writes the scratch file there as those commands would. Holds when:
 
 - the problems a shell command wrote are told at a later shell command;
-- Gradle tasks the analyzers stand in for are answered in place of running, with the problems the branch introduces;
+- a command that asks Gradle for tasks the analyzers stand in for is refused with the problems the branch introduces;
 - the same command repeated unchanged gets the same answer, and one that carries ENTANGLER_RUN=1 is let run;
-- the formatting task is answered with the format command, and that command rewrites the file as Spotless would;
+- once the branch introduces nothing, the command runs without those tasks and only the agent is told;
+- the formatting task is swapped for the formatter, which rewrites the file as Spotless would;
 - a stop is not blocked once the file is clean.
 
 Runs only against an installation with a registered repository and a worktree that has no changes of its own. No model is called.
@@ -42,6 +43,8 @@ def main():
             return "refused", specific.get("permissionDecisionReason", "")
         if reply.get("decision") == "block":
             return "blocked", reply.get("reason", "")
+        if "updatedInput" in specific:
+            return "rewritten", "%s\n%s" % (specific["updatedInput"].get("command", ""), specific.get("additionalContext", ""))
         return "told" if specific.get("additionalContext") else "nothing", specific.get("additionalContext", "")
 
     def shell(content):
@@ -71,7 +74,7 @@ def main():
         checks.expect(scratch.DETEKT_RULE in told and scratch.LINT_RULE in told, "with what detekt and lint say of it", told)
 
         kind, answer = hook("PreToolUse", gradle)
-        checks.expect(kind == "refused", "%s are answered in place of running" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
+        checks.expect(kind == "refused", "a command that asks for %s is refused while the branch has problems" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
         checks.expect(all(task in answer for task in scratch.CHECK_TASKS) and "the 1 source file this branch changes" in answer, "the answer names the tasks and the one file the branch changes", answer)
         checks.expect(scratch.DETEKT_RULE in answer and scratch.LINT_RULE not in answer, "it holds detekt's findings and not those of lint, which was not asked for", answer)
         checks.expect(hook("PreToolUse", gradle) == (kind, answer), "the same command repeated unchanged gets the same answer")
@@ -79,21 +82,24 @@ def main():
 
         shell(scratch.CLEAN)
         kind, answer = hook("PreToolUse", gradle)
-        checks.expect(kind == "refused" and "found no problems" in answer and len(answer.splitlines()) == 2, "once the file is clean the answer is two lines that say so", (kind, answer))
+        ran = answer.split("\n")[0]
+        checks.expect(kind == "rewritten" and "testDebugUnitTest" in ran and not any(task in ran for task in scratch.CHECK_TASKS), "once the file is clean the command runs without those tasks", (kind, answer))
+        checks.expect("found no problems" in answer.split("\n", 1)[-1], "and only the agent is told why", answer)
 
         shell(scratch.UNFORMATTED)
         kind, answer = hook("PreToolUse", apply)
-        checks.expect(kind == "refused" and "%s format %s" % (scratch.LAUNCHER, path) in answer, "%s is answered with the format command" % scratch.FORMAT_TASK, (kind, answer))
-        output = scratch.launcher("format", path)
-        checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "the format command rewrites the file as Spotless would", output)
-        hook("PostToolUse", "%s format %s" % (scratch.LAUNCHER, path))
-        kind, answer = hook("PreToolUse", apply)
-        checks.expect(kind == "refused" and "found no problems" in answer, "after which %s has nothing left to do" % scratch.FORMAT_TASK, (kind, answer))
+        formatter = "'%s' format-changed '%s'" % (scratch.LAUNCHER, worktree)
+        checks.expect(kind == "rewritten" and answer.split("\n")[0] == "cd %s && %s" % (worktree, formatter), "%s is swapped for the formatter" % scratch.FORMAT_TASK, (kind, answer))
+        output = scratch.launcher("format-changed", worktree)
+        checks.expect(scratch.RELATIVE + ": formatted" in output and open(path).read() == scratch.CLEAN, "the formatter rewrites the file as Spotless would", output)
+        hook("PostToolUse", apply)
+        checks.expect(scratch.launcher("format-changed", worktree).strip() == "", "and says nothing when there is nothing left to format")
 
         kind, reason = hook("Stop")
         checks.expect(kind != "blocked", "a stop is not blocked once the file is clean", reason)
         recorded = [event["tasks"] for event in scratch.events_of(session) if event.get("tasks")]
-        checks.expect(sum(1 for tasks in recorded if tasks["answered"]) == 5 and sum(1 for tasks in recorded if not tasks["answered"]) == 1, "the event log records five answers and one request let run", recorded)
+        hows = sorted(tasks["how"].split(",")[0] for tasks in recorded)
+        checks.expect(hows == ["left out", "left out", "let run", "refused", "refused"], "the event log records two refusals, two commands run without the tasks and one let run", recorded)
     finally:
         if os.path.exists(path):
             os.remove(path)

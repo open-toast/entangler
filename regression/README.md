@@ -12,10 +12,11 @@ Both stop before writing anything when the worktree has changes of its own, beca
 What `shell_session.py` holds the worker to:
 
 1. Problems a shell command wrote are told at a later shell command.
-2. Gradle tasks the analyzers stand in for are answered in place of running, with the problems the branch introduces and only those of the analyzers asked for.
+2. A command that asks Gradle for tasks the analyzers stand in for is refused while the branch introduces problems, with those of the analyzers asked for and no others.
 3. The same command repeated unchanged gets the same answer, and one that carries `ENTANGLER_RUN=1` is let run.
-4. The formatting task is answered with the format command, which rewrites the file as Spotless would.
-5. A stop is not blocked once the file is clean.
+4. Once the branch introduces nothing, the command runs without those tasks, and only the agent is told.
+5. The formatting task is swapped for the formatter, which rewrites the file as Spotless would.
+6. A stop is not blocked once the file is clean.
 
 `agent_session.py` holds when the worker answered at least one Gradle request and the file the agent leaves has no problems. The agent decides what it does, so read its run before treating a failure as a regression.
 

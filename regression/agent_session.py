@@ -4,7 +4,8 @@ usage: regression/agent_session.py <worktree> [--harness claude|codex] [--model 
 
 Starts a headless Claude Code or Codex session in <worktree> with the installed hooks, and asks it to write the scratch file with
 a shell command and to validate it with the Gradle tasks the analyzers stand in for. Holds when the worker answered at least one
-of those requests in place of Gradle and the file the agent leaves has no problems.
+of those requests in place of Gradle, by refusing the command or by running it without the tasks, and the file the agent leaves
+has no problems.
 
 The agent decides what it does, so this can fail without a regression: read what it did before concluding. Runs only where the
 harness is installed and signed in, costs a few cents, and needs a worktree with no changes of its own. For Codex the hooks must
@@ -57,7 +58,8 @@ def main():
         answered = [event["tasks"] for event in events if event.get("tasks", {}).get("answered")]
         let_run = [event["tasks"] for event in events if event.get("tasks") and not event["tasks"]["answered"]]
         checks.expect(len(events) > 0, "its hook events reached the worker", "none recorded for session %s" % session)
-        checks.expect(len(answered) > 0, "the worker answered Gradle tasks in place of running them (%d answered, %d let run)" % (len(answered), len(let_run)), let_run)
+        hows = ", ".join(sorted(tasks["how"] for tasks in answered + let_run))
+        checks.expect(len(answered) > 0, "the worker answered Gradle tasks in place of running them (%s)" % hows, let_run)
         told = [finding for event in events for finding in event.get("told", [])]
         print("      findings told at later commands: %d; stops blocked: %d" % (len(told), sum(1 for event in events if event.get("blocked"))))
         report = scratch.launcher("check", path) if os.path.exists(path) else "the agent left no file"

@@ -23,6 +23,7 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -59,6 +60,12 @@ internal class Guidance(
 
     private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?)
 
+    private sealed interface Answer {
+        class Refuse(val reason: String, val findings: List<Pair<String, Finding>>) : Answer
+
+        class LeaveOut(val command: String, val note: String) : Answer
+    }
+
     private val background = Executors.newVirtualThreadPerTaskExecutor()
 
     private val lastAnalyzed = ConcurrentHashMap<Path, String>()
@@ -80,6 +87,7 @@ internal class Guidance(
             val fresh = mutableListOf<Pair<FileState, Finding>>()
             var blocked: String? = null
             var denied: String? = null
+            var leftOut: Answer.LeaveOut? = null
             val concerned = enter(session, event)
             when (event.name) {
                 "PreToolUse" -> {
@@ -88,9 +96,17 @@ internal class Guidance(
                         val deadline = System.nanoTime() + settings.editWaitMillis * 1_000_000
                         fold(session, deadline)
                         val found = gather(session, ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0), record)
-                        val answer = answer(event, concerned, record)
-                        denied = answer?.first
-                        fresh += found.filterNot { (state, finding) -> (state.relPath to finding) in answer?.second.orEmpty() }
+                        when (val answer = answer(event, concerned, record)) {
+                            is Answer.Refuse -> {
+                                denied = answer.reason
+                                fresh += found.filterNot { (state, finding) -> (state.relPath to finding) in answer.findings }
+                            }
+                            is Answer.LeaveOut -> {
+                                leftOut = answer
+                                fresh += found
+                            }
+                            null -> fresh += found
+                        }
                     }
                 }
                 "PostToolUse" -> {
@@ -109,7 +125,7 @@ internal class Guidance(
             if (event.name == "PostToolUse" && event.editsFiles && (record.analyses.isNotEmpty() || record.pending > 0)) {
                 metrics.record(if (record.late.isEmpty()) "edit replies|complete" else "edit replies|late|${record.late.joinToString("+")}", 1)
             }
-            val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null || denied != null)
+            val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null || denied != null || leftOut != null)
             log.append(entry(event, mode, started, record, fresh, blocked != null))
             if (told) {
                 fresh.groupingBy { it.second.analyzer }.eachCount().forEach { (analyzer, count) -> metrics.record("findings told|$analyzer", count.toLong()) }
@@ -118,6 +134,10 @@ internal class Guidance(
                 !told -> Replies.NONE
                 blocked != null -> Replies.block(blocked)
                 denied != null -> Replies.deny(if (fresh.isEmpty()) denied else "$denied\n${render(EDIT_HEADER, fresh)}")
+                leftOut != null -> {
+                    val input = JsonObject(event.input.orEmpty() + ("command" to JsonPrimitive(leftOut.command)))
+                    Replies.rewrite(event.harness, input, if (fresh.isEmpty()) leftOut.note else "${leftOut.note}\n${render(EDIT_HEADER, fresh)}")
+                }
                 else -> Replies.context(event.name, render(EDIT_HEADER, fresh))
             }
         }
@@ -363,25 +383,45 @@ internal class Guidance(
         }
     }
 
-    private fun answer(event: HookEvent, concerned: List<Checkout>, record: Record): Pair<String, List<Pair<String, Finding>>>? {
-        val asked = gradleTasks(event.command.orEmpty())
-        val checkout = concerned.singleOrNull() ?: return null
-        val covered = checkout.worktree.profile.tasks.filter { task -> asked.any(task.names::contains) }
+    private fun answer(event: HookEvent, concerned: List<Checkout>, record: Record): Answer? {
+        val command = event.command.orEmpty()
+        val asked = gradleTasks(command)
+        val worktree = concerned.singleOrNull()?.worktree ?: return null
+        val covered = worktree.profile.tasks.filter { task -> asked.any(task.names::contains) }
         if (covered.isEmpty()) {
             return null
         }
         val names = asked.filter { name -> covered.any { name in it.names } }.distinct()
-        val review = if (OVERRIDE in event.command.orEmpty()) Review("the command carries $OVERRIDE", emptyList(), null) else review(checkout.worktree, covered)
+        val review = if (OVERRIDE in command) Review("the command carries $OVERRIDE", emptyList(), null) else review(worktree, covered)
+        val (formatting, checking) = covered.partition { it.formats }
+        val (formats, checks) = names.partition { name -> formatting.any { name in it.names } }
+        val corrected = formatting.flatMap { it.analyzers }
+        val problems = review.findings.orEmpty().filter { (_, finding) -> finding.analyzer !in corrected && checking.any { finding.analyzer in it.analyzers } }
+        val formatter = "${quoted(launcher.toString())} format-changed ${quoted(worktree.root.toString())}"
+        val answer =
+            when {
+                review.findings == null -> null
+                problems.isNotEmpty() -> Answer.Refuse(refusal(worktree, checks, review.files, problems), problems)
+                else ->
+                    withoutTasks(command, checks.toSet(), formats.toSet(), formatter)
+                        ?.let { Answer.LeaveOut(it, leftOut(checks, formats, review.files)) }
+            }
+        val how =
+            when (answer) {
+                is Answer.Refuse -> "refused"
+                is Answer.LeaveOut -> "left out"
+                null -> "let run, ${review.why.ifEmpty { "the command could not be rewritten" }}"
+            }
         record.tasks =
             buildJsonObject {
                 put("asked", names.joinToString(" "))
-                put("answered", review.findings != null)
-                put("why", review.why)
+                put("answered", answer != null)
+                put("how", how)
                 put("files", review.files.size)
-                put("findings", review.findings?.size ?: 0)
+                put("findings", problems.size)
             }
-        metrics.record("gradle tasks|${if (review.findings != null) "answered" else "let run, ${review.why}"}", 1)
-        return review.findings?.let { stoodIn(checkout.worktree, names, covered, review.files, it) to it }
+        metrics.record("gradle tasks|$how", 1)
+        return answer
     }
 
     private fun review(worktree: Worktree, covered: List<TaskProfile>): Review {
@@ -421,30 +461,41 @@ internal class Guidance(
         return Review("", sources, findings)
     }
 
-    private fun stoodIn(worktree: Worktree, names: List<String>, covered: List<TaskProfile>, files: List<String>, findings: List<Pair<String, Finding>>): String =
+    private fun refusal(worktree: Worktree, tasks: List<String>, files: List<String>, problems: List<Pair<String, Finding>>): String =
         buildString {
-            val tasks = names.joinToString(", ")
-            val changed = if (files.size == 1) "1 source file" else "${files.size} source files"
-            if (findings.isEmpty()) {
-                append("entangler: no need for $tasks. The same analyzers already ran on the $changed this branch changes and found no problems. ")
-                append("Run the command again without ${if (names.size == 1) "it" else "them"}.\n")
-            } else {
-                append("entangler: fix these before $tasks can pass. The same analyzers ran on the $changed this branch changes:\n")
-                findings.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
-                    append(path).append('\n')
-                    list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
-                }
-                if (findings.size > MAX_FINDINGS) {
-                    append("and ${findings.size - MAX_FINDINGS} more\n")
-                }
-                val unformatted = findings.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
-                if (covered.any { it.formats } && unformatted.isNotEmpty()) {
-                    append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
-                }
-                append("Then run the command again without $tasks.\n")
+            append("entangler: fix these before ${tasks.joinToString(", ")} can pass. The same analyzers ran on the ${counted(files)} this branch changes:\n")
+            problems.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
+                append(path).append('\n')
+                list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
-            append("If the person asked for Gradle itself, put $OVERRIDE in front of the command.\n")
+            if (problems.size > MAX_FINDINGS) {
+                append("and ${problems.size - MAX_FINDINGS} more\n")
+            }
+            val unformatted = problems.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
+            if (unformatted.isNotEmpty()) {
+                append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
+            }
+            append("Then run the command again. If the person asked for Gradle itself, put $OVERRIDE in front of it.\n")
         }
+
+    private fun leftOut(checks: List<String>, formats: List<String>, files: List<String>): String =
+        buildString {
+            append("entangler:")
+            if (checks.isNotEmpty()) {
+                append(" ${checks.joinToString(", ")} did not run in that command, because the same analyzers had already run on the ${counted(files)} this branch")
+                append(" changes and found no problems.")
+            }
+            if (formats.isNotEmpty()) {
+                append(" In place of ${formats.joinToString(", ")} its own formatter rewrote the source files this branch changes as Spotless would.")
+            }
+            append(" If the person asked for Gradle itself, run it with $OVERRIDE in front.\n")
+        }
+
+    private fun counted(files: List<String>): String =
+        if (files.size == 1) "1 source file" else "${files.size} source files"
+
+    private fun quoted(text: String): String =
+        "'" + text.replace("'", "'\\''") + "'"
 
     private fun state(session: Session, file: Path): FileState? {
         session.files[file]?.let { return it }

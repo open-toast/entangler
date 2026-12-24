@@ -37,7 +37,7 @@ internal object Report {
             append("\nfindings told to the agent: ${told.size}, withheld for compile errors: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
             told.groupingBy { "${it.str("analyzer")} ${it.str("rule")}" }.eachCount().entries.sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nGradle tasks answered in place of running: ${tasks.count { it.bool("answered") }}, let run: ${tasks.count { !it.bool("answered") }}\n")
-            tasks.groupingBy { "${if (it.bool("answered")) "answered" else "let run, ${it.str("why")}"}: ${it.str("asked")}" }.eachCount().entries
+            tasks.groupingBy { "${it.str("how") ?: if (it.bool("answered")) "answered" else "let run, ${it.str("why")}"}: ${it.str("asked")}" }.eachCount().entries
                 .sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nturn ends ${stops.size}, blocked ${stops.count { it.bool("blocked") }}, ")
             append("findings fixed before the turn ended ${stops.sumOf { it.int("resolved") ?: 0 }}, still present ${stops.sumOf { it.int("unresolved") ?: 0 }}\n")

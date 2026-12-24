@@ -70,7 +70,7 @@ Hooks are events sent by the agent runtime. A session works in every checkout it
 | Read | Starts analyzing the file at low priority, which also builds the module's compiler session | 5 ms | 10 ms |
 | Before an edit | Keeps the starting content and starts analyzing it and the content the edit will produce | 5 ms | 8 ms |
 | After an edit | Waits for that check, at most 400 ms, and returns the findings the edit introduced | 50 ms | 89 ms |
-| Before a shell command | Hands over findings from files an earlier command changed. Answers the Gradle tasks that would repeat the analyzers, in place of running them | not measured | |
+| Before a shell command | Hands over findings from files an earlier command changed. Takes the Gradle tasks that would repeat the analyzers out of the command | not measured | |
 | After a shell command | Looks, without holding the reply, for files the command changed or committed in the checkouts it names | not measured | |
 | Stop | Looks at every checkout the session worked in, re-analyzes changed files, takes the repo checks' result, blocks once with what is left | 197 ms | 300 ms |
 
@@ -96,16 +96,29 @@ This repository's static analysis reports problems this edit introduced. Fix the
   <line>:<column> <analyzer> <rule>: <message>
 ```
 
-When a shell command asks Gradle for tasks the analyzers stand in for (in largeapp `spotlessCheck`, `spotlessApply`, `detekt`, `detektTyped`, `lintAll` and their aliases), the command is refused and the agent receives the answer instead:
+When a shell command asks Gradle for tasks the analyzers stand in for (in largeapp `spotlessCheck`, `spotlessApply`, `detekt`, `detektTyped`, `lintAll` and their aliases), the analyzers run on the source files the branch changes: what differs from where it left the default branch of `origin`, committed or not.
+
+| The branch introduces | The command | The agent is told | The person sees |
+|---|---|---|---|
+| No problems | Runs without those tasks. A formatting task is swapped for `bin/entangler format-changed <worktree>`, which rewrites files as Spotless would | That the tasks did not run, and why | Nothing |
+| Problems | Is refused | The problems | The refusal |
 
 ```text
-entangler: no need for spotlessCheck, detekt. The same analyzers already ran on the 3 source files this branch changes and found no problems. Run the command again without them.
-If the person asked for Gradle itself, put ENTANGLER_RUN=1 in front of the command.
+entangler: fix these before spotlessCheck, detekt can pass. The same analyzers ran on the 3 source files this branch changes:
+<path>
+  <line>:<column> <analyzer> <rule>: <message>
+Then run the command again. If the person asked for Gradle itself, put ENTANGLER_RUN=1 in front of it.
 ```
 
-When the branch does introduce problems the answer lists them instead, in the form above, and names the format command where formatting would fix them.
+The tasks run as asked when:
 
-The branch is what differs from where it left the default branch of `origin`, committed or not. The tasks run as asked when the branch changes something they read and the analyzers do not, when an analyzer could not check a changed file, and when the command carries `ENTANGLER_RUN=1`. A refused command does not run at all, so an edit bundled into it has to be run again. For a formatting task the answer names `bin/entangler format <file>...`, which rewrites files as Spotless would.
+- the branch changes something they read and the analyzers do not;
+- the branch changes more than 40 source files;
+- an analyzer could not check a changed file;
+- a task is given an option of its own, as in `detekt --auto-correct`, or the command is a dry run;
+- the command carries `ENTANGLER_RUN=1`.
+
+A refused command does not run at all, so an edit bundled into it has to be run again.
 
 A blocked stop begins: “This repository's static analysis still reports problems your changes introduced. Fix them before finishing.” Findings present in the starting content or already delivered are withheld. Late results arrive with a later tool call, prompt or stop. Lint findings are withheld when typed detekt finds compiler errors in the same content.
 
@@ -176,7 +189,8 @@ flowchart TB
 - Share one warm worker per machine.
 - Start analysis before the agent needs its answer.
 - Report only what the session introduced.
-- Answer in place of the Gradle tasks that would repeat the analyzers.
+- Stand in for the Gradle tasks that would repeat the analyzers.
+- Show the person nothing while there is nothing to fix.
 - Fail open on errors and timeouts.
 - Write analysis state outside worktrees; installation adds only local agent configuration.
 
