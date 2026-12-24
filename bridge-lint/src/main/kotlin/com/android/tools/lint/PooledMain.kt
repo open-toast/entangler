@@ -1,0 +1,191 @@
+package com.android.tools.lint
+
+import com.android.tools.lint.client.api.LintDriver
+import com.android.tools.lint.client.api.LintRequest
+import com.android.tools.lint.client.api.UastParser
+import com.android.tools.lint.detector.api.JavaContext
+import com.android.tools.lint.detector.api.Project
+import com.intellij.openapi.util.text.StringUtilRt
+import com.intellij.psi.PsiFileFactory
+import com.intellij.psi.impl.PsiFileFactoryImpl
+import com.intellij.testFramework.LightVirtualFile
+import com.toasttab.entangler.bridge.lint.Environments
+import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KaDanglingFileModuleImpl
+import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinProjectStructureProvider
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileResolutionMode
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
+import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
+import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
+import org.jetbrains.kotlin.idea.KotlinFileType
+import org.jetbrains.kotlin.idea.KotlinLanguage
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.uast.UFile
+import org.jetbrains.uast.UastFacade
+import java.io.File
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+
+/**
+ * A command-line entry point for lint that caches each classpath's compiler environment in [environments] for later runs. Lint
+ * reads the Kotlin file under analysis from memory instead of the environment's source index.
+ *
+ * Lint handles argument parsing, configuration, detectors, baseline matching and reporting.
+ *
+ * This class must be in lint's package because the client it extends is package-private.
+ *
+ * @param key identifier for all inputs to the compiler environment. Runs with the same key share an environment.
+ * @param emptyDirectory existing empty directory to use as the cached environment's only source root
+ * @param file on-disk path of the file under analysis, as listed in the lint project
+ */
+class PooledMain(
+    private val environments: Environments,
+    private val key: String,
+    private val limit: Int,
+    private val emptyDirectory: File,
+    private val file: File,
+    private val content: String,
+) : Main() {
+    /** Whether this run reused a compiler environment from an earlier run. */
+    var reused = false
+        private set
+
+    /** Whether lint read the file from memory. Discard the result if this is false. */
+    var served = false
+        private set
+
+    private val canonical = file.canonicalFile
+    private var pooled = false
+    private var pin: Any? = null
+
+    override fun run(args: Array<String>): Int {
+        try {
+            val state = ArgumentState()
+            val client = PooledClient(FLAGS.get(this) as LintCliFlags, state, CLIENT_ID.call(null, args) as String)
+            var exit = PARSE_ARGUMENTS.call(this, args, client, state) as Int
+            if (exit != LintCliFlags.ERRNO_INTERNAL_CONTINUE) {
+                return exit
+            }
+            INITIALIZE_PATH_VARIABLES.call(this, state, client)
+            INITIALIZE_CONFIGURATIONS.call(this, client, state)
+            exit = INITIALIZE_REPORTERS.call(this, client, state) as Int
+            if (exit != LintCliFlags.ERRNO_INTERNAL_CONTINUE) {
+                return exit
+            }
+            val request = CREATE_LINT_REQUEST.call(null, client, state) as LintRequest
+            exit = RUN.call(this, client, request, state) as Int
+            if (exit == LintCliFlags.ERRNO_ERRORS && (!client.flags.isSetExitCode || state.mode == LintDriver.DriverMode.ANALYSIS_ONLY)) {
+                exit = LintCliFlags.ERRNO_SUCCESS
+            }
+            return exit
+        } catch (failure: Throwable) {
+            environments.drop(key)
+            throw failure
+        } finally {
+            pin = null
+        }
+    }
+
+    private inner class PooledClient(flags: LintCliFlags, state: ArgumentState, clientName: String) : MainLintClient(flags, state, clientName) {
+        override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
+            val projects = knownProjects.flatMap { listOf(it) + it.allLibraries }.distinct()
+            val manual = projects.filterIsInstance<ManualProject>()
+            if (driver?.mode == LintDriver.DriverMode.MERGE || manual.size != projects.size) {
+                super.initializeProjects(driver, knownProjects)
+                return
+            }
+            val kept = environments.find(key)
+            if (kept != null) {
+                uastEnvironment = kept
+                projects.forEach { it.ideaProject = kept.ideaProject }
+                reused = true
+            } else {
+                val folders = manual.map { Folders(it.javaSourceFolders, it.testSourceFolders, it.generatedSourceFolders) }
+                manual.forEach {
+                    it.setSources(listOf(emptyDirectory), emptyList())
+                    it.setTestSources(emptyList(), emptyList())
+                    it.setGeneratedSources(emptyList(), emptyList())
+                }
+                try {
+                    super.initializeProjects(driver, knownProjects)
+                } finally {
+                    manual.zip(folders).forEach { (project, original) ->
+                        project.setSources(original.main, emptyList())
+                        project.setTestSources(original.test, emptyList())
+                        project.setGeneratedSources(original.generated, emptyList())
+                    }
+                }
+                environments.keep(key, checkNotNull(uastEnvironment), limit)
+            }
+            pooled = true
+        }
+
+        override fun disposeProjects(knownProjects: Collection<Project>) {
+            if (pooled) {
+                uastEnvironment = null
+            }
+            super.disposeProjects(knownProjects)
+        }
+
+        override fun getUastParser(project: Project?): UastParser =
+            if (pooled) InMemoryParser(project) else super.getUastParser(project)
+
+        private inner class InMemoryParser(project: Project?) : LintCliUastParser(project) {
+            private var psi: KtFile? = null
+
+            override fun parse(context: JavaContext): UFile? {
+                if (context.uastFile != null) {
+                    return context.uastFile
+                }
+                check(context.file.canonicalFile == canonical) { "lint asked for ${context.file}, which is not the file under analysis" }
+                val source = psi ?: load().also { psi = it }
+                served = true
+                val skipped = context.driver.skipAnnotations
+                if (skipped != null && isAnnotatedWithSkipAnnotation(source, skipped)) {
+                    return null
+                }
+                return UastFacade.convertElementWithParent(source, UFile::class.java) as? UFile
+            }
+
+            @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
+            private fun load(): KtFile {
+                val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
+                val module = structure.allModules.filterIsInstance<KaSourceModule>().single()
+                val text = StringUtilRt.convertLineSeparators(content.removePrefix("\uFEFF"))
+                val factory = PsiFileFactory.getInstance(ideaProject) as PsiFileFactoryImpl
+                val source = factory.trySetupPsiForFile(PathedFile(file, text), KotlinLanguage.INSTANCE, true, false) as KtFile
+                source.explicitModule = KaDanglingFileModuleImpl(listOf(source), module, KaDanglingFileResolutionMode.PREFER_SELF)
+                pin = analyze(source) { this }
+                return source
+            }
+        }
+    }
+}
+
+private class Folders(val main: List<File>, val test: List<File>, val generated: List<File>)
+
+private class PathedFile(private val real: File, text: String) : LightVirtualFile(real.name, KotlinFileType.INSTANCE, text) {
+    override fun getPath(): String =
+        real.path
+}
+
+private fun Method.call(receiver: Any?, vararg arguments: Any?): Any? =
+    try {
+        invoke(receiver, *arguments)
+    } catch (failure: InvocationTargetException) {
+        throw failure.cause ?: failure
+    }
+
+private fun hidden(name: String, vararg parameters: Class<*>): Method =
+    Main::class.java.getDeclaredMethod(name, *parameters).apply { isAccessible = true }
+
+private val FLAGS = Main::class.java.getDeclaredField("flags").apply { isAccessible = true }
+private val CLIENT_ID = hidden("getClientId", Array<String>::class.java)
+private val PARSE_ARGUMENTS = hidden("parseArguments", Array<String>::class.java, LintCliClient::class.java, Main.ArgumentState::class.java)
+private val INITIALIZE_PATH_VARIABLES = hidden("initializePathVariables", Main.ArgumentState::class.java, LintCliClient::class.java)
+private val INITIALIZE_CONFIGURATIONS = hidden("initializeConfigurations", LintCliClient::class.java, Main.ArgumentState::class.java)
+private val INITIALIZE_REPORTERS = hidden("initializeReporters", LintCliClient::class.java, Main.ArgumentState::class.java)
+private val CREATE_LINT_REQUEST = hidden("createLintRequest", LintCliClient::class.java, Main.ArgumentState::class.java)
+private val RUN = hidden("run", LintCliClient::class.java, LintRequest::class.java, Main.ArgumentState::class.java)

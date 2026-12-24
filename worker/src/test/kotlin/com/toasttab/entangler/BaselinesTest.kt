@@ -1,0 +1,75 @@
+package com.toasttab.entangler
+
+import com.toasttab.entangler.engine.Baselines
+import java.nio.file.Files
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+private const val DETEKT =
+    """<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues>
+    <ID>LongMethod:Foo.kt:Foo${'$'}fun run(a: Map&lt;String, Int&gt;)</ID>
+  </ManuallySuppressedIssues>
+  <CurrentIssues>
+    <ID>MagicNumber:Bar.kt:Bar${'$'}5</ID>
+    <ID>MagicNumber:Foo.kt:Foo${'$'}7</ID>
+  </CurrentIssues>
+</SmellBaseline>
+"""
+
+private const val LINT =
+    """<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.5.1" type="baseline">
+    <issue id="SdCardPath" message="one">
+        <location file="a/src/main/java/Foo.kt" line="3"/>
+    </issue>
+    <issue id="NewApi" message="two">
+        <location file="b/src/main/java/Bar.kt" line="4"/>
+        <location file="a/src/main/java/Foo.kt" line="9"/>
+    </issue>
+    <issue id="Other" message="three">
+        <location file="b/src/main/java/Bar.kt" line="5"/>
+    </issue>
+</issues>
+"""
+
+class BaselinesTest {
+    private val directory = Files.createTempDirectory("baselines")
+    private val baselines = Baselines(directory.resolve("scratch"))
+
+    @Test
+    fun `detekt copies only ids that name the file byte for byte`() {
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
+
+        val slice = baselines.detekt(baseline, "Foo.kt").readText()
+
+        assertContains(slice, "<ID>LongMethod:Foo.kt:Foo${'$'}fun run(a: Map&lt;String, Int&gt;)</ID>")
+        assertContains(slice, "<ID>MagicNumber:Foo.kt:Foo${'$'}7</ID>")
+        assertFalse("Bar.kt" in slice)
+        assertContains(slice, "<SmellBaseline>")
+    }
+
+    @Test
+    fun `detekt returns an empty baseline for a file with no entries`() {
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
+
+        assertFalse("<ID>" in baselines.detekt(baseline, "Other.kt").readText())
+    }
+
+    @Test
+    fun `lint keeps every issue with a location in the file`() {
+        val baseline = directory.resolve("lint.xml").also { it.writeText(LINT) }
+
+        val slice = baselines.lint(baseline, "a/src/main/java/Foo.kt").readText()
+
+        assertContains(slice, "id=\"SdCardPath\"")
+        assertContains(slice, "id=\"NewApi\"")
+        assertFalse("id=\"Other\"" in slice)
+        assertContains(slice, "<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">")
+        assertContains(slice, "</issues>")
+    }
+}

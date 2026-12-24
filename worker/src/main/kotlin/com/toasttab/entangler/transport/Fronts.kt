@@ -1,0 +1,194 @@
+package com.toasttab.entangler.transport
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import com.toasttab.entangler.harness.HookEvent
+import com.toasttab.entangler.obj
+import com.toasttab.entangler.parseObject
+import com.toasttab.entangler.readJsonObject
+import com.toasttab.entangler.str
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.addJsonObject
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.Channels
+import java.nio.channels.ServerSocketChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+internal class Fronts(private val hook: (HookEvent) -> String, private val admin: (List<String>) -> String, private val onError: (String, Throwable) -> Unit) {
+    private val pool = Executors.newCachedThreadPool { Thread.ofPlatform().name("front").daemon(true).unstarted(it) }
+
+    val mcpConnections = AtomicInteger()
+
+    fun listenUnix(socket: Path) {
+        Files.deleteIfExists(socket)
+        val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+        server.bind(UnixDomainSocketAddress.of(socket))
+        Thread.ofPlatform().name("unix-accept").daemon(true).start {
+            while (true) {
+                val channel = server.accept()
+                pool.execute {
+                    try {
+                        channel.use { serve(BufferedInputStream(Channels.newInputStream(it)), Channels.newOutputStream(it)) }
+                    } catch (failure: Exception) {
+                        onError("unix connection", failure)
+                    }
+                }
+            }
+        }
+    }
+
+    fun listenHttp(port: Int, token: String) {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64)
+        server.executor = pool
+        server.createContext("/hook/") { exchange ->
+            try {
+                val parts = exchange.requestURI.path.split('/')
+                if (!permitted(exchange, parts, port, token)) {
+                    exchange.sendResponseHeaders(403, -1)
+                    return@createContext
+                }
+                val payload = parseObject(exchange.requestBody.readAllBytes().toString(Charsets.UTF_8))
+                val reply = (payload?.let { answer(parts[2], it) } ?: "{}").toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, reply.size.toLong())
+                exchange.responseBody.use { it.write(reply) }
+            } finally {
+                exchange.close()
+            }
+        }
+        server.start()
+    }
+
+    private fun permitted(exchange: HttpExchange, parts: List<String>, port: Int, token: String): Boolean =
+        exchange.requestMethod == "POST" &&
+            parts.size == 4 &&
+            MessageDigest.isEqual(parts[3].toByteArray(), token.toByteArray()) &&
+            exchange.requestHeaders.getFirst("Origin") == null &&
+            exchange.requestHeaders.getFirst("Content-Type")?.startsWith("application/json") == true &&
+            exchange.requestHeaders.getFirst("Host") in setOf("127.0.0.1:$port", "localhost:$port")
+
+    private fun serve(input: InputStream, output: OutputStream) {
+        input.mark(1)
+        val first = input.read()
+        input.reset()
+        if (first == '{'.code) {
+            mcpConnections.incrementAndGet()
+            try {
+                serveMcp(input, output)
+            } finally {
+                mcpConnections.decrementAndGet()
+            }
+            return
+        }
+        val words = readLine(input).split(' ').filter { it.isNotEmpty() }
+        val reply =
+            when (words.firstOrNull()) {
+                "HOOK" -> readJsonObject(input)?.let(::parseObject)?.let { answer(words.getOrElse(1) { "claude" }, it) } ?: "{}"
+                "CMD" -> admin(words.drop(1))
+                else -> ""
+            }
+        output.write(reply.toByteArray())
+        output.flush()
+    }
+
+    private fun serveMcp(input: InputStream, output: OutputStream) {
+        while (true) {
+            val message = readJsonObject(input)?.let(::parseObject) ?: return
+            val id = message["id"] ?: continue
+            val result =
+                when (message.str("method")) {
+                    "initialize" ->
+                        buildJsonObject {
+                            put("protocolVersion", message.obj("params")?.str("protocolVersion") ?: "2025-03-26")
+                            putJsonObject("capabilities") { putJsonObject("tools") {} }
+                            putJsonObject("serverInfo") {
+                                put("name", "entangler")
+                                put("version", "1")
+                            }
+                        }
+                    "ping" -> JsonObject(emptyMap())
+                    "tools/list" ->
+                        buildJsonObject {
+                            putJsonArray("tools") {
+                                addJsonObject {
+                                    put("name", MCP_TOOL)
+                                    put("description", "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model.")
+                                    putJsonObject("inputSchema") {
+                                        put("type", "object")
+                                        put("additionalProperties", true)
+                                    }
+                                }
+                            }
+                        }
+                    "tools/call" -> {
+                        val arguments = message.obj("params")?.obj("arguments") ?: JsonObject(emptyMap())
+                        val reply = answer("codex", arguments)
+                        buildJsonObject {
+                            putJsonArray("content") {
+                                addJsonObject {
+                                    put("type", "text")
+                                    put("text", reply)
+                                }
+                            }
+                            put("isError", false)
+                        }
+                    }
+                    else -> null
+                }
+            output.write((response(id, result).toString() + "\n").toByteArray())
+            output.flush()
+        }
+    }
+
+    private fun response(id: JsonElement, result: JsonObject?): JsonObject =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            if (result != null) {
+                put("result", result)
+            } else {
+                putJsonObject("error") {
+                    put("code", -32601)
+                    put("message", "method not found")
+                    put("data", JsonNull)
+                }
+            }
+        }
+
+    private fun answer(harness: String, payload: JsonObject): String =
+        try {
+            hook(HookEvent.parse(harness, payload))
+        } catch (failure: Exception) {
+            onError("hook", failure)
+            "{}"
+        }
+
+    private fun readLine(input: InputStream): String {
+        val line = StringBuilder()
+        while (true) {
+            val byte = input.read()
+            if (byte < 0 || byte == '\n'.code) {
+                return line.toString()
+            }
+            line.append(byte.toChar())
+        }
+    }
+}
+
+internal const val MCP_TOOL = "static_analysis"

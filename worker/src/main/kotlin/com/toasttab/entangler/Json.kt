@@ -1,0 +1,62 @@
+package com.toasttab.entangler
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
+internal val json = Json { ignoreUnknownKeys = true }
+
+internal fun parseObject(text: String): JsonObject? =
+    runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
+internal fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull
+
+internal fun JsonObject.bool(key: String): Boolean =
+    (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
+
+internal fun JsonObject.int(key: String): Int? =
+    (this[key] as? JsonPrimitive)?.intOrNull
+
+internal fun JsonObject.obj(key: String): JsonObject? =
+    this[key] as? JsonObject
+
+internal fun JsonObject.list(key: String): List<JsonElement> =
+    (this[key] as? JsonArray).orEmpty()
+
+internal fun JsonObject.strings(key: String): List<String> =
+    list(key).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+
+internal fun readJsonObject(input: InputStream): String? {
+    val buffer = ByteArrayOutputStream()
+    var depth = 0
+    var inString = false
+    var escaped = false
+    while (true) {
+        val byte = input.read()
+        if (byte < 0) {
+            return null
+        }
+        if (depth == 0 && byte != '{'.code) {
+            continue
+        }
+        buffer.write(byte)
+        when {
+            escaped -> escaped = false
+            inString && byte == '\\'.code -> escaped = true
+            byte == '"'.code -> inString = !inString
+            !inString && byte == '{'.code -> depth++
+            !inString && byte == '}'.code -> depth--
+        }
+        if (depth == 0) {
+            return buffer.toString(Charsets.UTF_8)
+        }
+    }
+}

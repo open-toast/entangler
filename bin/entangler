@@ -1,0 +1,85 @@
+#!/bin/sh
+# Talks to the one warm worker over its Unix socket and starts it when it is not running.
+home=$(cd "$(dirname "$0")/.." && pwd)
+socket="$home/var/run/worker.sock"
+
+send() {
+    nc -U "$socket" 2>/dev/null
+}
+
+start_worker() {
+    if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
+        echo "entangler: not built yet. Run: $home/bin/entangler build" >&2
+        return 1
+    fi
+    mkdir -p "$home/var/run" "$home/var/log"
+    java_bin=${ENTANGLER_JAVA:-}
+    if [ -z "$java_bin" ]; then
+        java_bin=java
+        for version in 27 25 21; do
+            if java_home=$(/usr/libexec/java_home -F -v "$version" 2>/dev/null); then
+                java_bin="$java_home/bin/java"
+                break
+            fi
+        done
+    fi
+    feature=$("$java_bin" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')
+    unsafe_access=""
+    if [ "${feature:-0}" -ge 24 ] 2>/dev/null; then
+        unsafe_access="--sun-misc-unsafe-memory-access=allow"
+    fi
+    nohup "$java_bin" $unsafe_access ${ENTANGLER_JAVA_OPTS:-} \
+        -Xms64m "-Xmx${ENTANGLER_HEAP:-2g}" -XX:MaxMetaspaceSize=1g \
+        -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \
+        -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true \
+        -cp "$home/build/dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
+        >>"$home/var/log/worker.out" 2>&1 </dev/null &
+    tries=0
+    while [ "$tries" -lt 150 ]; do
+        if printf 'CMD ping\n' | send >/dev/null; then
+            return 0
+        fi
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    echo "entangler: worker did not start; see $home/var/log/worker.out" >&2
+    return 1
+}
+
+ask() {
+    printf '%s\n' "$1" | send || { start_worker && printf '%s\n' "$1" | send; }
+}
+
+case "${1:-}" in
+    hook)
+        payload=$(cat)
+        reply=$(printf 'HOOK %s\n%s' "${2:-claude}" "$payload" | send) ||
+            { start_worker >/dev/null 2>&1 && reply=$(printf 'HOOK %s\n%s' "${2:-claude}" "$payload" | send); }
+        [ -n "$reply" ] || reply='{}'
+        printf '%s\n' "$reply"
+        ;;
+    start)
+        printf 'CMD ping\n' | send >/dev/null || start_worker
+        ;;
+    build)
+        cd "$home" && ./gradlew -q :worker:dist :tools:fetch
+        ;;
+    check)
+        shift
+        files=""
+        for file in "$@"; do
+            case "$file" in
+                /*) ;;
+                *) file="$PWD/$file" ;;
+            esac
+            files="$files $file"
+        done
+        ask "CMD check$files"
+        ;;
+    "")
+        ask "CMD help"
+        ;;
+    *)
+        ask "CMD $*"
+        ;;
+esac

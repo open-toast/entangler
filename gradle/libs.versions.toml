@@ -1,0 +1,21 @@
+[versions]
+android-lint = "32.5.1"
+compose-detekt = "0.7.0"
+detekt = "2.0.0-alpha.8"
+java-target = "21"
+java-toolchain = "27"
+kotlin = "2.5.0"
+kotlinx-serialization = "1.13.0"
+ktlint = "1.8.0"
+slf4j = "2.0.17"
+
+[libraries]
+android-lint-cli = { module = "com.android.tools.lint:lint", version.ref = "android-lint" }
+detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+ktlint-cliRulesetCore = { module = "com.pinterest.ktlint:ktlint-cli-ruleset-core", version.ref = "ktlint" }
+ktlint-ruleEngine = { module = "com.pinterest.ktlint:ktlint-rule-engine", version.ref = "ktlint" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
