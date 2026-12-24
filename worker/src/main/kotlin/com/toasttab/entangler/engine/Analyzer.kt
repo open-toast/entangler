@@ -38,7 +38,7 @@ internal sealed interface Plan {
 
     class Skip(val code: String, val reason: String) : Plan
 
-    class Run(val fingerprint: String, val lane: String?, val body: () -> Analysis) : Plan
+    class Run(val fingerprint: String, val lane: String?, val purpose: String?, val body: () -> Analysis) : Plan
 }
 
 internal interface Analyzer {

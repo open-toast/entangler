@@ -118,6 +118,8 @@ The table merges histograms over that window and shows value count, mean, p50, p
 | `analysis µs` by analyzer, outcome and kept/new session | Separate warm analysis from compiler-session setup |
 | `wait for a thread µs` by analyzer and priority | Distinguish scheduling delay from analyzer work |
 | `requests` by analyzer and answer source | Compare memory hits, shared runs, disk hits, actual runs and skip reasons |
+| `sessions built` by analyzer, reason and whether a reply was waiting | Count compiler sessions built and why: `first use`, `inputs changed` (the module or something on its classpath was rebuilt, or rules or config changed), `closed idle`, `evicted`. `waited on` means an agent's reply needed the result; `ahead of need` means a read started it. |
+| `edit replies` | Count replies after an edit that went out `complete`, and those that went out `late` with the analyzers still running |
 | `gap before an urgent check ms`, `jobs waiting at an urgent check` | Relate idle gaps and backlog to latency |
 | `sessions active within a minute`, `content bytes` | Describe load; `content bytes` currently records the Kotlin string length |
 | `tree state at stop µs`, `repo checks at stop µs` | Distinguish git scanning from reused or rerun repo checks |

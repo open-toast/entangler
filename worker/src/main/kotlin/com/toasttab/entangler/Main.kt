@@ -15,12 +15,13 @@ import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
-import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -87,6 +88,7 @@ internal class Worker(private val home: Home) {
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
             pool = pool,
             metrics = metrics,
+            history = SessionHistory(settings.sessionIdleMillis, System::currentTimeMillis),
             onError = ::fail,
         )
     private val events = EventLog(home.logs)
@@ -95,10 +97,10 @@ internal class Worker(private val home: Home) {
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings, metrics)
     private val keepWarm = KeepWarm(TimeUnit.MILLISECONDS.toNanos(settings.keepWarmMillis))
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
-    private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
-    private var collected = 0L
     private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
+    private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
+    private var collected = 0L
 
     fun serve() {
         listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
@@ -126,9 +128,9 @@ internal class Worker(private val home: Home) {
         }
         log("ready pid=${ProcessHandle.current().pid()} port=${port()}")
         while (true) {
+            Thread.ofVirtual().name("updates").start(updates::refresh)
             Thread.sleep(HOUSEKEEPING_MILLIS)
             if (fronts.mcpConnections.get() == 0 && System.currentTimeMillis() - guidance.lastEventMillis > idleLimitMillis) {
-            Thread.ofVirtual().name("updates").start(updates::refresh)
                 log("idle exit")
                 exitProcess(0)
             }

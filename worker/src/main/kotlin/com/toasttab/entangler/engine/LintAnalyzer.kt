@@ -56,7 +56,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         val inputs = Inputs(target, profile, toolClasspath, checks, baseline, classpath, lane)
         val settings = listOf(checks, config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), disk.identity(settings), classpath.identity).joinToString("#")
-        return Plan.Run(fingerprint, lane) {
+        return Plan.Run(fingerprint, lane, "$id:${classpath.origin}".takeIf { path == EnginePath.BRIDGE }) {
             timed {
                 when (path) {
                     EnginePath.CLI -> verdict(inputs, run(inputs, pooled = false))

@@ -26,7 +26,7 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
         val fetched = disk.jars(tool) + listOf(bridge)
         val built = listOfNotNull(rules)
         val settings = disk.identity(listOf(editorConfig))
-        return Plan.Run("${disk.stamp(fetched)}#${disk.identity(built)}#$settings", null) {
+        return Plan.Run("${disk.stamp(fetched)}#${disk.identity(built)}#$settings", null, null) {
             timed {
                 val hosted = loaders.get(fetched, built)
                 val bridge = hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE)

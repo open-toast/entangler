@@ -43,6 +43,7 @@ internal class Guidance(
 ) {
     private class Record {
         val analyses = mutableListOf<JsonObject>()
+        val late = sortedSetOf<String>()
         var pending = 0
         var withheld = 0
         var unresolved = -1
@@ -73,6 +74,9 @@ internal class Guidance(
                 "PostToolUse" -> fresh += after(session, event, record)
                 "UserPromptSubmit" -> fresh += gather(session, 0, record)
                 "Stop" -> blocked = stop(session, event, record)
+            }
+            if (event.name == "PostToolUse" && event.editsFiles && (record.analyses.isNotEmpty() || record.pending > 0)) {
+                metrics.record(if (record.late.isEmpty()) "edit replies|complete" else "edit replies|late|${record.late.joinToString("+")}", 1)
             }
             val told = mode == Mode.ON && (fresh.isNotEmpty() || blocked != null)
             log.append(entry(event, mode, started, record, fresh, blocked != null))
@@ -175,6 +179,7 @@ internal class Guidance(
                 val trusted = trusted(current, analyzer, deadline)
                 if (analysis == null || (baselineFuture != null && baseline == null) || trusted == null) {
                     record.pending++
+                    record.late += analyzer
                     continue
                 }
                 state.folded += key

@@ -59,7 +59,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 full -> "detekt:$setup"
                 else -> null
             }
-        return Plan.Run(fingerprint, lane) {
+        return Plan.Run(fingerprint, lane, classpath?.takeIf { path == EnginePath.BRIDGE }?.let { "$id:${it.origin}" }) {
             timed {
                 when (path) {
                     EnginePath.CLI -> cli(inputs)
