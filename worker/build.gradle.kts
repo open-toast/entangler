@@ -49,6 +49,7 @@ benchmark {
 }
 
 dependencies {
+    implementation(libs.caffeine)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.sqlite.jdbc)
     implementation(libs.tomlj)

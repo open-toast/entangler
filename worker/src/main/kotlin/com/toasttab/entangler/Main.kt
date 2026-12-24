@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
@@ -86,7 +87,7 @@ internal class Worker(private val home: Home) {
             onError = ::fail,
         )
     private val events = EventLog(home.logs)
-    private val sessions = Sessions(TimeUnit.HOURS.toMillis(12))
+    private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
     private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
     private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings)
     private val keepWarm = KeepWarm(TimeUnit.MILLISECONDS.toNanos(settings.keepWarmMillis))
@@ -263,7 +264,7 @@ internal class Worker(private val home: Home) {
     }
 
     private fun results(): String =
-        cache.rows().let { if (it < 0) "results in memory only" else "$it results on disk" }
+        cache.inMemory() + cache.rows().let { if (it < 0) "" else ", $it on disk" }
 
     private fun gc(): String =
         ManagementFactory.getGarbageCollectorMXBeans().joinToString(", ") { "${it.name} ${it.collectionCount} collections ${it.collectionTime} ms" }

@@ -1,24 +1,19 @@
 package com.toasttab.entangler
 
-import java.util.concurrent.ConcurrentHashMap
+import com.github.benmanes.caffeine.cache.Caffeine
+import java.time.Duration
 
 internal const val FRESH_MILLIS = 1_000L
 
 internal class Fresh<K : Any, V>(millis: Long) {
-    private class Entry<V>(val at: Long, val value: V)
+    private class Answer<V>(val value: V)
 
-    private val nanos = millis * 1_000_000
-    private val entries = ConcurrentHashMap<K, Entry<V>>()
+    private val answers = Caffeine.newBuilder().expireAfterWrite(Duration.ofMillis(millis)).executor(Runnable::run).build<K, Answer<V>>()
 
-    fun get(key: K, read: (K) -> V): V {
-        val now = System.nanoTime()
-        entries[key]?.takeIf { now - it.at < nanos }?.let { return it.value }
-        val value = read(key)
-        entries[key] = Entry(now, value)
-        return value
-    }
+    fun get(key: K, read: (K) -> V): V =
+        answers.get(key) { Answer(read(it)) }.value
 
     fun clear() {
-        entries.clear()
+        answers.invalidateAll()
     }
 }

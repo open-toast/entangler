@@ -1,17 +1,15 @@
 package com.toasttab.entangler.engine
 
+import com.github.benmanes.caffeine.cache.Caffeine
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class ResultCache(private val store: ResultStore?, private val memoryLimit: Int, private val onError: (String, Throwable) -> Unit) : AutoCloseable {
+internal class ResultCache(private val store: ResultStore?, memoryLimit: Int, private val onError: (String, Throwable) -> Unit) : AutoCloseable {
     private class Change(val key: String, val analysis: Analysis?)
 
-    private val memory =
-        object : LinkedHashMap<String, Analysis>(256, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Analysis>): Boolean =
-                size > memoryLimit
-        }
+    private val memory = Caffeine.newBuilder().maximumSize(memoryLimit.toLong()).executor(Runnable::run).recordStats().buildAsync<String, Analysis>()
     private val changes = LinkedBlockingQueue<Change>(QUEUE_LIMIT)
     private val failures = AtomicInteger()
 
@@ -23,23 +21,35 @@ internal class ResultCache(private val store: ResultStore?, private val memoryLi
 
     private val writer = store?.let { Thread.ofPlatform().name("result-store").daemon(true).start { write(it) } }
 
-    fun get(key: String): Analysis? {
-        synchronized(memory) { memory[key] }?.let { return it }
+    fun known(key: String): CompletableFuture<Analysis>? =
+        memory.getIfPresent(key)
+
+    fun stored(key: String): Analysis? {
         val stored = read(key) ?: return null
-        synchronized(memory) { memory[key] = stored }
         changes.offer(Change(key, null))
+        memory.put(key, CompletableFuture.completedFuture(stored))
         return stored
     }
 
-    fun put(key: String, analysis: Analysis) {
+    fun begin(key: String, start: () -> CompletableFuture<Analysis>): CompletableFuture<Analysis> =
+        memory.get(key) { _, _ -> start() }
+
+    fun finish(key: String, analysis: Analysis) {
         if (analysis.outcome == Outcome.FAILED) {
+            memory.synchronous().invalidate(key)
             return
         }
         val stored = analysis.asCached()
-        synchronized(memory) { memory[key] = stored }
+        memory.put(key, CompletableFuture.completedFuture(stored))
         if (persisting) {
             changes.offer(Change(key, stored))
         }
+    }
+
+    fun inMemory(): String {
+        val results = memory.synchronous()
+        results.cleanUp()
+        return "${results.estimatedSize()} results in memory (${results.stats().evictionCount()} evicted)"
     }
 
     fun rows(): Long {
