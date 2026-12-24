@@ -30,14 +30,23 @@ internal class Scope(patterns: List<String>) {
 }
 
 internal class ModelProfile(source: JsonObject) {
-    val main: List<String> = source.strings("main")
-    val test: List<String> = source.strings("test")
-    val fallbackClasses: List<String> = source.strings("fallbackClasses")
+    val variants: List<String> = source.strings("variants").ifEmpty { listOf("debug") }
 
-    val dependencyJars: List<List<String>> = source.lists("dependencyJars")
-    val mainSourceSet: Regex = Regex(source.str("mainSourceSet") ?: "main")
-    val testSourceSet: Regex = Regex(source.str("testSourceSet") ?: "test")
+    val locations: List<String> = source.strings("locations").flatMap(::each)
+
+    val fallbackClasses: List<String> = source.strings("fallbackClasses").flatMap(::each)
+
+    val dependencyJars: List<List<String>> =
+        source.lists("dependencyJars").flatMap { jars -> if (jars.any(VARIANT::containsMatchIn)) variants.map { variant -> jars.map { fill(it, variant) } } else listOf(jars) }
+
+    private fun each(path: String): List<String> =
+        if (VARIANT.containsMatchIn(path)) variants.map { fill(path, it) } else listOf(path)
+
+    private fun fill(path: String, variant: String): String =
+        path.replace("{variant}", variant).replace("{Variant}", variant.replaceFirstChar(Char::uppercaseChar))
 }
+
+private val VARIANT = Regex("""\{[vV]ariant}""")
 
 internal class DetektMode(source: JsonObject) {
     val files: Scope = Scope(source.strings("files"))

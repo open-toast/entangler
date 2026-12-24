@@ -15,16 +15,19 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 private const val PROFILE =
     """{
   "name": "test",
   "models": {
-    "main": ["build/model"],
-    "test": ["build/test-model"],
+    "variants": ["debug"],
+    "locations": ["build/model/{variant}", "build/model/{variant}UnitTest", "build/model/{variant}TestFixtures"],
     "fallbackClasses": ["build/classes"],
-    "dependencyJars": [["build/jar/classes.jar", "build/jar/R.jar"], ["build/libs/{name}.jar"]]
+    "dependencyJars": [["build/jar/{variant}/classes.jar", "build/jar/{variant}/R.jar"], ["build/libs/{name}.jar"]]
   }
 }"""
 
@@ -37,7 +40,21 @@ private class Checkout {
     val models = ModuleModels(0, Runnable::run)
 
     init {
-        val model = root.resolve("app/build/model").createDirectories()
+        model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/java:src/main/kotlin:src/debug/kotlin:/elsewhere/generated"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>""",
+        )
+        file("app/build/classes/META-INF/app.kotlin_module", COMPILED)
+        file("lib/build/classes/META-INF/lib.kotlin_module", COMPILED)
+        file("lib/build/jar/debug/classes.jar", COMPILED + 1_000)
+        file("lib/build/jar/debug/R.jar", COMPILED + 1_000)
+        file("plain/build/classes/META-INF/plain.kotlin_module", COMPILED)
+        file("plain/build/libs/plain.jar", COMPILED + 1_000)
+    }
+
+    fun model(name: String, variant: String) {
+        val model = root.resolve("app/build/model/$name").createDirectories()
         model.resolve("module.xml").writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
         model.resolve("debug-artifact-dependencies.xml").writeText("""<dependencies><compile roots=":@@:lib::debug,:@@:plain::debug,external"/></dependencies>""")
         model.resolve("debug-artifact-libraries.xml").writeText(
@@ -48,13 +65,7 @@ private class Checkout {
               <library name="unused" jars="${root.resolve("external/unused.jar")}"/>
             </libraries>"""
         )
-        model.resolve("debug.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36"><artifact classOutputs="build/classes"/></variant>""")
-        file("app/build/classes/META-INF/app.kotlin_module", COMPILED)
-        file("lib/build/classes/META-INF/lib.kotlin_module", COMPILED)
-        file("lib/build/jar/classes.jar", COMPILED + 1_000)
-        file("lib/build/jar/R.jar", COMPILED + 1_000)
-        file("plain/build/classes/META-INF/plain.kotlin_module", COMPILED)
-        file("plain/build/libs/plain.jar", COMPILED + 1_000)
+        model.resolve("debug.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36">$variant</variant>""")
     }
 
     fun file(relPath: String, modified: Long): Path =
@@ -64,8 +75,11 @@ private class Checkout {
             Files.setLastModifiedTime(it, FileTime.fromMillis(modified))
         }
 
+    fun find(sources: String): ModuleClasspath? =
+        models.find(worktree, "app", sources)
+
     fun find(): ModuleClasspath =
-        models.find(worktree, "app", false)!!
+        find("src/main")!!
 
     fun entries(): List<String> =
         find().entries.map { root.relativize(it).toString() }
@@ -77,7 +91,7 @@ class ModuleModelsTest {
         val checkout = Checkout()
 
         assertEquals(
-            listOf("lib/build/jar/classes.jar", "lib/build/jar/R.jar", "plain/build/libs/plain.jar", "external/external.jar", "app/build/classes"),
+            listOf("lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar", "plain/build/libs/plain.jar", "external/external.jar", "app/build/classes"),
             checkout.entries(),
         )
         assertEquals(listOf("app/build/classes"), checkout.find().friends.map { checkout.root.relativize(it).toString() })
@@ -91,14 +105,14 @@ class ModuleModelsTest {
         val entries = checkout.entries()
 
         assertContains(entries, "lib/build/classes")
-        assertFalse("lib/build/jar/classes.jar" in entries)
+        assertFalse("lib/build/jar/debug/classes.jar" in entries)
         assertContains(entries, "plain/build/libs/plain.jar")
     }
 
     @Test
     fun `uses class directories for a module without jars`() {
         val checkout = Checkout()
-        Files.delete(checkout.root.resolve("lib/build/jar/classes.jar"))
+        Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
 
         assertEquals("lib/build/classes", checkout.entries().first())
     }
@@ -114,7 +128,7 @@ class ModuleModelsTest {
     fun `rebuilding a jar changes the compiler session key`() {
         val checkout = Checkout()
         val before = checkout.find()
-        checkout.file("lib/build/jar/R.jar", COMPILED + 9_000)
+        checkout.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
 
         val after = checkout.find()
 
@@ -129,6 +143,60 @@ class ModuleModelsTest {
         checkout.file("app/build/classes/META-INF/app.kotlin_module", COMPILED + 9_000)
 
         assertNotEquals(before.identity, checkout.find().identity)
+    }
+
+    @Test
+    fun `a model covers only its listed source directories`() {
+        val checkout = Checkout()
+
+        assertNotNull(checkout.find("src/debug"))
+        assertNull(checkout.find("src/test"))
+        assertNull(checkout.find("src/testFixtures"))
+        assertNull(checkout.find("elsewhere"))
+    }
+
+    @Test
+    fun `test sources use their declared model and see the module's main classes`() {
+        val checkout = Checkout()
+        checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin:src/sharedTest/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>""")
+
+        val test = checkout.find("src/test")!!
+
+        assertTrue(test.test)
+        assertFalse(checkout.find().test)
+        assertEquals(checkout.root.resolve("app/build/model/debugUnitTest"), test.origin)
+        assertEquals(listOf(checkout.root.resolve("app/build/classes")), test.friends)
+        assertNotNull(checkout.find("src/sharedTest"))
+    }
+
+    @Test
+    fun `test fixtures aren't test sources and see their own compiled classes`() {
+        val checkout = Checkout()
+        checkout.model(
+            "debugTestFixtures",
+            """<testFixturesSourceProviders><sourceProvider javaDirectories="src/testFixtures/kotlin" testFixture="true"/></testFixturesSourceProviders>
+               <artifact classOutputs="build/fixtures:build/missing" type="TEST_FIXTURES"/>""",
+        )
+        checkout.file("app/build/fixtures/META-INF/app_fixtures.kotlin_module", COMPILED)
+
+        val fixtures = checkout.find("src/testFixtures")!!
+
+        assertFalse(fixtures.test)
+        assertEquals(listOf("app/build/classes", "app/build/fixtures"), fixtures.friends.map { checkout.root.relativize(it).toString() })
+        assertEquals(fixtures.friends, fixtures.entries.takeLast(2))
+
+        checkout.file("app/build/fixtures/META-INF/app_fixtures.kotlin_module", COMPILED + 9_000)
+        assertNotEquals(fixtures.identity, checkout.find("src/testFixtures")!!.identity)
+    }
+
+    @Test
+    fun `finds a model built after the first lookup`() {
+        val checkout = Checkout()
+        assertNull(checkout.find("src/androidTest"))
+
+        checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/androidTest/kotlin"/></testSourceProviders><artifact type="ANDROID_TEST"/>""")
+
+        assertNotNull(checkout.find("src/androidTest"))
     }
 
     @Test
