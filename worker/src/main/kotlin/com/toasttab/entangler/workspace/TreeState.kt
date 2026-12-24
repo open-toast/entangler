@@ -1,0 +1,85 @@
+package com.toasttab.entangler.workspace
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.concurrent.TimeUnit
+
+internal class TreeState(val fingerprint: String, val present: List<String>)
+
+/**
+ * Keep the two Git calls separate. Asking for all untracked files in the status call makes Git walk the whole tree instead
+ * of using its untracked cache.
+ */
+internal fun readTreeState(root: Path): TreeState? {
+    val status = git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z") ?: return null
+    val records = status.split(NUL)
+    val digest = MessageDigest.getInstance("SHA-256")
+    val present = ArrayList<String>()
+    val directories = ArrayList<String>()
+    var index = 0
+    while (index < records.size) {
+        val record = records[index++]
+        val fieldsBeforePath = record.firstOrNull()?.let(FIELDS_BEFORE_PATH::get)
+        if (fieldsBeforePath == null) {
+            if (record.startsWith(COMMIT_HEADER)) {
+                digest.add(record)
+            }
+            continue
+        }
+        val path = record.split(' ', limit = fieldsBeforePath + 1).getOrNull(fieldsBeforePath) ?: continue
+        digest.add(record)
+        if (record[0] == RENAMED) {
+            digest.add(records.getOrElse(index++) { "" })
+        }
+        if (path.endsWith('/')) {
+            directories += path
+            continue
+        }
+        digest.add(identity(root.resolve(path)))
+        if (record[0] == UNTRACKED || 'D' !in record.substring(2, 4)) {
+            present += path
+        }
+    }
+    if (directories.isNotEmpty()) {
+        val inside = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *directories.toTypedArray()) ?: return null
+        inside.split(NUL).filter(String::isNotEmpty).take(UNTRACKED_LIMIT).forEach { path ->
+            digest.add(path)
+            digest.add(identity(root.resolve(path)))
+            present += path
+        }
+    }
+    return TreeState(HexFormat.of().formatHex(digest.digest()), present)
+}
+
+private fun git(root: Path, vararg args: String): String? =
+    runCatching {
+        val process = ProcessBuilder(listOf("git", "-C", root.toString(), "--no-optional-locks") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
+        output.takeIf { process.waitFor() == 0 }
+    }.getOrNull()
+
+private fun identity(file: Path): String =
+    try {
+        val attributes = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        "${attributes.size()}:${attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS)}"
+    } catch (_: IOException) {
+        "absent"
+    }
+
+private fun MessageDigest.add(text: String) {
+    update(text.toByteArray())
+    update(0)
+}
+
+private const val NUL = '\u0000'
+private const val UNTRACKED_LIMIT = 5_000
+private const val RENAMED = '2'
+private const val UNTRACKED = '?'
+private const val COMMIT_HEADER = "# branch.oid "
+
+private val FIELDS_BEFORE_PATH = mapOf('1' to 8, RENAMED to 9, 'u' to 10, UNTRACKED to 1)

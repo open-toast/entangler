@@ -12,8 +12,10 @@ import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.workspace.TreeState
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -111,9 +113,7 @@ internal class Guidance(
 
     private fun stop(session: Session, event: HookEvent, record: Record): String? {
         val worktree = event.cwd?.let(worktrees::at)
-        if (worktree != null) {
-            discover(session, worktree)
-        }
+        val tree = worktree?.let { discover(session, it) }
         val edited = session.files.values.filter { it.edited }
         for (state in edited) {
             val disk = read(state.worktree.root.resolve(state.relPath))
@@ -124,7 +124,7 @@ internal class Guidance(
             }
         }
         val deadline = System.nanoTime() + settings.stopWaitMillis * 1_000_000
-        val repo = if (edited.isNotEmpty() && worktree != null) repoIntroduced(session, worktree, deadline, record) else emptyList()
+        val repo = if (edited.isNotEmpty() && worktree != null) repoIntroduced(session, worktree, tree, deadline, record) else emptyList()
         gather(session, settings.stopWaitMillis, record)
         val byState = edited.associateWith(::unresolved)
         val unresolved = byState.flatMap { (state, findings) -> findings.map { state to it } }
@@ -208,9 +208,9 @@ internal class Guidance(
         return await(gate, deadline)?.let { it.outcome == Outcome.OK }
     }
 
-    private fun repoIntroduced(session: Session, worktree: Worktree, deadline: Long, record: Record): List<Finding> {
+    private fun repoIntroduced(session: Session, worktree: Worktree, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
         val baseline = session.repoBaseline?.let { await(it, deadline) }
-        val now = await(repoChecks.start(worktree, URGENT, UNOBSERVED), deadline)
+        val now = await(repoChecks.current(worktree, URGENT, tree), deadline)
         if (now == null) {
             record.pending++
             return emptyList()
@@ -225,17 +225,15 @@ internal class Guidance(
             return
         }
         val worktree = event.cwd?.let(worktrees::at) ?: return
-        session.repoBaseline = repoChecks.start(worktree, SPECULATIVE, UNOBSERVED)
+        session.repoBaseline = repoChecks.current(worktree, SPECULATIVE, null)
         val relPath = lastAnalyzed[worktree.repo.main] ?: return
         val content = read(worktree.root.resolve(relPath)) ?: return
         scheduler.submit(Target(worktree, relPath, "$content\n// warm-up ${System.nanoTime()}\n"), SPECULATIVE)
     }
 
-    private fun discover(session: Session, worktree: Worktree) {
-        val status = git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all") ?: return
-        status.lineSequence()
-            .filter { it.length > 3 && it[0] != 'D' && it[1] != 'D' }
-            .map { it.substring(3).substringAfter(" -> ").trim('"') }
+    private fun discover(session: Session, worktree: Worktree): TreeState? {
+        val tree = readTreeState(worktree.root) ?: return null
+        tree.present.asSequence()
             .filter { path -> SOURCE_SUFFIXES.any(path::endsWith) }
             .take(MAX_DISCOVERED)
             .forEach { relPath ->
@@ -245,6 +243,7 @@ internal class Guidance(
                 }
                 state.edited = true
             }
+        return tree
     }
 
     private fun state(session: Session, file: Path): FileState? {
@@ -360,4 +359,3 @@ private const val MAX_MESSAGE = 300
 private const val MAX_DISCOVERED = 40
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java")
-private val UNOBSERVED: (String, Long) -> Unit = { _, _ -> }

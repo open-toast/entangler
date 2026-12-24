@@ -25,6 +25,7 @@ import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -131,7 +132,7 @@ internal class Worker(private val home: Home) {
             "status" -> status()
             "report" -> Report.render(events.file)
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
-            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it)) } ?: "usage: repo-check <worktree>\n"
+            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
             "trim" -> trim(words.getOrNull(1)?.toIntOrNull() ?: 0)
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
             "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
@@ -187,12 +188,16 @@ internal class Worker(private val home: Home) {
         }
     }
 
-    private fun repoCheck(directory: Path): String {
+    private fun repoCheck(directory: Path, reuse: Boolean): String {
         val worktree = worktrees.at(directory) ?: return "$directory: not in a registered repository\n"
         val checks = ConcurrentLinkedQueue<Pair<String, Long>>()
-        val analysis = repoChecks.start(worktree, URGENT) { name, micros -> checks += name to micros }.get(5, TimeUnit.MINUTES) ?: return "no repo checks are built for ${worktree.root}\n"
+        val started = System.nanoTime()
+        val run = if (reuse) repoChecks.current(worktree, URGENT, readTreeState(worktree.root)) else repoChecks.start(worktree, URGENT) { name, micros -> checks += name to micros }
+        val analysis = run.get(5, TimeUnit.MINUTES) ?: return "no repo checks are built for ${worktree.root}\n"
+        val millis = if (reuse) (System.nanoTime() - started) / 1e6 else analysis.micros / 1000.0
+        val notes = listOfNotNull("reused".takeIf { analysis.cached }, analysis.note).joinToString("") { ", $it" }
         return buildString {
-            append("repo-check %s %.1f ms, %d findings%s\n".format(analysis.outcome, analysis.micros / 1000.0, analysis.findings.size, analysis.note?.let { ", $it" }.orEmpty()))
+            append("repo-check %s %.1f ms, %d findings%s\n".format(analysis.outcome, millis, analysis.findings.size, notes))
             checks.sortedByDescending { it.second }.forEach { (name, micros) -> append("  %8.1f ms  %s\n".format(micros / 1000.0, name)) }
             analysis.findings.take(20).forEach { append("    ${it.rule}: ${it.message.take(200)}\n") }
         }
