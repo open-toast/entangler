@@ -56,6 +56,43 @@ internal fun readTreeState(root: Path): TreeState? {
     return TreeState(HexFormat.of().formatHex(digest.digest()), present)
 }
 
+internal fun readCommitted(root: Path, paths: List<String>): Map<String, String> {
+    if (paths.isEmpty()) {
+        return emptyMap()
+    }
+    return runCatching {
+        val process = ProcessBuilder("git", "-C", root.toString(), "--no-optional-locks", "cat-file", "--batch").redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        Thread.ofVirtual().start {
+            try {
+                process.outputStream.use { requests -> paths.forEach { requests.write("HEAD:$it\n".toByteArray()) } }
+            } catch (_: IOException) {
+            }
+        }
+        val output = process.inputStream.readAllBytes()
+        process.waitFor()
+        committed(output, paths)
+    }.getOrDefault(emptyMap())
+}
+
+private fun committed(output: ByteArray, paths: List<String>): Map<String, String> {
+    val contents = HashMap<String, String>()
+    var position = 0
+    for (path in paths) {
+        val lineEnd = (position until output.size).firstOrNull { output[it] == LINE_FEED } ?: break
+        val header = String(output, position, lineEnd - position, Charsets.UTF_8)
+        position = lineEnd + 1
+        if (header.endsWith(" missing")) {
+            continue
+        }
+        val (_, type, bytes) = header.split(' ')
+        if (type == "blob") {
+            contents[path] = String(output, position, bytes.toInt(), Charsets.UTF_8)
+        }
+        position += bytes.toInt() + 1
+    }
+    return contents
+}
+
 private fun git(root: Path, vararg args: String): String? =
     runCatching {
         val process = ProcessBuilder(listOf("git", "-C", root.toString(), "--no-optional-locks") + args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
@@ -77,6 +114,7 @@ private fun MessageDigest.add(text: String) {
 }
 
 private const val NUL = '\u0000'
+private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val RENAMED = '2'
 private const val UNTRACKED = '?'

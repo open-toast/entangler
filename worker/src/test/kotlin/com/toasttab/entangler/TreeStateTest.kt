@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -85,6 +86,14 @@ class TreeStateTest {
         git(root, "commit", "--quiet", "-m", "second")
         seen += fingerprint(root)
         assertEquals(seen.size, seen.toSet().size)
+    }
+
+    @Test
+    fun `reads several files as they were at the commit`() {
+        val root = repository()
+        root.resolve("src/Kept.kt").writeText("class Changed\n")
+        val committed = readCommitted(root, listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
+        assertEquals(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"), committed)
     }
 
     @Test
