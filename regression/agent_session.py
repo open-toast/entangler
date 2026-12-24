@@ -1,6 +1,6 @@
 """A real agent that changes a file through the shell and has to leave it passing static analysis.
 
-usage: regression/agent_session.py <worktree> [--harness claude|codex] [--model <name>] [--transcript <file>]
+usage: regression/agent_session.py <worktree> [--harness claude|codex] [--command <executable>] [--model <name>] [--transcript <file>]
 
 Starts a headless Claude Code or Codex session in <worktree> with the installed hooks, and asks it to write the scratch file with
 a shell command and to leave it passing the repository's static analysis. Holds when the file the agent leaves has no problems
@@ -8,7 +8,8 @@ and the agent never asked Gradle for the tasks the analyzers repeat, which is wh
 
 The agent decides what it does, so this can fail without a regression: read what it did, which --transcript saves as the harness
 printed it, before concluding. Runs only where the harness is installed and signed in, costs a few cents, and needs a worktree
-with no changes of its own. For Codex the hooks must already be trusted in the Codex home the command runs with.
+with no changes of its own. For Codex the hooks must already be trusted in the Codex home the command runs with. A machine with
+more than one install of a harness names the one to run with --command, as in --harness codex --command codex-alt.
 """
 import argparse
 import json
@@ -29,6 +30,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("worktree")
     parser.add_argument("--harness", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--command")
     parser.add_argument("--model")
     parser.add_argument("--transcript")
     arguments = parser.parse_args()
@@ -38,10 +40,10 @@ def main():
     scratch.refuse_changed(worktree)
     prompt = PROMPT % (scratch.RELATIVE, scratch.PACKAGE, scratch.NAME)
     if arguments.harness == "claude":
-        command = ["claude", "-p", prompt, "--strict-mcp-config", "--model", arguments.model or "haiku", "--allowedTools", "Bash"]
+        command = [arguments.command or "claude", "-p", prompt, "--strict-mcp-config", "--model", arguments.model or "haiku", "--allowedTools", "Bash"]
         command += ["--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "1.00"]
     else:
-        command = ["codex", "exec", "--json", "--ephemeral", "-s", "workspace-write"] + (["-m", arguments.model] if arguments.model else []) + [prompt]
+        command = [arguments.command or "codex", "exec", "--json", "--ephemeral", "-s", "workspace-write"] + (["-m", arguments.model] if arguments.model else []) + [prompt]
     checks = scratch.Checks()
     try:
         run = subprocess.run(command, cwd=worktree, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1200)
