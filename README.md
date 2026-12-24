@@ -214,10 +214,15 @@ Every number above comes from a script in `bench/`. They talk to the running wor
 | `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
 | `jvm.sh` | `load.py` under different JVM settings and pool sizes |
 | `threads.py` | Cores in use per kind of thread, from a native sample |
-| `profile.sh`, `jfr_tree.py` | JFR call trees per analyzer |
+| `rules.py <worktree>` | What each lint detector, detekt rule and ktlint rule costs per check, from a profile taken while sessions check files |
+| `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
+| `slices.py <worktree> ...` | Whether the baseline slices on disk equal the full baselines' entries, byte for byte |
+| `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
+| `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
+| `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |
 | `Cores.java`, `Ramp.java`, `pulse.py` | The machine alone: per-thread speed with N threads busy, and speed after idle |
-| `./gradlew :worker:benchmark` | JMH: pool handoff, result store, file facts, hook parsing |
+| `./gradlew :worker:benchmark` | JMH: pool handoff, result store, baseline slices, file facts, version catalog, hook parsing |
 
 ## Use
 

@@ -2,6 +2,7 @@
 # Records a JFR profile of the running worker and prints call trees.
 #   bench/profile.sh start <name>     1 ms Java and native samples, deep stacks
 #   bench/profile.sh stop <name>      writes var/tmp/<name>.jfr
+#   bench/profile.sh samples <name>   every sample with its stack, the input of jfr_tree.py and jfr_owners.py
 #   bench/profile.sh threads <name>   sample counts per thread
 #   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth]
 #   bench/profile.sh view <name> <jfr view name>
@@ -27,6 +28,9 @@ case "${1:-}" in
     stop)
         "$tools/jcmd" "$pid" JFR.stop "name=$2" | tail -1
         ;;
+    samples)
+        samples
+        ;;
     threads)
         samples | python3 "$home/bench/jfr_tree.py" -
         ;;
@@ -40,6 +44,6 @@ case "${1:-}" in
         "$tools/jfr" view "$3" "$file"
         ;;
     *)
-        sed -n '2,9p' "$0"
+        sed -n '2,10p' "$0"
         ;;
 esac
