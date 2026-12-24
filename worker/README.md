@@ -50,7 +50,7 @@ The default pool is four thirds of available processors, bounded from 2 to 32. S
 
 ### Analyzers and compiler sessions
 
-Each analyzer version has an isolated class loader so embedded Kotlin compilers do not collide. Both detekt modes share their version's loader. Bridges keep compiler state between requests; detekt and lint can fall back to stock entry points or compare both paths in `verify` mode.
+Each analyzer version has an isolated class loader so embedded Kotlin compilers do not collide. Both detekt modes share their version's loader. Bridges keep compiler state between requests; detekt and lint fall back to their stock entry points when a bridge fails, and `bin/entangle verify` compares both paths on a file.
 
 | Kept state | What names it | Reason |
 |---|---|---|

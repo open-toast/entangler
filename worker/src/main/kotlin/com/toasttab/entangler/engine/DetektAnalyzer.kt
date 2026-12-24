@@ -1,6 +1,5 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.EnginePath
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import java.io.File
@@ -46,7 +45,12 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         }
         val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
-        val path = if (bridge == null || !breaker.allows()) EnginePath.CLI else host.settings.detektPath()
+        val path =
+            when {
+                bridge == null || !breaker.allows() -> EnginePath.CLI
+                target.verify -> EnginePath.VERIFY
+                else -> EnginePath.BRIDGE
+            }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
         val plugins = listOfNotNull(rules) + composeTool?.let(disk::jars).orEmpty()
         val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), mode.buildUponDefaultConfig, classpath?.identity, profile.jvmTarget).joinToString("|"))
@@ -55,7 +59,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
         val lane =
             when {
-                path != EnginePath.BRIDGE -> CLI_LANE
+                path == EnginePath.CLI -> CLI_LANE
                 full -> "detekt:$setup"
                 else -> null
             }

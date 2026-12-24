@@ -25,6 +25,6 @@ The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside li
 
 ## Checking against stock lint
 
-`bin/entangle lint verify` runs bridge and stock entry point, logs differences and uses the stock answer. Restore `bin/entangle lint bridge` afterward. The [detekt bridge](../bridge-detekt/README.md#checking-against-stock-detekt) records the combined stock comparison and its age.
+`bin/entangle verify <file>...` compares lint's bridge with its stock entry point as it does detekt's. The [detekt bridge](../bridge-detekt/README.md#checking-against-stock-detekt) records the combined stock comparison and its age.
 
 The [shared compiler helpers](../bridge-detekt/README.md#shared-compiler-helpers), compiled into this bridge too, manage session lifetimes, request-cache cleanup, rebuilt jars and event-thread checks.

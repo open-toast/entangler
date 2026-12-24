@@ -10,6 +10,8 @@ commands change into <worktree>, and writes the scratch file there as those comm
 - the problems a shell command wrote are told at a later shell command;
 - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
 - once the branch introduces nothing, the agent is told the tasks were not needed;
+- the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
+- verify finds each bridge saying of the scratch file what the analyzer's stock entry point says;
 - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
 Runs only against an installation with a registered repository and a worktree that has no changes of its own. No model is called.
@@ -53,6 +55,10 @@ def main():
             file.write(content)
         hook("PostToolUse", command)
 
+    def compared(lines):
+        return all("verified" in lines.get(analyzer, "") for analyzer in scratch.COMPARED)
+
+    neighbor = next(os.path.join(os.path.dirname(path), name) for name in sorted(os.listdir(os.path.dirname(path))) if name.endswith(".kt"))
     look = "cd %s && git status --short" % worktree
     tasks = " ".join("%s:%s" % (scratch.MODULE, task) for task in scratch.CHECK_TASKS)
     gradle = "cd %s && ./gradlew %s %s:testDebugUnitTest 2>&1 | tail -5" % (worktree, tasks, scratch.MODULE)
@@ -60,6 +66,7 @@ def main():
     try:
         kind, standing = hook("SessionStart")
         checks.expect(kind == "told" and all(task in standing for task in scratch.CHECK_TASKS + (scratch.FORMAT_TASK,)), "a session that starts in the repository is told which Gradle tasks the analyzers repeat", standing)
+        checks.expect(scratch.named(standing) == ["check", "format"], "and which commands check and format a file, both of which are tried below", standing)
         hook("UserPromptSubmit")
 
         shell(scratch.CONFLICTED)
@@ -80,6 +87,14 @@ def main():
             told += hook("PostToolUse", look)[1]
         checks.expect(scratch.RELATIVE in told, "a later shell command is told about the file a shell command wrote", told)
         checks.expect(scratch.DETEKT_RULE in told and scratch.LINT_RULE in told, "with what detekt and lint say of it", told)
+        lines, rules = scratch.printed(scratch.launcher("check", path))
+        both = scratch.DETEKT_RULE in rules.get("detekt", []) and scratch.LINT_RULE in rules.get("lint", [])
+        checks.expect(both, "the check command prints the same of it", lines)
+        output = scratch.launcher("check", path, neighbor)
+        checks.expect(all(name in output.splitlines() for name in (scratch.RELATIVE, os.path.relpath(neighbor, worktree))), "and takes more than one file", output)
+        lines, rules = scratch.printed(scratch.launcher("verify", path))
+        both = scratch.DETEKT_RULE in rules.get("detekt", []) and scratch.LINT_RULE in rules.get("lint", [])
+        checks.expect(both and compared(lines), "the verify command finds the bridges saying of it what the stock entry points say", lines)
 
         kind, answer = hook("PreToolUse", gradle)
         checks.expect(kind == "told" and all(task in answer for task in scratch.CHECK_TASKS), "a command that asks Gradle for %s is told what their analyzers find" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
@@ -89,12 +104,18 @@ def main():
         shell(scratch.CLEAN)
         kind, answer = hook("PreToolUse", gradle)
         checks.expect(kind == "told" and "found no problems" in answer and "the 1 source file this branch changes" in answer, "once the file is clean the agent is told the tasks were not needed", (kind, answer))
+        checks.expect(scratch.named(answer) == ["check"], "and how to check a file", answer)
+        lines, rules = scratch.printed(scratch.launcher("check", path))
+        checks.expect(lines and all(" OK " in line for line in lines.values()) and not any(rules.values()), "the check command prints no problem in it", lines)
+        lines, rules = scratch.printed(scratch.launcher("verify", path))
+        checks.expect(compared(lines) and not any(rules.values()), "and the verify command finds the bridges and the stock entry points agreeing on that", lines)
 
         shell(scratch.UNFORMATTED)
         kind, answer = hook("PreToolUse", apply)
         checks.expect(kind == "told" and "ktlint" in answer and "found no problems" not in answer, "%s on an unformatted file is told what ktlint finds" % scratch.FORMAT_TASK, (kind, answer))
+        checks.expect("%s format %s" % (scratch.LAUNCHER, path) in answer, "and the command that formats the file", answer)
         output = scratch.launcher("format", path)
-        checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "the format command rewrites the file as Spotless would", output)
+        checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "which rewrites the file as Spotless would", output)
         hook("PostToolUse", apply)
         kind, answer = hook("PreToolUse", apply)
         checks.expect(kind == "told" and "found no problems" in answer, "after which the agent is told %s was not needed" % scratch.FORMAT_TASK, (kind, answer))

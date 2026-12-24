@@ -13,14 +13,13 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
 | `format <file>...` | Rewrite files as Spotless would. A file with an error formatting cannot correct is left as it is, as Spotless leaves it |
+| `verify <file>...` | `check`, with detekt, typed detekt and lint also run through their stock entry points. Prints the stock answer and `verified`, or how the bridge's answer differs |
 | `repo-check <worktree>` | Run repository checks now, with per-check timings |
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
 | `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both. The profile is the one named as the repository is on `origin` |
 | `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
 | `register <path> <profile>` | Register a repository under a profile `install` would not pick |
 | `mode [on\|off]` | Read or change guidance mode |
-| `detekt [bridge\|cli\|verify]` | Read or change the detekt execution path |
-| `lint [bridge\|cli\|verify]` | Read or change the lint execution path |
 | `report` | Summarize the current event log |
 | `metrics [hours]` | Merge hourly metrics over the requested window; defaults to 24 hours |
 | `stop` | Stop the worker and wait for exit; never starts a worker |
@@ -29,22 +28,16 @@ Commands that need a worker start it if absent. Bare `bin/entangle` prints the w
 
 `check` prints each analyzer's outcome, whether its result was cached or its run time, notes and findings. Outcome names are `OK`, `DEGRADED`, `SKIPPED` and `FAILED`. Read notes before interpreting an empty result as a clean file: a missing build model or unresolved classpath can prevent analysis.
 
-## Modes and analyzer paths
+## Mode
 
 | Guidance mode | Effect |
 |---|---|
 | `on` (default) | Analyze, log, deliver new findings and block a stop once when findings remain |
 | `off` | Disable hook analysis and guidance |
 
-| Analyzer path | Effect |
-|---|---|
-| `bridge` (default) | Keep compiler sessions between requests, with the stock entry point as fallback |
-| `cli` | Use the analyzer's stock command-line entry point |
-| `verify` | Run both, log differences and use the command-line answer |
-
 A shell command that asks Gradle for tasks the profile lists runs as written, and the agent is told what the analyzers find in the source files the branch changes. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
 
-Mode and analyzer-path switches take effect while the worker runs. They apply to this worker, not one agent session. Startup environment settings require a worker restart.
+A mode change takes effect while the worker runs and applies to this worker, not one agent session. Startup environment settings require a worker restart.
 
 ## Report
 
@@ -89,13 +82,14 @@ The worker exits after its idle interval when no MCP connections remain.
 | `var/repos.json` | Registered repositories |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
 | `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
-| `var/mode`, `var/detekt-path`, `var/lint-path` | Live switches; defaults apply if absent |
+| `var/mode` | The guidance mode; `on` if absent |
 | `var/run/worker.sock`, `var/run/worker.lock` | Unix endpoint and single-worker lock |
 | `var/port`, `var/run/token` | HTTP port and token used in Claude Code hook URLs |
 | `var/tools/` | Downloaded analyzer jars |
 | `var/cache/results.sqlite` | Protokt analysis results: at most 200,000 rows, expired 14 days after last use by default |
 | `var/metrics/metrics.sqlite` | Hourly histograms, retained 400 days by default |
-| `var/log/worker.out` | Worker diagnostics, fallback and verification messages |
+| `var/log/worker.log` | Worker starts and errors, and each time a bridge failed and the stock entry point answered |
+| `var/log/worker.out` | What the JVM and the analyzers print |
 | `var/log/events.jsonl`, `var/log/events.1.jsonl` | Append-only event log, rotated at 64 MB |
 | `var/tmp/` | Baseline slices and one-file analysis projects; scratch is cleared at worker startup |
 

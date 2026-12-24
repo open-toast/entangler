@@ -158,12 +158,11 @@ internal class Worker(private val home: Home) {
             "status" -> status()
             "report" -> Report.render(events.file)
             "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
-            "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
+            "check" -> words.drop(1).joinToString("") { check(Path.of(it), verify = false) }
+            "verify" -> words.drop(1).joinToString("") { check(Path.of(it), verify = true) }
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
-            "detekt" -> switch(home.detektPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.detektPath().name)
-            "lint" -> switch(home.lintPath, words.getOrNull(1), EnginePath.entries.map { it.name }, settings.lintPath().name)
             "register" -> register(words.drop(1))
             "install" -> install(words.drop(1))
             "reinstall" -> reinstall()
@@ -175,7 +174,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report metrics check format repo-check mode detekt lint register install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format verify repo-check mode register install reinstall uninstall stop\n"
         }
 
     private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
@@ -222,10 +221,10 @@ internal class Worker(private val home: Home) {
         return "$relPath: formatted\n"
     }
 
-    private fun check(file: Path): String {
+    private fun check(file: Path, verify: Boolean): String {
         val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
-        val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
+        val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify), URGENT)
         return buildString {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
@@ -284,7 +283,7 @@ internal class Worker(private val home: Home) {
         val runtime = Runtime.getRuntime()
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
         return buildString {
-            append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, detekt ${settings.detektPath()}, lint ${settings.lintPath()}, ")
+            append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, ")
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it. $howToUpdate\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")

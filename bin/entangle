@@ -106,7 +106,7 @@ case "${1:-}" in
         esac
         ask "CMD $command${*:+ $*}"
         ;;
-    check | format)
+    check | format | verify)
         command=$1
         shift
         files=""

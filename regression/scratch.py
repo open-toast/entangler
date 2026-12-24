@@ -1,6 +1,7 @@
 """What the regression tests share: the worker's socket, the scratch source file they write and what the project's rules say of it."""
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -33,6 +34,8 @@ UNFORMATTED = CLEAN.replace("fun now(): Long = instantSource.millis()", "fun now
 CONFLICTED = PROBLEMS.replace("    fun now", "<<<<<<< HEAD\n    fun now").replace("}\n", "=======\n    fun now(): Long = 0\n>>>>>>> other\n}\n")
 CHECK_TASKS = ("spotlessCheck", "detekt")
 FORMAT_TASK = "spotlessApply"
+# The analyzers that have a bridge and a stock entry point to compare it with.
+COMPARED = ("lint", "detekt-tr", "detekt")
 
 
 def ask(request):
@@ -52,6 +55,24 @@ def ask(request):
 
 def launcher(*words):
     return subprocess.run([LAUNCHER, *words], capture_output=True, text=True).stdout
+
+
+def named(text):
+    """The launcher commands a piece of advice names, in the order it names them."""
+    return re.findall(re.escape(LAUNCHER) + r" ([a-z-]+)", text)
+
+
+def printed(output):
+    """What `check` or `verify` printed for one file: each analyzer's line, and the rules listed under it, both by analyzer."""
+    lines, rules = {}, {}
+    for line in output.splitlines()[1:]:
+        if line.startswith("    "):
+            rules[analyzer].append(line.split()[1].rstrip(":"))
+        elif line.startswith("  "):
+            analyzer = line.split()[0]
+            lines[analyzer] = line
+            rules[analyzer] = []
+    return lines, rules
 
 
 def require_worker_telling():

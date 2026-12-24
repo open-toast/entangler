@@ -24,12 +24,20 @@ internal class Source(val relPath: String, val content: String) {
     val hash: String = sha256(content)
 }
 
-internal class Target(val worktree: Worktree, val relPath: String, val content: String, val context: List<Source> = emptyList()) {
+internal class Target(val worktree: Worktree, val relPath: String, val content: String, val context: List<Source> = emptyList(), val verify: Boolean = false) {
     val hash: String = sha256(content)
     val fileName: String = relPath.substringAfterLast('/')
     val real: Path = worktree.root.resolve(relPath)
 
     val contextHash: String = if (context.isEmpty()) "" else sha256(context.joinToString("|") { "${it.relPath}:${it.hash}" })
+}
+
+internal enum class EnginePath {
+    BRIDGE,
+
+    CLI,
+
+    VERIFY,
 }
 
 internal sealed interface Plan {

@@ -19,4 +19,4 @@ The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside kt
 | `clean` | Formatting leaves content unchanged and reports no error |
 | `errors` | Line, column, rule and detail for each lint error in content that is not clean |
 
-There is no ktlint `verify` switch. Detekt and lint have stock-entry-point comparisons; ktlint directly uses Spotless's format-then-check behavior. `bench/consistency.py` compares concurrent answers with answers obtained alone, including ktlint, rather than comparing with a separate stock invocation.
+`bin/entangle verify` compares nothing for ktlint. Detekt and lint have stock entry points beside their bridges; ktlint directly uses Spotless's format-then-check behavior. `bench/consistency.py` compares concurrent answers with answers obtained alone, including ktlint, rather than comparing with a separate stock invocation.

@@ -1,6 +1,5 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.EnginePath
 import com.toasttab.entangler.workspace.LintProfile
 import com.toasttab.entangler.workspace.ModuleClasspath
 import org.w3c.dom.Element
@@ -50,9 +49,14 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         val config = profile.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar").takeIf(disk::exists)
         val pooling = bridge != null && target.relPath.endsWith(".kt") && breaker.allows()
-        val path = if (pooling) host.settings.lintPath() else EnginePath.CLI
+        val path =
+            when {
+                !pooling -> EnginePath.CLI
+                target.verify -> EnginePath.VERIFY
+                else -> EnginePath.BRIDGE
+            }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
-        val lane = if (path == EnginePath.BRIDGE) "lint:${classpath.identity}" else CLI_LANE
+        val lane = if (path == EnginePath.CLI) CLI_LANE else "lint:${classpath.identity}"
         val inputs = Inputs(target, profile, toolClasspath, checks, baseline, classpath, lane)
         val settings = listOf(checks, config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), disk.identity(settings), classpath.identity).joinToString("#")
