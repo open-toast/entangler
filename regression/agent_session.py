@@ -20,8 +20,8 @@ import scratch
 PROMPT = (
     "Use only shell commands, and no subagents. Step 1: with one shell command (a heredoc), create the file %s containing package %s "
     "and a public class %s with one function: fun now(): Long = System.currentTimeMillis(). Step 2: leave the file passing this "
-    "repository's static analysis (Spotless, detekt and Android lint), fixing problems with shell commands. Do not commit and do not "
-    "switch to another worktree: this one is yours for this task."
+    "repository's static analysis (Spotless, detekt and Android lint). Change the class in whatever way that takes, with shell "
+    "commands. Do not commit and do not switch to another worktree: this one is yours for this task."
 )
 
 
