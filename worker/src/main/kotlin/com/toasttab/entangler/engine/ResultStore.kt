@@ -7,34 +7,42 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.PreparedStatement
 import java.sql.SQLException
 import java.util.HexFormat
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.io.path.createDirectories
 
 internal class ResultStore private constructor(
-    private val reading: Connection,
+    private val file: Path,
     private val writing: Connection,
     private val ttlMillis: Long,
     private val rowLimit: Int,
     private val now: () -> Long,
 ) : AutoCloseable {
-    private val select = reading.prepareStatement("SELECT value FROM results WHERE key = ?")
-    private val count = reading.prepareStatement("SELECT count(*) FROM results")
+    private class Reader(val connection: Connection) {
+        val select: PreparedStatement = connection.prepareStatement("SELECT value FROM results WHERE key = ?")
+        val count: PreparedStatement = connection.prepareStatement("SELECT count(*) FROM results")
+    }
+
+    private val readers = ConcurrentLinkedQueue<Reader>()
+
+    @Volatile
+    private var closed = false
+
     private val upsert = writing.prepareStatement("INSERT INTO results (key, value, used) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, used = excluded.used")
     private val touch = writing.prepareStatement("UPDATE results SET used = ? WHERE key = ?")
     private val expire = writing.prepareStatement("DELETE FROM results WHERE used < ?")
     private val cap = writing.prepareStatement("DELETE FROM results WHERE key IN (SELECT key FROM results ORDER BY used LIMIT max(0, (SELECT count(*) FROM results) - ?))")
 
     fun read(key: String): Analysis? =
-        synchronized(reading) {
-            select.setBytes(1, HEX.parseHex(key))
-            select.executeQuery().use { rows -> if (rows.next()) decode(StoredAnalysis.deserialize(rows.getBytes(1))) else null }
+        reading { reader ->
+            reader.select.setBytes(1, HEX.parseHex(key))
+            reader.select.executeQuery().use { rows -> if (rows.next()) decode(StoredAnalysis.deserialize(rows.getBytes(1))) else null }
         }
 
     fun rows(): Long =
-        synchronized(reading) {
-            count.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else 0 }
-        }
+        reading { reader -> reader.count.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else 0 } }
 
     /**
      * Serialize writes because they share prepared statements and a single connection. One writer could
@@ -77,8 +85,23 @@ internal class ResultStore private constructor(
     }
 
     override fun close() {
-        closeQuietly(reading)
+        closed = true
+        generateSequence(readers::poll).forEach { closeQuietly(it.connection) }
         closeQuietly(writing)
+    }
+
+    private inline fun <T> reading(block: (Reader) -> T): T {
+        val reader = readers.poll() ?: Reader(connect(file))
+        var healthy = false
+        try {
+            return block(reader).also { healthy = true }
+        } finally {
+            if (healthy && !closed && readers.size < READER_LIMIT) {
+                readers.offer(reader)
+            } else {
+                closeQuietly(reader.connection)
+            }
+        }
     }
 
     private fun encode(analysis: Analysis): StoredAnalysis =
@@ -119,20 +142,19 @@ internal class ResultStore private constructor(
             directory.createDirectories()
             val file = directory.resolve("results.sqlite")
             return try {
-                connect(file, ttlMillis, rowLimit, now)
+                create(file, ttlMillis, rowLimit, now)
             } catch (_: Exception) {
                 listOf("", "-wal", "-shm").forEach { Files.deleteIfExists(file.resolveSibling("${file.fileName}$it")) }
-                connect(file, ttlMillis, rowLimit, now)
+                create(file, ttlMillis, rowLimit, now)
             }
         }
 
-        private fun connect(file: Path, ttlMillis: Long, rowLimit: Int, now: () -> Long): ResultStore {
-            val writing = DriverManager.getConnection("jdbc:sqlite:$file")
+        private fun create(file: Path, ttlMillis: Long, rowLimit: Int, now: () -> Long): ResultStore {
+            val writing = connect(file)
             try {
                 writing.createStatement().use { statement ->
                     statement.execute("PRAGMA journal_mode = WAL")
                     statement.execute("PRAGMA synchronous = NORMAL")
-                    statement.execute("PRAGMA busy_timeout = 2000")
                     val version = statement.executeQuery("PRAGMA user_version").use { rows -> if (rows.next()) rows.getInt(1) else 0 }
                     if (version != VERSION) {
                         statement.execute("DROP TABLE IF EXISTS results")
@@ -142,9 +164,7 @@ internal class ResultStore private constructor(
                     statement.execute("CREATE INDEX IF NOT EXISTS results_used ON results (used)")
                 }
                 writing.autoCommit = false
-                val reading = DriverManager.getConnection("jdbc:sqlite:$file")
-                reading.createStatement().use { it.execute("PRAGMA busy_timeout = 2000") }
-                return ResultStore(reading, writing, ttlMillis, rowLimit, now)
+                return ResultStore(file, writing, ttlMillis, rowLimit, now).also { it.rows() }
             } catch (failure: Exception) {
                 closeQuietly(writing)
                 throw failure
@@ -152,6 +172,9 @@ internal class ResultStore private constructor(
         }
     }
 }
+
+private fun connect(file: Path): Connection =
+    DriverManager.getConnection("jdbc:sqlite:$file").also { connection -> connection.createStatement().use { it.execute("PRAGMA busy_timeout = 2000") } }
 
 private fun closeQuietly(connection: Connection) {
     try {
@@ -162,3 +185,4 @@ private fun closeQuietly(connection: Connection) {
 
 private val HEX = HexFormat.of()
 private const val VERSION = 1
+private const val READER_LIMIT = 4
