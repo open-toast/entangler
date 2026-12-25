@@ -30,8 +30,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tomlj)
 
-    runtimeOnly(libs.slf4j.nop)
-
     testImplementation(gradleTestKit())
 
     syncLogic(project(":sync"))
@@ -90,7 +88,11 @@ tasks.test {
 
 val stampCommit =
     tasks.register("stampCommit") {
-        val commit = providers.of(HeadCommit::class) { parameters.checkout.set(layout.settingsDirectory) }
+        val commit =
+            providers.exec {
+                commandLine("git", "-C", layout.settingsDirectory.asFile.path, "rev-parse", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText.map { it.trim() }
         val stamp = layout.buildDirectory.file("stamp/commit")
         inputs.property("commit", commit)
         outputs.file(stamp)

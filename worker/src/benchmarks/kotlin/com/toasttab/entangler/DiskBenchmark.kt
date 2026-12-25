@@ -8,14 +8,12 @@ import java.nio.file.Files
 import kotlin.io.path.writeText
 
 private const val CLASSPATH_FILES = 300
-private const val SETTINGS_FILES = 8
 private const val CONTENT_LINES = 600
 
 @State(Scope.Benchmark)
 class DiskBenchmark {
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
-    private val settings = files.take(SETTINGS_FILES)
     private val disk = Disk(FRESH)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
 
@@ -27,10 +25,6 @@ class DiskBenchmark {
     @Benchmark
     fun stampOfClasspath(): String =
         disk.stamp(files)
-
-    @Benchmark
-    fun identityOfSettings(): String =
-        disk.identity(settings)
 
     @Benchmark
     fun hashOfContent(): String =

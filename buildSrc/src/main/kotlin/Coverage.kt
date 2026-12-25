@@ -16,9 +16,6 @@ fun Project.coverage(minimum: String) {
 
     tasks.named<JacocoReport>("jacocoTestReport") {
         dependsOn("test")
-        reports {
-            xml.required.set(true)
-        }
     }
 
     tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
