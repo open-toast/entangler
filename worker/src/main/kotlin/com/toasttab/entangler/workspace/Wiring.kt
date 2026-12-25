@@ -7,13 +7,13 @@ import com.toasttab.entangler.list
 import com.toasttab.entangler.lists
 import com.toasttab.entangler.long
 import com.toasttab.entangler.obj
-import com.toasttab.entangler.sha256
 import com.toasttab.entangler.str
 import com.toasttab.entangler.strings
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.util.Base64
 
 internal class Patterns(
     includes: List<String>,
@@ -105,20 +105,37 @@ internal class LintWiring(
     val models: List<String>
 )
 
-internal class KtlintWiring(
-    val version: String,
-    val rules: List<String>,
-    val editorConfig: String?,
-    val overrides: Map<String, String?>,
-    private val targets: List<Tree>,
-    private val excluded: List<Tree>,
-    val others: List<Tree>,
-) {
-    val overridesKey: String = if (overrides.isEmpty()) "" else sha256(overrides.toSortedMap().toString()).take(KEY_LENGTH)
+internal class SpotlessStep(
+    val name: String,
+    val state: String
+)
 
+internal class SpotlessFormat(
+    val name: String,
+    val ending: String,
+    val encoding: String,
+    val targets: List<Tree>,
+    private val excluded: List<Tree>,
+    val steps: List<SpotlessStep>,
+    val unable: String?,
+) {
     fun covers(relPath: String): Boolean =
         targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
 }
+
+internal class SpotlessWiring(
+    val lib: List<String>,
+    val formats: List<SpotlessFormat>
+) {
+    fun formats(relPath: String): List<SpotlessFormat> =
+        formats.filter { it.covers(relPath) }
+}
+
+internal class StepState(
+    val bytes: ByteArray,
+    val local: List<String>,
+    val fetched: List<String>
+)
 
 internal class ProjectWiring(
     val build: String,
@@ -130,7 +147,7 @@ internal class ProjectWiring(
     val included: List<String>,
     val detekt: DetektWiring?,
     val lint: LintWiring?,
-    val ktlint: KtlintWiring?,
+    val spotless: SpotlessWiring?,
     val offers: List<List<String>>,
     val classes: List<String>,
     val tasks: Map<String, Set<String>>,
@@ -148,6 +165,7 @@ internal class BuildModel(
     val build: String,
     val logic: String,
     val follows: List<Follow>,
+    val states: Map<String, StepState>,
     entries: List<ProjectWiring>
 ) {
     private val byDir: Map<String, List<ProjectWiring>> = entries.sortedByDescending { it.synced }.groupBy { it.dir }
@@ -177,10 +195,18 @@ internal class WiringReader {
                     follow.str("key").orEmpty()
                 )
             }
+        val states =
+            source.obj("states")?.entries?.mapNotNull { (id, state) ->
+                (state as? JsonObject)?.let {
+                    id to
+                        StepState(Base64.getDecoder().decode(it.str("bytes").orEmpty()), it.strings("local"), it.strings("fetched"))
+                }
+            }.orEmpty().toMap()
         return BuildModel(
             build,
             source.str("logic").orEmpty(),
             follows,
+            states,
             source.list("projects").filterIsInstance<JsonObject>().map {
                 project(build, it)
             }
@@ -198,7 +224,7 @@ internal class WiringReader {
             included = source.strings("included"),
             detekt = source.obj("detekt")?.let(::detekt),
             lint = source.obj("lint")?.let(::lint),
-            ktlint = source.obj("ktlint")?.let(::ktlint),
+            spotless = source.obj("spotless")?.let(::spotless),
             offers = source.lists("offers"),
             classes = source.strings("classes"),
             tasks = source.obj("tasks")?.entries?.associate { (name, analyzers) ->
@@ -237,18 +263,23 @@ internal class WiringReader {
             models = source.strings("models"),
         )
 
-    private fun ktlint(source: JsonObject): KtlintWiring =
-        KtlintWiring(
-            version = shared(source.str("version").orEmpty()),
-            rules = shared(source.strings("rules")),
-            editorConfig = source.str("editorConfig")?.let(::shared),
-            overrides = source.obj("overrides")?.entries?.associate { (name, value) ->
-                shared(name) to
-                    (value as? JsonPrimitive)?.contentOrNull?.let(::shared)
-            }.orEmpty(),
-            targets = trees(source, "targets"),
-            excluded = trees(source, "excluded"),
-            others = trees(source, "others"),
+    private fun spotless(source: JsonObject): SpotlessWiring =
+        SpotlessWiring(
+            lib = shared(source.strings("lib")),
+            formats =
+            source.list("formats").filterIsInstance<JsonObject>().map { format ->
+                SpotlessFormat(
+                    name = shared(format.str("name").orEmpty()),
+                    ending = shared(format.str("ending").orEmpty()),
+                    encoding = shared(format.str("encoding").orEmpty()),
+                    targets = trees(format, "targets"),
+                    excluded = trees(format, "excluded"),
+                    steps = format.list("steps").filterIsInstance<JsonObject>().map {
+                        SpotlessStep(shared(it.str("name").orEmpty()), shared(it.str("state").orEmpty()))
+                    },
+                    unable = format.str("unable"),
+                )
+            },
         )
 
     private fun trees(source: JsonObject, key: String): List<Tree> =
@@ -273,7 +304,8 @@ internal class WiringReader {
 }
 
 internal class TaskTable(
-    projects: Collection<ProjectWiring>
+    projects: Collection<ProjectWiring>,
+    states: Collection<StepState>
 ) {
     val covered: Map<String, Set<String>>
     private val counts = mutableMapOf<String, Int>()
@@ -305,17 +337,15 @@ internal class TaskTable(
                 files.getOrPut("lint") { sortedSetOf() } +=
                     listOfNotNull(it.config, it.baseline) + it.checks.mapNotNull(::sourceOf)
             }
-            project.ktlint?.let { ktlint ->
-                files.getOrPut("ktlint") { sortedSetOf() } += ktlint.rules.mapNotNull(::sourceOf)
-                for (other in ktlint.others) {
-                    formats.putIfAbsent(other.path to other.patterns, other)
-                }
+            for (unread in project.spotless?.formats.orEmpty().filter { it.unable != null }.flatMap { it.targets }) {
+                formats.putIfAbsent(unread.path to unread.patterns, unread)
             }
         }
+        files.getOrPut(SPOTLESS) { sortedSetOf() } += states.flatMap { it.local }.mapNotNull(::sourceOf)
         reads =
             files.mapValues { (analyzer, paths) ->
                 paths.map { Tree(it, everything) } + if (analyzer ==
-                    "ktlint"
+                    SPOTLESS
                 ) {
                     formats.values
                 } else {
@@ -351,13 +381,18 @@ internal class Wiring(
 ) {
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH_MILLIS)
 
-    val tasks: TaskTable by lazy { TaskTable(models.flatMap { it.latest() }) }
+    val tasks: TaskTable by lazy { TaskTable(models.flatMap { it.latest() }, models.flatMap { it.states.values }) }
 
     fun detekt(relPath: String, typed: Boolean): Pair<ProjectWiring, DetektTask>? =
         holding(relPath).firstNotNullOfOrNull { project -> project.detekt?.task(relPath, typed)?.let { project to it } }
 
-    fun ktlint(relPath: String): KtlintWiring? =
-        holding(relPath).firstNotNullOfOrNull { project -> project.ktlint?.takeIf { it.covers(relPath) } }
+    fun spotless(relPath: String): Pair<SpotlessWiring, List<SpotlessFormat>>? =
+        holding(relPath).firstNotNullOfOrNull { project ->
+            project.spotless?.let { spotless -> spotless.formats(relPath).takeIf { it.isNotEmpty() }?.let { spotless to it } }
+        }
+
+    fun state(id: String): StepState? =
+        models.firstNotNullOfOrNull { it.states[id] }
 
     /** Returns the nearest synced project whose directory contains [relPath], or null if none does. */
     fun owner(relPath: String): ProjectWiring? =
@@ -390,18 +425,16 @@ internal class Wiring(
         models.flatMap { it.latest() }.flatMapTo(sortedSetOf(compareBy({ it.first }, { it.second }))) { project ->
             listOfNotNull(
                 project.detekt?.version?.let { Tool.DETEKT to it },
-                project.ktlint?.let { Tool.KTLINT to it.version },
                 project.lint?.let { lint -> (lint.version ?: lint.agp?.let(::lintVersion))?.let { Tool.ANDROID_LINT to it } },
             ) + project.detekt?.plugins.orEmpty().mapNotNull { plugin -> Tool.COMPOSE_DETEKT.version(plugin)?.let { Tool.COMPOSE_DETEKT to it } }
         }
 
     fun artifacts(): Set<String> =
-        models.flatMap { it.latest() }.flatMapTo(sortedSetOf()) { project ->
-            (project.detekt?.plugins.orEmpty() + project.lint?.checks.orEmpty() + project.ktlint?.rules.orEmpty()).filter {
-                it.endsWith(".jar") &&
-                    !it.startsWith('/')
-            }
-        }
+        (
+            models.flatMap { it.latest() }.flatMap { it.detekt?.plugins.orEmpty() + it.lint?.checks.orEmpty() } +
+                models.flatMap { it.states.values }.flatMap { it.local }
+            )
+            .filterTo(sortedSetOf()) { it.endsWith(".jar") && !it.startsWith('/') }
 
     private fun holding(relPath: String): List<ProjectWiring> =
         holders.get(relPath.substringBeforeLast('/', "")) { start ->
@@ -423,8 +456,8 @@ internal class Wiring(
 }
 
 internal const val NO_SCRIPT = "none"
-private const val KEY_LENGTH = 16
-private val ANALYZERS = listOf("ktlint", "detekt", "detekt-tr", "lint")
+internal const val SPOTLESS = "spotless"
+private val ANALYZERS = listOf(SPOTLESS, "detekt", "detekt-tr", "lint")
 private const val COMMON_PER_ANALYZER = 4
 
 private val LINT_ALSO_READS = listOf(".xml", ".toml", ".gradle", ".gradle.kts")

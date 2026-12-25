@@ -2,11 +2,59 @@
  * Registers one task in every project of the build this is applied to. The task writes how the project's build wires its static
  * analysis, as JSON, into the directory named by -Dentangler.out. Paths inside the checkout named by -Dentangler.root are relative
  * to it. The model holds what the configured tasks, extensions and configurations already say: nothing is compiled or run, and the
- * only dependencies resolved are published ktlint rule sets. docs/sync.md describes the model.
+ * only dependencies resolved are those of the Spotless steps, which Spotless resolves as it does for its own tasks.
+ * docs/sync.md describes the model.
  */
+
+/**
+ * Writes a Spotless step so that it can be read in any checkout of the repository: a file inside this checkout is written as the
+ * same path under MARK. Notes those files in `local` and the files outside the checkout, which Gradle fetched, in `fetched`.
+ */
+class EntanglerFreezer extends ObjectOutputStream {
+    static final String MARK = '/@entangler-checkout@'
+
+    final List<String> roots
+    final Set<String> local = new TreeSet<String>()
+    final Set<String> fetched = new TreeSet<String>()
+
+    EntanglerFreezer(OutputStream out, List<String> roots) {
+        super(out)
+        this.roots = roots
+        enableReplaceObject(true)
+    }
+
+    @Override
+    protected Object replaceObject(Object held) {
+        if (held instanceof File) {
+            def inside = inside(held.absolutePath)
+            if (inside != null) {
+                local << inside
+                return new File(marked(inside))
+            }
+            if (held.absolute) { fetched << held.path }
+        } else if (held instanceof String) {
+            def inside = inside(held)
+            if (inside != null) {
+                local << inside
+                return marked(inside)
+            }
+        }
+        held
+    }
+
+    private String inside(String path) {
+        def root = roots.find { path == it || path.startsWith(it + File.separator) }
+        root == null ? null : path == root ? '' : path.substring(root.length() + 1)
+    }
+
+    private static String marked(String inside) {
+        inside ? MARK + File.separator + inside : MARK
+    }
+}
+
 gradle.lifecycle.beforeProject { project ->
     project.tasks.register('entanglerModel') { task ->
-        def model = project.provider {
+        def read = {
             def checkout = new File(System.getProperty('entangler.root')).canonicalPath
             def rel = { File file ->
                 def path = file.canonicalPath
@@ -55,27 +103,6 @@ gradle.lifecycle.beforeProject { project ->
                     if (dependency instanceof org.gradle.api.artifacts.FileCollectionDependency) { dependency.files.files.collect(rel) }
                     else if (dependency instanceof org.gradle.api.artifacts.ProjectDependency) { ["project:${dependency.path}".toString()] }
                     else { ["${dependency.group}:${dependency.name}:${dependency.version}".toString()] }
-                }
-            }
-            def published = { Collection coordinates ->
-                if (coordinates.isEmpty()) { return [] }
-                try {
-                    def holder = project.configurations.detachedConfiguration(*coordinates.collect { project.dependencies.create(it) })
-                    holder.canBeConsumed = false
-                    holder.exclude(group: 'com.pinterest.ktlint')
-                    holder.exclude(group: 'org.jetbrains.kotlin')
-                    holder.attributes {
-                        it.attribute(org.gradle.api.attributes.Category.CATEGORY_ATTRIBUTE, project.objects.named(org.gradle.api.attributes.Category, org.gradle.api.attributes.Category.LIBRARY))
-                        it.attribute(org.gradle.api.attributes.Bundling.BUNDLING_ATTRIBUTE, project.objects.named(org.gradle.api.attributes.Bundling, org.gradle.api.attributes.Bundling.EXTERNAL))
-                        it.attribute(
-                            org.gradle.api.attributes.java.TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
-                            project.objects.named(org.gradle.api.attributes.java.TargetJvmEnvironment, org.gradle.api.attributes.java.TargetJvmEnvironment.STANDARD_JVM),
-                        )
-                    }
-                    holder.resolve().collect(rel)
-                } catch (failure) {
-                    if (project.gradle.startParameter.offline) { throw failure }
-                    coordinates.toList()
                 }
             }
             def types = project.tasks.names.collectEntries { [(it): project.tasks.named(it).type.name] }
@@ -155,58 +182,52 @@ gradle.lifecycle.beforeProject { project ->
                 ]
             }
 
-            def ktlint = null
+            def spotlessModel = null
+            def states = [:]
             def spotless = project.extensions.findByName('spotless')
             if (spotless != null) {
-                types.findAll { it.value == 'com.diffplug.gradle.spotless.SpotlessTaskImpl' }.keySet().each { name -> try { get(name) } catch (ignored) { } }
-                def version = null
-                def coordinates = [] as Set
-                def overrides = [:]
-                def read
-                read = { Object value, int depth ->
-                    if (value == null || depth > 6) { return }
-                    def type = value.class
-                    while (type != null && type != Object) {
-                        type.declaredFields.findAll { !java.lang.reflect.Modifier.isStatic(it.modifiers) }.each { declaredField ->
-                            try {
-                                declaredField.accessible = true
-                                def held = declaredField.get(value)
-                                if (declaredField.name == 'version' && held instanceof CharSequence) { version = version ?: held.toString() }
-                                else if (declaredField.name == 'editorConfigOverride' && held instanceof Map) { held.each { name, set -> overrides[name.toString()] = set?.toString() } }
-                                else if (held instanceof Collection && held.every { it instanceof CharSequence }) { coordinates.addAll(held.collect { it.toString() }.findAll { it ==~ /[\w.-]+:[\w.-]+:[\w.-]+/ }) }
-                                else if (held != null && held.class.name.startsWith('com.diffplug')) { read(held, depth + 1) }
-                            } catch (ignored) { }
-                        }
-                        type = type.superclass
-                    }
-                }
-                def targets = []
-                def excluded = []
-                def others = []
-                def formatTasks = []
+                def roots = [checkout, System.getProperty('entangler.root')].unique()
+                def lib = [] as Set
+                def formats = []
                 (field(spotless, 'formats') ?: [:]).each { name, format ->
-                    def step = format.steps.find { it.name == 'ktlint' }
-                    ['', 'Check', 'Apply'].each { formatTasks << "spotless${name.capitalize()}${it}".toString() }
-                    if (step == null) {
-                        others.addAll(trees(field(format, 'target')))
-                        return
+                    def base = "spotless${name.capitalize()}".toString()
+                    def entry = [name: name]
+                    try {
+                        def steps = get(base).stepsInternalRoundtrip.steps
+                        def loader = steps ? steps.first().class.classLoader : null
+                        while (loader != null) {
+                            if (loader.metaClass.respondsTo(loader, 'getURLs')) {
+                                lib.addAll(loader.URLs.collect { new File(it.toURI()) }.findAll { it.name ==~ /(spotless|durian)-.*\.jar/ }.collect(rel))
+                            }
+                            loader = loader.parent
+                        }
+                        entry.steps = steps.collect { step ->
+                            def frozen = new ByteArrayOutputStream()
+                            def freezer = new EntanglerFreezer(frozen, roots)
+                            freezer.writeObject(step)
+                            freezer.close()
+                            def digest = java.security.MessageDigest.getInstance('SHA-256')
+                            digest.update(frozen.toByteArray())
+                            def id = digest.digest().encodeHex().toString().substring(0, 16)
+                            states[id] = groovy.json.JsonOutput.toJson([
+                                bytes: frozen.toByteArray().encodeBase64().toString(),
+                                local: freezer.local.toList(),
+                                fetched: freezer.fetched.toList(),
+                            ])
+                            [name: step.name, state: id]
+                        }
+                        [base, base + 'Check', base + 'Apply'].findAll { types.containsKey(it) }.each { analysis[it] = 'spotless' }
+                    } catch (failure) {
+                        if (project.gradle.startParameter.offline) { throw failure }
+                        entry.unable = failure.toString().readLines().first().take(300)
                     }
-                    read(step, 0)
-                    targets.addAll(trees(field(format, 'target')))
-                    excluded.addAll(trees(field(format, 'targetExclude')))
+                    entry.ending = (field(format, 'lineEndings') ?: spotless.lineEndings).toString()
+                    entry.encoding = (field(format, 'encoding') ?: spotless.encoding).toString()
+                    entry.targets = trees(field(format, 'target'))
+                    entry.excluded = trees(field(format, 'targetExclude'))
+                    formats << entry
                 }
-                if (version != null) {
-                    formatTasks.findAll { types.containsKey(it) }.each { analysis[it] = 'ktlint' }
-                    ktlint = [
-                        version: version,
-                        rules: published(coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') }.sort()),
-                        overrides: overrides,
-                        editorConfig: new File(project.rootDir, '.editorconfig').with { it.exists() ? rel(it) : null },
-                        targets: targets.unique(),
-                        excluded: excluded.unique(),
-                        others: others.unique(),
-                    ]
-                }
+                spotlessModel = [lib: lib.sort(), formats: formats]
             }
 
             def heavy = [
@@ -263,7 +284,7 @@ gradle.lifecycle.beforeProject { project ->
             try { classes = project.extensions.findByName('sourceSets')?.findByName('main')?.output?.classesDirs?.files?.collect(rel) ?: [] } catch (ignored) { }
             if (lint != null) { lint.remove('usual') }
 
-            groovy.json.JsonOutput.toJson([
+            def reported = groovy.json.JsonOutput.toJson([
                 path: project.path,
                 dir: rel(project.projectDir),
                 script: project.buildFile.exists() ? rel(project.buildFile) : null,
@@ -274,19 +295,26 @@ gradle.lifecycle.beforeProject { project ->
                     tasks: detektTasks,
                 ],
                 lint: lint,
-                ktlint: ktlint,
+                spotless: spotlessModel,
                 offers: offers,
                 classes: classes,
                 tasks: tasks,
                 umbrellas: umbrellas,
             ])
-        }
-        task.inputs.property('model', model)
-        def target = new File(System.getProperty('entangler.out'), project.path.replace(':', '%') + '.json')
+            [project: reported, states: states.collectEntries { [(it.key.toString()): it.value.toString()] }]
+        }.memoize()
+        task.inputs.property('model', project.provider { read() })
+        def out = new File(System.getProperty('entangler.out'))
+        def target = new File(out, project.path.replace(':', '%') + '.json')
         task.outputs.file(target)
         task.doLast { ran ->
-            target.parentFile.mkdirs()
-            target.text = ran.inputs.properties.model
+            def held = ran.inputs.properties.model
+            new File(out, 'states').mkdirs()
+            held.states.each { id, state ->
+                def file = new File(out, "states/${id}.json")
+                if (!file.exists()) { file.text = state }
+            }
+            target.text = held.project
         }
     }
 }

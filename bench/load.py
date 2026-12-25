@@ -145,7 +145,7 @@ if arguments.alone_seconds:
         alone_cpu[index] = summary["cores"] * summary["elapsed"] / len(wall[index])
     print("Alone, median wall ms per file: " + ", ".join("%.0f" % alone[index] for index in sorted(alone)))
     print("Alone, processor ms per check: " + ", ".join("%.0f" % (alone_cpu[index] * 1000) for index in sorted(alone_cpu)) + "\n")
-print("| Sessions | Checks/s | Wall p50 / p90 / p99 ms | Slowdown, median / worst session | Processor time against alone | ktlint | detekt | detekt-tr | lint | CPU cores | GC pauses | Heap / metaspace / resident MB |")
+print("| Sessions | Checks/s | Wall p50 / p90 / p99 ms | Slowdown, median / worst session | Processor time against alone | spotless | detekt | detekt-tr | lint | CPU cores | GC pauses | Heap / metaspace / resident MB |")
 print("|---|---|---|---|---|---|---|---|---|---|---|---|")
 for count in counts:
     row(count, alone, alone_cpu)

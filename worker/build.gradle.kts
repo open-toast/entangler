@@ -18,6 +18,17 @@ val syncPlugins by configurations.creating {
     isCanBeConsumed = false
 }
 
+val ktlintFixture by configurations.creating {
+    isCanBeConsumed = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+        attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+    }
+}
+
 sourceSets {
     create("benchmarks")
 }
@@ -74,31 +85,36 @@ dependencies {
 
     "benchmarksImplementation"(libs.kotlinx.benchmark.runtime)
 
+    ktlintFixture(libs.ktlint.cli)
+
+    bridges(libs.kotlin.stdlib)
+    bridges(libs.slf4j.api)
+    bridges(libs.slf4j.nop)
     bridges(project(":bridge-detekt"))
-    bridges(project(":bridge-ktlint"))
     bridges(project(":bridge-lint"))
+    bridges(project(":bridge-spotless"))
 }
 
 tasks.test {
     val syncScript = rootProject.layout.projectDirectory.file("sync/model.init.gradle")
     val pluginJars: FileCollection = syncPlugins
     val bridgeJars: FileCollection = bridges
-    val tools = rootProject.layout.projectDirectory.dir("var/tools")
+    val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
-    dependsOn(":tools:fetch")
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
     inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
-    inputs.dir(tools.dir("ktlint-$ktlint")).withPropertyName("ktlintTool").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
+    inputs.property("ktlint", ktlint)
     useJUnitPlatform()
-    jvmArgs("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED")
+    jvmArgs("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED")
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {
             listOf(
                 "-Dentangler.syncScript=${syncScript.asFile}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
                 "-Dentangler.bridges=${bridgeJars.asPath}",
-                "-Dentangler.tools=${tools.asFile}",
+                "-Dentangler.ktlintJars=${ktlintJars.asPath}",
                 "-Dentangler.ktlint=$ktlint",
             )
         }

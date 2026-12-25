@@ -37,7 +37,7 @@ A lane names compiler state only one job may use at a time. Different lanes can 
 | Priority | Urgent replies over speculative reads; promote a queued read when a caller needs it | Speculation must not delay an edit reply |
 | Pool | Lanes over `Executors.newFixedThreadPool`; `running` and `startable` queues under one lock | Let Java own threads while choosing the most urgent job whose lane is free |
 | Type-aware lanes | One per kept compiler session | Protect mutable compiler state without serializing unrelated modules |
-| ktlint and syntax detekt | No lane on the bridge path | Their requests can overlap |
+| Spotless and syntax detekt | No lane on the bridge path | Their requests can overlap |
 | Backlog | Skip speculative work beyond 48 queued jobs | Bound work done ahead of need |
 
 The default pool is four thirds of available processors, bounded from 2 to 32. Short analyses can share busy processors rather than wait behind long ones. Repo checks use a separate pool so their concurrency can be controlled independently.
@@ -58,7 +58,7 @@ Each analyzer version has an isolated class loader so embedded Kotlin compilers 
 | Lint environment | Classpath identity, including model inputs and build stamps | Retain resolved libraries while noticing rebuilt modules |
 | Type-aware session limits | 12 per analyzer; close after 30 idle minutes, then least recently used beyond the limit | Bound retained compiler state |
 
-Classpath identity includes when the module and its dependencies were built. Changed inputs name new sessions and results. Request files and compiler caches are cleared after runs so retained sessions do not retain every edit. See the [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [ktlint](../bridge-ktlint/README.md) bridge protocols.
+Classpath identity includes when the module and its dependencies were built. Changed inputs name new sessions and results. Request files and compiler caches are cleared after runs so retained sessions do not retain every edit. See the [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md) bridge protocols.
 
 ### Repo checks and baselines
 

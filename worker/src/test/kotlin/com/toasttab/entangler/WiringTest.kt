@@ -8,7 +8,6 @@ import com.toasttab.entangler.workspace.lintVersion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -16,7 +15,8 @@ private const val BUILD =
     """{
   "build": "",
   "logic": "test",
-  "follows": [{"tool": "ktlint", "version": "1.8.0", "catalog": "gradle/libs.versions.toml", "key": "ktlint"}],
+  "follows": [{"tool": "detekt", "version": "2.0.0", "catalog": "gradle/libs.versions.toml", "key": "detekt"}],
+  "states": {"held": {"bytes": "AAEC", "local": [".editorconfig", "rules/build/libs/ktlint-rules.jar"], "fetched": ["/gradle/cache/ktlint-cli-1.8.0.jar"]}},
   "projects": [
     {
       "path": ":", "dir": "", "script": "build.gradle", "scriptHash": "root",
@@ -24,10 +24,14 @@ private const val BUILD =
         {"name": "detekt", "typed": false, "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "build-logic", "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/build/**"]}], "includes": ["**/*.kt", "**/*.kts"]}
       ]},
-      "ktlint": {"version": "1.8.0", "rules": ["rules/build/libs/ktlint-rules.jar"], "targets": [{"path": "", "includes": ["build-logic/**/*.kt"]}],
-                 "excluded": [{"path": "", "includes": ["**/build/**"]}], "others": [{"path": "", "includes": ["gradle/libs.versions.toml"]}]},
-      "tasks": {"detekt": ["detekt"], "spotlessCheck": ["ktlint"], "check": ["detekt", "ktlint"]},
-      "umbrellas": {"build": ["detekt", "ktlint"]}
+      "spotless": {"lib": ["/gradle/cache/spotless-lib-4.12.0.jar"], "formats": [
+        {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["build-logic/**/*.kt"]}],
+         "excluded": [{"path": "", "includes": ["**/build/**"]}], "steps": [{"name": "ktlint", "state": "held"}]},
+        {"name": "toml", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["gradle/libs.versions.toml"]}], "steps": [],
+         "unable": "no repository holds it"}
+      ]},
+      "tasks": {"detekt": ["detekt"], "spotlessCheck": ["spotless"], "check": ["detekt", "spotless"]},
+      "umbrellas": {"build": ["detekt", "spotless"]}
     },
     {
       "path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "one", "synced": 2,
@@ -41,10 +45,13 @@ private const val BUILD =
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
       ]},
       "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "models": ["app/build/model/debug"]},
-      "ktlint": {"version": "1.8.0", "rules": ["/gradle/cache/published-rules-1.jar"], "overrides": {"max_line_length": "120", "ktlint_code_style": null},
-                 "targets": [{"path": "app", "includes": ["src/**/*.kt"]}, {"path": "app", "includes": ["*.gradle.kts"]}]},
-      "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["ktlint"]},
-      "umbrellas": {"check": ["detekt", "ktlint", "lint"]}
+      "spotless": {"lib": ["/gradle/cache/spotless-lib-4.12.0.jar"], "formats": [
+        {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "app", "includes": ["src/**/*.kt"]}], "steps": [{"name": "ktlint", "state": "held"}]},
+        {"name": "kotlinGradle", "ending": "WINDOWS", "encoding": "UTF-8", "targets": [{"path": "app", "includes": ["*.gradle.kts"]}],
+         "steps": [{"name": "ktlint", "state": "held"}, {"name": "licenseHeader", "state": "other"}]}
+      ]},
+      "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["spotless"]},
+      "umbrellas": {"check": ["detekt", "spotless", "lint"]}
     },
     {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "lint": {"agp": "9.6.0", "models": []}}
   ]
@@ -127,26 +134,30 @@ class WiringTest {
     }
 
     @Test
-    fun `ktlint covers formatter targets except excluded files`() {
+    fun `uses only matching formats in the nearest project that don't exclude the file`() {
         val wiring = Synced().wiring
 
-        assertNotNull(wiring.ktlint("app/src/main/kotlin/A.kt"))
-        assertNotNull(wiring.ktlint("app/build.gradle.kts"))
-        assertNull(wiring.ktlint("app/scripts/tool.kts"))
-        assertEquals(listOf("rules/build/libs/ktlint-rules.jar"), wiring.ktlint("build-logic/rules/src/main/kotlin/Rule.kt")!!.rules)
-        assertNull(wiring.ktlint("build-logic/rules/build/generated/Made.kt"))
+        assertEquals(listOf("kotlin"), wiring.spotless(SOURCE)!!.second.map { it.name })
+        assertEquals(listOf("kotlinGradle"), wiring.spotless("app/build.gradle.kts")!!.second.map { it.name })
+        assertNull(wiring.spotless("app/scripts/tool.kts"))
+        assertEquals(listOf("kotlin"), wiring.spotless("build-logic/rules/src/main/kotlin/Rule.kt")!!.second.map { it.name })
+        assertNull(wiring.spotless("build-logic/rules/build/generated/Made.kt"))
+        assertEquals("no repository holds it", wiring.spotless("gradle/libs.versions.toml")!!.second.single().unable)
     }
 
     @Test
-    fun `stores ktlint property overrides and their key`() {
+    fun `looks up each format step's state by its id`() {
         val wiring = Synced().wiring
-        val app = wiring.ktlint(SOURCE)!!
-        val root = wiring.ktlint("build-logic/rules/src/main/kotlin/Rule.kt")!!
+        val (spotless, formats) = wiring.spotless("app/build.gradle.kts")!!
+        val state = wiring.state(formats.single().steps.first().state)!!
 
-        assertEquals(mapOf("max_line_length" to "120", "ktlint_code_style" to null), app.overrides)
-        assertEquals(16, app.overridesKey.length)
-        assertEquals(emptyMap(), root.overrides)
-        assertEquals("", root.overridesKey)
+        assertEquals(listOf("/gradle/cache/spotless-lib-4.12.0.jar"), spotless.lib)
+        assertEquals(listOf("ktlint" to "held", "licenseHeader" to "other"), formats.single().steps.map { it.name to it.state })
+        assertEquals("WINDOWS" to "UTF-8", formats.single().ending to formats.single().encoding)
+        assertEquals(listOf<Byte>(0, 1, 2), state.bytes.toList())
+        assertEquals(listOf(".editorconfig", "rules/build/libs/ktlint-rules.jar"), state.local)
+        assertEquals(listOf("/gradle/cache/ktlint-cli-1.8.0.jar"), state.fetched)
+        assertNull(wiring.state("other"))
     }
 
     @Test
@@ -195,26 +206,26 @@ class WiringTest {
     }
 
     @Test
-    fun `includes rule config, baselines, rule sources and files covered by other formats`() {
+    fun `tracks rule configs, baselines, rule sources and files covered by unread formats as task inputs`() {
         val tasks = Synced().wiring.tasks
 
         assertEquals("config/detekt.yml", tasks.alsoReads(setOf("detekt"), listOf("docs/a.md", "config/detekt.yml")))
         assertEquals("config/typed-baseline.xml", tasks.alsoReads(setOf("detekt-tr"), listOf("config/typed-baseline.xml")))
         assertNull(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml")))
-        assertEquals("rules/src/main/kotlin/Rule.kt", tasks.alsoReads(setOf("ktlint"), listOf("rules/src/main/kotlin/Rule.kt")))
-        assertEquals("gradle/libs.versions.toml", tasks.alsoReads(setOf("ktlint"), listOf("gradle/libs.versions.toml")))
+        assertEquals("rules/src/main/kotlin/Rule.kt", tasks.alsoReads(setOf("spotless"), listOf("rules/src/main/kotlin/Rule.kt")))
+        assertEquals("gradle/libs.versions.toml", tasks.alsoReads(setOf("spotless"), listOf("gradle/libs.versions.toml")))
         assertEquals("app/src/main/res/layout/a.xml", tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml")))
-        assertNull(tasks.alsoReads(setOf("detekt", "ktlint"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt")))
+        assertNull(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt")))
     }
 
     @Test
     fun `tracks the catalog key that pinned the tool version at sync`() {
-        val bumped = Synced(catalog = mapOf("ktlint" to "1.9.0", "detekt" to "3.0.0")).wiring
+        val bumped = Synced(catalog = mapOf("detekt" to "3.0.0", "compose-detekt" to "0.8.0")).wiring
 
-        assertEquals("1.9.0", bumped.version(Tool.KTLINT, "1.8.0"))
-        assertEquals("1.7.0", bumped.version(Tool.KTLINT, "1.7.0"))
-        assertEquals("2.0.0", bumped.version(Tool.DETEKT, "2.0.0"))
-        assertEquals("1.8.0", Synced().wiring.version(Tool.KTLINT, "1.8.0"))
+        assertEquals("3.0.0", bumped.version(Tool.DETEKT, "2.0.0"))
+        assertEquals("1.7.0", bumped.version(Tool.DETEKT, "1.7.0"))
+        assertEquals("0.7.0", bumped.version(Tool.COMPOSE_DETEKT, "0.7.0"))
+        assertEquals("2.0.0", Synced().wiring.version(Tool.DETEKT, "2.0.0"))
     }
 
     @Test
@@ -222,7 +233,7 @@ class WiringTest {
         val wiring = Synced().wiring
 
         assertEquals(
-            setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.KTLINT to "1.8.0", Tool.ANDROID_LINT to "32.5.1"),
+            setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.ANDROID_LINT to "32.5.1"),
             wiring.tools()
         )
         assertEquals(

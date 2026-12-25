@@ -20,7 +20,7 @@ ANALYZERS = [
     ("lint", r"LintBridge\.apply", [r"[a-z]Detector(\$|$)", r"AnnotationHandler", r"\.lint\.(checks|translation)\."], None),
     ("detekt-tr", r"DetektBridge\.typed", [r"\.rules\.", r"KaDiagnosticProvider"], None),
     ("detekt", r"DetektBridge\.analyze", [r"\.rules\."], r"DetektBridge\.typed"),
-    ("ktlint", r"KtlintBridge\.apply", [r"[a-z]Rule(Wrapper)?(\$|$)"], None),
+    ("spotless", r"SpotlessBridge\.apply", [r"[a-z]Rule(Wrapper)?(\$|$)"], None),
 ]
 LABELS = {jfr_owners.NONE: "(the analyzer itself)", "KaDiagnosticProviderKt": "(compiler diagnostics, for the compile check)", "AnnotationHandler": "(annotation checks)"}
 

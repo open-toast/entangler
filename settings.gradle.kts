@@ -14,7 +14,7 @@ dependencyResolutionManagement {
 rootProject.name = "entangler"
 
 include("bridge-detekt")
-include("bridge-ktlint")
 include("bridge-lint")
+include("bridge-spotless")
 include("tools")
 include("worker")

@@ -69,6 +69,8 @@ Analyzers run side by side, so the check takes as long as the slowest. A compile
 | Android lint | 47 ms | 29 ms |
 | The check | 50 ms | 29 ms |
 
+The ktlint row is from before ktlint ran as a step of the build's own Spotless. Since then `bin/entangle check` has shown 3 ms a file sent back to back; the figure after a pause was not measured again.
+
 In 226 local agent transcripts the median pause before an edit is 9.6 s, so 50 ms adds 0.5% to a step.
 
 The agent receives:
@@ -109,7 +111,7 @@ flowchart TB
         SCHED["Scheduler<br/>cached results, shared in-flight runs"]
         POOL["Pool<br/>the most urgent job whose lane is free"]
         subgraph ANALYZERS["Analyzers: one isolated class loader each"]
-            KT["ktlint<br/>as Spotless runs it"]
+            SP["Spotless<br/>the build's own steps"]
             DL["detekt"]
             DT["detekt with type resolution<br/>kept sessions, a lane each"]
             LI["Android lint<br/>kept sessions, a lane each"]
@@ -139,11 +141,11 @@ flowchart TB
     SCHED --> METRICS
     SCHED --> CACHE
     SCHED --> POOL
-    POOL --> KT
+    POOL --> SP
     POOL --> DL
     POOL --> DT
     POOL --> LI
-    KT --> WS
+    SP --> WS
     DL --> WS
     DT --> WS
     LI --> WS
@@ -168,7 +170,7 @@ flowchart TB
 
 | Check | Runs here as | Worktree inputs |
 |---|---|---|
-| Spotless (ktlint) | ktlint's format and lint engine | `.editorconfig`, the properties the build overrides and the rule sets it names |
+| Spotless | The steps the build configured, on the build's own Spotless | `.editorconfig` and the rule set jars a step names |
 | detekt | In-memory syntax analysis | Configs, baseline, custom and compose rules |
 | detekt with type resolution | Analysis with kept compiler state | The above and the module classpath |
 | Android lint | One-file command-line analysis with kept compiler state | Lint configs, baseline, custom checks and model options |
@@ -182,7 +184,7 @@ Which task covers a file, and its configs, baseline, rule jars and versions, com
 - [Worker](worker/README.md): packages, scheduling, compiler sessions and classpaths.
 - [Detekt bridge](bridge-detekt/README.md): detekt protocol and shared compiler helpers.
 - [Lint bridge](bridge-lint/README.md): lint protocol and compiler reuse.
-- [Ktlint bridge](bridge-ktlint/README.md): Spotless behavior and protocol.
+- [Spotless bridge](bridge-spotless/README.md): how the build's steps are run, and the protocol.
 - [Sync](docs/sync.md): what is read from Gradle, when, and where it is kept.
 - [Performance record](bench/README.md): measurements, profiles and optimization history.
 - [Regression tests](regression/README.md): tests that run only locally, against a registered repository and a worktree.

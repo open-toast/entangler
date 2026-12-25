@@ -41,10 +41,13 @@ internal class Loaders(
     private val loaders = ConcurrentHashMap<String, Hosted>()
     private val requests = AtomicLong()
 
-    fun get(fetched: List<Path>, built: List<Path>): Hosted {
+    fun get(fetched: List<Path>, built: List<Path>): Hosted =
+        get(fetched, built, "")
+
+    fun get(fetched: List<Path>, built: List<Path>, beside: String): Hosted {
         val request = requests.incrementAndGet()
         val hosted =
-            loaders.computeIfAbsent("${disk.stamp(fetched)}#${disk.identity(built)}") {
+            loaders.computeIfAbsent("${disk.stamp(fetched)}#${disk.identity(built)}#$beside") {
                 Hosted(
                     URLClassLoader(
                         (fetched + built).map {

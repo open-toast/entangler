@@ -145,6 +145,8 @@ Compiler diagnostics are collected on every typed run. Detekt rules read them, a
 
 ### Ktlint
 
+This profiles the ktlint bridge, which the build's own Spotless steps have since replaced. ktlint is still what runs, so the share by rule holds.
+
 | Own share | Work on the final build |
 |---|---|
 | 77% | Each rule walks every node. Walking is 58% of ktlint: recursion 27%, `TreeElement.getStartOffset` 14%, suppression 6.5%, child arrays (`getChildren`, `countChildren`) 11%. |
@@ -359,6 +361,7 @@ Rows are oldest first within each group. Numbers describe the named experiment's
 | Share kept sessions across worktrees by rules, configuration and classpath | Equivalent worktrees can reuse compiler state | Kept as part of the shared-pool rewrite; no isolated timing. | `e992b1d` |
 | Share detekt loaders and memoize file facts | Repeated planning and loaders added work and metaspace | Combined rewrite: planning 2.36 to 0.26 ms, metaspace 273 to 211 MB, wall p50 70 to 62 ms. | `e992b1d` |
 | Ktlint format once, lint positions only if content changes | Avoid repeating work on clean files | Ktlint 18.5 to 9.8 ms in the combined rewrite. | `e992b1d` |
+| Run the build's own Spotless steps in place of the ktlint bridge | Match what Spotless does by running it, instead of porting how it calls ktlint | Not benchmarked. `bin/entangle check` printed a median of 2.7 ms a file over largeapp files sent back to back, against 6 ms for the bridge, though Spotless makes a ktlint engine for every call. | |
 | One job per repo check on a separate pool | Run repository checks concurrently | Kept; no isolated initial speed measurement. | `e992b1d` |
 | Clear each request's compiler caches | Soft references retained every request file and syntax tree | Reachable request files 2,108 to none; live heap about 1.35 GB to 783 MB. Ten sessions 106 to 116 checks/s, pauses 8.6% to 3.3%, p99 247 to 182 ms; one-session p50 38 to 34 ms. Lint also loads the file once per run. | `ac7be2d` |
 | Size analysis pool above core count | Twelve threads queued short work behind long jobs | 12 to 24 threads: ten-session throughput 116 to 170 checks/s; worst slowdown 5.8 to 2.9 times alone. Default is four thirds of cores, capped at 32. | `9f88e22` |

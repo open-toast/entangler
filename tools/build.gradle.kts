@@ -8,21 +8,12 @@ fun toolVersion(name: String, default: Provider<String>): String =
 val detekt = toolVersion("detekt", libs.versions.detekt)
 val composeDetekt = toolVersion("compose-detekt", libs.versions.compose.detekt)
 val androidLint = toolVersion("android-lint", libs.versions.android.lint)
-val ktlint = toolVersion("ktlint", libs.versions.ktlint)
 
 val toolchains =
     mapOf(
         "detekt-$detekt" to listOf("dev.detekt:detekt-cli:$detekt"),
         "compose-detekt-$composeDetekt" to listOf("io.nlopez.compose.rules:detekt:$composeDetekt"),
         "android-lint-$androidLint" to listOf("com.android.tools.lint:lint:$androidLint"),
-        "ktlint-$ktlint" to
-            listOf(
-                "com.pinterest.ktlint:ktlint-cli-ruleset-core:$ktlint",
-                "com.pinterest.ktlint:ktlint-rule-engine:$ktlint",
-                "com.pinterest.ktlint:ktlint-ruleset-standard:$ktlint",
-                "org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}",
-                "org.slf4j:slf4j-nop:${libs.versions.slf4j.get()}",
-            ),
     )
 
 val fetch =

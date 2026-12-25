@@ -12,7 +12,7 @@ Both stop before writing anything when the worktree has changes of its own, beca
 What `shell_session.py` holds the worker to:
 
 1. A session that starts in the repository is told which Gradle tasks the analyzers repeat.
-2. Nothing is told about a file with conflict markers in it. Problems a shell command wrote are told at a later shell command.
+2. Nothing is told about a file with conflict markers in it. Problems a shell command wrote are told at a later shell command, an unformatted file with the command that formats it.
 3. A command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, each finding once.
 4. Once the branch introduces nothing, the agent is told the tasks were not needed.
 5. The commands the advice names do what it says: `check` prints what the analyzers find, for one file or several, and `format` rewrites a file as Spotless would. The advice names no other command.

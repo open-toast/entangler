@@ -7,7 +7,7 @@ commands change into <worktree>, and writes the scratch file there as those comm
 
 - a session that starts in the repository is told which Gradle tasks the analyzers repeat;
 - nothing is told about a file with conflict markers in it;
-- the problems a shell command wrote are told at a later shell command;
+- the problems a shell command wrote are told at a later shell command, an unformatted file with the command that formats it;
 - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
 - once the branch introduces nothing, the agent is told the tasks were not needed;
 - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
@@ -75,7 +75,7 @@ def main():
             scratch.wait(1)
             told += hook("PreToolUse", look)[1]
             told += hook("PostToolUse", look)[1]
-        analyzed = [analysis for event in scratch.events_of(session) for analysis in event.get("analyses", []) if analysis.get("analyzer") == "ktlint"]
+        analyzed = [analysis for event in scratch.events_of(session) for analysis in event.get("analyses", []) if analysis.get("analyzer") == "spotless"]
         checks.expect(told == "" and any(analysis.get("outcome") == "FAILED" for analysis in analyzed), "nothing is told about a file with conflict markers in it", (told, analyzed))
 
         shell(scratch.PROBLEMS)
@@ -111,8 +111,15 @@ def main():
         checks.expect(compared(lines) and not any(rules.values()), "and the verify command finds the bridges and the stock entry points agreeing on that", lines)
 
         shell(scratch.UNFORMATTED)
+        told = ""
+        deadline = time.time() + 30
+        while time.time() < deadline and " spotless format: " not in told:
+            scratch.wait(1)
+            told += hook("PreToolUse", look)[1]
+            told += hook("PostToolUse", look)[1]
+        checks.expect("To format: %s format %s" % (scratch.LAUNCHER, path) in told, "a later shell command is told that Spotless would rewrite an unformatted file, with the command that formats it", told)
         kind, answer = hook("PreToolUse", apply)
-        checks.expect(kind == "told" and "ktlint" in answer and "found no problems" not in answer, "%s on an unformatted file is told what ktlint finds" % scratch.FORMAT_TASK, (kind, answer))
+        checks.expect(kind == "told" and " spotless format: " in answer and "found no problems" not in answer, "%s on an unformatted file is told that Spotless would rewrite it" % scratch.FORMAT_TASK, (kind, answer))
         checks.expect("%s format %s" % (scratch.LAUNCHER, path) in answer, "and the command that formats the file", answer)
         output = scratch.launcher("format", path)
         checks.expect("formatted" in output and open(path).read() == scratch.CLEAN, "which rewrites the file as Spotless would", output)

@@ -28,6 +28,9 @@ start_worker() {
     if [ "${feature:-0}" -ge 24 ] 2>/dev/null; then
         access="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
     fi
+    if [ "${feature:-0}" -ge 26 ] 2>/dev/null; then
+        access="$access --enable-final-field-mutation=ALL-UNNAMED"
+    fi
     marking="-XX:InitiatingHeapOccupancyPercent=70"
     if [ "${feature:-0}" -ge 27 ] 2>/dev/null; then
         marking="-XX:G1IHOP=70"

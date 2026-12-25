@@ -143,7 +143,7 @@ sqlite3 -readonly var/metrics/metrics.sqlite \
 ## Working on entangler
 
 - Kotlin is formatted and linted by ktlint through a convention plugin's `lintKotlin`, with the line length raised to 145. `./gradlew check` runs it with the tests.
-- Entangler checks itself: after `bin/entangle install <entangler checkout>`, a session in that checkout gets ktlint's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
+- Entangler checks itself: after `bin/entangle install <entangler checkout>`, a session in that checkout gets Spotless's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
 
 ## Limits
 

@@ -8,8 +8,17 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
+private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
+private const val STATE = """{"bytes": "AAEC", "local": [], "fetched": ["$FETCHED_LIB"]}"""
+private const val FORMATTED_ROOT =
+    """{"path": ":", "dir": "", "script": "build.gradle", "spotless": {"lib": ["$FETCHED_LIB"], "formats": [
+  {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], "steps": [{"name": "ktlint", "state": "held"}]}
+]}}"""
 
 class WiringsTest {
     @Test
@@ -115,15 +124,44 @@ class WiringsTest {
     fun `tracks catalog changes to a version pinned at sync without syncing again`() {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)
-        synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("1.8.0", "1.9.0"))
+        synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
         val wirings = synced.wirings()
 
-        assertEquals("1.9.0", wirings.of(synced.worktree).version(Tool.KTLINT, "1.8.0"))
+        assertEquals("2.1.0", wirings.of(synced.worktree).version(Tool.DETEKT, "2.0.0"))
         assertTrue(
             wirings.describe(synced.worktree).single().matches(Regex("""\.: 2 projects, synced \S+""")),
             wirings.describe(synced.worktree).single()
         )
         assertEquals(1, synced.runs(synced.main))
+    }
+
+    @Test
+    fun `sync stores only Spotless steps referenced by a project`() {
+        val synced = SyncedRepository()
+        synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE, "unnamed" to STATE))
+
+        synced.wirings().sync(synced.worktree)
+        val wiring = synced.wirings().of(synced.worktree)
+
+        assertEquals(listOf(FETCHED_LIB), wiring.state("held")!!.fetched)
+        assertNull(wiring.state("unnamed"))
+    }
+
+    @Test
+    fun `changing a catalog version used by Spotless requires a new sync`() {
+        val synced = SyncedRepository()
+        synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE))
+        synced.wirings().sync(synced.worktree)
+        assertEquals(emptyList(), synced.wirings().of(synced.worktree).unsynced)
+
+        synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
+        assertEquals(emptyList(), synced.wirings().of(synced.worktree).unsynced)
+
+        synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("4.12.0", "4.13.0"))
+        val wirings = synced.wirings()
+
+        assertEquals(listOf(""), wirings.of(synced.worktree).unsynced)
+        assertNotNull(wirings.of(synced.worktree).state("held"))
     }
 
     @Test

@@ -18,7 +18,6 @@ internal enum class Tool(
 ) {
     DETEKT("detekt", listOf("dev.detekt")),
     COMPOSE_DETEKT("compose-detekt", listOf("io.nlopez.compose.rules"), "io.nlopez.compose.rules:detekt"),
-    KTLINT("ktlint", listOf("com.pinterest.ktlint")),
 
     ANDROID_LINT("android-lint", listOf("com.android.tools.build", "com.android.application", "com.android.library")),
     ;

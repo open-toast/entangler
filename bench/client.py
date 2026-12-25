@@ -8,7 +8,7 @@ import subprocess
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
 LAUNCHER = os.path.join(HOME, "bin", "entangle")
-ANALYZERS = ("ktlint", "detekt", "detekt-tr", "lint")
+ANALYZERS = ("spotless", "detekt", "detekt-tr", "lint")
 
 
 def ask(request):

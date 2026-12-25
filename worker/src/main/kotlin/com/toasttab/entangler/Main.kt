@@ -7,7 +7,6 @@ import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Host
-import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.Pool
@@ -17,6 +16,7 @@ import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
+import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
@@ -81,7 +81,7 @@ internal class Worker(
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
     private val pool = Pool("analysis", settings.threads, ::fail)
-    private val ktlint = KtlintAnalyzer(host)
+    private val spotless = SpotlessAnalyzer(host)
     private val scheduler =
         Scheduler(
             analyzers =
@@ -89,7 +89,7 @@ internal class Worker(
                 LintAnalyzer(host),
                 DetektAnalyzer("detekt-tr", true, host, detektLoaders),
                 DetektAnalyzer("detekt", false, host, detektLoaders),
-                ktlint,
+                spotless,
             ),
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
@@ -225,18 +225,19 @@ internal class Worker(
         wirings.need(worktree, relPath)
         val target = Target(worktree, relPath, content)
         val done =
-            when (val result = runCatching { ktlint.format(target) }.getOrElse { return "$relPath: ${it.toString().take(240)}\n" }) {
+            when (val result = runCatching { spotless.format(target) }.getOrElse { return "$relPath: ${it.toString().take(240)}\n" }) {
                 is Formatting.Unable -> return "$relPath: ${result.reason}\n"
                 is Formatting.Done -> result
             }
+        val changed = done.content != content
+        if (changed) {
+            file.writeText(done.content)
+        }
         if (done.uncorrected.isNotEmpty()) {
-            return "$relPath: left as it is, because formatting cannot correct:\n" + done.uncorrectedLines().joinToString("") { "  $it\n" }
+            val did = if (changed) "formatted, but" else "left as it is, because"
+            return "$relPath: $did formatting cannot correct:\n" + done.uncorrectedLines().joinToString("") { "  $it\n" }
         }
-        if (done.content == content) {
-            return "$relPath: already formatted\n"
-        }
-        file.writeText(done.content)
-        return "$relPath: formatted\n"
+        return if (changed) "$relPath: formatted\n" else "$relPath: already formatted\n"
     }
 
     private fun check(file: Path, verify: Boolean): String {

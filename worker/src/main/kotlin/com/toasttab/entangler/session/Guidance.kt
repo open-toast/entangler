@@ -10,9 +10,11 @@ import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.SPECULATIVE
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.TreeState
 import com.toasttab.entangler.workspace.Wirings
@@ -297,7 +299,7 @@ internal class Guidance(
     }
 
     private fun trusted(snapshot: Snapshot, analyzer: String, deadline: Long): Boolean? {
-        val read = snapshot.analyses["ktlint"]?.let { await(it, deadline) ?: return null }
+        val read = snapshot.analyses[SPOTLESS]?.let { await(it, deadline) ?: return null }
         if (read?.outcome == Outcome.FAILED) {
             return false
         }
@@ -490,7 +492,7 @@ internal class Guidance(
             return Review(unable.values.firstNotNullOf { it }, sources, null, emptyList())
         }
         val asked = able.flatMap { it.analyzers }.distinct()
-        val started = asked + "ktlint" + listOfNotNull("detekt-tr".takeIf { "lint" in asked })
+        val started = asked + SPOTLESS + listOfNotNull("detekt-tr".takeIf { "lint" in asked })
         val before = readCommitted(root, changes.base, sources)
         val runs =
             sources.mapNotNull { relPath ->
@@ -540,7 +542,7 @@ internal class Guidance(
             if (findings.size > MAX_FINDINGS) {
                 append("and ${findings.size - MAX_FINDINGS} more\n")
             }
-            val unformatted = findings.filter { it.second.analyzer == "ktlint" }.map { it.first }.distinct()
+            val unformatted = findings.filter { it.second.rule == UNFORMATTED }.map { it.first }.distinct()
             if (unformatted.isNotEmpty()) {
                 append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
             }
@@ -635,6 +637,12 @@ internal class Guidance(
             }
             if (findings.size > MAX_FINDINGS) {
                 append("and ${findings.size - MAX_FINDINGS} more\n")
+            }
+            val unformatted = findings.filter {
+                it.second.rule == UNFORMATTED
+            }.map { it.first.worktree.root.resolve(it.first.relPath) }.distinct()
+            if (unformatted.isNotEmpty()) {
+                append("To format: $launcher format ${unformatted.joinToString(" ")}\n")
             }
         }
 
