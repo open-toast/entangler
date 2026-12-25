@@ -61,7 +61,9 @@ private fun detektBaseline(): String =
         append("<?xml version=\"1.0\" ?>\n<SmellBaseline>\n  <ManuallySuppressedIssues></ManuallySuppressedIssues>\n  <CurrentIssues>\n")
         repeat(FILES) { file ->
             repeat(ENTRIES_PER_FILE) { entry ->
-                append("    <ID>MagicNumber:File$file.kt:com.example.feature.module$file.File$file\$fun compute(value: Int, other: List&lt;String&gt;): Int\$$entry</ID>\n")
+                append(
+                    "    <ID>MagicNumber:File$file.kt:com.example.feature.module$file.File$file\$fun compute(value: Int, other: List&lt;String&gt;): Int\$$entry</ID>\n"
+                )
             }
         }
         append("  </CurrentIssues>\n</SmellBaseline>\n")
@@ -75,9 +77,17 @@ private fun lintBaseline(): String =
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">\n\n")
         repeat(LINT_FILES) { file ->
             repeat(LINT_ENTRIES_PER_FILE) { entry ->
-                append("    <issue\n        id=\"UnusedResources\"\n        message=\"The resource `R.string.label_${file}_$entry` appears to be unused\"\n")
-                append("        errorLine1=\"    &lt;string name=&quot;label_${file}_$entry&quot;>Label&lt;/string>\"\n        errorLine2=\"            ~~~~~~~~~~~~~~~~\">\n")
-                append("        <location\n            file=\"${lintPath(file)}\"\n            line=\"${entry + 1}\"\n            column=\"13\"/>\n    </issue>\n\n")
+                append(
+                    "    <issue\n        id=\"UnusedResources\"\n        message=\"The resource `R.string.label_${file}_$entry` appears to be unused\"\n"
+                )
+                append(
+                    "        errorLine1=\"    &lt;string name=&quot;label_${file}_$entry&quot;>Label&lt;/string>\"\n        errorLine2=\"            ~~~~~~~~~~~~~~~~\">\n"
+                )
+                append(
+                    "        <location\n            file=\"${lintPath(
+                        file
+                    )}\"\n            line=\"${entry + 1}\"\n            column=\"13\"/>\n    </issue>\n\n"
+                )
             }
         }
         append("</issues>\n")

@@ -3,3 +3,5 @@
 build/
 var/
 __pycache__/
+.claude/settings.local.json
+.codex/

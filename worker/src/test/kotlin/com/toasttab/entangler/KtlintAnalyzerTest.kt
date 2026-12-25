@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.Plan
 import java.nio.file.Files
@@ -31,6 +32,16 @@ class KtlintAnalyzerTest {
 
         assertEquals(listOf("standard:max-line-length"), rules(engine, "src/Long.kt", LONG_LINE))
         assertEquals(emptyList(), rules(engine, "app/src/Long.kt", LONG_LINE))
+    }
+
+    @Test
+    fun `reports the line of each error formatting cannot fix`() {
+        val engine = engine(overrides = """{"max_line_length": "40"}""")
+
+        val done = assertIs<Formatting.Done>(KtlintAnalyzer(engine.host).format(engine.target("src/Long.kt", "val  one = 1\n$LONG_LINE")))
+
+        assertEquals(listOf("standard:max-line-length: Exceeded max line length (40)", "  ${LONG_LINE.trim()}"), done.uncorrectedLines())
+        assertEquals("val one = 1\n$LONG_LINE", done.content)
     }
 
     @Test

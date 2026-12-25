@@ -63,7 +63,9 @@ import kotlin.concurrent.withLock
  * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the least
  * recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
  */
-class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
+class DetektBridge :
+    Function<Map<String, Any?>, Map<String, Any?>>,
+    AutoCloseable {
     private val lightSlots = Places(System::nanoTime, ::dispose)
     private val fullSlots = Places(System::nanoTime, ::dispose)
     private val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
@@ -117,7 +119,10 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
 
     private fun typed(setup: Setup, target: KtFile, errors: MutableList<List<String>>): List<Issue> =
         analyze(target) {
-            target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter { it.severity == KaSeverity.ERROR && it.factoryName !in ONE_FILE_ERRORS }.forEach { diagnostic ->
+            target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
+                it.severity == KaSeverity.ERROR &&
+                    it.factoryName !in ONE_FILE_ERRORS
+            }.forEach { diagnostic ->
                 val start = getLineAndColumnRangeInPsiFile(diagnostic.psi.containingFile, diagnostic.psi.textRange).start
                 errors += listOf(start.line.toString(), start.column.toString(), diagnostic.defaultMessage)
             }
@@ -141,7 +146,17 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
             return null
         }
         return pluginLoaders.compute(request.text("pluginsName")) { name, loader ->
-            (loader ?: PluginLoader(name, URLClassLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), javaClass.classLoader))).also { it.users.incrementAndGet() }
+            (
+                loader ?: PluginLoader(
+                    name,
+                    URLClassLoader(
+                        jars.map {
+                            Path.of(it).toUri().toURL()
+                        }.toTypedArray(),
+                        javaClass.classLoader
+                    )
+                )
+                ).also { it.users.incrementAndGet() }
         }
     }
 
@@ -183,11 +198,16 @@ class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseab
  * Update [users] only inside the map's `compute` or `computeIfPresent` for [name]. Otherwise the last release can remove a loader while another
  * setup acquires it.
  */
-private class PluginLoader(val name: String, val loader: URLClassLoader) {
+private class PluginLoader(
+    val name: String,
+    val loader: URLClassLoader
+) {
     val users = AtomicInteger()
 }
 
-private class Slot(key: String) : Place(key) {
+private class Slot(
+    key: String
+) : Place(key) {
     private val changing = ReentrantLock()
     private var setup: Setup? = null
 
@@ -198,7 +218,10 @@ private class Slot(key: String) : Place(key) {
         changing.withLock { setup.also { setup = null } }
 }
 
-private class Setup(request: Map<String, Any?>, val plugins: PluginLoader?) : AutoCloseable {
+private class Setup(
+    request: Map<String, Any?>,
+    val plugins: PluginLoader?
+) : AutoCloseable {
     val full = request["full"] == true
     private val base = Path.of(request.text("basePath"))
     private val mode = if (full) AnalysisMode.Full else AnalysisMode.Light
@@ -275,7 +298,10 @@ private class Setup(request: Map<String, Any?>, val plugins: PluginLoader?) : Au
     }
 }
 
-private class PathedFile(private val real: Path, text: String) : LightVirtualFile(real.fileName.toString(), KotlinFileType.INSTANCE, text) {
+private class PathedFile(
+    private val real: Path,
+    text: String
+) : LightVirtualFile(real.fileName.toString(), KotlinFileType.INSTANCE, text) {
     override fun getPath(): String =
         real.toString()
 }

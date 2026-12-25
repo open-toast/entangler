@@ -10,7 +10,10 @@ internal enum class Mode {
     OFF,
 }
 
-internal class Settings(private val home: Home, environment: Map<String, String>) {
+internal class Settings(
+    private val home: Home,
+    environment: Map<String, String>
+) {
     val editWaitMillis: Long = environment["ENTANGLER_EDIT_WAIT_MS"]?.toLongOrNull() ?: 400
     val stopWaitMillis: Long = environment["ENTANGLER_STOP_WAIT_MS"]?.toLongOrNull() ?: 20_000
 

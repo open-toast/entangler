@@ -63,7 +63,10 @@ class CatalogTest {
                 )
             )
 
-        assertEquals(mapOf("com.pinterest.ktlint" to setOf("ktlint"), "androidx.test" to setOf("monitor"), "dev.detekt" to setOf("detekt")), references)
+        assertEquals(
+            mapOf("com.pinterest.ktlint" to setOf("ktlint"), "androidx.test" to setOf("monitor"), "dev.detekt" to setOf("detekt")),
+            references
+        )
     }
 
     @Test

@@ -5,8 +5,8 @@ import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.DetektAnalyzer
-import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.Formatting
+import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.KtlintAnalyzer
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
@@ -64,7 +64,9 @@ fun main(args: Array<String>) {
     }
 }
 
-internal class Worker(private val home: Home) {
+internal class Worker(
+    private val home: Home
+) {
     private val started = System.currentTimeMillis()
     private val worktrees = Worktrees(home)
     private val settings = Settings(home, System.getenv())
@@ -83,12 +85,12 @@ internal class Worker(private val home: Home) {
     private val scheduler =
         Scheduler(
             analyzers =
-                listOf(
-                    LintAnalyzer(host),
-                    DetektAnalyzer("detekt-tr", true, host, detektLoaders),
-                    DetektAnalyzer("detekt", false, host, detektLoaders),
-                    ktlint,
-                ),
+            listOf(
+                LintAnalyzer(host),
+                DetektAnalyzer("detekt-tr", true, host, detektLoaders),
+                DetektAnalyzer("detekt", false, host, detektLoaders),
+                ktlint,
+            ),
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
             pool = pool,
@@ -101,7 +103,8 @@ internal class Worker(private val home: Home) {
     private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
     private val guidance = Guidance(worktrees, wirings, scheduler, repoChecks, sessions, events, settings, metrics, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
-    private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
+    private val updates =
+        Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
     private var collected = 0L
@@ -157,17 +160,30 @@ internal class Worker(private val home: Home) {
     private fun admin(words: List<String>): String =
         when (words.firstOrNull()) {
             "status" -> status()
+
             "report" -> Report.render(events.file)
+
             "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
+
             "check" -> words.drop(1).joinToString("") { check(Path.of(it), verify = false) }
+
             "verify" -> words.drop(1).joinToString("") { check(Path.of(it), verify = true) }
+
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
-            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
+
+            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") }
+                ?: "usage: repo-check <worktree> [reuse]\n"
+
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
+
             "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
+
             "install" -> install(words.drop(1))
+
             "reinstall" -> reinstall()
+
             "uninstall" -> uninstall(words.drop(1))
+
             "stop" -> {
                 Thread.ofPlatform().start {
                     Thread.sleep(100)
@@ -175,6 +191,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
+
             else -> "commands: status report metrics check format verify repo-check sync mode install reinstall uninstall stop\n"
         }
 
@@ -213,8 +230,7 @@ internal class Worker(private val home: Home) {
                 is Formatting.Done -> result
             }
         if (done.uncorrected.isNotEmpty()) {
-            return "$relPath: left as it is, because formatting cannot correct:\n" +
-                done.uncorrected.joinToString("") { "  ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n" }
+            return "$relPath: left as it is, because formatting cannot correct:\n" + done.uncorrectedLines().joinToString("") { "  $it\n" }
         }
         if (done.content == content) {
             return "$relPath: already formatted\n"
@@ -243,7 +259,14 @@ internal class Worker(private val home: Home) {
         val worktree = worktrees.at(directory) ?: return "$directory: not in a registered repository\n"
         val checks = ConcurrentLinkedQueue<Pair<String, Long>>()
         val started = System.nanoTime()
-        val run = if (reuse) repoChecks.current(worktree, URGENT, readTreeState(worktree.root)) else repoChecks.start(worktree, URGENT) { name, micros -> checks += name to micros }
+        val run = if (reuse) {
+            repoChecks.current(worktree, URGENT, readTreeState(worktree.root))
+        } else {
+            repoChecks.start(worktree, URGENT) { name, micros ->
+                checks +=
+                    name to micros
+            }
+        }
         val analysis = run.get(5, TimeUnit.MINUTES) ?: return "no repo checks are built for ${worktree.root}\n"
         val millis = if (reuse) (System.nanoTime() - started) / 1e6 else analysis.micros / 1000.0
         val notes = listOfNotNull("reused".takeIf { analysis.cached }, analysis.note).joinToString("") { ", $it" }
@@ -255,7 +278,8 @@ internal class Worker(private val home: Home) {
     }
 
     private fun timings(path: String, content: String): String {
-        val (worktree, relPath) = worktrees.find(Path.of(path)) ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
+        val (worktree, relPath) = worktrees.find(Path.of(path))
+            ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
         val start = System.nanoTime()
         val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
         val planned = System.nanoTime()
@@ -286,20 +310,26 @@ internal class Worker(private val home: Home) {
         val runtime = Runtime.getRuntime()
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
         return buildString {
-            append("pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, ")
+            append(
+                "pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, "
+            )
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it. $howToUpdate\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${settings.threads} threads (${pool.idle()} idle, ${pool.backlog()} jobs waiting)\n")
             append("kept: ${scheduler.kept().joinToString(", ")}, ${results()}\n")
-            append("heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, ")
+            append(
+                "heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, "
+            )
             append("metaspace ${pools["Metaspace"]} MB, threads ${Thread.activeCount()}\n")
             for (repo in worktrees.repos()) {
                 append("repository ${repo.main}, ${repo.checkouts().size} worktrees searched for build outputs\n")
                 val buildJava = buildJava(repo.main)
                 if (buildJava != null && buildJava != Runtime.version().feature()) {
-                    append("  WARNING: this repository builds on Java $buildJava and the worker runs on ${Runtime.version().feature()}; JDK symbols can resolve differently than in the build\n")
+                    append(
+                        "  WARNING: this repository builds on Java $buildJava and the worker runs on ${Runtime.version().feature()}; JDK symbols can resolve differently than in the build\n"
+                    )
                 }
                 val worktree = worktrees.at(repo.main) ?: continue
                 wirings.describe(worktree).forEach { append("  build $it\n") }
@@ -309,7 +339,11 @@ internal class Worker(private val home: Home) {
                 }
                 wiring.artifacts().forEach { artifact ->
                     val built = toolchain.built(worktree, artifact)
-                    append("  built $artifact: ${built?.let { "$it (${Instant.ofEpochMilli(Files.getLastModifiedTime(it).toMillis())})" } ?: "not built in any worktree"}\n")
+                    append(
+                        "  built $artifact: ${built?.let {
+                            "$it (${Instant.ofEpochMilli(Files.getLastModifiedTime(it).toMillis())})"
+                        } ?: "not built in any worktree"}\n"
+                    )
                 }
             }
         }
@@ -319,7 +353,9 @@ internal class Worker(private val home: Home) {
         cache.inMemory() + cache.rows().let { if (it < 0) "" else ", $it on disk" }
 
     private fun gc(): String =
-        ManagementFactory.getGarbageCollectorMXBeans().joinToString(", ") { "${it.name} ${it.collectionCount} collections ${it.collectionTime} ms" }
+        ManagementFactory.getGarbageCollectorMXBeans().joinToString(", ") {
+            "${it.name} ${it.collectionCount} collections ${it.collectionTime} ms"
+        }
 
     private fun buildJava(root: Path): Int? =
         root.resolve("gradle/gradle-daemon-jvm.properties").takeIf { it.exists() }?.let { file ->
@@ -340,7 +376,8 @@ internal class Worker(private val home: Home) {
             lines += "registered $root"
         }
         if (worktrees.at(root)?.let(wirings::of)?.models?.isEmpty() == true) {
-            lines += "its Gradle builds are not synced yet. The first file a session changes in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
+            lines +=
+                "its Gradle builds are not synced yet. The first file a session changes in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
         }
         val install = Install(home, port(), token())
         words.drop(1).ifEmpty { HARNESSES }.forEach { harness ->
@@ -371,7 +408,11 @@ internal class Worker(private val home: Home) {
         worktrees.repos().firstOrNull { it.main == root }?.checkouts() ?: listOf(root)
 
     private fun repoEntries(): List<JsonObject> =
-        (home.repos.takeIf { it.exists() }?.let { runCatching { json.parseToJsonElement(it.readText()) }.getOrNull() } as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        (
+            home.repos.takeIf {
+                it.exists()
+            }?.let { runCatching { json.parseToJsonElement(it.readText()) }.getOrNull() } as? JsonArray
+            ).orEmpty().filterIsInstance<JsonObject>()
 
     private fun saveRepos(entries: List<JsonObject>): String {
         home.repos.parent.createDirectories()

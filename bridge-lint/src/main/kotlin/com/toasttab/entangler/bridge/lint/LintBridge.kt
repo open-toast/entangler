@@ -25,7 +25,9 @@ import kotlin.concurrent.withLock
  * Set `command` to `trim` to close environments idle for `idleMillis` milliseconds, then close the least recently used ones until
  * at most `keep` remain. Set it to `count` to get the number of live environments.
  */
-class LintBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
+class LintBridge :
+    Function<Map<String, Any?>, Map<String, Any?>>,
+    AutoCloseable {
     private val seats =
         Places<Seat>(System::nanoTime) { seat ->
             seat.environment?.dispose()
@@ -63,7 +65,9 @@ class LintBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable
 }
 
 /** A slot for a compiler environment that only one run can use at a time. */
-class Seat internal constructor(key: String) : Place(key) {
+class Seat internal constructor(
+    key: String
+) : Place(key) {
     internal val turn = ReentrantLock()
 
     /** The compiler environment from a previous run, or null before the first run builds one and after a failed run. */

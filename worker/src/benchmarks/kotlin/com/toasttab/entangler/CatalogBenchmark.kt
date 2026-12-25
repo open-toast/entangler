@@ -22,7 +22,9 @@ class CatalogBenchmark {
                     append("[versions]\n")
                     repeat(VERSIONS) { append("tool-$it = \"1.$it.0\" # where tool $it is published\n") }
                     append("\n[libraries]\n")
-                    repeat(LIBRARIES) { append("library-$it = { module = \"com.example:library-$it\", version.ref = \"tool-${it % VERSIONS}\" }\n") }
+                    repeat(LIBRARIES) {
+                        append("library-$it = { module = \"com.example:library-$it\", version.ref = \"tool-${it % VERSIONS}\" }\n")
+                    }
                     append("\n[plugins]\n")
                     repeat(PLUGINS) { append("plugin-$it = { id = \"com.example.plugin-$it\", version.ref = \"tool-$it\" }\n") }
                 }

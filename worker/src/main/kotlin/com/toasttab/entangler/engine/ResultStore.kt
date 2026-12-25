@@ -20,7 +20,9 @@ internal class ResultStore private constructor(
     private val rowLimit: Int,
     private val now: () -> Long,
 ) : AutoCloseable {
-    private class Reader(val connection: Connection) {
+    private class Reader(
+        val connection: Connection
+    ) {
         val select: PreparedStatement = connection.prepareStatement("SELECT value FROM results WHERE key = ?")
         val count: PreparedStatement = connection.prepareStatement("SELECT count(*) FROM results")
     }
@@ -30,10 +32,14 @@ internal class ResultStore private constructor(
     @Volatile
     private var closed = false
 
-    private val upsert = writing.prepareStatement("INSERT INTO results (key, value, used) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, used = excluded.used")
+    private val upsert = writing.prepareStatement(
+        "INSERT INTO results (key, value, used) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, used = excluded.used"
+    )
     private val touch = writing.prepareStatement("UPDATE results SET used = ? WHERE key = ?")
     private val expire = writing.prepareStatement("DELETE FROM results WHERE used < ?")
-    private val cap = writing.prepareStatement("DELETE FROM results WHERE key IN (SELECT key FROM results ORDER BY used LIMIT max(0, (SELECT count(*) FROM results) - ?))")
+    private val cap = writing.prepareStatement(
+        "DELETE FROM results WHERE key IN (SELECT key FROM results ORDER BY used LIMIT max(0, (SELECT count(*) FROM results) - ?))"
+    )
 
     fun read(key: String): Analysis? =
         reading { reader ->
@@ -134,7 +140,15 @@ internal class ResultStore private constructor(
                 StoredOutcome.DEGRADED -> Outcome.DEGRADED
                 else -> return null
             }
-        return Analysis(outcome, stored.findings.map { Finding(it.analyzer, it.rule, it.message, it.line, it.column) }, stored.note, stored.micros, true)
+        return Analysis(
+            outcome,
+            stored.findings.map {
+                Finding(it.analyzer, it.rule, it.message, it.line, it.column)
+            },
+            stored.note,
+            stored.micros,
+            true
+        )
     }
 
     companion object {
@@ -160,7 +174,9 @@ internal class ResultStore private constructor(
                         statement.execute("DROP TABLE IF EXISTS results")
                         statement.execute("PRAGMA user_version = $VERSION")
                     }
-                    statement.execute("CREATE TABLE IF NOT EXISTS results (key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL) WITHOUT ROWID")
+                    statement.execute(
+                        "CREATE TABLE IF NOT EXISTS results (key BLOB PRIMARY KEY, value BLOB NOT NULL, used INTEGER NOT NULL) WITHOUT ROWID"
+                    )
                     statement.execute("CREATE INDEX IF NOT EXISTS results_used ON results (used)")
                 }
                 writing.autoCommit = false
@@ -174,7 +190,9 @@ internal class ResultStore private constructor(
 }
 
 private fun connect(file: Path): Connection =
-    DriverManager.getConnection("jdbc:sqlite:$file").also { connection -> connection.createStatement().use { it.execute("PRAGMA busy_timeout = 2000") } }
+    DriverManager.getConnection("jdbc:sqlite:$file").also { connection ->
+        connection.createStatement().use { it.execute("PRAGMA busy_timeout = 2000") }
+    }
 
 private fun closeQuietly(connection: Connection) {
     try {

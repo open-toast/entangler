@@ -20,7 +20,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private fun git(root: Path, vararg args: String) {
-    val settings = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+    val settings =
+        listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
     val process = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true).start()
     val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
@@ -119,7 +120,10 @@ class TreeStateTest {
         assertEquals(listOf(listOf("src/Kept.kt"), listOf("src/Added.kt")), commits.map { it.files })
         assertEquals(readHead(root), commits.last().id)
         assertEquals(readHead(root), readTreeState(root)!!.commit)
-        assertEquals(mapOf("src/Kept.kt" to "class Kept\n"), readCommitted(root, "${commits.first().id}^", listOf("src/Kept.kt", "src/Added.kt")))
+        assertEquals(
+            mapOf("src/Kept.kt" to "class Kept\n"),
+            readCommitted(root, "${commits.first().id}^", listOf("src/Kept.kt", "src/Added.kt"))
+        )
     }
 
     @Test

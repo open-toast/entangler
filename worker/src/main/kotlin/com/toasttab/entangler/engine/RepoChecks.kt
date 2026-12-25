@@ -8,10 +8,20 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 
-internal class RepoChecks(private val host: Host, private val pool: Pool) {
-    private class Checked(val findings: List<Finding>, val failure: String?)
+internal class RepoChecks(
+    private val host: Host,
+    private val pool: Pool
+) {
+    private class Checked(
+        val findings: List<Finding>,
+        val failure: String?
+    )
 
-    private class Run(val seen: String?, val jobs: List<Pool.Job>, val result: CompletableFuture<Analysis?>) {
+    private class Run(
+        val seen: String?,
+        val jobs: List<Pool.Job>,
+        val result: CompletableFuture<Analysis?>
+    ) {
         fun usable(): Boolean {
             if (!result.isDone) {
                 return true
@@ -71,7 +81,13 @@ internal class RepoChecks(private val host: Host, private val pool: Pool) {
                 CompletableFuture.allOf(*runs.values.toTypedArray()).thenApply<Analysis?> {
                     val all = runs.values.map { it.join() }
                     val failures = all.mapNotNull { it.failure }
-                    Analysis(Outcome.OK, all.flatMap { it.findings }, failures.takeIf { it.isNotEmpty() }?.joinToString("; "), (System.nanoTime() - started) / 1_000, false)
+                    Analysis(
+                        Outcome.OK,
+                        all.flatMap { it.findings },
+                        failures.takeIf { it.isNotEmpty() }?.joinToString("; "),
+                        (System.nanoTime() - started) / 1_000,
+                        false
+                    )
                 }
             return Run(seen, jobs, result)
         } catch (failure: Exception) {
@@ -80,7 +96,14 @@ internal class RepoChecks(private val host: Host, private val pool: Pool) {
         }
     }
 
-    private fun run(loader: ClassLoader, check: Any, contextClass: Class<*>, context: Any, root: Path, observe: (String, Long) -> Unit): Checked {
+    private fun run(
+        loader: ClassLoader,
+        check: Any,
+        contextClass: Class<*>,
+        context: Any,
+        root: Path,
+        observe: (String, Long) -> Unit
+    ): Checked {
         val started = System.nanoTime()
         var name = check.javaClass.simpleName
         try {
@@ -88,7 +111,12 @@ internal class RepoChecks(private val host: Host, private val pool: Pool) {
                 name = check.call("getName").toString()
                 val result = check.javaClass.getMethod("run", contextClass, Path::class.java).invoke(check, context, root)!!
                 val fix = check.call("getFix")
-                Checked((result.call("getViolations") as List<*>).filterNotNull().map { Finding("repo-check", name, "${it.call("getDetail")} Fix: $fix", 0, 0) }, null)
+                Checked(
+                    (result.call("getViolations") as List<*>).filterNotNull().map {
+                        Finding("repo-check", name, "${it.call("getDetail")} Fix: $fix", 0, 0)
+                    },
+                    null
+                )
             }
         } catch (failure: Throwable) {
             return Checked(emptyList(), "$name: ${(failure as? ReflectiveOperationException)?.cause ?: failure}")

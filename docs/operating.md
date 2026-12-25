@@ -140,6 +140,11 @@ sqlite3 -readonly var/metrics/metrics.sqlite \
 
 `hour` is the Unix epoch hour; raw values use the unit in the series name. The primary key is `(hour, name)`. The `histogram` blob stores the compressed histogram used by the command to compute percentiles; hourly percentiles cannot be averaged to obtain a window percentile. Expiry removes old hours according to `ENTANGLER_METRIC_DAYS`.
 
+## Working on entangler
+
+- Kotlin is formatted and linted by ktlint through a convention plugin's `lintKotlin`, with the line length raised to 145. `./gradlew check` runs it with the tests.
+- Entangler checks itself: after `bin/entangle install <entangler checkout>`, a session in that checkout gets ktlint's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
+
 ## Limits
 
 Coverage measured with 120 files per source set in one worktree:

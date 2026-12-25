@@ -57,7 +57,9 @@ private class Checkout {
     fun model(name: String, variant: String) {
         val model = root.resolve("app/build/model/$name").createDirectories()
         model.resolve("module.xml").writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
-        model.resolve("debug-artifact-dependencies.xml").writeText("""<dependencies><compile roots=":@@:lib::debug,:@@:plain::debug,external"/></dependencies>""")
+        model.resolve(
+            "debug-artifact-dependencies.xml"
+        ).writeText("""<dependencies><compile roots=":@@:lib::debug,:@@:plain::debug,external"/></dependencies>""")
         model.resolve("debug-artifact-libraries.xml").writeText(
             """<libraries>
               <library name=":@@:lib::debug" project=":lib"/>
@@ -92,7 +94,13 @@ class ModuleModelsTest {
         val checkout = Checkout()
 
         assertEquals(
-            listOf("lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar", "plain/build/libs/plain.jar", "external/external.jar", "app/build/classes"),
+            listOf(
+                "lib/build/jar/debug/classes.jar",
+                "lib/build/jar/debug/R.jar",
+                "plain/build/libs/plain.jar",
+                "external/external.jar",
+                "app/build/classes"
+            ),
             checkout.entries(),
         )
         assertEquals(listOf("app/build/classes"), checkout.find().friends.map { checkout.root.relativize(it).toString() })
@@ -159,7 +167,10 @@ class ModuleModelsTest {
     @Test
     fun `test sources use their declared model and see the module's main classes`() {
         val checkout = Checkout()
-        checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin:src/sharedTest/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>""")
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin:src/sharedTest/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
+        )
 
         val test = checkout.find("src/test")!!
 
@@ -195,7 +206,10 @@ class ModuleModelsTest {
         val checkout = Checkout()
         assertNull(checkout.find("src/androidTest"))
 
-        checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/androidTest/kotlin"/></testSourceProviders><artifact type="ANDROID_TEST"/>""")
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/androidTest/kotlin"/></testSourceProviders><artifact type="ANDROID_TEST"/>"""
+        )
 
         assertNotNull(checkout.find("src/androidTest"))
     }

@@ -12,8 +12,16 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal class Updates(stamp: String?, private val cache: Path, private val now: () -> Long, private val lookup: () -> String?) {
-    private class Known(val latest: String?, val checkedAt: Long)
+internal class Updates(
+    stamp: String?,
+    private val cache: Path,
+    private val now: () -> Long,
+    private val lookup: () -> String?
+) {
+    private class Known(
+        val latest: String?,
+        val checkedAt: Long
+    )
 
     val installed: String? = stamp?.trim()?.takeIf(COMMIT::matches)
 
@@ -76,7 +84,12 @@ internal class Updates(stamp: String?, private val cache: Path, private val now:
 internal fun mainCommit(checkout: Path): String? =
     runCatching {
         val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, emptyMap(), "config", "--get", "core.sshCommand") ?: "ssh"
-        val quiet = mapOf("GIT_TERMINAL_PROMPT" to "0", "GIT_ASKPASS" to "true", "SSH_ASKPASS_REQUIRE" to "never", "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes")
+        val quiet = mapOf(
+            "GIT_TERMINAL_PROMPT" to "0",
+            "GIT_ASKPASS" to "true",
+            "SSH_ASKPASS_REQUIRE" to "never",
+            "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
+        )
         git(checkout, quiet, "ls-remote", "origin", "refs/heads/main")?.substringBefore('\t')
     }.getOrNull()
 

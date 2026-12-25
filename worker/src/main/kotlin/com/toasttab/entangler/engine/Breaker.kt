@@ -2,7 +2,10 @@ package com.toasttab.entangler.engine
 
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class Breaker(private val limit: Int, private val restMillis: Long) {
+internal class Breaker(
+    private val limit: Int,
+    private val restMillis: Long
+) {
     private val failures = AtomicInteger()
 
     @Volatile

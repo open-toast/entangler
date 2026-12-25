@@ -2,7 +2,10 @@ package com.toasttab.entangler.engine
 
 import java.util.concurrent.ConcurrentHashMap
 
-internal class SessionHistory(private val idleMillis: Long, private val now: () -> Long) {
+internal class SessionHistory(
+    private val idleMillis: Long,
+    private val now: () -> Long
+) {
     private val used = ConcurrentHashMap<String, Long>()
     private val serving = ConcurrentHashMap<String, String>()
 

@@ -11,7 +11,9 @@ private val NEWER = "b".repeat(40)
 private val NEWEST = "c".repeat(40)
 private const val HOUR = 3_600_000L
 
-private class Repository(var main: String?) {
+private class Repository(
+    var main: String?
+) {
     var lookups = 0
     var now = 10 * HOUR
     val cache: Path = Files.createTempDirectory("updates").resolve("var/update.json")

@@ -4,7 +4,13 @@ import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 
-internal data class Finding(val analyzer: String, val rule: String, val message: String, val line: Int, val column: Int)
+internal data class Finding(
+    val analyzer: String,
+    val rule: String,
+    val message: String,
+    val line: Int,
+    val column: Int
+)
 
 internal enum class Outcome {
     OK,
@@ -15,16 +21,32 @@ internal enum class Outcome {
     FAILED,
 }
 
-internal class Analysis(val outcome: Outcome, val findings: List<Finding>, val note: String?, val micros: Long, val cached: Boolean, val cold: Boolean = false) {
+internal class Analysis(
+    val outcome: Outcome,
+    val findings: List<Finding>,
+    val note: String?,
+    val micros: Long,
+    val cached: Boolean,
+    val cold: Boolean = false
+) {
     fun asCached(): Analysis =
         Analysis(outcome, findings, note, micros, true)
 }
 
-internal class Source(val relPath: String, val content: String) {
+internal class Source(
+    val relPath: String,
+    val content: String
+) {
     val hash: String = sha256(content)
 }
 
-internal class Target(val worktree: Worktree, val relPath: String, val content: String, val context: List<Source> = emptyList(), val verify: Boolean = false) {
+internal class Target(
+    val worktree: Worktree,
+    val relPath: String,
+    val content: String,
+    val context: List<Source> = emptyList(),
+    val verify: Boolean = false
+) {
     val hash: String = sha256(content)
     val fileName: String = relPath.substringAfterLast('/')
     val real: Path = worktree.root.resolve(relPath)
@@ -44,9 +66,17 @@ internal sealed interface Plan {
     /** A file outside the analyzer's scope. */
     data object NotApplicable : Plan
 
-    class Skip(val code: String, val reason: String) : Plan
+    class Skip(
+        val code: String,
+        val reason: String
+    ) : Plan
 
-    class Run(val fingerprint: String, val lane: String?, val purpose: String?, val body: () -> Analysis) : Plan
+    class Run(
+        val fingerprint: String,
+        val lane: String?,
+        val purpose: String?,
+        val body: () -> Analysis
+    ) : Plan
 }
 
 internal interface Analyzer {
@@ -62,7 +92,12 @@ internal interface Analyzer {
         null
 }
 
-internal class Verdict(val outcome: Outcome, val findings: List<Finding>, val note: String? = null, val cold: Boolean = false)
+internal class Verdict(
+    val outcome: Outcome,
+    val findings: List<Finding>,
+    val note: String? = null,
+    val cold: Boolean = false
+)
 
 internal inline fun timed(block: () -> Verdict): Analysis {
     val start = System.nanoTime()

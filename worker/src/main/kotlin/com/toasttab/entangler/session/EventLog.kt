@@ -10,7 +10,9 @@ import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 
-internal class EventLog(private val directory: Path) {
+internal class EventLog(
+    private val directory: Path
+) {
     val file: Path = directory.resolve("events.jsonl")
     private val appending = ReentrantLock()
 

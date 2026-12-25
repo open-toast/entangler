@@ -13,13 +13,20 @@ import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 
-internal class Metrics(directory: Path, private val retainDays: Long, private val now: () -> Long, private val onError: (String, Throwable) -> Unit) : AutoCloseable {
+internal class Metrics(
+    directory: Path,
+    private val retainDays: Long,
+    private val now: () -> Long,
+    private val onError: (String, Throwable) -> Unit
+) : AutoCloseable {
     private class Series {
         val recorder = Recorder(SIGNIFICANT_DIGITS)
         var interval: Histogram? = null
     }
 
-    private class Store(val connection: Connection) {
+    private class Store(
+        val connection: Connection
+    ) {
         val select: PreparedStatement = connection.prepareStatement("SELECT name, histogram FROM series WHERE hour = ?")
         val upsert: PreparedStatement =
             connection.prepareStatement(
@@ -77,7 +84,19 @@ internal class Metrics(directory: Path, private val retainDays: Long, private va
                 val scale = if (MICROS in name) 1_000.0 else 1.0
                 val shown = listOf(histogram.mean, histogram.at(50.0), histogram.at(90.0), histogram.at(99.0), histogram.maxValue.toDouble())
                 append("| ${name.replace(MICROS, MILLIS).replace("|", ", ")} | ${histogram.totalCount} | ")
-                append(shown.joinToString(" | ") { if (histogram.maxValue <= 1) "" else if (scale == 1.0) "%.0f".format(it) else "%.1f".format(it / scale) })
+                append(
+                    shown.joinToString(" | ") {
+                        if (histogram.maxValue <=
+                            1
+                        ) {
+                            ""
+                        } else if (scale == 1.0) {
+                            "%.0f".format(it)
+                        } else {
+                            "%.1f".format(it / scale)
+                        }
+                    }
+                )
                 append(" |\n")
             }
         }
@@ -138,8 +157,8 @@ internal class Metrics(directory: Path, private val retainDays: Long, private va
                 statement.execute("PRAGMA synchronous = NORMAL")
                 statement.execute("PRAGMA busy_timeout = 2000")
                 statement.execute(
-                    "CREATE TABLE IF NOT EXISTS series (hour INTEGER NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL, mean REAL NOT NULL, " +
-                        "highest INTEGER NOT NULL, histogram BLOB NOT NULL, PRIMARY KEY (hour, name)) WITHOUT ROWID"
+                    "CREATE TABLE IF NOT EXISTS series (hour INTEGER NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL, " +
+                        "mean REAL NOT NULL, highest INTEGER NOT NULL, histogram BLOB NOT NULL, PRIMARY KEY (hour, name)) WITHOUT ROWID"
                 )
             }
             connection.autoCommit = false

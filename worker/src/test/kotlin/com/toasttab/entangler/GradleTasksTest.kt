@@ -7,7 +7,9 @@ import kotlin.test.assertEquals
 class GradleTasksTest {
     @Test
     fun `strips project paths from task names`() {
-        val command = "./gradlew :sample:utils:spotlessApply :sample:utils:testDebugUnitTest --tests 'com.example.sample.ledger.*' --no-watch-fs -q"
+        val command =
+            "./gradlew :sample:utils:spotlessApply :sample:utils:testDebugUnitTest " +
+                "--tests 'com.example.sample.ledger.*' --no-watch-fs -q"
 
         assertEquals(listOf("spotlessApply", "testDebugUnitTest"), gradleTasks(command))
     }

@@ -34,7 +34,11 @@ internal object RebuiltJars {
             if (rebuilt) {
                 try {
                     if (ApplicationManager.getApplication() != null) {
-                        (VirtualFileManager.getInstance().getFileSystem(StandardFileSystems.JAR_PROTOCOL) as CoreJarFileSystem).clearHandlersCache()
+                        (
+                            VirtualFileManager.getInstance().getFileSystem(
+                                StandardFileSystems.JAR_PROTOCOL
+                            ) as CoreJarFileSystem
+                            ).clearHandlersCache()
                     }
                 } catch (failure: Throwable) {
                     if (!reported) {

@@ -75,7 +75,17 @@ private fun runner(root: Path, vararg more: String): GradleRunner =
     GradleRunner.create()
         .withProjectDir(root.toFile())
         .withPluginClasspath(System.getProperty("entangler.syncPlugins").split(File.pathSeparator).map(::File))
-        .withArguments(listOf("-I", System.getProperty("entangler.syncScript"), "entanglerModel", "-Dentangler.out=${root.resolve("out")}", "-Dentangler.root=$root", "-q") + more)
+        .withArguments(
+            listOf(
+                "-I",
+                System.getProperty("entangler.syncScript"),
+                "entanglerModel",
+                "-Dentangler.out=${root.resolve("out")}",
+                "-Dentangler.root=$root",
+                "-q"
+            ) +
+                more
+        )
 
 private fun rootProject(root: Path): ProjectWiring =
     WiringReader().project("", parseObject(root.resolve("out/%.json").readText())!!)

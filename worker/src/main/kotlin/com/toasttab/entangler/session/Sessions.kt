@@ -11,9 +11,16 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.locks.ReentrantLock
 
-internal class Snapshot(val content: String, val hash: String, val analyses: Map<String, CompletableFuture<Analysis>>)
+internal class Snapshot(
+    val content: String,
+    val hash: String,
+    val analyses: Map<String, CompletableFuture<Analysis>>
+)
 
-internal class FileState(val worktree: Worktree, val relPath: String) {
+internal class FileState(
+    val worktree: Worktree,
+    val relPath: String
+) {
     var baseline: Snapshot? = null
     var baselineKnown = false
     var current: Snapshot? = null
@@ -24,9 +31,14 @@ internal class FileState(val worktree: Worktree, val relPath: String) {
     val delivered = mutableMapOf<String, Finding>()
 }
 
-internal class Survey(val tree: TreeState?, val changed: Map<String, String?>)
+internal class Survey(
+    val tree: TreeState?,
+    val changed: Map<String, String?>
+)
 
-internal class Checkout(val worktree: Worktree) {
+internal class Checkout(
+    val worktree: Worktree
+) {
     var commit: String? = null
 
     var survey: CompletableFuture<Survey>? = null
@@ -34,7 +46,10 @@ internal class Checkout(val worktree: Worktree) {
     var repoBaseline: CompletableFuture<Analysis?>? = null
 }
 
-internal class Session(val id: String, val harness: String) {
+internal class Session(
+    val id: String,
+    val harness: String
+) {
     val turn = ReentrantLock()
     val files = mutableMapOf<Path, FileState>()
 
@@ -47,8 +62,13 @@ internal class Session(val id: String, val harness: String) {
     val checkouts = mutableMapOf<Path, Checkout>()
 }
 
-internal class Sessions(idleLimitMillis: Long, private val ticker: Ticker) {
-    private val sessions = Caffeine.newBuilder().expireAfterAccess(Duration.ofMillis(idleLimitMillis)).ticker(ticker).executor(Runnable::run).build<String, Session>()
+internal class Sessions(
+    idleLimitMillis: Long,
+    private val ticker: Ticker
+) {
+    private val sessions = Caffeine.newBuilder().expireAfterAccess(
+        Duration.ofMillis(idleLimitMillis)
+    ).ticker(ticker).executor(Runnable::run).build<String, Session>()
 
     val size: Int
         get() {

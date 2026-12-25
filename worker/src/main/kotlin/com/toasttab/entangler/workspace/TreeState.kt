@@ -9,11 +9,21 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 
-internal class TreeState(val commit: String?, val fingerprint: String, val present: List<String>)
+internal class TreeState(
+    val commit: String?,
+    val fingerprint: String,
+    val present: List<String>
+)
 
-internal class Commit(val id: String, val files: List<String>)
+internal class Commit(
+    val id: String,
+    val files: List<String>
+)
 
-internal class BranchChanges(val base: String, val files: List<String>)
+internal class BranchChanges(
+    val base: String,
+    val files: List<String>
+)
 
 /**
  * Keep the two Git calls separate. Asking for all untracked files in the status call makes Git walk the whole tree instead
@@ -67,8 +77,12 @@ internal fun operationUnderWay(root: Path): Boolean {
     val directory =
         when {
             Files.isDirectory(dotGit) -> dotGit
+
             Files.isRegularFile(dotGit) ->
-                runCatching { Files.readAllLines(dotGit) }.getOrDefault(emptyList()).firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let(root::resolve)
+                runCatching {
+                    Files.readAllLines(dotGit)
+                }.getOrDefault(emptyList()).firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let(root::resolve)
+
             else -> null
         }
     return directory != null && UNFINISHED.any { Files.exists(directory.resolve(it)) }
@@ -81,7 +95,10 @@ internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
 
 internal fun readCommitsSince(root: Path, since: String): List<Commit> {
-    val moves = git(root, listOf("reflog", "show", "-n", REFLOG_LIMIT.toString(), "--format=%H %gs", "HEAD"))?.lines().orEmpty().filter(String::isNotEmpty)
+    val moves = git(
+        root,
+        listOf("reflog", "show", "-n", REFLOG_LIMIT.toString(), "--format=%H %gs", "HEAD")
+    )?.lines().orEmpty().filter(String::isNotEmpty)
     val after = moves.takeWhile { !it.startsWith(since) }
     if (after.size == moves.size) {
         return emptyList()
@@ -105,7 +122,14 @@ internal fun readCommitted(root: Path, revision: String, paths: List<String>): M
         return emptyMap()
     }
     return runCatching {
-        val process = ProcessBuilder("git", "-C", root.toString(), "--no-optional-locks", "cat-file", "--batch").redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val process = ProcessBuilder(
+            "git",
+            "-C",
+            root.toString(),
+            "--no-optional-locks",
+            "cat-file",
+            "--batch"
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         Thread.ofVirtual().start {
             try {
                 process.outputStream.use { requests -> paths.forEach { requests.write("$revision:$it\n".toByteArray()) } }
@@ -139,7 +163,9 @@ private fun committed(output: ByteArray, paths: List<String>): Map<String, Strin
 
 internal fun git(root: Path, arguments: List<String>): String? =
     runCatching {
-        val process = ProcessBuilder(listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val process = ProcessBuilder(
+            listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
         output.takeIf { process.waitFor() == 0 }
     }.getOrNull()

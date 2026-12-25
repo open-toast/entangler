@@ -10,11 +10,11 @@ import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import kotlinx.serialization.json.addJsonObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -130,13 +130,18 @@ internal class Fronts(
                                 put("version", "1")
                             }
                         }
+
                     "ping" -> JsonObject(emptyMap())
+
                     "tools/list" ->
                         buildJsonObject {
                             putJsonArray("tools") {
                                 addJsonObject {
                                     put("name", MCP_TOOL)
-                                    put("description", "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model.")
+                                    put(
+                                        "description",
+                                        "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model."
+                                    )
                                     putJsonObject("inputSchema") {
                                         put("type", "object")
                                         put("additionalProperties", true)
@@ -144,6 +149,7 @@ internal class Fronts(
                                 }
                             }
                         }
+
                     "tools/call" -> {
                         val arguments = message.obj("params")?.obj("arguments") ?: JsonObject(emptyMap())
                         val reply = answer("codex", arguments)
@@ -157,6 +163,7 @@ internal class Fronts(
                             put("isError", false)
                         }
                     }
+
                     else -> null
                 }
             output.write((response(id, result).toString() + "\n").toByteArray())

@@ -28,7 +28,11 @@ internal class HookEvent(
     fun editedFiles(): List<Path> =
         when (tool) {
             "Edit", "Write", "MultiEdit" -> listOfNotNull(input?.str("file_path")?.let(::resolve))
-            "apply_patch" -> PATCH_FILE.findAll(input?.str("command") ?: input?.str("patch").orEmpty()).map { resolve(it.groupValues[1].trim()) }.toList()
+
+            "apply_patch" -> PATCH_FILE.findAll(input?.str("command") ?: input?.str("patch").orEmpty()).map {
+                resolve(it.groupValues[1].trim())
+            }.toList()
+
             else -> emptyList()
         }
 

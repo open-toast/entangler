@@ -33,7 +33,8 @@ ktlint-engine = { module = "com.pinterest.ktlint:ktlint-rule-engine", version.re
 """
 
 private fun git(root: Path, vararg args: String) {
-    val settings = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+    val settings =
+        listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
     val process = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true).start()
     val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
@@ -87,7 +88,9 @@ internal class SyncedRepository {
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0
 
     fun models(): List<Path> =
-        home.sync.takeIf { it.exists() }?.let { Files.walk(it).use { paths -> paths.filter { path -> path.toString().endsWith(".json") }.toList() } }.orEmpty()
+        home.sync.takeIf {
+            it.exists()
+        }?.let { Files.walk(it).use { paths -> paths.filter { path -> path.toString().endsWith(".json") }.toList() } }.orEmpty()
 
     fun agp(wirings: Wirings, worktree: Worktree = this.worktree): String? =
         wirings.of(worktree).at("app")?.lint?.agp

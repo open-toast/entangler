@@ -46,11 +46,18 @@ internal class Wirings(
     private val refresher: Executor,
     private val log: (String) -> Unit,
 ) {
-    private class View(@Volatile var wiring: Wiring, @Volatile var checked: Long) {
+    private class View(
+        @Volatile var wiring: Wiring,
+        @Volatile var checked: Long
+    ) {
         val checking = AtomicBoolean()
     }
 
-    private class Attempt(val at: Long, val running: Boolean, val failed: Boolean)
+    private class Attempt(
+        val at: Long,
+        val running: Boolean,
+        val failed: Boolean
+    )
 
     private val views = ConcurrentHashMap<Path, View>()
     private val loaded = Caffeine.newBuilder().maximumSize(MODELS_KEPT).executor(Runnable::run).build<Path, Pair<String, BuildModel>>()
@@ -130,7 +137,10 @@ internal class Wirings(
             return emptyList()
         }
         val settings = git(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }).orEmpty()
-        return settings.lineSequence().filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct().filter { it.isEmpty() || !root.resolve("$it/$WRAPPER").exists() }.toList()
+        return settings.lineSequence().filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct().filter {
+            it.isEmpty() ||
+                !root.resolve("$it/$WRAPPER").exists()
+        }.toList()
     }
 
     private fun logic(root: Path, build: String, included: List<String>): String {
@@ -138,7 +148,9 @@ internal class Wirings(
         val tracked = git(root, listOf("ls-files", "-s", "--") + specs).orEmpty()
         val changed =
             git(root, listOf("status", "--porcelain", "--no-renames", "--untracked-files=all", "--") + specs).orEmpty().lineSequence()
-                .filter { it.length > PORCELAIN_PREFIX }.map { it.substring(PORCELAIN_PREFIX) }.sorted().joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
+                .filter {
+                    it.length > PORCELAIN_PREFIX
+                }.map { it.substring(PORCELAIN_PREFIX) }.sorted().joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
         return sha256("$tracked\n$changed").take(NAME_LENGTH)
     }
 
@@ -189,12 +201,34 @@ internal class Wirings(
 
     private fun gradle(root: Path, build: String, out: Path, offline: Boolean): Int {
         val output = home.logs.resolve(SYNC_LOG)
-        Files.writeString(output, "${Instant.now()} $root ${build.ifEmpty { "." }}${if (offline) " offline" else ""}\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        Files.writeString(
+            output,
+            "${Instant.now()} $root ${build.ifEmpty {
+                "."
+            }}${if (offline) " offline" else ""}\n",
+            StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND
+        )
         val command =
-            listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString(), "-I", home.syncScript.toString(), TASK, "-Dentangler.out=$out", "-Dentangler.root=$root") +
+            listOf(
+                root.resolve(WRAPPER).toString(),
+                "-p",
+                root.resolve(build).toString(),
+                "-I",
+                home.syncScript.toString(),
+                TASK,
+                "-Dentangler.out=$out",
+                "-Dentangler.root=$root"
+            ) +
                 listOf("--no-scan", "--priority", "low", "--console=plain", "-q") + listOfNotNull("--offline".takeIf { offline })
         val builder =
-            ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(output.toFile())).redirectInput(ProcessBuilder.Redirect.from(NOTHING))
+            ProcessBuilder(
+                command
+            ).directory(
+                root.toFile()
+            ).redirectErrorStream(
+                true
+            ).redirectOutput(ProcessBuilder.Redirect.appendTo(output.toFile())).redirectInput(ProcessBuilder.Redirect.from(NOTHING))
         builder.environment().putIfAbsent("JAVA_HOME", System.getProperty("java.home"))
         val process = builder.start()
         if (!process.waitFor(SYNC_MINUTES, TimeUnit.MINUTES)) {
@@ -209,7 +243,13 @@ internal class Wirings(
         val now = System.currentTimeMillis()
         val reported =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
-                JsonObject(project + mapOf("scriptHash" to JsonPrimitive(project.str("script")?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT), "synced" to JsonPrimitive(now)))
+                JsonObject(
+                    project +
+                        mapOf(
+                            "scriptHash" to JsonPrimitive(project.str("script")?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT),
+                            "synced" to JsonPrimitive(now)
+                        )
+                )
             }
         check(reported.isNotEmpty()) { "Gradle reported no projects" }
         val logic = logic(root, build, reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty())
@@ -219,7 +259,9 @@ internal class Wirings(
         val earlier =
             file.takeIf { it.exists() }?.let { parseObject(it.readText()) }?.list("projects").orEmpty().filterIsInstance<JsonObject>()
                 .filter { (it.str("dir") to it.str("scriptHash")) !in fresh }
-                .groupBy { it.str("dir") }.values.flatMap { variants -> variants.sortedByDescending { it.long("synced") ?: 0 }.take(VARIANTS_KEPT - 1) }
+                .groupBy {
+                    it.str("dir")
+                }.values.flatMap { variants -> variants.sortedByDescending { it.long("synced") ?: 0 }.take(VARIANTS_KEPT - 1) }
         val model =
             buildJsonObject {
                 put("build", build)
@@ -242,7 +284,9 @@ internal class Wirings(
         val written = directory.resolve("$logic.json.part")
         written.writeText(model.toString())
         Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        directory.listDirectoryEntries("*.json").filter { it != file && now - it.toFile().lastModified() > KEPT_MILLIS }.forEach { it.deleteIfExists() }
+        directory.listDirectoryEntries("*.json").filter {
+            it != file && now - it.toFile().lastModified() > KEPT_MILLIS
+        }.forEach { it.deleteIfExists() }
         return "${reported.size} projects"
     }
 
@@ -254,20 +298,31 @@ internal class Wirings(
                     detekt?.str("version")?.let { Tool.DETEKT to it },
                     project.obj("ktlint")?.str("version")?.let { Tool.KTLINT to it },
                     project.obj("lint")?.str("agp")?.let { Tool.ANDROID_LINT to it },
-                ) + detekt?.strings("plugins").orEmpty().mapNotNull { plugin -> Tool.COMPOSE_DETEKT.version(plugin)?.let { Tool.COMPOSE_DETEKT to it } }
+                ) +
+                    detekt?.strings("plugins").orEmpty().mapNotNull { plugin ->
+                        Tool.COMPOSE_DETEKT.version(plugin)?.let {
+                            Tool.COMPOSE_DETEKT to
+                                it
+                        }
+                    }
             }
         val catalogs = listOf(if (build.isEmpty()) CATALOG else "$build/$CATALOG", CATALOG).distinct().filter { root.resolve(it).exists() }
         return named.mapNotNull { (tool, version) ->
             catalogs.firstNotNullOfOrNull { catalog ->
                 val pinned = catalogVersions(root.resolve(catalog))
-                val keys = catalogReferences(root.resolve(catalog)).filterKeys { it in tool.groups }.values.flatten().distinct().filter { pinned[it] == version }
+                val keys = catalogReferences(root.resolve(catalog)).filterKeys { it in tool.groups }.values.flatten().distinct().filter {
+                    pinned[it] ==
+                        version
+                }
                 keys.singleOrNull()?.let { Follow(tool.key, version, catalog, it) }
             }
         }
     }
 
     private fun store(main: Path, build: String): Path =
-        home.sync.resolve("${main.name}-${sha256(main.toString()).take(REPO_HASH_LENGTH)}").resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
+        home.sync.resolve(
+            "${main.name}-${sha256(main.toString()).take(REPO_HASH_LENGTH)}"
+        ).resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
 
 private const val WRAPPER = "gradlew"

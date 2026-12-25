@@ -14,7 +14,9 @@ class HookEventBenchmark {
     private val payload =
         """{"hook_event_name":"PreToolUse","session_id":"0b0c4e8e-5c0f-4c59-a8f6-1f2d7f1b9a10","cwd":"/repo","tool_name":"Edit",""" +
             """"tool_input":{"file_path":"/repo/orders/src/main/java/com/example/orders/Totals.kt","old_string":"$before","new_string":"$after"}}"""
-    private val file = "package com.example.orders\n\nclass Totals {\n    fun log(count: Int) {\n" + before.replace("\\\"", "\"").replace("\\n", "\n") + "    }\n}\n"
+    private val file =
+        "package com.example.orders\n\nclass Totals {\n    fun log(count: Int) {\n" + before.replace("\\\"", "\"").replace("\\n", "\n") +
+            "    }\n}\n"
 
     @Benchmark
     fun parse(): Any =

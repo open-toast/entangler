@@ -12,7 +12,9 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-private class Counted(key: String) : Place(key) {
+private class Counted(
+    key: String
+) : Place(key) {
     val holders = AtomicInteger()
     val disposals = AtomicInteger()
 }

@@ -7,7 +7,12 @@ import java.io.File
 import java.nio.file.Path
 import java.util.function.Function
 
-internal class DetektAnalyzer(override val id: String, private val full: Boolean, private val host: Host, private val loaders: Loaders) : Analyzer {
+internal class DetektAnalyzer(
+    override val id: String,
+    private val full: Boolean,
+    private val host: Host,
+    private val loaders: Loaders
+) : Analyzer {
     private class Inputs(
         val target: Target,
         val toolClasspath: List<Path>,
@@ -29,14 +34,22 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val (project, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
         val detekt = project.detekt ?: return Plan.NotApplicable
         val version = detekt.version ?: return Plan.Skip("tool", "the build does not say which detekt ${task.name} runs")
-        val tool = host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
+        val tool =
+            host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
         val plugins =
             detekt.plugins.flatMap { plugin ->
                 val compose = Tool.COMPOSE_DETEKT.version(plugin)
                 when {
                     compose != null ->
-                        disk.jars(host.toolchain.tool(Tool.COMPOSE_DETEKT, wiring.version(Tool.COMPOSE_DETEKT, compose)) ?: return Plan.Skip("tool", "compose rules are not fetched yet"))
-                    plugin.endsWith(".jar") -> listOf(host.toolchain.built(worktree, plugin) ?: return Plan.Skip("rules", "no worktree has built $plugin"))
+                        disk.jars(
+                            host.toolchain.tool(Tool.COMPOSE_DETEKT, wiring.version(Tool.COMPOSE_DETEKT, compose))
+                                ?: return Plan.Skip("tool", "compose rules are not fetched yet")
+                        )
+
+                    plugin.endsWith(
+                        ".jar"
+                    ) -> listOf(host.toolchain.built(worktree, plugin) ?: return Plan.Skip("rules", "no worktree has built $plugin"))
+
                     else -> return Plan.Skip("rules", "detekt plugin $plugin is not one this tool fetches")
                 }
             }
@@ -54,7 +67,17 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 else -> EnginePath.BRIDGE
             }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
-        val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, classpath?.identity, task.jvmTarget).joinToString("|"))
+        val setup =
+            sha256(
+                listOf(
+                    full,
+                    disk.identity(plugins),
+                    disk.identity(configs),
+                    task.buildUponDefaultConfig,
+                    classpath?.identity,
+                    task.jvmTarget
+                ).joinToString("|")
+            )
         val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
         val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
@@ -83,7 +106,9 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         "${command(mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
 
     private fun command(request: Map<String, Any?>): List<Map<String, Any?>> =
-        loaders.all().map { hosted -> withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) } }
+        loaders.all().map { hosted ->
+            withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
+        }
 
     private fun bridgeOrCli(inputs: Inputs): Verdict =
         try {
@@ -100,8 +125,13 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
             try {
                 val fast = bridge(inputs, emptyList())
                 when {
-                    fast.outcome != reference.outcome -> "outcome ${fast.outcome} (${fast.note}), reference ${reference.outcome} (${reference.note})"
-                    fast.findings != reference.findings -> "only bridge ${fast.findings - reference.findings.toSet()}, only reference ${reference.findings - fast.findings.toSet()}"
+                    fast.outcome != reference.outcome ->
+                        "outcome ${fast.outcome} (${fast.note}), reference ${reference.outcome} (${reference.note})"
+
+                    fast.findings != reference.findings ->
+                        "only bridge ${fast.findings - reference.findings.toSet()}, " +
+                            "only reference ${reference.findings - fast.findings.toSet()}"
+
                     else -> null
                 }
             } catch (failure: Throwable) {
@@ -110,7 +140,16 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         if (difference != null) {
             host.report("detekt verify mismatch on ${inputs.target.relPath} ($id): $difference")
         }
-        return Verdict(reference.outcome, reference.findings, listOfNotNull(reference.note, difference?.let { "MISMATCH $it" } ?: "verified").joinToString("; "))
+        return Verdict(
+            reference.outcome,
+            reference.findings,
+            listOfNotNull(
+                reference.note,
+                difference?.let {
+                    "MISMATCH $it"
+                } ?: "verified"
+            ).joinToString("; ")
+        )
     }
 
     private fun bridge(inputs: Inputs, context: List<Source>): Verdict {
@@ -135,7 +174,8 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
         val hosted = loaders.get(inputs.toolClasspath, emptyList())
-        val reply = withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
+        val reply =
+            withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
         val findings =
             (reply["issues"] as List<*>).map { it as List<*> }
                 .filter { it[4] == "Error" && it[5] == "false" }
@@ -147,7 +187,12 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
             return Verdict(Outcome.OK, findings, cold = cold)
         }
         val first = errors.first()
-        return Verdict(Outcome.DEGRADED, findings, "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}", cold)
+        return Verdict(
+            Outcome.DEGRADED,
+            findings,
+            "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}",
+            cold
+        )
     }
 
     private fun cli(inputs: Inputs): Verdict =
@@ -183,7 +228,13 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                     val run = runner.getMethod("run", Array<String>::class.java, Appendable::class.java, Appendable::class.java)
                     run.invoke(runner.getDeclaredConstructor().newInstance(), args.toTypedArray(), output, output)
                 }
-            val container = result?.call("getContainer") ?: return@use Verdict(Outcome.FAILED, emptyList(), "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}")
+            val container =
+                result?.call("getContainer")
+                    ?: return@use Verdict(
+                        Outcome.FAILED,
+                        emptyList(),
+                        "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}"
+                    )
             val findings =
                 (container.call("getIssues") as List<*>).filterNotNull().mapNotNull { issue ->
                     val suppressed = (issue.call("getSuppressReasons") as List<*>).isNotEmpty()
@@ -191,7 +242,13 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                         return@mapNotNull null
                     }
                     val source = issue.call("getLocation")!!.call("getSource")!!
-                    Finding(id, issue.call("getRuleInstance")!!.call("getId").toString(), issue.call("getMessage").toString(), source.call("getLine") as Int, source.call("getColumn") as Int)
+                    Finding(
+                        id,
+                        issue.call("getRuleInstance")!!.call("getId").toString(),
+                        issue.call("getMessage").toString(),
+                        source.call("getLine") as Int,
+                        source.call("getColumn") as Int
+                    )
                 }.sortedWith(FINDING_ORDER)
             val compilerErrors = COMPILER_ERRORS.find(output)?.groupValues?.get(1)?.toInt() ?: 0
             if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors") else Verdict(Outcome.OK, findings)

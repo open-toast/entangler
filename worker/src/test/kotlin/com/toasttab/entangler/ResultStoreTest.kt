@@ -19,7 +19,14 @@ import kotlin.test.assertTrue
 private const val DAY_MILLIS = 86_400_000L
 private const val MEMORY_LIMIT = 20
 
-private val FOUND = Analysis(Outcome.OK, listOf(Finding("detekt", "MagicNumber", "This expression contains a magic number.", 7, 12)), "one finding", 1_234, false)
+private val FOUND =
+    Analysis(
+        Outcome.OK,
+        listOf(Finding("detekt", "MagicNumber", "This expression contains a magic number.", 7, 12)),
+        "one finding",
+        1_234,
+        false
+    )
 private val CLEAN = Analysis(Outcome.OK, emptyList(), null, 50, false)
 
 class ResultStoreTest {

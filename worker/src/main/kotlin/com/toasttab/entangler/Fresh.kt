@@ -5,8 +5,12 @@ import java.time.Duration
 
 internal const val FRESH_MILLIS = 1_000L
 
-internal class Fresh<K : Any, V>(millis: Long) {
-    private class Answer<V>(val value: V)
+internal class Fresh<K : Any, V>(
+    millis: Long
+) {
+    private class Answer<V>(
+        val value: V
+    )
 
     private val answers = Caffeine.newBuilder().expireAfterWrite(Duration.ofMillis(millis)).executor(Runnable::run).build<K, Answer<V>>()
 

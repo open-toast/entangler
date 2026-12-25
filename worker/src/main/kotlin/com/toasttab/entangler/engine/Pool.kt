@@ -10,8 +10,17 @@ internal const val URGENT = 0
 
 internal const val SPECULATIVE = 2
 
-internal class Pool(private val threads: Int, private val executor: ExecutorService, private val onError: (String, Throwable) -> Unit) {
-    class Job(var priority: Int, val order: Long, val lane: String?, val body: () -> Unit)
+internal class Pool(
+    private val threads: Int,
+    private val executor: ExecutorService,
+    private val onError: (String, Throwable) -> Unit
+) {
+    class Job(
+        var priority: Int,
+        val order: Long,
+        val lane: String?,
+        val body: () -> Unit
+    )
 
     constructor(name: String, threads: Int, onError: (String, Throwable) -> Unit) :
         this(threads, Executors.newFixedThreadPool(threads, Thread.ofPlatform().name("$name-", 1).daemon(true).factory()), onError)

@@ -104,7 +104,10 @@ class WiringsTest {
         val wirings = synced.wirings()
 
         assertEquals("1.9.0", wirings.of(synced.worktree).version(Tool.KTLINT, "1.8.0"))
-        assertTrue(wirings.describe(synced.worktree).single().matches(Regex("""\.: 2 projects, synced \S+""")), wirings.describe(synced.worktree).single())
+        assertTrue(
+            wirings.describe(synced.worktree).single().matches(Regex("""\.: 2 projects, synced \S+""")),
+            wirings.describe(synced.worktree).single()
+        )
         assertEquals(1, synced.runs(synced.main))
     }
 

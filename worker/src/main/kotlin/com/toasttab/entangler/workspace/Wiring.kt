@@ -15,7 +15,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-internal class Patterns(includes: List<String>, excludes: List<String>) {
+internal class Patterns(
+    includes: List<String>,
+    excludes: List<String>
+) {
     private val included = includes.map(::antRegex)
     private val excluded = excludes.map(::antRegex)
 
@@ -42,7 +45,10 @@ internal fun antRegex(pattern: String): Regex {
     )
 }
 
-internal class Tree(val path: String, val patterns: Patterns) {
+internal class Tree(
+    val path: String,
+    val patterns: Patterns
+) {
     /** Returns [relPath] relative to this tree, or null if the tree doesn't include it. */
     fun inside(relPath: String): String? {
         val inside =
@@ -77,7 +83,11 @@ internal class DetektTask(
         configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
 }
 
-internal class DetektWiring(val version: String?, val plugins: List<String>, tasks: List<DetektTask>) {
+internal class DetektWiring(
+    val version: String?,
+    val plugins: List<String>,
+    tasks: List<DetektTask>
+) {
     private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
     val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
     val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
@@ -86,7 +96,14 @@ internal class DetektWiring(val version: String?, val plugins: List<String>, tas
         (if (typed) this.typed else plain).firstOrNull { it.covers(relPath) }
 }
 
-internal class LintWiring(val agp: String?, val version: String?, val checks: List<String>, val config: String?, val baseline: String?, val models: List<String>)
+internal class LintWiring(
+    val agp: String?,
+    val version: String?,
+    val checks: List<String>,
+    val config: String?,
+    val baseline: String?,
+    val models: List<String>
+)
 
 internal class KtlintWiring(
     val version: String,
@@ -120,9 +137,19 @@ internal class ProjectWiring(
     val umbrellas: Set<String>,
 )
 
-internal class Follow(val tool: String, val version: String, val catalog: String, val key: String)
+internal class Follow(
+    val tool: String,
+    val version: String,
+    val catalog: String,
+    val key: String
+)
 
-internal class BuildModel(val build: String, val logic: String, val follows: List<Follow>, entries: List<ProjectWiring>) {
+internal class BuildModel(
+    val build: String,
+    val logic: String,
+    val follows: List<Follow>,
+    entries: List<ProjectWiring>
+) {
     private val byDir: Map<String, List<ProjectWiring>> = entries.sortedByDescending { it.synced }.groupBy { it.dir }
     val synced: Long = entries.maxOfOrNull { it.synced } ?: 0
     val included: List<String> = entries.firstOrNull { it.path == ":" }?.included.orEmpty()
@@ -143,9 +170,21 @@ internal class WiringReader {
         val build = source.str("build").orEmpty()
         val follows =
             source.list("follows").filterIsInstance<JsonObject>().mapNotNull { follow ->
-                Follow(follow.str("tool") ?: return@mapNotNull null, follow.str("version").orEmpty(), follow.str("catalog").orEmpty(), follow.str("key").orEmpty())
+                Follow(
+                    follow.str("tool") ?: return@mapNotNull null,
+                    follow.str("version").orEmpty(),
+                    follow.str("catalog").orEmpty(),
+                    follow.str("key").orEmpty()
+                )
             }
-        return BuildModel(build, source.str("logic").orEmpty(), follows, source.list("projects").filterIsInstance<JsonObject>().map { project(build, it) })
+        return BuildModel(
+            build,
+            source.str("logic").orEmpty(),
+            follows,
+            source.list("projects").filterIsInstance<JsonObject>().map {
+                project(build, it)
+            }
+        )
     }
 
     fun project(build: String, source: JsonObject): ProjectWiring =
@@ -162,7 +201,9 @@ internal class WiringReader {
             ktlint = source.obj("ktlint")?.let(::ktlint),
             offers = source.lists("offers"),
             classes = source.strings("classes"),
-            tasks = source.obj("tasks")?.entries?.associate { (name, analyzers) -> shared(name) to sharedSet(names(analyzers as? JsonArray)) }.orEmpty(),
+            tasks = source.obj("tasks")?.entries?.associate { (name, analyzers) ->
+                shared(name) to sharedSet(names(analyzers as? JsonArray))
+            }.orEmpty(),
             umbrellas = source.obj("umbrellas")?.keys?.let { sharedSet(it.toList()) }.orEmpty(),
         )
 
@@ -171,19 +212,19 @@ internal class WiringReader {
             version = source.str("version"),
             plugins = shared(source.strings("plugins")),
             tasks =
-                source.list("tasks").filterIsInstance<JsonObject>().map { task ->
-                    DetektTask(
-                        name = shared(task.str("name").orEmpty()),
-                        typed = task.bool("typed"),
-                        checked = task.bool("checked"),
-                        configs = shared(task.strings("configs")),
-                        baseline = task.str("baseline")?.let(::shared),
-                        buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
-                        jvmTarget = task.str("jvmTarget")?.let(::shared),
-                        sources = trees(task, "sources"),
-                        patterns = patterns(task),
-                    )
-                },
+            source.list("tasks").filterIsInstance<JsonObject>().map { task ->
+                DetektTask(
+                    name = shared(task.str("name").orEmpty()),
+                    typed = task.bool("typed"),
+                    checked = task.bool("checked"),
+                    configs = shared(task.strings("configs")),
+                    baseline = task.str("baseline")?.let(::shared),
+                    buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
+                    jvmTarget = task.str("jvmTarget")?.let(::shared),
+                    sources = trees(task, "sources"),
+                    patterns = patterns(task),
+                )
+            },
         )
 
     private fun lint(source: JsonObject): LintWiring =
@@ -201,7 +242,10 @@ internal class WiringReader {
             version = shared(source.str("version").orEmpty()),
             rules = shared(source.strings("rules")),
             editorConfig = source.str("editorConfig")?.let(::shared),
-            overrides = source.obj("overrides")?.entries?.associate { (name, value) -> shared(name) to (value as? JsonPrimitive)?.contentOrNull?.let(::shared) }.orEmpty(),
+            overrides = source.obj("overrides")?.entries?.associate { (name, value) ->
+                shared(name) to
+                    (value as? JsonPrimitive)?.contentOrNull?.let(::shared)
+            }.orEmpty(),
             targets = trees(source, "targets"),
             excluded = trees(source, "excluded"),
             others = trees(source, "others"),
@@ -211,7 +255,9 @@ internal class WiringReader {
         source.list(key).filterIsInstance<JsonObject>().map { Tree(shared(it.str("path").orEmpty()), patterns(it)) }
 
     private fun patterns(source: JsonObject): Patterns =
-        patterns.getOrPut(source.strings("includes") to source.strings("excludes")) { Patterns(source.strings("includes"), source.strings("excludes")) }
+        patterns.getOrPut(source.strings("includes") to source.strings("excludes")) {
+            Patterns(source.strings("includes"), source.strings("excludes"))
+        }
 
     private fun names(source: JsonArray?): List<String> =
         source.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
@@ -226,7 +272,9 @@ internal class WiringReader {
         sets.getOrPut(names.sorted()) { names.mapTo(mutableSetOf(), ::shared) }
 }
 
-internal class TaskTable(projects: Collection<ProjectWiring>) {
+internal class TaskTable(
+    projects: Collection<ProjectWiring>
+) {
     val covered: Map<String, Set<String>>
     private val counts = mutableMapOf<String, Int>()
     private val reads: Map<String, List<Tree>>
@@ -248,10 +296,15 @@ internal class TaskTable(projects: Collection<ProjectWiring>) {
         val formats = mutableMapOf<Pair<String, Patterns>, Tree>()
         for (project in projects) {
             project.detekt?.let { detekt ->
-                files.getOrPut("detekt") { sortedSetOf() } += detekt.plain.flatMap { it.configs + listOfNotNull(it.baseline) } + detekt.plugins.mapNotNull(::sourceOf)
-                files.getOrPut("detekt-tr") { sortedSetOf() } += detekt.typed.flatMap { it.configs + listOfNotNull(it.baseline) } + detekt.plugins.mapNotNull(::sourceOf)
+                files.getOrPut("detekt") { sortedSetOf() } +=
+                    detekt.plain.flatMap { it.configs + listOfNotNull(it.baseline) } + detekt.plugins.mapNotNull(::sourceOf)
+                files.getOrPut("detekt-tr") { sortedSetOf() } +=
+                    detekt.typed.flatMap { it.configs + listOfNotNull(it.baseline) } + detekt.plugins.mapNotNull(::sourceOf)
             }
-            project.lint?.let { files.getOrPut("lint") { sortedSetOf() } += listOfNotNull(it.config, it.baseline) + it.checks.mapNotNull(::sourceOf) }
+            project.lint?.let {
+                files.getOrPut("lint") { sortedSetOf() } +=
+                    listOfNotNull(it.config, it.baseline) + it.checks.mapNotNull(::sourceOf)
+            }
             project.ktlint?.let { ktlint ->
                 files.getOrPut("ktlint") { sortedSetOf() } += ktlint.rules.mapNotNull(::sourceOf)
                 for (other in ktlint.others) {
@@ -259,14 +312,25 @@ internal class TaskTable(projects: Collection<ProjectWiring>) {
                 }
             }
         }
-        reads = files.mapValues { (analyzer, paths) -> paths.map { Tree(it, everything) } + if (analyzer == "ktlint") formats.values else emptyList() }
+        reads =
+            files.mapValues { (analyzer, paths) ->
+                paths.map { Tree(it, everything) } + if (analyzer ==
+                    "ktlint"
+                ) {
+                    formats.values
+                } else {
+                    emptyList()
+                }
+            }
     }
 
     fun common(): List<String> =
         ANALYZERS.flatMap { analyzer ->
             val names = covered.filterValues { analyzer in it }.keys
             val most = names.maxOfOrNull(counts::getValue) ?: 0
-            names.filter { counts.getValue(it) * 2 >= most }.sortedWith(compareBy({ -counts.getValue(it) }, { it.length }, { it })).take(COMMON_PER_ANALYZER)
+            names.filter {
+                counts.getValue(it) * 2 >= most
+            }.sortedWith(compareBy({ -counts.getValue(it) }, { it.length }, { it })).take(COMMON_PER_ANALYZER)
         }.distinct()
 
     fun alsoReads(analyzers: Set<String>, files: List<String>): String? {
@@ -300,7 +364,9 @@ internal class Wiring(
         holding(relPath).firstOrNull()
 
     fun outdated(relPath: String, nearest: String?): List<Pair<String, String>> {
-        val reasons = unsynced.filter { it.isEmpty() || relPath.startsWith("$it/") }.map { it to "its build logic has no synced model" }.toMutableList()
+        val reasons = unsynced.filter {
+            it.isEmpty() || relPath.startsWith("$it/")
+        }.map { it to "its build logic has no synced model" }.toMutableList()
         val owner = owner(relPath)
         if (owner != null && owner.scriptHash != hashOf(owner)) {
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
@@ -315,7 +381,10 @@ internal class Wiring(
         models.firstNotNullOfOrNull { current(it, dir) }
 
     fun version(tool: Tool, synced: String): String =
-        models.asSequence().flatMap { it.follows }.firstOrNull { it.tool == tool.key && it.version == synced }?.let { versions(it.catalog)[it.key] } ?: synced
+        models.asSequence().flatMap {
+            it.follows
+        }.firstOrNull { it.tool == tool.key && it.version == synced }?.let { versions(it.catalog)[it.key] }
+            ?: synced
 
     fun tools(): Set<Pair<Tool, String>> =
         models.flatMap { it.latest() }.flatMapTo(sortedSetOf(compareBy({ it.first }, { it.second }))) { project ->
@@ -328,12 +397,17 @@ internal class Wiring(
 
     fun artifacts(): Set<String> =
         models.flatMap { it.latest() }.flatMapTo(sortedSetOf()) { project ->
-            (project.detekt?.plugins.orEmpty() + project.lint?.checks.orEmpty() + project.ktlint?.rules.orEmpty()).filter { it.endsWith(".jar") && !it.startsWith('/') }
+            (project.detekt?.plugins.orEmpty() + project.lint?.checks.orEmpty() + project.ktlint?.rules.orEmpty()).filter {
+                it.endsWith(".jar") &&
+                    !it.startsWith('/')
+            }
         }
 
     private fun holding(relPath: String): List<ProjectWiring> =
         holders.get(relPath.substringBeforeLast('/', "")) { start ->
-            generateSequence(start) { if (it.isEmpty()) null else it.substringBeforeLast('/', "") }.flatMap { dir -> models.asSequence().mapNotNull { current(it, dir) } }.toList()
+            generateSequence(start) {
+                if (it.isEmpty()) null else it.substringBeforeLast('/', "")
+            }.flatMap { dir -> models.asSequence().mapNotNull { current(it, dir) } }.toList()
         }
 
     private fun current(model: BuildModel, dir: String): ProjectWiring? {

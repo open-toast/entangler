@@ -52,7 +52,11 @@ private const val BUILD =
 
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 
-private class Synced(appScript: String = "one", private val catalog: Map<String, String> = emptyMap(), unsynced: List<String> = emptyList()) {
+private class Synced(
+    appScript: String = "one",
+    private val catalog: Map<String, String> = emptyMap(),
+    unsynced: List<String> = emptyList()
+) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring = Wiring(listOf(WiringReader().build(parseObject(BUILD)!!)), unsynced, { scripts.getValue(it) }) { catalog }
 }
@@ -112,7 +116,10 @@ class WiringTest {
 
     @Test
     fun `includes any typed detekt task run by check regardless of configuration`() {
-        val checked = BUILD.replace("\"name\": \"detektRelease\", \"typed\": true, ", "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, ")
+        val checked = BUILD.replace(
+            "\"name\": \"detektRelease\", \"typed\": true, ",
+            "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
+        )
         val wiring = Wiring(listOf(WiringReader().build(parseObject(checked)!!)), emptyList(), { "one" }) { emptyMap() }
 
         assertEquals("detektRelease", wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name)
@@ -214,8 +221,14 @@ class WiringTest {
     fun `lists tools and rule jars built in the repository`() {
         val wiring = Synced().wiring
 
-        assertEquals(setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.KTLINT to "1.8.0", Tool.ANDROID_LINT to "32.5.1"), wiring.tools())
-        assertEquals(setOf("rules/build/libs/ktlint-rules.jar", "rules/build/libs/lint-checks.jar", "rules/build/libs/rules.jar"), wiring.artifacts())
+        assertEquals(
+            setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.KTLINT to "1.8.0", Tool.ANDROID_LINT to "32.5.1"),
+            wiring.tools()
+        )
+        assertEquals(
+            setOf("rules/build/libs/ktlint-rules.jar", "rules/build/libs/lint-checks.jar", "rules/build/libs/rules.jar"),
+            wiring.artifacts()
+        )
     }
 
     @Test

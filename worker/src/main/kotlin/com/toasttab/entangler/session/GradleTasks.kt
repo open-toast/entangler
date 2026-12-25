@@ -9,7 +9,9 @@ internal fun gradleTasks(command: String): List<String> =
 private val HEREDOC = Regex("""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2(?=\n|$)""", RegexOption.DOT_MATCHES_ALL)
 private val QUOTED = Regex("""'[^']*'|"(?:\\.|[^"\\])*"""")
 private val GRADLE =
-    Regex("""(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:time|nohup|exec|command|caffeinate(?:\s+-\w+)*|timeout\s+\S+)\s+)*(?:\S*/)?gradlew?(?=\s)([^;&|\n<>()]*)""")
+    Regex(
+        """(?:^|[;&|(\n])\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:time|nohup|exec|command|caffeinate(?:\s+-\w+)*|timeout\s+\S+)\s+)*(?:\S*/)?gradlew?(?=\s)([^;&|\n<>()]*)"""
+    )
 private val SPACE = Regex("""\s+""")
 private val TASK = Regex("""[:A-Za-z][:\w.-]*""")
 private val OPTIONS_WITH_A_VALUE =
