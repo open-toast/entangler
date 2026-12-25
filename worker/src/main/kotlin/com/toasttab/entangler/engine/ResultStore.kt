@@ -1,8 +1,8 @@
 package com.toasttab.entangler.engine
 
-import protokt.v1.com.toasttab.entangler.store.StoredAnalysis
-import protokt.v1.com.toasttab.entangler.store.StoredFinding
-import protokt.v1.com.toasttab.entangler.store.StoredOutcome
+import protokt.v1.com.toasttab.entangler.store.v1.StoredAnalysis
+import protokt.v1.com.toasttab.entangler.store.v1.StoredFinding
+import protokt.v1.com.toasttab.entangler.store.v1.StoredOutcome
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection

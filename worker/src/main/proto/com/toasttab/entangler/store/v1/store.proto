@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package com.toasttab.entangler.store;
+package com.toasttab.entangler.store.v1;
 
 // One analyzer's result for one file content, as the result cache keeps it on disk.
 message StoredAnalysis {

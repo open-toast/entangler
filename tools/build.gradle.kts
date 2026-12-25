@@ -1,5 +1,6 @@
 plugins {
     `java-base`
+    id("entangler.lint")
 }
 
 fun toolVersion(name: String, default: Provider<String>): String =
@@ -23,26 +24,16 @@ val fetch =
     }
 
 toolchains.forEach { (directory, coordinates) ->
-    val classpath =
-        configurations.create(directory.replace(Regex("[^A-Za-z0-9]"), "_")) {
-            isCanBeConsumed = false
-            attributes {
-                attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
-                attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
-                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-                attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
-                attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
-            }
-            if (directory.startsWith("compose-detekt")) {
-                exclude(group = "dev.detekt")
-                exclude(group = "org.jetbrains.kotlin")
-            }
-        }
+    val classpath = toolClasspath(directory.replace(Regex("[^A-Za-z0-9]"), "_"))
+    if (directory.startsWith("compose-detekt")) {
+        classpath.exclude(group = "dev.detekt")
+        classpath.exclude(group = "org.jetbrains.kotlin")
+    }
     coordinates.forEach { dependencies.add(classpath.name, it) }
     val sync =
         tasks.register<Sync>("fetch_${classpath.name}") {
             from(classpath)
-            into(rootProject.layout.projectDirectory.dir("var/tools/$directory"))
+            into(layout.settingsDirectory.dir("var/tools/$directory"))
         }
     fetch.configure { dependsOn(sync) }
 }

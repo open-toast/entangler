@@ -1,12 +1,14 @@
-pluginManagement {
-    repositories {
-        maven(url = "https://repo.example.com/maven")
-    }
-}
-
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        exclusiveContent {
+            forRepository {
+                flatDir {
+                }
+            }
+            filter {
+            }
+        }
         maven(url = "https://repo.example.com/maven")
     }
 }
