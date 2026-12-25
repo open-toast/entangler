@@ -1,22 +1,22 @@
-# Regression tests that run only locally
+# Regression tests that need a large Android project
 
-These scripts exercise entangler against a built worktree of a large Android project, creating one scratch Kotlin file and removing it afterwards. Module tests cover behavior that does not need that environment.
+Two scripts that run entangler against a built worktree of a large Android project. Everything that does not need one is covered by the modules' own tests.
 
-Use a worktree set aside for the run, with no uncommitted changes or branch changes against the default branch. Both scripts reject uncommitted changes and an existing scratch file; they do not check the branch's base. They start an absent worker and require guidance mode `on`.
+Give them a worktree with no uncommitted changes and no commits of its own on top of the default branch. Both scripts refuse a worktree that has uncommitted changes or a leftover scratch file; neither checks the branch. They start the worker if it is not running, and they need the mode to be `on`. Each writes one scratch Kotlin file and removes it afterwards.
 
-| Command | Exercises | Prerequisites |
+| Script | What it does | Needs |
 |---|---|---|
-| `python3 regression/shell_session.py <worktree>` | Replayed hook events from a session in the main checkout whose shell edits happen in another worktree; no model call | Synced wiring and built analysis inputs |
-| `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | A headless agent asked to write through the shell and leave the file passing analysis | The above, installed hooks and a signed-in harness; Codex hooks already trusted in that home |
+| `python3 regression/shell_session.py <worktree>` | Replays the hook events of a session that runs in the main checkout and edits another worktree through the shell. No model is called | A synced, built worktree |
+| `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness. For Codex the hooks must already be trusted |
 
-The real-agent script also accepts `--model <name>` and `--transcript <file>`. It incurs model usage costs; save and inspect the transcript before treating a failure as a regression.
+`agent_session.py` also takes `--model <name>` and `--transcript <file>`. It costs model usage. Save the transcript and read it before treating a failure as a regression.
 
-`shell_session.py` checks:
+`shell_session.py` checks that:
 
-- Standing guidance names repeated Gradle tasks and the `check` and `format` commands.
-- Conflict-marker content produces no guidance; shell edits produce findings at a later event.
-- Gradle-task advice reports branch findings once, then reports no problems after correction, without refusing or rewriting commands.
-- `check` accepts multiple files; `format` corrects the unformatted scratch file; `verify` agrees with stock detekt and lint on problematic and clean content.
-- A clean stop is allowed and the event log records task verdicts.
+- the session-start guidance names the Gradle tasks to skip and the `check` and `format` commands,
+- content with conflict markers produces no findings, and a shell edit produces findings at a later event,
+- a Gradle command for an analyzer task gets the branch's findings once and "no problems" after the fix, and is never refused or rewritten,
+- `check` takes several files, `format` fixes the unformatted scratch file, and `verify` agrees with stock detekt and lint on the file with findings and on the fixed one,
+- a stop with nothing outstanding goes through, and the event log has the verdicts on the Gradle tasks.
 
-`agent_session.py` requires recorded hook events, a file with no reported findings and no requests for Gradle tasks the analyzers repeat. `scratch.py` defines the project's scratch location, expected rules and tasks.
+`agent_session.py` passes when hook events were recorded, the file ends with no findings and the agent never asked Gradle for an analyzer task. `scratch.py` holds the project's scratch location and the rules and tasks the scripts expect.

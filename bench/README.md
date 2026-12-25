@@ -1,69 +1,69 @@
 # Performance record
 
-Hook, analyzer and stop measurements, followed by the optimization history.
+What entangler costs, and everything that was tried to make it cost less. The scripts behind the numbers are in this directory, listed under [Tools](#tools).
 
 ## Current numbers
 
-Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `7c0c6db`. The largeapp worktree had about 60,000 tracked files; other file kinds were measured in entangler's checkout.
+Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `7c0c6db`. The largeapp worktree had about 60,000 tracked files. The `.kts`, `.proto` and `.toml` files are entangler's own.
 
 ### Hooks as Claude Code sends them
 
-`bench/hooks.py <worktree> --harness claude`: 12 sessions editing one file each, with a 2 s pause before each event except the reply after an edit, which follows the edit at once. The first round is excluded. Session start and prompt run the launcher in a shell; other events use HTTP.
+`bench/hooks.py <worktree> --harness claude` plays 12 sessions that each edit one file. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. The first round is thrown away. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
 
-| Step | Wall p50 | p90 | Inside the worker p50 |
-|---|---|---|---|
-| Session start | 99.9 ms | 110.3 ms | 19.6 ms |
-| Prompt | 75.5 ms | 78.8 ms | 0.1 ms |
-| Read | 7.1 ms | 8.3 ms | 3.7 ms |
-| Before an edit | 6.8 ms | 8.8 ms | 3.4 ms |
-| After an edit | 38.6 ms | 92.6 ms | 37.1 ms |
-| Before a shell command | 3.4 ms | 3.6 ms | 0.3 ms |
-| After a shell command | 3.0 ms | 3.5 ms | 0.3 ms |
-| Before a shell command that asks Gradle for tasks the analyzers repeat | 243.0 ms | 247.0 ms | 240.8 ms |
-| Stop, after the session changed a file | 805.5 ms | 854.1 ms | 803.2 ms |
-| Stop again with nothing changed since | 212.0 ms | 214.0 ms | 209.8 ms |
+| Hook | Response time (p50 / p90) | Inside the worker (p50) |
+|---|---|---|
+| Session start | 99.9 / 110.3 ms | 19.6 ms |
+| Prompt | 75.5 / 78.8 ms | 0.1 ms |
+| Read | 7.1 / 8.3 ms | 3.7 ms |
+| Before an edit | 6.8 / 8.8 ms | 3.4 ms |
+| After an edit | 38.6 / 92.6 ms | 37.1 ms |
+| Before a shell command | 3.4 / 3.6 ms | 0.3 ms |
+| After a shell command | 3.0 / 3.5 ms | 0.3 ms |
+| Before a shell command that runs Gradle's analyzer tasks | 243.0 / 247.0 ms | 240.8 ms |
+| Stop, after the session changed a file | 805.5 / 854.1 ms | 803.2 ms |
+| Stop again with nothing changed since | 212.0 / 214.0 ms | 209.8 ms |
 
-Outside every checkout, transport alone took session start 73.5 ms, prompt 70.9 ms and 1.2 to 2.2 ms per HTTP hook.
+In a session outside any checkout, where the worker has nothing to do, session start took 73.5 ms, prompt 70.9 ms and an HTTP hook 1.2 to 2.2 ms. That is the transport alone.
 
 ### Hooks as Codex sends them
 
-`bench/hooks.py <worktree> --harness codex`: the same workload, with session start in a login shell and remaining events over one persistent MCP connection. Codex has no read hook.
+`bench/hooks.py <worktree> --harness codex` plays the same sessions as Codex sends them: session start through a login shell, everything else over one MCP connection that stays open. Codex has no read hook.
 
-| Step | Wall p50 | p90 | Inside the worker p50 |
-|---|---|---|---|
-| Session start | 163.2 ms | 170.7 ms | 16.2 ms |
-| Prompt | 1.8 ms | 2.0 ms | 0.1 ms |
-| Before an edit | 4.6 ms | 5.3 ms | 3.2 ms |
-| After an edit | 60.9 ms | 102.1 ms | 60.4 ms |
-| Before a shell command | 1.8 ms | 2.0 ms | 0.3 ms |
-| After a shell command | 1.8 ms | 1.9 ms | 0.4 ms |
-| Before a shell command that asks Gradle for tasks the analyzers repeat | 241.8 ms | 244.4 ms | 240.9 ms |
-| Stop, after the session changed a file | 800.7 ms | 833.4 ms | 799.9 ms |
-| Stop again with nothing changed since | 213.1 ms | 216.0 ms | 212.2 ms |
+| Hook | Response time (p50 / p90) | Inside the worker (p50) |
+|---|---|---|
+| Session start | 163.2 / 170.7 ms | 16.2 ms |
+| Prompt | 1.8 / 2.0 ms | 0.1 ms |
+| Before an edit | 4.6 / 5.3 ms | 3.2 ms |
+| After an edit | 60.9 / 102.1 ms | 60.4 ms |
+| Before a shell command | 1.8 / 2.0 ms | 0.3 ms |
+| After a shell command | 1.8 / 1.9 ms | 0.4 ms |
+| Before a shell command that runs Gradle's analyzer tasks | 241.8 / 244.4 ms | 240.9 ms |
+| Stop, after the session changed a file | 800.7 / 833.4 ms | 799.9 ms |
+| Stop again with nothing changed since | 213.1 / 216.0 ms | 212.2 ms |
 
-With nothing to analyze, session start took 135.7 ms and MCP hooks 0.4 to 1.0 ms. Codex's pre-edit event carries a patch that the worker does not apply ahead of the edit, so analysis of new content starts after the write. Claude Code can start it before the write.
+With nothing to do, session start took 135.7 ms and an MCP hook 0.4 to 1.0 ms. The reply after an edit is slower than Claude Code's because Codex's event before an edit carries a patch, which the worker does not apply ahead of time. Analysis of the new content therefore starts after the write, where for Claude Code it starts before.
 
 ### Analyzers by kind of file
 
-`bench/analyzers.py` supplies unseen content to a newly started worker. The first check loads an analyzer or builds compiler state; later checks run after a 2 s pause or back to back.
+`bench/analyzers.py` sends content the worker has not seen to a freshly started worker. The first check has to load the analyzer or build a compiler session. Each later check follows a 2 s pause, because sessions do not send checks back to back: in 226 local transcripts, 99% of edits came more than a second after the previous event.
 
-| Repository, kind of file | Analyzer | First check | After a 2 s pause p50 | p90 | Back to back p50 | p90 |
-|---|---|---|---|---|---|---|
-| largeapp `.kt`, 12 files | Spotless (ktlint) | 9 ms | 15.1 ms | 37.8 ms | 7.1 ms | 21.8 ms |
-| largeapp `.kt`, 12 files | detekt | 16 ms | 16.4 ms | 37.3 ms | 7.7 ms | 22.4 ms |
-| largeapp `.kt`, 12 files | detekt with type resolution | 292 ms | 46.4 ms | 161.8 ms | 29.9 ms | 90.9 ms |
-| largeapp `.kt`, 12 files | Android lint | 361 ms | 62.6 ms | 200.2 ms | 41.8 ms | 111.1 ms |
-| entangler `.kt`, 2 files | Spotless (ktlint) | 289 ms | 74.3 ms | 81.3 ms | 48.2 ms | 56.3 ms |
-| entangler `.kts`, 2 files | Spotless (ktlint) | 5 ms | 9.1 ms | 18.0 ms | 5.2 ms | 7.1 ms |
-| entangler `.proto`, 1 file | Spotless (buf format) | 59 ms | 51.8 ms | 54.5 ms | 27.1 ms | 43.0 ms |
-| entangler `.proto`, 1 file | buf lint | 40 ms | 60.5 ms | 62.4 ms | 42.9 ms | 45.7 ms |
-| entangler `.toml`, 1 file | Spotless | 2 ms | 0.9 ms | 1.3 ms | 0.2 ms | 0.2 ms |
+| Repository, kind of file | Analyzer | First check | Response time (p50 / p90) |
+|---|---|---|---|
+| largeapp `.kt`, 12 files | Spotless (ktlint) | 9 ms | 15.1 / 37.8 ms |
+| largeapp `.kt`, 12 files | detekt | 16 ms | 16.4 / 37.3 ms |
+| largeapp `.kt`, 12 files | detekt with type resolution | 292 ms | 46.4 / 161.8 ms |
+| largeapp `.kt`, 12 files | Android lint | 361 ms | 62.6 / 200.2 ms |
+| entangler `.kt`, 2 files | Spotless (ktlint) | 289 ms | 74.3 / 81.3 ms |
+| entangler `.kts`, 2 files | Spotless (ktlint) | 5 ms | 9.1 / 18.0 ms |
+| entangler `.proto`, 1 file | Spotless (buf format) | 59 ms | 51.8 / 54.5 ms |
+| entangler `.proto`, 1 file | buf lint | 40 ms | 60.5 / 62.4 ms |
+| entangler `.toml`, 1 file | Spotless | 2 ms | 0.9 / 1.3 ms |
 
 Entangler's two Kotlin files have 788 and 400 lines; the largeapp files have 81 to 596, with a median of 121. buf starts a process per run.
 
 ### Where a stop's time goes
 
-Worker metrics from the same sessions, with git also timed alone after a 0.5 s pause per run:
+From the worker's metrics for the same sessions. The git commands were also timed on their own, with a 0.5 s pause before each run.
 
 | Part | Time |
 |---|---|
@@ -74,9 +74,9 @@ Worker metrics from the same sessions, with git also timed alone after a 0.5 s p
 | Repo checks when the worktree changed since their last run, p50 | 594 ms |
 | Repo checks answered from their last run | 0.3 ms |
 
-Repo checks run side by side. In two runs, `example-check-one` took 640 and 577 ms, `example-check-two` 573 and 511 ms, and `example-check-three` 428 and 433 ms. The checks used 2.5 s of thread time. They are largeapp's classes.
+The repo checks run side by side, so a run takes as long as its slowest check. In two runs `example-check-one` took 640 and 577 ms, `example-check-two` 573 and 511 ms and `example-check-three` 428 and 433 ms. Together they used 2.5 s of thread time. The checks are largeapp's code.
 
-The worktree had `core.untrackedCache` on and `core.fsmonitor` off. [Operating](../docs/operating.md#settings) describes git's index-write setting.
+The worktree had `core.untrackedCache` on and `core.fsmonitor` off.
 
 ### Sync and update
 
@@ -88,15 +88,13 @@ The worktree had `core.untrackedCache` on and `core.fsmonitor` off. [Operating](
 | `repo-checks` sync | 4 s |
 | Update downtime | 0.85 s: stop 0.51 s, swap 0.001 s, start 0.34 s |
 
-The build has 301 tests: worker 233, sync 51 and bridges 17.
+## Earlier measurements
 
-## Earlier load and memory measurements
-
-These predate `7c0c6db`; ktlint rows measured the former bridge.
+These are from earlier builds. Rows named ktlint measured the ktlint bridge that Spotless has since replaced.
 
 ### Load
 
-Before the heap-at-limit default, session *i* checked file *i* of [files.txt](files.txt), 81 to 596 lines. Alone: 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms.
+Session *i* checks file *i* of [files.txt](files.txt), 81 to 596 lines. Checked alone, the ten files took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
 
 Sessions sending their next check as soon as the last one returns (`bench/load.py`):
 
@@ -121,12 +119,12 @@ One file, by analyzer, back to back and after the worker has been idle (`bench/i
 
 ### End of a turn
 
-Earlier stops, before the git repack and upgrade except the reused-stop row:
+Stops on earlier builds. All rows but the first are from before the git repack and upgrade.
 
 | Stop | Wall p50 / p90 ms |
 |---|---|
-| The stop hook, worktree as the last repo-check run found it (earlier worker metrics) | 199.7 / 202.8 |
-| The stop hook, repo checks run | 1127 (one run) |
+| Stop hook, nothing changed since the last repo-check run (worker metrics) | 199.7 / 202.8 |
+| Stop hook, repo checks run | 1127 (one run) |
 | Repo checks alone, 1 worktree (`bench/stops.py`) | 684 / 962 |
 | Repo checks alone, 4 worktrees at once | 1959 / 2831 |
 | Repo checks alone, 10 worktrees at once | 4399 / 7572 |
@@ -135,12 +133,12 @@ One stop's repo checks slow file checks in four other sessions from 27 / 53 ms t
 
 ### Memory and collection
 
-Measured resident memory under load was 3.0 to 3.2 GB with a 2 GB heap and 240 to 280 MB metaspace. The following table predates the heap-at-limit default; its collection counts are historical.
+Under load the worker's resident memory is 3.0 to 3.2 GB, with a 2 GB heap and 240 to 280 MB of metaspace. The table is from before the heap started at its limit, so its collection counts are higher than today's.
 
 | Measure | Value |
 |---|---|
 | Heap limit | 2 GB |
-| Heap used with 10 kept sessions per type-aware analyzer | 1.3 GB |
+| Heap used with 10 cached sessions per type-aware analyzer | 1.3 GB |
 | Metaspace | 271 MB |
 | Resident memory | 2.4 to 2.8 GB |
 | G1 region size; old; humongous | 1 MB; 792 MB; 41 MB |
@@ -148,11 +146,24 @@ Measured resident memory under load was 3.0 to 3.2 GB with a 2 GB heap and 240 t
 | One session, 40 s | 136 young collections, 276 ms total pause, longest 2.8 ms |
 | Ten sessions | 356 young collections, 1,492 ms total pause, longest 5.8 ms |
 
+### Coverage by source set
+
+`bench/coverage.py` on 120 files per source set in one worktree, before Spotless replaced the ktlint bridge:
+
+| Source set | Lint | Detekt with type resolution |
+|---|---|---|
+| `main` | 107 OK, 13 skipped | 103 OK, 4 degraded, 13 skipped |
+| `test` | 101 OK, 19 skipped | 81 OK, 20 degraded, 19 skipped |
+| `testFixtures` | 115 OK, 5 skipped | 115 OK, 5 skipped |
+| `androidTest` | 86 OK, 34 skipped | 18 OK, 68 degraded, 34 skipped |
+
+A degraded file used a sibling source file that had not been compiled. A skipped file had no built lint model.
+
 ### What limits a check
 
 | Workload | Limit |
 |---|---|
-| One session with kept sessions | Analyzer work, chiefly lint |
+| One session with cached sessions | Analyzer work, chiefly lint |
 | Many sessions back to back | Allocation: at 6 sessions a check used 1.4 times its processor time alone; allocating threads retained 0.88 of their speed at 6 threads and 0.71 at 18 in `Cores.java`. |
 | Paced sessions | Cores slowing during idle gaps |
 | New compiler sessions | Classpath setup and first resolution |
@@ -164,8 +175,8 @@ Six hours of worker metrics, 220,000 checks and up to ten concurrent sessions, b
 
 | Series | p50 ms | p90 ms | p99 ms |
 |---|---|---|---|
-| lint, kept session | 34.6 | 100.9 | 207.9 |
-| detekt with type resolution, kept session | 18.4 | 71.7 | 148.5 |
+| lint, cached session | 34.6 | 100.9 | 207.9 |
+| detekt with type resolution, cached session | 18.4 | 71.7 | 148.5 |
 | detekt | 5.7 | 18.0 | 39.9 |
 | ktlint | 6.0 | 19.1 | 41.5 |
 | lint, new session | 278.5 | 1,024 | 1,441.8 |
@@ -177,9 +188,9 @@ Profile terms: PSI is the parsed tree; UAST is lint's language-independent tree;
 
 Outside analyzers, a check cost about 30 µs: pool handoff for four jobs 7 µs, hook parsing 4 µs, content hashing 6 µs, classpath stamping 10 µs and a result-store miss 1.4 µs (`./gradlew :worker:benchmark`). Worker locks together cost about 8 µs of waiting per check at ten sessions.
 
-### Earlier profile
+### Where analysis time went
 
-One session rotating through 12 files, share of analysis-thread samples: lint 41.0%, typed detekt 34.5%, ktlint 12.0%, detekt 11.9%, outside the bridges 0.7%.
+One session rotating through 12 files, by share of the samples on analysis threads: lint 41.0%, detekt with type resolution 34.5%, ktlint 12.0%, detekt 11.9%, outside the bridges 0.7%.
 
 ### Lint
 
@@ -192,11 +203,11 @@ One session rotating through 12 files, share of analysis-thread samples: lint 41
 | Mode | Own share | Work on the profiled build |
 |---|---|---|
 | Syntax | 60% | About 100 rules each walk the PSI tree: `treeElementToPsi` 15%, `KtTreeVisitorVoid.visitElement` 12%, `acceptChildren` 9%, `getFirstChild` 8%, `KtElementImplStub.accept` 6%, `getNextSibling` 4%. |
-| Typed | 10.5%, compiler diagnostics 51% | K2 body resolution 35% of typed detekt, compiler checkers 20%, rules 44% (`NestedScopeFunctions` about 10%). |
+| Type resolution | 10.5%, compiler diagnostics 51% | K2 body resolution 35% of detekt with type resolution, compiler checkers 20%, rules 44% (`NestedScopeFunctions` about 10%). |
 
 ### Ktlint
 
-This profiles the former ktlint bridge; the build's Spotless steps now run ktlint.
+This is the ktlint bridge that Spotless has since replaced.
 
 | Own share | Work on the profiled build |
 |---|---|
@@ -204,22 +215,22 @@ This profiles the former ktlint bridge; the build's Spotless steps now run ktlin
 
 ### New compiler sessions
 
-Before dependency jars, new-session medians were typed detekt 130.8 ms and lint 153.4 ms, versus 18 and 35 ms with kept sessions. Analysis samples: lint run 41.9%, detekt run 35.2%, detekt setup 10.3%, lint setup 6.5%.
+Before dependency jars, new-session medians were detekt with type resolution 130.8 ms and lint 153.4 ms, versus 18 and 35 ms with cached sessions. Analysis samples: lint run 41.9%, detekt run 35.2%, detekt setup 10.3%, lint setup 6.5%.
 
 | Phase | Work within that phase |
 |---|---|
 | Build detekt session | Add classpath roots 53.7%: read `.kotlin_module` 21.2%, list directories 32%; standalone stub index 11.2%, config validation 5.5%, default YAML 5.2% |
 | Build lint environment | Add roots 75.7%, with 47.7% listing directories |
-| First typed detekt run | Directory listing 24.6%, FIR resolution 24.5%, class files to Java classes 15.9%, files and jars 15.8%, Kotlin metadata 12.7% |
+| First detekt with type resolution run | Directory listing 24.6%, FIR resolution 24.5%, class files to Java classes 15.9%, files and jars 15.8%, Kotlin metadata 12.7% |
 | First lint run | Directory listing 23.0%, files and jars 19.7%, binary Java 15.2%, FIR 13.5%, deserialization 10.4% |
 
 Across 60 modules, classpaths had a median about 280 jar roots and 300 dependency class directories, with up to about 1,500 directories. Current build jars existed for nearly all Android jars and all JVM jars.
 
-One thread, 60 files from 60 modules, 12 kept sessions, 45 s after a 75 s warm-up, fresh worker per row (`cycle.py`):
+One thread, 60 files from 60 modules, 12 cached sessions, 45 s after a 75 s warm-up, fresh worker per row (`cycle.py`):
 
-| Dependency roots | Checks in 45 s | Wall p50 | Typed detekt median | Lint median | Files whose median exceeded 400 ms |
+| Dependency roots | Checks in 45 s | Wall p50 | Detekt with type resolution median | Lint median | Files whose median exceeded 400 ms |
 |---|---|---|---|---|---|
-| Class directories | 264 | 141 ms | 119.8 ms | 140.0 ms | Lint 7, typed detekt 1 |
+| Class directories | 264 | 141 ms | 119.8 ms | 140.0 ms | Lint 7, detekt with type resolution 1 |
 | Existing build jars | 438 | 81 ms | 63.2 ms | 80.5 ms | 0 |
 
 The committed build measured 464 checks, 79 ms, 59.8 ms and 78.7 ms on the same workload.
@@ -228,19 +239,19 @@ Directory-listing samples fell 25.0% to 3.6%; `JvmPackagePartProvider.addRoots` 
 
 On 302 files, every analyzer's outcome and findings were the same with jars as with class directories. All 60 files stayed within that run's 400 ms edit budget.
 
-Jars speed up checks that build compiler sessions, not kept sessions: one session rotating through 12 files measured 845 and 861 checks in 40 s with jars (41 and 42 ms) against 821 with directories (42 ms), with a fresh worker each time.
+Jars speed up checks that build compiler sessions, not cached sessions: one session rotating through 12 files measured 845 and 861 checks in 40 s with jars (41 and 42 ms) against 821 with directories (42 ms), with a fresh worker each time.
 
 Reading a classpath's modification times cost 1.2 µs per file on a busy machine and 7 to 10 µs after a 1.2 s pause, for about 900 files, so the worker refreshes them off the request path. Rebuild invalidation and jar-cache cleanup are described in [worker](../worker/README.md#workspace-workspace).
 
 ### After idle
 
-After 1.2 s idle, arithmetic cost 557 µs/chunk with continuous busy work, 1,016 to 1,295 µs with 50% to 1% duty cycles, and 1,008 to 1,337 µs without it.
+A fixed chunk of arithmetic, run after 1.2 s idle, took 557 µs when another thread was busy the whole time, 1,016 to 1,295 µs when that thread was busy from 50% down to 1% of the time, and 1,008 to 1,337 µs with no busy thread.
 
 ### Worker warm-up
 
 One session rotating through 12 files, before the heap change:
 
-| Checks since worker start | Wall p50 | Lint | Typed detekt |
+| Checks since worker start | Wall p50 | Lint | Detekt with type resolution |
 |---|---|---|---|
 | 1 to 12 | 476 ms | 439 | 335 |
 | 13 to 24 | 98 ms | 96 | 61 |
@@ -253,7 +264,7 @@ One session rotating through 12 files, before the heap change:
 | 1,537 to 3,072 | 40 ms | 40 | 17 |
 | 3,073 to 6,144 | 39 ms | 39 | 16 |
 
-With the heap at its limit, the windows through check 768 measured 468, 97, 79, 61, 48, 38 and 33 ms. Startup analysis is not implemented.
+With the heap at its limit, the first seven windows measured 468, 97, 79, 61, 48, 38 and 33 ms. The worker does not warm itself up at start.
 
 ### Heap size at start
 
@@ -280,16 +291,16 @@ Earlier build, ten sessions:
 | Analyzer | Median | Leading owners |
 |---|---|---|
 | Lint | 42 ms | Itself 44.6%, annotation checks 11.7%, `ApiDetector` 8.1%, `ExperimentalDetector` 6.6%, project checks 2.7% and 2.3% |
-| Typed detekt | 22 ms | Diagnostics 50.8%, itself 10.5%, `NestedScopeFunctions` 9.7%, `UnreachableCode` 6.8%, `UnusedImport` 4.9%, `UnusedPrivateProperty` 3.7% |
+| Detekt with type resolution | 22 ms | Diagnostics 50.8%, itself 10.5%, `NestedScopeFunctions` 9.7%, `UnreachableCode` 6.8%, `UnusedImport` 4.9%, `UnusedPrivateProperty` 3.7% |
 | Detekt | 6 ms | Itself 60.2%, `DeprecatedBlockTag` 5.0%, `LargeClass` 3.3% |
 
-The detailed tables below are from the preceding build.
+The detailed tables below are from the build before that one.
 
 ```sh
 bench/rules.py <worktree> [--sessions 10] [--seconds 30] [--rows 20]
 ```
 
-JFR samples every millisecond are attributed to the first rule frame, including its calls and first-requested resolution. Estimated milliseconds per check multiply sample share by the analyzer's median.
+The worker is profiled with JFR at one sample a millisecond. A sample belongs to the first rule on its stack, so a rule is charged for what it calls, including type resolution that it is the first to ask for. Milliseconds per check are the rule's share of samples times the analyzer's median.
 
 10 sessions, 30 s, 171.0 checks/s, wall p50 / p90 / p99 41 / 135 / 203 ms, 62402 samples on analysis threads
 
@@ -383,29 +394,28 @@ JFR samples every millisecond are attributed to the first rule frame, including 
 
 ## Optimization record
 
-Rows are oldest first within each group. Numbers describe the named experiment's build, not a common baseline. A blank commit means the discussion records the work without a separate commit.
+Oldest first within each group. Each row's numbers come from the build of that experiment, so rows do not share a baseline. A row without a commit was not committed on its own.
 
 ### Made checks, hooks and updates faster
 
 | Attempt | Why | Result | Commit |
 |---|---|---|---|
-| Keep detekt compiler sessions and analyze in-memory files | Real classpath setup cost 236 ms warm with 196 jars, 422 ms with 779 | The later JDK 27 profile measured typed detekt at 32 ms. Stock comparisons checked findings with and without baselines. | `537990e` |
-| Keep lint's compiler environment | Re-resolving libraries took about 70 to 80% of warm lint time | Replaced the stock per-run environment with a kept environment; the pre-bridge JDK 27 profile was 188 ms p50. No isolated post-change number is recorded. | `537990e` |
-| Slice repository baselines per file | Both tools require a baseline path; repository baselines are large | Kept per-file slices rather than passing the full baseline. No isolated initial timing. | `537990e` |
+| Keep detekt compiler sessions and analyze in-memory files | Real classpath setup cost 236 ms warm with 196 jars, 422 ms with 779 | The later JDK 27 profile measured detekt with type resolution at 32 ms. Stock comparisons checked findings with and without baselines. | `537990e` |
+| Keep lint's compiler environment | Re-resolving libraries took about 70 to 80% of warm lint time | Replaced the environment that stock lint builds for every run with one that is kept. Before the bridge, the JDK 27 profile was 188 ms p50. Not measured on its own afterwards. | `537990e` |
+| Slice repository baselines per file | Both tools require a baseline path; repository baselines are large | Each file gets a slice of the baseline. Not measured on its own. | `537990e` |
 | Shared analysis pool with lanes | One thread per analyzer serialized unrelated sessions | Ten back-to-back sessions went from 3.7 to about 100 checks/s. | `e992b1d` |
-| Share kept sessions across worktrees by rules, configuration and classpath | Equivalent worktrees can reuse compiler state | Kept as part of the shared-pool rewrite; no isolated timing. | `e992b1d` |
+| Share cached sessions across worktrees by rules, configuration and classpath | Equivalent worktrees can reuse compiler state | Kept, as part of the shared-pool rewrite. Not measured on its own. | `e992b1d` |
 | Share detekt loaders and memoize file facts | Repeated planning and loaders added work and metaspace | Combined rewrite: planning 2.36 to 0.26 ms, metaspace 273 to 211 MB, wall p50 70 to 62 ms. | `e992b1d` |
 | Ktlint format once, lint positions only if content changes | Avoid repeating work on clean files | Ktlint 18.5 to 9.8 ms in the combined rewrite. | `e992b1d` |
-| Run the build's own Spotless steps in place of the ktlint bridge | Match what Spotless does by running it, instead of porting how it calls ktlint | Not benchmarked. `bin/entangle check` printed a median of 2.7 ms a file over largeapp files sent back to back, against 6 ms for the bridge, though Spotless makes a ktlint engine for every call. | |
-| One job per repo check on a separate pool | Run repository checks concurrently | Kept; no isolated initial speed measurement. | `e992b1d` |
+| One job per repo check on a separate pool | Run the repo checks side by side | Kept. Not measured on its own. | `e992b1d` |
 | Clear each request's compiler caches | Soft references retained every request file and syntax tree | Reachable request files 2,108 to none; live heap about 1.35 GB to 783 MB. Ten sessions 106 to 116 checks/s, pauses 8.6% to 3.3%, p99 247 to 182 ms; one-session p50 38 to 34 ms. Lint also loads the file once per run. | `ac7be2d` |
 | Size analysis pool above core count | Twelve threads queued short work behind long jobs | 12 to 24 threads: ten-session throughput 116 to 170 checks/s; worst slowdown 5.8 to 2.9 times alone. Default is four thirds of cores, capped at 32. | `9f88e22` |
-| Queue repo checks slowest first | Completion waits on the slowest check | Kept; no isolated timing. | `9f88e22` |
+| Queue repo checks slowest first | A run ends when its slowest check does | Kept. Not measured on its own. | `9f88e22` |
 | Fixed G1 marking threshold and common pool of 2 | Concurrent marking used 1.67 cores and cache upkeep 0.95 at six sessions | Six-session throughput 158 to 181 checks/s, ten 167 to 200; lone p50 / p90 / p99 34 / 41 / 56 to 32 / 35 / 41 ms; ten-session resident 3.0 to 2.7 GB. | `0647b85` |
 | Cheaper git tree state and repo-check reuse | Full untracked scan cost 2.1 s; unchanged stops reran checks | Status fell to 0.42 s using cached untracked directories and targeted listing. Unchanged stop about 2.8 s to 471 ms, before later git work. Reuse also includes check jars. | `0660b62`, `8d11e47` |
 | Batch committed content reads | One `git show` per shell-changed file paid object lookup each time | Forty files had cost 12 s of the stop's 20 s budget; one `cat-file --batch` replaces those processes. | `c26d118` |
 | Geometric git repack and git upgrade | Thousands of packs made every object-opening command slow | Status 424 to 162 ms; unchanged stop 449 / 468 to 200 / 203 ms, first-event edit 330 / 350 to 17 / 45 ms. Git upgraded to 2.98.0. | |
-| Caffeine result cache, memo, sessions and repo-check runs | Replace handwritten caches and coalesce in-flight work | In-memory lookup at ten threads 0.623 to 0.026 µs; one thread 0.008 to 0.037 µs. Expired memo entries now leave without another read. No whole-check gain established. | `d98edfc` |
+| Caffeine result cache, memo, sessions and repo-check runs | Replace handwritten caches and coalesce in-flight work | In-memory lookup at ten threads 0.623 to 0.026 µs; one thread 0.008 to 0.037 µs. Expired entries now leave without being read again. No measurable change to a whole check. | `d98edfc` |
 | Concurrent loader cache and borrowed SQLite read connections | Lock profile found jar stamping under a shared lock and one queued JDBC reader | Across 7,165 checks, loader waits were 436 ms, worst 10.9 ms; SQLite 140 ms, worst 13.2 ms. Both disappeared; all monitor waits 1,308 to 568 ms, worst 19.3 to 8.4 ms. | `09b4190` |
 | Stream baseline slices and search bytes | Avoid ISO-8859-1 string round trips and per-entry copies | New slice 444 to 154 µs; no-entry slice 444 to 0.043 µs. First detekt slice 3,075 to 3,939 µs, lint 21,949 to 21,773 µs. Non-ASCII paths also match correctly. | `ea9b0a8` |
 | Put other modules on the classpath as the jars their builds made | A profile of new sessions had 25% of its samples listing directories | New-session wall p50 141 to 81 ms; 264 to 438 checks in 45 s; files with a lint median over 400 ms 7 to 0. Same outcomes and findings on 302 files. | `87ac578` |
@@ -418,30 +428,31 @@ Rows are oldest first within each group. Numbers describe the named experiment's
 
 | Attempt | Why | Result | Commit |
 |---|---|---|---|
-| JDK loopback HTTP and Unix socket; harness JSON and a line protocol | Use harness-native hooks without starting a JVM for each event | Kept JDK transport classes; no comparative transport or wire-format measurement is recorded. Protokt is used for stored results. | `537990e` |
-| Run and profile on JDK 27 | Match the repository's build toolchain | JDK 27 and 21 matched on 60 stock-tool comparisons; no isolated runtime speed gain established. | `537990e` |
-| SQLite result store with protokt and expiry | Per-result JSON files reached 515 MB without expiry | Bounded rows and retention, batched off-thread writes; no isolated speed gain established. | `e992b1d` |
+| Run the build's own Spotless steps in place of the ktlint bridge | Do what Spotless does by running it, instead of porting how it calls ktlint | About the same speed: 15.1 ms after a 2 s pause in the current numbers, against 18 ms after 1 s idle for the bridge in the earlier ones, though Spotless makes a ktlint engine for every call. | `2eec84b` |
+| JDK loopback HTTP and Unix socket; harness JSON and a line protocol | Use harness-native hooks without starting a JVM for each event | Kept the JDK's transport classes. Other transports and wire formats were not measured. Stored results use protokt. | `537990e` |
+| Run and profile on JDK 27 | Match the repository's build toolchain | JDK 27 and 21 gave the same findings on 60 comparisons with the stock tools. No speed difference measured. | `537990e` |
+| SQLite result store with protokt and expiry | Per-result JSON files reached 515 MB without expiry | Rows and retention are bounded, and writes are batched off the request thread. No speed difference measured. | `e992b1d` |
 | Register a retired event dispatch thread per bridge | Analysis API repeatedly entered shared AWT locks | Contended entries fell to one in ten seconds; throughput did not move because locks were too brief outside profiling. | `076cf7f` |
-| `ThreadPoolExecutor` with priority queue and lanes | Reuse Java concurrency instead of owning threads and wakeups | Lone p50 stayed 35 ms; ten-session throughput 195 to 182 checks/s in one run, treated as the same medians. Replaced by the next row. | `1c3123f` |
+| `ThreadPoolExecutor` with priority queue and lanes | Reuse Java concurrency instead of owning threads and wakeups | Lone p50 stayed 35 ms; ten-session throughput 195 to 182 checks/s in one run, which is within noise. | `1c3123f` |
 | Pool with lanes over a fixed thread pool | Avoid removing queued lane work to let urgent jobs overtake it | Handoff 5.4 versus 5.2 to 5.5 µs; ten-session throughput 185 versus 182 checks/s. Same speed with simpler lane scheduling. | `911cd61` |
-| tomlj instead of regex catalog parsing | Regex skipped rich versions | Parse 146 µs to 2.7 ms, once per catalog change; correctness and reuse win over a handwritten parser. | `85f9b77` |
-| Hourly HdrHistogram metrics in SQLite | Real sessions may differ from benchmark traffic | Map lookup and wait-free recording; no isolated whole-check cost established. | `9330e1a` |
-| Kotlin collections and explicit locks | Prefer Kotlin idioms, lists and explicit concurrency | Same speed: ten sessions 181.9 to 188.9 checks/s, p50 39 to 38 ms; no causal gain claimed. | `58be505` |
+| tomlj instead of regex catalog parsing | Regex skipped rich versions | Parsing went from 146 µs to 2.7 ms, once per catalog change. Kept because it reads rich versions correctly. | `85f9b77` |
+| Hourly HdrHistogram metrics in SQLite | Real sessions may differ from benchmark traffic | Recording is a map lookup and a wait-free update. Its cost per check was not measured. | `9330e1a` |
+| Kotlin collections and explicit locks | Prefer Kotlin idioms, lists and explicit concurrency | Same speed: ten sessions 181.9 to 188.9 checks/s, p50 39 to 38 ms. | `58be505` |
 | Shared `Places` pool on `ConcurrentHashMap` | Replace locks guarding one map and duplicate eviction code | Same speed: 188.9 to 193.4 checks/s, p50 38 to 37 ms. Session acquisition and removal are atomic per key. | `e02949d` |
-| Record compiler-session builds and edit-reply completeness | Synthetic traffic cannot establish how often agents wait for setup or late analyses | Metrics distinguish build reasons and demand; no speed claim. | `f8b9e5f` |
-| Discover source sets from lint models | Models name covered source directories and test flags | Test fixtures: lint and typed detekt 0 to 115 OK of 120; Android tests: lint 0 to 86 OK, typed detekt 0 to 18 OK. No speed claim. | `059adf4` |
+| Record compiler-session builds and edit-reply completeness | Synthetic traffic cannot establish how often agents wait for setup or late analyses | The metrics now say why a session was built and whether a hook was waiting for it. No effect on speed. | `f8b9e5f` |
+| Discover source sets from lint models | Models name covered source directories and test flags | Test fixtures: lint and detekt with type resolution 0 to 115 OK of 120; Android tests: lint 0 to 86 OK, detekt with type resolution 0 to 18 OK. No effect on speed. | `059adf4` |
 
-The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found equal latency: 52/75/85 and 52/77/88 ms versus 54/76/84 and 50/76/84 ms. The apparent 36 to 53 ms regression was machine state.
+The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found equal latency: 52/75/85 and 52/77/88 ms versus 54/76/84 and 50/76/84 ms. What had looked like a regression from 36 to 53 ms was the state of the machine.
 
 ### Tried and dropped
 
 | Attempt | Why | Result | Commit |
 |---|---|---|---|
-| GraalVM or native image | Asked whether it could make frequent checks faster | Discussed; no implementation or measurement recorded. The worker remains on HotSpot. | |
-| Class data sharing | Reduce cold class loading | On JDK 21, cold start 795 to 355 ms; no current launcher archive. | |
-| Serial GC and early JVM flags | Avoid AppKit and numerous GC threads, bound memory | Proposed in the early stack; no Serial GC result recorded. Headless mode and heap bounds remain; G1 is current. | |
-| Aggressive soft-reference expiry | Reduce retained compiler state and GC work | At 1 ms/MB ten sessions improved 100.2 to 112.3 checks/s in the early matrix, but the first check after idle rose from 340 to 731 ms. Default policy retained. | |
-| Soft-reference expiry at 50 ms/MB | Check an intermediate policy | Early ten-session throughput 92.9 checks/s, wall 97 / 161 / 301 ms, pauses 7.8%; default soft-reference policy retained. | |
+| GraalVM or native image | Asked whether it could make frequent checks faster | Discussed, not tried. The worker runs on HotSpot. | |
+| Class data sharing | Reduce cold class loading | On JDK 21, cold start went from 795 to 355 ms. The launcher does not use an archive. | |
+| Serial GC and early JVM flags | Avoid AppKit and numerous GC threads, bound memory | Serial GC was proposed early and never measured. Headless mode and the heap bounds stayed, on G1. | |
+| Aggressive soft-reference expiry | Reduce retained compiler state and GC work | At 1 ms/MB ten sessions improved 100.2 to 112.3 checks/s in the early matrix, but the first check after idle rose from 340 to 731 ms. Kept the default. | |
+| Soft-reference expiry at 50 ms/MB | Check an intermediate policy | Early ten-session throughput 92.9 checks/s, wall 97 / 161 / 301 ms, pauses 7.8%. Kept the default. | |
 | Larger heap before request-cache release | Relieve old-generation pressure | Early 3 GB: 109.9 checks/s versus 100.2 at 2 GB; 4 GB with aggressive soft refs 119.1, resident 5178 MB. Later 3 GB gave no gain, so 2 GB stays. | |
 | Forced young generation and survivor sizing | Reduce collection overhead | Early ten-session 50 to 70% young: 92.4 checks/s; survivors one third: 85.6 and 16.2% pauses. Worse than default G1 sizing. Later young-generation floor also gave no gain. | |
 | ZGC | Try concurrent collection | Early 3 GB ZGC: 33.3 checks/s, wall 219 / 560 / 1307 ms at ten sessions. Dropped. | |
@@ -451,12 +462,12 @@ The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found e
 | Most-recently-idle thread wakeups in a handwritten pool | Reuse hot threads and wake only startable jobs | Handoff 4.0 versus Java executor's 5.4 µs; no whole-check difference. Thread ownership moved to Java concurrency. | `9f88e22`, replaced by `1c3123f` |
 | 16 or 24 repo-check threads instead of 8 | Speed up concurrent stops | No stop improvement; 24 raised concurrent file-check p90 from 112 to 283 ms during four stops. | `9f88e22` |
 | Memory-mapped baselines | Avoid reading and copying baseline data | First 25 MB slice 33,278 versus 21,773 µs; new slice 109 versus 154 µs with all baselines mapped. Dropped. | |
-| Duty-cycled busy thread | Keep cores fast with less CPU | Only continuous busy work retained the fast state; arithmetic results are above. | |
-| Defer compiler diagnostics until findings need them | Diagnostics were 51.4% of typed detekt | Still 20 ms/check. Cost moved to rules: `UnreachableCode` 6.9% to 20.2%, `NoNameShadowing` 0.8% to 12.4%. Ten sessions 183.3 versus 171.0 checks/s was noise. | `43275aa`, reverted by `0e5ca29` |
-| Look for rebuilt modules on every check | A rebuilt jar has to name a new kept session | About 900 file times per classpath at 7 to 10 µs each after a pause: 6 to 9 ms on a paced check. The worker looks after it answers instead. | |
-| Full-time busy thread | Keep cores fast between events | Two paced sessions 53 to 28 ms, but 41 against 40 ms back to back and no gain at ten sessions. Cost one core while agents worked; removed. | `e3db719`, removed by `68ac4cd` |
+| Duty-cycled busy thread | Keep cores fast with less CPU | Only a thread that is busy all the time keeps cores fast. See [After idle](#after-idle). | |
+| Defer compiler diagnostics until findings need them | Diagnostics were 51.4% of detekt with type resolution | Still 20 ms/check. Cost moved to rules: `UnreachableCode` 6.9% to 20.2%, `NoNameShadowing` 0.8% to 12.4%. Ten sessions 183.3 versus 171.0 checks/s was noise. | `43275aa`, reverted by `0e5ca29` |
+| Look for rebuilt modules on every check | A rebuilt jar has to name a new cached session | About 900 file times per classpath at 7 to 10 µs each after a pause: 6 to 9 ms on a paced check. The worker looks after it answers instead. | |
+| Full-time busy thread | Keep cores fast between events | Two paced sessions 53 to 28 ms, but 41 against 40 ms back to back and no gain at ten sessions. It cost one core while agents worked, so it was removed. | `e3db719`, removed by `68ac4cd` |
 | Young generation floor of 40%; heap 35 to 50% free | Reduce collection overhead without fixing initial heap | 867 checks, 41 ms, 162 young collections and 14 cycles; 860 checks, 40 ms, 150 young collections and 12 cycles. Neither adopted. | `b6a491d` |
-| Pretouch | Fault in the heap at start | 997 checks in 40 s, 28 ms, 54 young collections, no cycles; ten sessions 3,286 in 30 s. Ready 0.65 s against 0.47 s, no gain; not adopted. | `b6a491d` |
+| Pretouch | Fault in the heap at start | 997 checks in 40 s, 28 ms, 54 young collections, no cycles; ten sessions 3,286 in 30 s. The worker was ready in 0.65 s against 0.47 s, with no gain. Not adopted. | `b6a491d` |
 | ZGC at 2 GB on the final build | Compare concurrent collection with G1 | 716 checks in 40 s, 50 ms, lint 49.3 ms, 3.1 GB resident; ten sessions 1,362 checks in 30 s. Cycles ran without pause; 3 GB not measured on this build. | `b6a491d` |
 | Thread quality-of-service classes (user-interactive) for analysis threads | Try to shorten checks after idle | No change to a check after idle | |
 | Helper threads starting work at the same moment as a check | Try to shorten checks after idle | No change to a check after idle | |
@@ -479,24 +490,24 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 
 | Where | Size | Status |
 |---|---|---|
-| Uncompiled siblings in test source sets | [Coverage sample](../docs/operating.md#limits): 68 of 120 Android tests and 20 of 120 unit tests lost type-aware findings | Passing sibling sources is not implemented |
-| Command-hook process starts | Claude Code session start and prompt, Codex session start: see current tables. About 30 ms is the harness shell before the launcher | HTTP and MCP hooks avoid process starts but cannot start an absent worker |
-| Planning after a pause | 3 ms | About 80 file stamps: Gradle-cache jars named by Spotless steps, bridges and settings |
-| A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | No tested process setting changed it |
-| Codex's reply after an edit | 61 ms against Claude Code's 39 ms | Applying Codex patches ahead of the write could close the gap; not implemented |
-| Stop with nothing changed | 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | A tree of about 60,000 files. `core.fsmonitor` is the repository owner's decision |
+| Sibling sources that are not compiled | In the [coverage sample](#coverage-by-source-set), 68 of 120 Android tests and 20 of 120 unit tests lost their type-aware findings | Passing sibling sources to the analyzers is not done |
+| Process starts in command hooks | 70 to 160 ms for Claude Code's session start and prompt and Codex's session start. About 30 ms of that is the shell the harness starts before the launcher runs | HTTP and MCP hooks start no process, but they cannot start a worker that is not running |
+| Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the bridges and the settings files |
+| A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
+| Codex's reply after an edit | 61 ms against Claude Code's 39 ms | Applying Codex's patch ahead of the write would close the gap. Not done |
+| Stop with nothing changed | 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
 | Stop after a change | About 0.6 s more for the slowest repo check | largeapp's checks already run side by side |
-| Run repo checks after shell changes, ahead of stop | Could move a stop after a command from 0.8 s to 0.2 s | Not implemented: a run uses 2.5 s of thread time and slowed other sessions from 27 / 53 ms to 40 / 85 ms |
-| Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT; startup analysis is not implemented |
-| Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | No further reuse implemented |
-| largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | Repository owner's decision |
-| New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's handler keeps 20 jars open; not addressed |
+| Repo checks ahead of the stop | Running them after each shell change would take a stop from 0.8 s to 0.2 s | Not done: a run uses 2.5 s of thread time and slowed other sessions from 27 / 53 ms to 40 / 85 ms |
+| Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT. The worker does not warm itself up at start |
+| Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
+| largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
+| New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's zip handler keeps only 20 jars open. Not addressed |
 
-The profiled `lint.xml` ignore under `all`, one regular expression, uses `find()` on each incident message and path before baseline filtering. On a 376-character message it cost 121.8 µs and on a 115-character path 11.35 µs; the same pattern without its leading and trailing wildcards cost 0.27 and 0.06 µs. No repository config was changed.
+largeapp's `lint.xml` ignores one regular expression under `all`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without its leading and trailing wildcards matches the same strings in 0.27 and 0.06 µs. largeapp's config was not changed.
 
 ## Tools
 
-Most analysis benchmarks supply synthetic content through the socket without editing files. `hooks.py` makes a real edit and restores it: use a worktree with no changes of its own. `jvm.sh` restarts the worker; profiling writes recordings under `var/tmp/`.
+Most scripts send content to the worker over its socket and leave files alone. `hooks.py` makes a real edit and puts the file back, so give it a worktree with no changes of its own. `jvm.sh` restarts the worker. Profiles are written under `var/tmp/`.
 
 | Script | Answers |
 |---|---|
@@ -524,7 +535,7 @@ Most analysis benchmarks supply synthetic content through the socket without edi
 
 ## Environment
 
-These are earlier environment experiments; they are not the current worktree timings.
+Experiments on the repository and the machine from earlier in the work. Their timings are not current.
 
 ### Repository state
 

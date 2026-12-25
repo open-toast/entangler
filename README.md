@@ -1,10 +1,10 @@
 # entangler
 
-Tells an AI coding agent which static-analysis failures its edit introduces, while it is editing. One warm worker per machine runs the repository's real analyzers without invoking Gradle for each check.
+Tells an AI coding agent which static-analysis failures its edit introduces, while it is editing. A background process runs the repository's own analyzers, and Claude Code and Codex hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
-Status: demo, tried on largeapp.
+Status: demo. Tried on largeapp and on this repository.
 
 ## Install
 
@@ -14,9 +14,9 @@ Requires macOS and JDK 27.
 bin/entangle install
 ```
 
-The first run builds entangler. It then works in every git checkout with a Gradle wrapper at its root. Claude Code needs no additional setup. When Codex next opens, choose `Trust all and continue` for the hooks, once in each Codex home. `bin/entangle report` shows what sessions were told.
+The first run builds entangler. After that it works in every git checkout with a Gradle wrapper at its root. Claude Code needs no additional setup. Codex asks whether to trust the new hooks the next time it opens: choose `Trust all and continue`.
 
-To remove it:
+`bin/entangle report` shows what agents have been told. To uninstall:
 
 ```sh
 bin/entangle uninstall
@@ -29,45 +29,15 @@ bin/entangle stop
 bin/entangle update
 ```
 
-Pulls, builds beside the running worker, swaps the build in and writes the installed hooks again. The worker is down for about a second. When an update changes a hook, Codex asks about it the next time it opens: trust it again. The worker compares its build commit with `main` on `origin` at most once an hour.
+If an update changes the hooks, Codex asks you to trust them again.
 
 ## Why
 
-Share of static-analysis failures in a large project's pull request builds, by analyzer:
+In the 30 days to 2026-12-24, largeapp's PR builds reported several thousand code-quality rule failures across more than a hundred rules: Android lint about half, the two detekt modes most of the rest, repo checks a few percent. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
 
-## How it works for an agent
+## How it works
 
-Hooks are events sent by the agent harness. A session follows edits and shell commands across checkouts, including linked worktrees. The first changed file in an unsynced checkout starts a background [sync](docs/sync.md) to read the build's analysis wiring.
-
-Claude Code hook wall times, measured 2026-12-25 on an Apple M5 Max with JDK 27, across 12 sessions editing one largeapp file each:
-
-| Step | What the worker does | Wall p50 | p90 |
-|---|---|---|---|
-| Session start | Records starting repo-check results and tells the agent which Gradle tasks the analyzers repeat | 99.9 ms | 110.3 ms |
-| Prompt | Delivers late findings and, if sync finished after session start, the task guidance | 75.5 ms | 78.8 ms |
-| Read | Starts speculative analysis | 7.1 ms | 8.3 ms |
-| Before an edit | Keeps starting content and analyzes the proposed content | 6.8 ms | 8.8 ms |
-| After an edit | Waits for analysis and returns new findings | 38.6 ms | 92.6 ms |
-| Before a shell command | Delivers findings from earlier shell edits | 3.4 ms | 3.6 ms |
-| After a shell command | Starts looking for changed or committed files | 3.0 ms | 3.5 ms |
-| Before a shell command that asks Gradle for tasks the analyzers repeat | Reports what the branch introduces | 243.0 ms | 247.0 ms |
-| Stop, after the session changed a file | Rereads changed files and runs repo checks; blocks once with unresolved findings | 805.5 ms | 854.1 ms |
-| Stop again with nothing changed since | Reuses repo checks after reading the worktree's state | 212.0 ms | 214.0 ms |
-
-Every event has a 2 s pause before it except the reply after an edit, which follows the edit at once; the first round is excluded. Session start and prompt run the launcher so they can start an absent worker. Codex uses a persistent MCP connection for prompt and tool hooks, avoiding process starts; it has no read hook and starts analyzing new content after the edit.
-
-The four analyzers wired for these largeapp Kotlin files run side by side:
-
-| Analyzer | After a 2 s pause, p50 | Sent back to back, p50 |
-|---|---|---|
-| Spotless (ktlint) | 15.1 ms | 7.1 ms |
-| detekt | 16.4 ms | 7.7 ms |
-| detekt with type resolution | 46.4 ms | 29.9 ms |
-| Android lint | 62.6 ms | 41.8 ms |
-
-In 226 local agent transcripts the median pause before an edit is 9.6 s, so the 39 ms reply after an edit adds 0.4% to a step. The [performance record](bench/README.md#current-numbers) has the full measurements, including Codex and other file kinds.
-
-The agent receives:
+When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). After that entangler speaks only when an edit introduces a finding:
 
 ```text
 This repository's static analysis reports problems this edit introduced. Fix them now.
@@ -75,107 +45,140 @@ This repository's static analysis reports problems this edit introduced. Fix the
   <line>:<column> <analyzer> <rule>: <message>
 ```
 
-The task guidance tells the agent to use `bin/entangle check <file>...` for verification and run needed Gradle tasks, such as tests, by name. A shell command asking for repeated analysis still runs unchanged; guidance reports findings or says none were found. A stop can block once with unresolved findings, including ones already delivered. See [limits](docs/operating.md#limits) for coverage and withholding rules.
+- Findings the file already had are not reported.
+- A shell command always runs as the agent wrote it. If it asks Gradle for one of those tasks, the agent also gets a note with what the analyzers found in the files the branch changes.
+- If findings remain when the agent stops, the stop hook holds the turn once and lists them.
+
+What each hook does in Claude Code, and how long the agent waits for it:
+
+| Hook | What entangler does | Response time (p50 / p90) |
+|---|---|---|
+| Session start | Tells the agent which Gradle tasks to skip and starts the baseline repo checks | 99.9 / 110.3 ms |
+| Prompt | Passes on findings that arrived after the last tool call | 75.5 / 78.8 ms |
+| Read | Starts analyzing the file, in case an edit follows | 7.1 / 8.3 ms |
+| Before an edit | Starts analyzing the new content | 6.8 / 8.8 ms |
+| After an edit | Replies with the findings the edit introduced | 38.6 / 92.6 ms |
+| Before a shell command | Passes on findings in files that earlier commands changed | 3.4 / 3.6 ms |
+| After a shell command | Starts looking for files the command changed | 3.0 / 3.5 ms |
+| Before a shell command that runs those Gradle tasks | Adds the note about the branch's findings | 243.0 / 247.0 ms |
+| Stop after a change | Rechecks the changed files and runs the repo checks | 805.5 / 854.1 ms |
+| Stop with nothing changed since the last one | Reuses the repo-check results | 212.0 / 214.0 ms |
+
+Analysis starts before the edit is written, so the reply after an edit waits less than a whole check takes:
+
+| Analyzer | File | Response time (p50 / p90) |
+|---|---|---|
+| Spotless (ktlint) | largeapp `.kt` | 15.1 / 37.8 ms |
+| detekt | largeapp `.kt` | 16.4 / 37.3 ms |
+| detekt with type resolution | largeapp `.kt` | 46.4 / 161.8 ms |
+| Android lint | largeapp `.kt` | 62.6 / 200.2 ms |
+| Spotless (buf format) | entangler `.proto` | 51.8 / 54.5 ms |
+| buf lint | entangler `.proto` | 60.5 / 62.4 ms |
+
+largeapp's repo checks take about 0.6 s together. They run in the background when a session first touches a checkout, and again at a stop.
+
+Measured 2026-12-25 on an Apple M5 Max with JDK 27. The hook times are from 12 sessions that each edit one Kotlin file in largeapp. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 39 ms reply adds 0.4%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
+
+Hooks reach one background process per machine, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket.
 
 ```mermaid
 flowchart TB
     subgraph HARNESS["Agent harnesses"]
-        CC["Claude Code<br/>http and command hooks"]
-        CX["Codex<br/>mcp_tool and command hooks"]
-        CLI["bin/entangle<br/>command hooks, check, status, report"]
+        CC["Claude Code"]
+        CX["Codex"]
     end
 
-    subgraph WORKER["Worker: one warm JVM per machine"]
-        subgraph TRANSPORT["Transport"]
-            HTTP["Loopback HTTP"]
-            SOCK["Unix socket<br/>MCP and line protocol"]
+    subgraph BIN["bin"]
+        CLI["entangle<br/>commands and command hooks,<br/>starts the worker"]
+        MCP["entangle-mcp<br/>Codex's MCP connection"]
+    end
+
+    subgraph WORKER["Worker: one JVM per machine"]
+        HTTP["Loopback HTTP"]
+        SOCK["Unix socket"]
+        GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
+        SCHED["Scheduler<br/>cached results, identical requests share one run"]
+        POOL["Pool<br/>urgent jobs first,<br/>one job at a time per compiler session"]
+        subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
+            SP["Spotless bridge<br/>the build's own steps and libraries"]
+            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions"]
+            LI["lint bridge<br/>cached compiler sessions"]
+            BU["buf<br/>the build's executable,<br/>one process per run"]
         end
-        GUIDE["Guidance<br/>session state, starting vs current content,<br/>what to wait for and what to say"]
-        SCHED["Scheduler<br/>cached results, shared in-flight runs"]
-        POOL["Pool<br/>the most urgent job whose lane is free"]
-        subgraph ANALYZERS["Analyzers: one isolated class loader each"]
-            SP["Spotless<br/>the build's own steps"]
-            BU["buf<br/>the build's own executable,<br/>a process per run"]
-            DL["detekt"]
-            DT["detekt with type resolution<br/>kept sessions, a lane each"]
-            LI["Android lint<br/>kept sessions, a lane each"]
-        end
-        RC["Repo checks<br/>own pool, a job per check"]
-        WS["Workspace<br/>Gradle wiring, worktrees, lint-model classpaths,<br/>sliced baselines, analyzer jars"]
+        RC["Repo checks<br/>largeapp only"]
+        WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
         CACHE[("Results<br/>Caffeine in front of SQLite")]
-        LOG[("Event log")]
-        METRICS[("Metrics<br/>hourly histograms in SQLite")]
+        LOG[("Event log and metrics")]
     end
 
-    subgraph REPO["Repository worktrees"]
-        GR["Gradle<br/>asked how each project wires the analyzers"]
-        SRC["Configs, baselines, version catalog"]
-        OUT["Build outputs<br/>lint models, module jars and class directories, rule jars"]
+    subgraph REPO["A checkout and its repository's other worktrees"]
+        GR["Gradle with the sync plugin<br/>says which analyzers cover which files"]
+        SRC["Sources, configs, baselines, version catalog"]
+        OUT["Build outputs<br/>lint models, module jars and classes, rule jars"]
     end
 
-    CC --> HTTP
-    CC --> CLI
-    CX --> SOCK
-    CX --> CLI
+    CC -- "tool and stop hooks" --> HTTP
+    CC -- "session start, prompt" --> CLI
+    CX -- "session start" --> CLI
+    CX -- "other hooks" --> MCP
     CLI --> SOCK
+    MCP --> SOCK
     HTTP --> GUIDE
     SOCK --> GUIDE
     GUIDE --> SCHED
     GUIDE --> RC
     GUIDE --> LOG
-    GUIDE --> METRICS
-    SCHED --> METRICS
+    SCHED --> LOG
     SCHED --> CACHE
     SCHED --> POOL
     POOL --> SP
-    POOL --> BU
-    POOL --> DL
     POOL --> DT
     POOL --> LI
+    POOL --> BU
     SP --> WS
-    BU --> WS
-    DL --> WS
     DT --> WS
     LI --> WS
+    BU --> WS
     RC --> WS
-    WS --> GR
+    WS -- "sync" --> GR
     WS --> SRC
     WS --> OUT
 ```
 
 ## Design principles
 
-- Run the real analyzers with the repository's rules.
-- Read file-analysis wiring from the build.
-- Share one warm worker per machine.
-- Start analysis before the agent needs its answer.
+- Run the real analyzers, with the rules, configuration and baselines of the checkout being edited.
+- Learn from the Gradle build which analyzers cover a file, not from a second configuration.
+- One background process per machine, shared by every session and checkout.
+- Start analyzing before the answer is needed.
 - Report only what the session introduced.
-- Advise: tell the agent what the analyzers find and leave its commands as it wrote them.
-- Fail open on errors and timeouts.
-- Keep analysis state outside target worktrees.
+- Advise: commands run as the agent wrote them.
+- Fail open: after an error or a timeout the agent hears nothing.
+- Keep entangler's state out of the repositories it checks.
 
 ## What it runs
 
-| Worker name | Check | Runs here as | Worktree inputs |
-|---|---|---|---|
-| `spotless` | Spotless | The steps the build configured, on the build's own Spotless | `.editorconfig` and the rule set jars a step names |
-| `buf` | buf | `buf lint`, and `buf format` where the build enforces it, with the build's own executable | buf's settings and the rest of the workspace's protobuf |
-| `detekt` | detekt | In-memory syntax analysis | Configs, baseline, custom and compose rules |
-| `detekt-tr` | detekt with type resolution | Analysis with kept compiler state | The above and the module classpath |
-| `lint` | Android lint | One-file command-line analysis with kept compiler state | Lint configs, baseline, custom checks and model options |
-| `repo-check` | The host project's whole-repository checks | The repository's check classes | Built `repo-checks` distribution |
+| Check | How it runs here | What it reads from the checkout |
+|---|---|---|
+| Spotless | The steps the build configured (ktlint, buf format and so on), on the build's own Spotless | `.editorconfig` and any rule set jars a step names |
+| buf | `buf lint`, and `buf format` where the build enforces it, with the build's buf executable | buf's configuration and the rest of the workspace's protobuf |
+| detekt | In memory, syntax only | Configs, baseline, custom and Compose rules |
+| detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |
+| Android lint | Lint's command-line flow for one file, on a cached compiler session | Lint config, baseline, custom checks and lint models |
+| Repo checks | largeapp only: the whole-repository checks its PR build runs, loaded from the built `repo-checks` distribution | The whole checkout |
 
-Each file gets the analyzers its build wires for it. Type-aware analysis needs built lint models and compiled outputs in a worktree of the same repository. [Sync](docs/sync.md) describes how wiring is read; [worker](worker/README.md#workspace-workspace) describes build-output reuse.
+A [sync](sync/README.md) asks Gradle once per build which of these cover which files. The two type-aware analyzers need a built checkout: lint models and compiled classes, from this worktree or another worktree of the same repository.
 
 ## Where to read more
 
-- [Operating](docs/operating.md): updating, uninstalling, commands, settings, metrics, stored state and limits.
-- [Worker](worker/README.md): packages, scheduling, compiler sessions and classpaths.
-- [Detekt bridge](bridge-detekt/README.md): detekt protocol and shared compiler helpers.
-- [Lint bridge](bridge-lint/README.md): lint protocol and compiler reuse.
-- [Spotless bridge](bridge-spotless/README.md): how the build's steps are run, and the protocol.
-- [Sync](docs/sync.md): what is read from Gradle, when, and where it is kept.
-- [Performance record](bench/README.md): measurements, profiles and optimization history.
-- [Regression tests](regression/README.md): tests that run only locally, against a built worktree of largeapp.
+Each directory documents its own code.
+
+- [bin](bin/README.md): commands, settings and JVM options.
+- [worker](worker/README.md): how the worker is put together, what it stores, its metrics and its limits.
+- [sync](sync/README.md): what is read from Gradle, and when.
+- [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
+- [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
+- [regression](regression/README.md): tests that need a built worktree of a large Android project.
+- [buildSrc](buildSrc/README.md): how the build is set up.

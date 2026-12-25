@@ -1,6 +1,6 @@
 /*
  * Applies the plugin that reports how each project of a build wires its static analysis. The worker names the jar that holds
- * it with -Dentangler.classpath. docs/sync.md describes the model.
+ * it with -Dentangler.classpath. README.md describes the model.
  */
 initscript {
     dependencies {
