@@ -42,6 +42,8 @@ private const val MARKED = "class B {\n    val b = name!!\n}\n"
 private const val CLEAN = "class C\n"
 private const val BROKEN = "class A {\n    val old = name!!\n    broken\n}\n"
 private const val SHELL = ""","tool_name":"Bash","tool_input":{"command":"python3 rewrite.py"}"""
+private const val SEARCH = ""","tool_name":"Grep","tool_input":{"pattern":"name"}"""
+private const val LATER = "app/src/Later.kt"
 private const val GRADLE = ""","tool_name":"Bash","tool_input":{"command":"./gradlew detekt"}"""
 private const val SPACED = "app/src/Two Words.kt"
 private val TWENTY = "class A {\n" + "    val a = name!!\n".repeat(20) + "}\n"
@@ -359,6 +361,45 @@ class GuidanceTest {
         hook("Stop")
 
         assertThat(parseObject(events.file.readLines().last())!!.list("analyses")).isEmpty()
+    }
+
+    @Test
+    fun `rechecks the checkout at turn end only if a tool could have changed a file unnoticed`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        var told = false
+        await {
+            told = told || OTHER in hook("PreToolUse", SHELL)
+            told
+        }
+        synced.main.resolve(LATER).writeText(MARKED)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+
+        val afterAnEdit = parseObject(hook("Stop"))!!.str("reason")
+        hook("PostToolUse", SEARCH)
+        val afterASearch = parseObject(hook("Stop"))!!.str("reason")
+
+        assertThat(afterAnEdit).contains(OTHER)
+        assertThat(afterAnEdit).contains("3:1 detekt Marked")
+        assertThat(afterAnEdit).doesNotContain(LATER)
+        assertThat(afterASearch).contains(LATER)
+    }
+
+    @Test
+    fun `retries a failed git check at turn end`() {
+        sync()
+        hook("SessionStart")
+        val merging = synced.main.resolve(".git/MERGE_HEAD").also { it.writeText("") }
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        Files.delete(merging)
+
+        assertThat(parseObject(hook("Stop"))!!.str("reason")).contains(OTHER)
     }
 
     @Test

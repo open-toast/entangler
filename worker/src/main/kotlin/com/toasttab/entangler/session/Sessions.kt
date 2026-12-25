@@ -91,6 +91,8 @@ internal class Checkout(
     val seen = mutableMapOf<String, FileTime>()
 
     var survey: CompletableFuture<Survey?>? = null
+
+    var looked = false
 }
 
 internal class Session {

@@ -89,6 +89,9 @@ internal class Guidance(
                             1
                         )
                     }
+                    if (event.editedFiles().isEmpty() && event.readFile() == null) {
+                        session.checkouts.values.forEach { it.looked = false }
+                    }
                     if (event.command != null) {
                         concerned.forEach { look(session, it) }
                     }
@@ -168,7 +171,11 @@ internal class Guidance(
 
     private fun stop(session: Session, record: Record, fresh: MutableList<Told>): String? {
         val asked = monotonic()
-        val looks = session.checkouts.values.map { it to survey(it) }
+        val looks =
+            session.checkouts.values.mapNotNull { checkout ->
+                val look = if (checkout.looked) checkout.survey else survey(checkout)
+                look?.let { checkout to it }
+            }
         looks.forEach { (checkout, look) ->
             checkout.survey = null
             adopt(session, checkout, look.join())
@@ -269,6 +276,7 @@ internal class Guidance(
     }
 
     private fun survey(checkout: Checkout): CompletableFuture<Survey?> {
+        checkout.looked = true
         val since = checkout.commit
         val seen = checkout.seen.toMap()
         val entered = FileTime.from(checkout.entered)
@@ -276,6 +284,7 @@ internal class Guidance(
     }
 
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
+        checkout.looked = checkout.looked && survey?.whole == true
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         checkout.seen += survey.modified

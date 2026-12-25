@@ -8,8 +8,10 @@ endpoint for the rest. For Codex it is the launcher in a login shell for the ses
 Each event has a pause before it, as an agent has, except the one after an edit, which follows the edit at once.
 
 The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes of
-its own. The first round is left out. The second table is the same events, with the same pauses, in a directory that is no
-checkout, so the worker has nothing to do: what the transport alone costs.
+its own. The first round is left out. A session ends twice: once after a shell command, when the worker has already looked
+through the checkout, and once after a tool call that could have changed a file unseen, when it looks again. The second table
+is the same events, with the same pauses, in a directory that is no checkout, so the worker has nothing to do: what the
+transport alone costs.
 """
 import argparse
 import json
@@ -26,6 +28,7 @@ import client
 MCP_LAUNCHER = os.path.join(client.HOME, "bin", "entangle-mcp")
 GRADLE = "./gradlew spotlessCheck detekt"
 LOOK = "git status --short"
+SEARCH = {"tool_name": "Grep", "tool_input": {"pattern": "bench"}}
 
 
 class Claude:
@@ -118,6 +121,8 @@ def session(harness, cwd, path, think, quiet):
         ("After a shell command", harness.tool, shell("PostToolUse", LOOK), True),
         ("Before a shell command that runs Gradle's analyzer tasks", harness.tool, shell("PreToolUse", GRADLE), True),
         ("Stop", harness.tool, {"hook_event_name": "Stop"}, True),
+        ("After a tool call the worker cannot follow", harness.tool, {"hook_event_name": "PostToolUse", **SEARCH}, True),
+        ("Stop after such a call", harness.tool, {"hook_event_name": "Stop"}, True),
     ]
     measured = []
     try:
