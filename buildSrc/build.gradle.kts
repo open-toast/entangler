@@ -23,5 +23,4 @@ dependencies {
     implementation(libs.kotlinx.benchmark.plugin)
     implementation(libs.protokt.gradlePlugin)
     implementation(libs.spotless.gradlePlugin)
-
 }

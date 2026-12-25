@@ -143,6 +143,7 @@ sqlite3 -readonly var/metrics/metrics.sqlite \
 ## Working on entangler
 
 - Build logic lives in `buildSrc`. Each `entangler.*` convention plugin is a few calls to functions that own one library's configuration: `lintKotlin`, `lintProtobuf`, `lintVersionCatalog`, `kotlinModule`, `generateProtobuf` and `benchmarks`. The build runs with the configuration cache and isolated projects.
+- Spotless formats Kotlin and Kotlin scripts with ktlint, protobuf with buf, and the version catalog. Kotlin lines run up to 145 characters, and no rule set beyond ktlint's own is used. The buf plugin lints protobuf under a shared buf configuration. `./gradlew check` runs all of it with the tests.
 - Tests are JUnit Jupiter tests with Truth assertions.
 - Entangler checks itself: after `bin/entangle install <entangler checkout>`, a session in that checkout gets Spotless's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
 
