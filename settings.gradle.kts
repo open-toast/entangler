@@ -9,6 +9,7 @@ rootProject.name = "entangler"
 
 include("bridge-detekt")
 include("bridge-lint")
+include("bridge-protocol")
 include("bridge-spotless")
 include("tools")
 include("worker")

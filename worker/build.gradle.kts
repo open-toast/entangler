@@ -4,8 +4,6 @@ plugins {
     id("entangler.benchmarks")
 }
 
-sharedSources("bridge-protocol")
-
 val bridges =
     configurations.create("bridges") {
         isCanBeConsumed = false
@@ -20,6 +18,7 @@ val syncPlugins =
 val ktlintFixture = toolClasspath("ktlintFixture")
 
 dependencies {
+    implementation(project(":bridge-protocol"))
     implementation(libs.caffeine)
     implementation(libs.hdrhistogram)
     implementation(libs.kotlinx.serialization.json)
