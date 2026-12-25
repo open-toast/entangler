@@ -18,6 +18,7 @@ import kotlin.io.path.writeText
 internal class Updates(
     stamp: String?,
     private val cache: Path,
+    private val launcher: Path,
     private val clock: InstantSource,
     private val lookup: () -> String?
 ) {
@@ -54,7 +55,9 @@ internal class Updates(
         if (installed == null || latest == null || latest == installed) {
             return null
         }
-        return "entangler on main (${latest.take(SHORT)}) differs from this installation (${installed.take(SHORT)})"
+        return "entangler on main (${latest.take(
+            SHORT
+        )}) differs from this installation (${installed.take(SHORT)}). To update, run: $launcher update"
     }
 
     fun tell(session: String): String? =

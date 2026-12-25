@@ -1,0 +1,72 @@
+package com.toasttab.entangler.cli
+
+import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.toMicros
+import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktrees
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.readText
+
+internal class Check(
+    private val worktrees: Worktrees,
+    private val wirings: Wirings,
+    private val scheduler: Scheduler,
+) {
+    fun print(file: Path): String {
+        val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
+        val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
+        wirings.need(worktree, relPath)
+        val analyses = scheduler.submit(Target(worktree, relPath, content))
+        return buildString {
+            append(relPath).append('\n')
+            for ((analyzer, future) in analyses) {
+                val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
+                val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.took.toMicros() / MICROS_PER_MILLI)
+                append("  %-10s %-9s %-9s %s\n".format(analyzer, analysis.outcome, source, analysis.note.orEmpty()))
+                analysis.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
+            }
+        }
+    }
+
+    fun timings(path: String, content: String): String {
+        val (worktree, relPath) = worktrees.find(Path.of(path))
+            ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
+        val start = monotonic()
+        val analyses = scheduler.submit(Target(worktree, relPath, content))
+        val planned = monotonic()
+        val finished = ConcurrentHashMap<String, Duration>()
+        analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = monotonic() } }
+        return buildJsonObject {
+            put("path", relPath)
+            put("planMicros", (planned - start).toMicros())
+            putJsonArray("analyses") {
+                for ((analyzer, future) in analyses) {
+                    val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
+                    addJsonObject {
+                        put("analyzer", analyzer)
+                        put("outcome", analysis.outcome.name)
+                        put("cached", analysis.cached)
+                        put("runMicros", analysis.took.toMicros())
+                        put("totalMicros", ((finished[analyzer] ?: monotonic()) - start).toMicros())
+                        put("findings", analysis.findings.size)
+                        put("note", analysis.note)
+                        putJsonArray("found") { analysis.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
+                    }
+                }
+            }
+        }.toString()
+    }
+}
+
+private val LIMIT = Duration.ofMinutes(5)
+private const val MICROS_PER_MILLI = 1_000.0

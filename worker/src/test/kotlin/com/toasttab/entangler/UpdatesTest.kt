@@ -11,6 +11,10 @@ private val INSTALLED = "a".repeat(40)
 private val NEWER = "b".repeat(40)
 private val NEWEST = "c".repeat(40)
 private val HOUR = Duration.ofHours(1)
+private val LAUNCHER = Path.of("/opt/entangler/bin/entangle")
+
+private fun differs(main: String): String =
+    "entangler on main ($main) differs from this installation (aaaaaaa). To update, run: $LAUNCHER update"
 
 private class Repository(
     var main: String?
@@ -20,7 +24,7 @@ private class Repository(
     val cache: Path = Files.createTempDirectory("updates").resolve("var/update.json")
 
     fun updates(stamp: String?): Updates =
-        Updates(stamp, cache, { now }) {
+        Updates(stamp, cache, LAUNCHER, { now }) {
             lookups++
             main
         }
@@ -42,7 +46,7 @@ class UpdatesTest {
 
         updates.refresh()
 
-        assertThat(updates.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
+        assertThat(updates.difference()).isEqualTo(differs("bbbbbbb"))
     }
 
     @Test
@@ -59,7 +63,7 @@ class UpdatesTest {
         updates.refresh()
 
         assertThat(repository.lookups).isEqualTo(2)
-        assertThat(updates.difference()).isEqualTo("entangler on main (ccccccc) differs from this installation (aaaaaaa)")
+        assertThat(updates.difference()).isEqualTo(differs("ccccccc"))
     }
 
     @Test
@@ -74,7 +78,7 @@ class UpdatesTest {
         updates.refresh()
 
         assertThat(repository.lookups).isEqualTo(2)
-        assertThat(updates.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
+        assertThat(updates.difference()).isEqualTo(differs("bbbbbbb"))
     }
 
     @Test
@@ -86,7 +90,7 @@ class UpdatesTest {
         restarted.refresh()
 
         assertThat(repository.lookups).isEqualTo(1)
-        assertThat(restarted.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
+        assertThat(restarted.difference()).isEqualTo(differs("bbbbbbb"))
     }
 
     @Test
@@ -139,6 +143,6 @@ class UpdatesTest {
         repository.now += HOUR
         updates.refresh()
 
-        assertThat(updates.tell("one")).isEqualTo("entangler on main (ccccccc) differs from this installation (aaaaaaa)")
+        assertThat(updates.tell("one")).isEqualTo(differs("ccccccc"))
     }
 }
