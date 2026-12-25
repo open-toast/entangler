@@ -1,0 +1,172 @@
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.engine.Analysis
+import com.toasttab.entangler.engine.BufAnalyzer
+import com.toasttab.entangler.engine.Finding
+import com.toasttab.entangler.engine.Formatting
+import com.toasttab.entangler.engine.Outcome
+import com.toasttab.entangler.engine.Plan
+import com.toasttab.entangler.engine.SpotlessAnalyzer
+import com.toasttab.entangler.workspace.Worktree
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Test
+import kotlin.io.path.writeText
+
+private val PROJECTS = listOf("service", "local", "schema")
+
+private val repository: ProtobufRepository by lazy { protobufRepository }
+private val analyzer: BufAnalyzer by lazy { BufAnalyzer(repository.host) }
+
+private fun analysis(relPath: String, content: String, checkout: Worktree = repository.worktree): Analysis =
+    assertInstanceOf(Plan.Run::class.java, analyzer.plan(repository.target(relPath, content, checkout))).body()
+
+private fun findings(relPath: String, content: String): List<Finding> =
+    analysis(relPath, content).also { assertWithMessage(it.note).that(it.outcome).isEqualTo(Outcome.OK) }.findings
+
+private fun unformatted(name: String, message: String = "Item"): String =
+    protobuf(name, message).replace("message $message {\n  string name = 1;\n}", "message  $message {   string name=1; }")
+
+class BufAnalyzerTest {
+    @Test
+    fun `protobuf that follows the build's buf config passes in every buf setup`() {
+        for (name in PROJECTS) {
+            assertWithMessage(name).that(findings(repository.item(name), protobuf(name))).isEmpty()
+        }
+    }
+
+    @Test
+    fun `reports buf lint findings with buf's rule names and locations`() {
+        for (name in PROJECTS) {
+            val reported = findings(repository.item(name), protobuf(name).replace("message Item", "message item"))
+
+            assertWithMessage(name).that(reported)
+                .containsExactly(Finding("buf", "MESSAGE_PASCAL_CASE", "Message name \"item\" should be PascalCase, such as \"Item\".", 5, 9))
+        }
+    }
+
+    @Test
+    fun `buf checks only protobuf in directories the build lints`() {
+        assertThat(
+            analyzer.plan(repository.target("$EXTRACTED/acme/shared/v1/shared.proto", protobuf("shared", "Shared")))
+        ).isEqualTo(Plan.NotApplicable)
+        assertThat(analyzer.plan(repository.target("service/build.gradle", "plugins {}\n"))).isEqualTo(Plan.NotApplicable)
+        assertThat(analyzer.plan(repository.target("unbuilt/acme/unbuilt/v1/item.proto", protobuf("unbuilt")))).isEqualTo(Plan.NotApplicable)
+    }
+
+    @Test
+    fun `reports buf's compile errors for invalid protobuf`() {
+        val reported = findings(repository.item("schema"), protobuf("schema").replace("string name = 1;", "string name = 1"))
+
+        assertThat(reported.map { it.rule }).containsExactly("COMPILE")
+        assertThat(reported.single().line).isEqualTo(7)
+    }
+
+    @Test
+    fun `resolves imports from dependency protobuf files extracted by the build`() {
+        val importing =
+            protobuf(
+                "service"
+            ).replace("message Item {\n", "import \"acme/shared/v1/shared.proto\";\n\nmessage Item {\n  acme.shared.v1.Shared shared = 2;\n")
+
+        assertThat(findings(repository.item("service"), importing)).isEmpty()
+    }
+
+    @Test
+    fun `ignores import failures when no worktree has extracted the dependency protobuf files`() {
+        val importing =
+            protobuf(
+                "local"
+            ).replace("message Item {\n", "import \"acme/shared/v1/shared.proto\";\n\nmessage Item {\n  acme.shared.v1.Shared shared = 2;\n")
+        val degraded = analysis(repository.item("local"), importing)
+
+        assertThat(degraded.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(degraded.findings).isEmpty()
+        assertThat(degraded.note).startsWith("no worktree has built ")
+        assertThat(degraded.note).contains("local/build/extracted-include-protos/main")
+    }
+
+    @Test
+    fun `reports the first line buf would change when the build checks formatting with buf`() {
+        for (name in listOf("local", "schema")) {
+            val reported = findings(repository.item(name), unformatted(name))
+
+            assertWithMessage(name).that(reported)
+                .containsExactly(
+                    Finding("buf", "format", "buf would rewrite this file, starting at this line, which would read: message Item {", 5, 0)
+                )
+        }
+    }
+
+    @Test
+    fun `when Spotless handles formatting, its buf step checks the supplied content instead of the disk file`() {
+        val item = repository.item("service")
+        val content = unformatted("service", "Other")
+        val checked = assertInstanceOf(Plan.Run::class.java, SpotlessAnalyzer(repository.host).plan(repository.target(item, content))).body()
+
+        assertThat(findings(item, content)).isEmpty()
+        assertWithMessage(checked.note).that(checked.outcome).isEqualTo(Outcome.OK)
+        assertThat(checked.findings)
+            .containsExactly(
+                Finding(
+                    "spotless",
+                    "format",
+                    "Spotless's buf would rewrite this file, starting at this line, which would read: message Other {",
+                    5,
+                    0
+                )
+            )
+    }
+
+    @Test
+    fun `Spotless's buf step leaves formatted content alone regardless of the file on disk`() {
+        val linked = repository.linked()
+        val item = repository.item("service")
+        linked.root.resolve(item).writeText(unformatted("service", "Other"))
+        val checked = assertInstanceOf(
+            Plan.Run::class.java,
+            SpotlessAnalyzer(repository.host).plan(repository.target(item, protobuf("service"), linked))
+        ).body()
+
+        assertWithMessage(checked.note).that(checked.outcome).isEqualTo(Outcome.OK)
+        assertThat(checked.findings).isEmpty()
+    }
+
+    @Test
+    fun `formats with buf when the build does and leaves formatting to Spotless otherwise`() {
+        val service = repository.target(repository.item("service"), unformatted("service", "Other"))
+        val formatted = analyzer.format(repository.target(repository.item("schema"), unformatted("schema")))
+        val bySpotless = SpotlessAnalyzer(repository.host).format(service)
+
+        assertThat(assertInstanceOf(Formatting.Done::class.java, formatted).content).isEqualTo(protobuf("schema"))
+        assertThat(analyzer.format(service)).isEqualTo(Formatting.NotCovered)
+        assertThat(assertInstanceOf(Formatting.Done::class.java, bySpotless).content).isEqualTo(protobuf("service", "Other"))
+    }
+
+    @Test
+    fun `explains why buf could not format the content`() {
+        val broken = analyzer.format(repository.target(repository.item("schema"), "syntax = \"proto3\";\nmessage {\n"))
+
+        assertThat(assertInstanceOf(Formatting.Unable::class.java, broken).reason).startsWith("buf could not format the file: ")
+    }
+
+    @Test
+    fun `waits for sync when the buf config used to build the workspace changes`() {
+        val linked = repository.linked()
+        linked.root.resolve("local/buf.yaml").writeText(STANDARD_RULES.replace("STANDARD", "MINIMAL"))
+        val plan = analyzer.plan(repository.target(repository.item("local"), protobuf("local"), linked))
+
+        assertThat(assertInstanceOf(Plan.Skip::class.java, plan).reason).startsWith("local/buf.yaml changed since the build was synced")
+    }
+
+    @Test
+    fun `with only the buf plugin, lint uses the checkout's current buf config`() {
+        val linked = repository.linked()
+        linked.root.resolve("schema/buf.yaml").writeText("version: v2\nlint:\n  use:\n    - MINIMAL\n")
+        val lowercase = protobuf("schema").replace("message Item", "message item")
+
+        assertThat(analysis(repository.item("schema"), lowercase, linked).findings).isEmpty()
+        assertThat(findings(repository.item("schema"), lowercase).map { it.rule }).containsExactly("MESSAGE_PASCAL_CASE")
+    }
+}

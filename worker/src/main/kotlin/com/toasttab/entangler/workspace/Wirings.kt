@@ -152,7 +152,7 @@ internal class Wirings(
                     it.length > PORCELAIN_PREFIX
                 }.map { it.substring(PORCELAIN_PREFIX) }.sorted().joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
         val pinned =
-            follows.filter { it.tool == SPOTLESS }.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
+            follows.filter { it.tool in HELD }.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
                 .distinct().sorted().joinToString("\n")
         return sha256("$tracked\n$changed\n${disk.identity(listOf(home.syncScript))}\n$pinned").take(NAME_LENGTH)
     }
@@ -320,9 +320,15 @@ internal class Wirings(
                     }
             }.map { (tool, version) -> Triple(tool.key, tool.groups, version) }
         val loaded =
-            (projects.flatMap { it.obj("spotless")?.strings("lib").orEmpty() } + states.flatMap { it.strings("fetched") })
-                .mapNotNullTo(mutableSetOf()) { jar ->
-                    FETCHED.find(jar)?.let { Triple(SPOTLESS, listOf(it.groupValues[1]), it.groupValues[2]) }
+            (
+                (projects.flatMap { it.obj("spotless")?.strings("lib").orEmpty() } + states.flatMap { it.strings("fetched") }).map {
+                    SPOTLESS to
+                        it
+                } +
+                    projects.mapNotNull { it.obj("buf")?.str("exe") }.map { BUF to it }
+                )
+                .mapNotNullTo(mutableSetOf()) { (tool, file) ->
+                    FETCHED.find(file)?.let { Triple(tool, listOf(it.groupValues[1]), it.groupValues[2]) }
                 }
         val catalogs =
             listOf(if (build.isEmpty()) CATALOG else "$build/$CATALOG", CATALOG).distinct().filter { root.resolve(it).exists() }
@@ -346,6 +352,8 @@ private const val TASK = "entanglerModel"
 private const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
 private const val STATES = "states"
+
+private val HELD = setOf(SPOTLESS, BUF)
 
 private val FETCHED = Regex("/modules-2/files-2\\.1/([^/]+)/[^/]+/([^/]+)/[0-9a-f]+/[^/]+$")
 private const val ROOT_BUILD = "root"

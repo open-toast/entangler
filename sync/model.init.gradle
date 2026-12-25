@@ -2,13 +2,15 @@
  * Registers one task in every project of the build this is applied to. The task writes how the project's build wires its static
  * analysis, as JSON, into the directory named by -Dentangler.out. Paths inside the checkout named by -Dentangler.root are relative
  * to it. The model holds what the configured tasks, extensions and configurations already say: nothing is compiled or run, and the
- * only dependencies resolved are those of the Spotless steps, which Spotless resolves as it does for its own tasks.
+ * only dependencies resolved are those of the Spotless steps, which Spotless resolves as it does for its own tasks, and the buf
+ * executable and configuration of the buf plugin.
  * docs/sync.md describes the model.
  */
 
 /**
  * Writes a Spotless step so that it can be read in any checkout of the repository: a file inside this checkout is written as the
- * same path under MARK. Notes those files in `local` and the files outside the checkout, which Gradle fetched, in `fetched`.
+ * same path under MARK. Notes those files in `local` and the files outside the checkout, which Gradle fetched, in `fetched`. A
+ * step may hold a file as its path, so a string that names a file counts too.
  */
 class EntanglerFreezer extends ObjectOutputStream {
     static final String MARK = '/@entangler-checkout@'
@@ -38,6 +40,7 @@ class EntanglerFreezer extends ObjectOutputStream {
                 local << inside
                 return marked(inside)
             }
+            if (held.startsWith(File.separator) && new File(held).isFile()) { fetched << held }
         }
         held
     }
@@ -230,6 +233,43 @@ gradle.lifecycle.beforeProject { project ->
                 spotlessModel = [lib: lib.sort(), formats: formats]
             }
 
+            def buf = null
+            if (types['bufLint'] == 'build.buf.gradle.LintTask') {
+                // the getter of a Kotlin `internal` property carries the name of its module after a dollar sign
+                def held = { Object owner, String name ->
+                    def getter = "get${name.capitalize()}".toString()
+                    owner.class.methods.find { it.parameterCount == 0 && (it.name == getter || it.name.startsWith(getter + '$')) }.invoke(owner)
+                }
+                buf = [dir: rel(project.projectDir), modules: []]
+                try {
+                    def lintTask = get('bufLint')
+                    buf.exe = held(lintTask, 'bufExecutable').singleFile.path
+                    def config = held(lintTask, 'bufConfigFile').orNull
+                    if (config != null) {
+                        buf.config = rel(config)
+                        def digest = java.security.MessageDigest.getInstance('SHA-256')
+                        digest.update(config.bytes)
+                        buf.configHash = digest.digest().encodeHex().toString()
+                    }
+                    buf.format = get('bufFormatCheck').enabled
+                    buf.workspaceFile = held(lintTask, 'hasWorkspace').get()
+                    if (held(lintTask, 'hasProtobufGradlePlugin').get()) {
+                        if (held(lintTask, 'v1SyntaxOnly').get()) { throw new IllegalStateException('the build runs a buf older than 1.32.0, whose workspaces are not read here') }
+                        def loader = lintTask.class.classLoader
+                        def mangle = loader.loadClass('build.buf.gradle.ProtobufGradlePluginSupportKt').methods.find { it.name == 'makeMangledRelativizedPathStr' }
+                        def linted = held(lintTask, 'candidateProtoDirs').files
+                        buf.modules = held(get('writeWorkspaceYaml'), 'candidateProtoDirs').files.collect {
+                            [dir: rel(it), name: mangle.invoke(null, lintTask, it), linted: linted.contains(it)]
+                        }
+                        buf.workspace = loader.loadClass('build.buf.gradle.BufYamlGenerator').getDeclaredConstructor().newInstance().generate(config, buf.modules*.name)
+                    }
+                    (['bufLint'] + (buf.format ? ['bufFormatCheck', 'bufFormatApply'] : [])).findAll { types.containsKey(it) }.each { analysis[it] = 'buf' }
+                } catch (failure) {
+                    if (project.gradle.startParameter.offline) { throw failure }
+                    buf.unable = failure.toString().readLines().first().take(300)
+                }
+            }
+
             def heavy = [
                 'com.android.', 'org.jetbrains.kotlin.', 'com.google.devtools.ksp.', 'com.diffplug.', 'dev.detekt.', 'org.gradle.api.tasks.', 'org.gradle.jvm.',
                 'org.gradle.language.', 'org.gradle.testing.', 'org.gradle.api.plugins.', 'org.gradle.api.publish.', 'org.gradle.api.reporting.', 'org.gradle.buildinit.',
@@ -296,6 +336,7 @@ gradle.lifecycle.beforeProject { project ->
                 ],
                 lint: lint,
                 spotless: spotlessModel,
+                buf: buf,
                 offers: offers,
                 classes: classes,
                 tasks: tasks,

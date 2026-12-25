@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
+import com.toasttab.entangler.engine.BufAnalyzer
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Host
@@ -82,6 +83,7 @@ internal class Worker(
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
     private val pool = Pool("analysis", settings.threads, ::fail)
     private val spotless = SpotlessAnalyzer(host)
+    private val buf = BufAnalyzer(host)
     private val scheduler =
         Scheduler(
             analyzers =
@@ -89,6 +91,7 @@ internal class Worker(
                 LintAnalyzer(host),
                 DetektAnalyzer("detekt-tr", true, host, detektLoaders),
                 DetektAnalyzer("detekt", false, host, detektLoaders),
+                buf,
                 spotless,
             ),
             cache = cache,
@@ -224,8 +227,14 @@ internal class Worker(
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
         val target = Target(worktree, relPath, content)
+        val formatters = listOf(spotless::format, buf::format)
         val done =
-            when (val result = runCatching { spotless.format(target) }.getOrElse { return "$relPath: ${it.toString().take(240)}\n" }) {
+            when (
+                val result =
+                    runCatching { formatters.firstNotNullOfOrNull { format -> format(target).takeIf { it != Formatting.NotCovered } } }
+                        .getOrElse { return "$relPath: ${it.toString().take(240)}\n" }
+            ) {
+                null, Formatting.NotCovered -> return "$relPath: no formatter of the build covers this file\n"
                 is Formatting.Unable -> return "$relPath: ${result.reason}\n"
                 is Formatting.Done -> result
             }

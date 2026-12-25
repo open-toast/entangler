@@ -29,8 +29,10 @@ dependencies {
 
     testImplementation(gradleTestKit())
 
+    syncPlugins(libs.buf.gradlePlugin)
     syncPlugins(libs.detekt.gradlePlugin)
     syncPlugins(libs.kotlin.gradlePlugin)
+    syncPlugins(libs.protobuf.gradlePlugin)
     syncPlugins(libs.spotless.gradlePlugin)
 
     ktlintFixture(libs.ktlint.cli)
@@ -49,11 +51,15 @@ tasks.test {
     val bridgeJars: FileCollection = bridges
     val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
+    val bufExe: FileCollection = configurations.getByName("bufTool")
+    val buf = libs.versions.buf.asProvider().get()
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
     inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
     inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
     inputs.property("ktlint", ktlint)
+    inputs.files(bufExe).withPropertyName("bufExe").withPathSensitivity(PathSensitivity.NONE)
+    inputs.property("buf", buf)
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {
             listOf(
@@ -62,6 +68,8 @@ tasks.test {
                 "-Dentangler.bridges=${bridgeJars.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",
                 "-Dentangler.ktlint=$ktlint",
+                "-Dentangler.bufExe=${bufExe.singleFile}",
+                "-Dentangler.buf=$buf",
             )
         }
     )

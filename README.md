@@ -112,6 +112,7 @@ flowchart TB
         POOL["Pool<br/>the most urgent job whose lane is free"]
         subgraph ANALYZERS["Analyzers: one isolated class loader each"]
             SP["Spotless<br/>the build's own steps"]
+            BU["buf<br/>the build's own executable,<br/>a process per run"]
             DL["detekt"]
             DT["detekt with type resolution<br/>kept sessions, a lane each"]
             LI["Android lint<br/>kept sessions, a lane each"]
@@ -142,10 +143,12 @@ flowchart TB
     SCHED --> CACHE
     SCHED --> POOL
     POOL --> SP
+    POOL --> BU
     POOL --> DL
     POOL --> DT
     POOL --> LI
     SP --> WS
+    BU --> WS
     DL --> WS
     DT --> WS
     LI --> WS
@@ -171,6 +174,7 @@ flowchart TB
 | Check | Runs here as | Worktree inputs |
 |---|---|---|
 | Spotless | The steps the build configured, on the build's own Spotless | `.editorconfig` and the rule set jars a step names |
+| buf | `buf lint`, and `buf format` where the build enforces it, with the build's own executable on the workspace the buf plugin sets up | buf's settings and the rest of the workspace's protobuf |
 | detekt | In-memory syntax analysis | Configs, baseline, custom and compose rules |
 | detekt with type resolution | Analysis with kept compiler state | The above and the module classpath |
 | Android lint | One-file command-line analysis with kept compiler state | Lint configs, baseline, custom checks and model options |

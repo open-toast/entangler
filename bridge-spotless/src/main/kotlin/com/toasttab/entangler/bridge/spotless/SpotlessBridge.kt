@@ -16,18 +16,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * A bridge that runs the steps of one format in order using the build's version of Spotless. The sync serializes the steps
- * configured by the build, and the bridge deserializes them. Calls may overlap.
+ * A formatter that runs the steps of one Spotless format in the order configured by the build. It uses the build's version of
+ * Spotless and deserializes the steps saved during sync. Calls may overlap.
  *
- * The request supplies `content`, the file's real `path`, the checkout `root`, `ending` (the output line ending) and the ordered
- * `steps`. Each step has a `name`, an `id`, the serialized `bytes` and a `local` map from each checkout-relative path the step
- * references to the file to read instead.
+ * Each request supplies `content`, the file's real `path`, the checkout `root`, the output line ending (`ending`) and the
+ * ordered `steps`. Each step includes its `name`, `id`, serialized `bytes` from sync and a `local` map from checkout-relative
+ * paths to replacement files. For steps that read from disk instead of using the supplied content, `file` points to a copy of
+ * the content to read in place of `path`.
  *
- * The reply includes the formatted `content`, the names of the steps that changed it in `changed`, uncorrected issues in `lints`
- * and step failures in `failed`. Each lint gives the step, line in the formatted content, code and detail. Each failure names
- * the step that couldn't process the content and gives the reason.
- *
- * If a step can't be deserialized, the reply contains only `unable`, which explains why.
+ * The reply includes the formatted `content`, the names of steps that changed it (`changed`), uncorrected findings (`lints`) and
+ * steps that could not process the content (`failed`). Each lint gives the step, line in the formatted content, code and detail.
+ * Each failure gives the step and reason. If a step cannot be deserialized, the reply contains only `unable`, which explains
+ * why.
  */
 class SpotlessBridge :
     Bridge,
@@ -35,7 +35,8 @@ class SpotlessBridge :
     private class Asked(
         val name: String,
         val key: String,
-        val step: FormatterStep
+        val step: FormatterStep,
+        val file: File?
     )
 
     private val idle = ConcurrentHashMap<String, ConcurrentLinkedQueue<FormatterStep>>()
@@ -56,7 +57,7 @@ class SpotlessBridge :
                     } catch (failure: LinkageError) {
                         return mapOf("unable" to "${step["name"]}: $failure")
                     }
-                asked += Asked(step["name"] as String, key, thawed)
+                asked += Asked(step["name"] as String, key, thawed, (step["file"] as String?)?.let(::File))
             }
             return run(asked, request["content"] as String, File(request["path"] as String), request["ending"] as String)
         } finally {
@@ -73,7 +74,7 @@ class SpotlessBridge :
             saw += content
             thrown +=
                 try {
-                    val next = one.step.format(content, file)?.let(LineEnding::toUnix)
+                    val next = one.step.format(content, one.file ?: file)?.let(LineEnding::toUnix)
                     if (next != null && next != content) {
                         changed += one.name
                         content = next
@@ -87,8 +88,9 @@ class SpotlessBridge :
         val failed = mutableListOf<List<String>>()
         asked.forEachIndexed { index, one ->
             val first = thrown[index]
-            val failure = if (first == null || saw[index] == content) first else again(one.step, content, file)
-            val told = if (first == null) reported(one.step, content, file) else failure?.let(::lintsOf)
+            val handed = one.file ?: file
+            val failure = if (first == null || saw[index] == content) first else again(one.step, content, handed)
+            val told = if (first == null) reported(one.step, content, handed) else failure?.let(::lintsOf)
             when {
                 told != null -> told.forEach { lints += listOf(one.name, it.lineStart.toString(), it.shortCode, it.detail.replace('\n', ' ')) }
                 failure != null -> failed += listOf(one.name, failure.toString().lineSequence().first())

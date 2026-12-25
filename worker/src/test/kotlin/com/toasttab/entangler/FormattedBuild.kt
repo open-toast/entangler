@@ -22,7 +22,15 @@ internal val KTLINT: String = System.getProperty("entangler.ktlint")
 
 internal const val RULES = "com.example:rules:1.0"
 
-private fun publish(repository: Path, group: String, name: String, version: String, jar: Path?, needs: List<String>) {
+internal fun publish(
+    repository: Path,
+    group: String,
+    name: String,
+    version: String,
+    artifact: Path?,
+    needs: List<String>,
+    file: String = "$name-$version.jar"
+) {
     val directory = repository.resolve("${group.replace('.', '/')}/$name/$version").createDirectories()
     val needed =
         needs.joinToString("") { coordinate ->
@@ -40,11 +48,11 @@ private fun publish(repository: Path, group: String, name: String, version: Stri
 </project>
 """
     )
-    val published = directory.resolve("$name-$version.jar")
-    if (jar == null) {
+    val published = directory.resolve(file)
+    if (artifact == null) {
         JarOutputStream(published.outputStream()).close()
     } else {
-        Files.createSymbolicLink(published, jar)
+        Files.createSymbolicLink(published, artifact)
     }
 }
 

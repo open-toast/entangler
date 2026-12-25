@@ -137,6 +137,36 @@ internal class StepState(
     val fetched: List<String>
 )
 
+internal class BufModule(
+    val dir: String,
+    val name: String,
+    val linted: Boolean
+)
+
+internal class BufWiring(
+    val dir: String,
+    val exe: String?,
+    val config: String?,
+    val configHash: String?,
+    val formats: Boolean,
+    val workspaceFile: Boolean,
+    val modules: List<BufModule>,
+    val workspace: String?,
+    val unable: String?,
+) {
+    /**
+     * Returns the directory the build lints for the protobuf file at [relPath]. In a workspace, this is the containing module with the
+     * protobuf plugin. Otherwise it's the project directory. Returns null for other files or paths outside the linted directories.
+     */
+    fun holder(relPath: String): String? {
+        if (!relPath.endsWith(PROTO)) {
+            return null
+        }
+        val directories = if (workspace == null) listOf(dir) else modules.filter { it.linted }.map { it.dir }
+        return directories.firstOrNull { it.isEmpty() || relPath.startsWith("$it/") }
+    }
+}
+
 internal class ProjectWiring(
     val build: String,
     val path: String,
@@ -148,6 +178,7 @@ internal class ProjectWiring(
     val detekt: DetektWiring?,
     val lint: LintWiring?,
     val spotless: SpotlessWiring?,
+    val buf: BufWiring?,
     val offers: List<List<String>>,
     val classes: List<String>,
     val tasks: Map<String, Set<String>>,
@@ -225,6 +256,7 @@ internal class WiringReader {
             detekt = source.obj("detekt")?.let(::detekt),
             lint = source.obj("lint")?.let(::lint),
             spotless = source.obj("spotless")?.let(::spotless),
+            buf = source.obj("buf")?.let(::buf),
             offers = source.lists("offers"),
             classes = source.strings("classes"),
             tasks = source.obj("tasks")?.entries?.associate { (name, analyzers) ->
@@ -282,6 +314,21 @@ internal class WiringReader {
             },
         )
 
+    private fun buf(source: JsonObject): BufWiring =
+        BufWiring(
+            dir = shared(source.str("dir").orEmpty()),
+            exe = source.str("exe"),
+            config = source.str("config"),
+            configHash = source.str("configHash"),
+            formats = source.bool("format"),
+            workspaceFile = source.bool("workspaceFile"),
+            modules = source.list("modules").filterIsInstance<JsonObject>().map {
+                BufModule(shared(it.str("dir").orEmpty()), shared(it.str("name").orEmpty()), it.bool("linted"))
+            },
+            workspace = source.str("workspace"),
+            unable = source.str("unable"),
+        )
+
     private fun trees(source: JsonObject, key: String): List<Tree> =
         source.list(key).filterIsInstance<JsonObject>().map { Tree(shared(it.str("path").orEmpty()), patterns(it)) }
 
@@ -326,6 +373,8 @@ internal class TaskTable(
         val everything = Patterns(emptyList(), emptyList())
         val files = mutableMapOf<String, MutableSet<String>>()
         val formats = mutableMapOf<Pair<String, Patterns>, Tree>()
+        val bufSettings = Patterns(BUF_SETTINGS.map { "**/$it" }, emptyList())
+        val settings = mutableListOf<Tree>()
         for (project in projects) {
             project.detekt?.let { detekt ->
                 files.getOrPut("detekt") { sortedSetOf() } +=
@@ -340,17 +389,20 @@ internal class TaskTable(
             for (unread in project.spotless?.formats.orEmpty().filter { it.unable != null }.flatMap { it.targets }) {
                 formats.putIfAbsent(unread.path to unread.patterns, unread)
             }
+            project.buf?.let { buf ->
+                settings += Tree(buf.dir, bufSettings)
+                files.getOrPut(BUF) { sortedSetOf() } += listOfNotNull(buf.config?.takeIf { !it.startsWith('/') })
+            }
         }
         files.getOrPut(SPOTLESS) { sortedSetOf() } += states.flatMap { it.local }.mapNotNull(::sourceOf)
         reads =
             files.mapValues { (analyzer, paths) ->
-                paths.map { Tree(it, everything) } + if (analyzer ==
-                    SPOTLESS
-                ) {
-                    formats.values
-                } else {
-                    emptyList()
-                }
+                paths.map { Tree(it, everything) } +
+                    when (analyzer) {
+                        SPOTLESS -> formats.values
+                        BUF -> settings
+                        else -> emptyList()
+                    }
             }
     }
 
@@ -390,6 +442,9 @@ internal class Wiring(
         holding(relPath).firstNotNullOfOrNull { project ->
             project.spotless?.let { spotless -> spotless.formats(relPath).takeIf { it.isNotEmpty() }?.let { spotless to it } }
         }
+
+    fun buf(relPath: String): BufWiring? =
+        holding(relPath).firstNotNullOfOrNull { project -> project.buf?.takeIf { it.holder(relPath) != null } }
 
     fun state(id: String): StepState? =
         models.firstNotNullOfOrNull { it.states[id] }
@@ -457,7 +512,11 @@ internal class Wiring(
 
 internal const val NO_SCRIPT = "none"
 internal const val SPOTLESS = "spotless"
-private val ANALYZERS = listOf(SPOTLESS, "detekt", "detekt-tr", "lint")
+internal const val BUF = "buf"
+private val ANALYZERS = listOf(SPOTLESS, "detekt", "detekt-tr", "lint", BUF)
+private const val PROTO = ".proto"
+
+internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 private const val COMMON_PER_ANALYZER = 4
 
 private val LINT_ALSO_READS = listOf(".xml", ".toml", ".gradle", ".gradle.kts")

@@ -699,4 +699,4 @@ private const val MAX_REVIEWED = 400
 private const val MAX_REVIEWED_COMPILING = 40
 private val COMPILING = setOf("detekt-tr", "lint")
 private const val MAX_FILE_BYTES = 1_000_000L
-private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java")
+private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java", ".proto", ".toml")

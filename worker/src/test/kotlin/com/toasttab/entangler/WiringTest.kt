@@ -27,6 +27,7 @@ private const val BUILD =
         {"name": "toml", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["gradle/libs.versions.toml"]}], "steps": [],
          "unable": "no repository holds it"}
       ]},
+      "buf": {"dir": "", "exe": "/gradle/cache/buf.exe", "config": "buf.yaml", "configHash": "named", "format": true, "modules": []},
       "tasks": {"detekt": ["detekt"], "spotlessCheck": ["spotless"], "check": ["detekt", "spotless"]},
       "umbrellas": {"build": ["detekt", "spotless"]}
     },
@@ -47,7 +48,10 @@ private const val BUILD =
         {"name": "kotlinGradle", "ending": "WINDOWS", "encoding": "UTF-8", "targets": [{"path": "app", "includes": ["*.gradle.kts"]}],
          "steps": [{"name": "ktlint", "state": "held"}, {"name": "licenseHeader", "state": "other"}]}
       ]},
-      "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["spotless"]},
+      "buf": {"dir": "app", "exe": "/gradle/cache/buf.exe", "config": "/gradle/cache/buf-configuration.yaml", "workspace": "version: v2",
+        "modules": [{"dir": "app/src/main/proto", "name": "src-main-proto", "linted": true},
+                    {"dir": "app/build/extracted-include-protos/main", "name": "build-extracted--include--protos-main"}]},
+      "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["spotless"], "bufLint": ["buf"]},
       "umbrellas": {"check": ["detekt", "spotless", "lint"]}
     },
     {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "lint": {"agp": "9.6.0", "models": []}}
@@ -143,6 +147,19 @@ class WiringTest {
     }
 
     @Test
+    fun `uses the nearest project that lints the protobuf file's directory to run buf`() {
+        val wiring = Synced().wiring
+        val inModule = wiring.buf("app/src/main/proto/acme/v1/item.proto")!!
+
+        assertThat(inModule.dir to inModule.holder("app/src/main/proto/acme/v1/item.proto")).isEqualTo("app" to "app/src/main/proto")
+        assertThat(inModule.modules.map { it.name to it.linted })
+            .containsExactly("src-main-proto" to true, "build-extracted--include--protos-main" to false).inOrder()
+        assertThat(wiring.buf("app/build/extracted-include-protos/main/acme/v1/dependency.proto")!!.dir).isEmpty()
+        assertThat(wiring.buf("schema/acme/v1/item.proto")!!.holder("schema/acme/v1/item.proto")).isEmpty()
+        assertThat(wiring.buf(SOURCE)).isNull()
+    }
+
+    @Test
     fun `looks up each format step's state by its id`() {
         val wiring = Synced().wiring
         val (spotless, formats) = wiring.spotless("app/build.gradle.kts")!!
@@ -197,9 +214,9 @@ class WiringTest {
     fun `lists tasks that only repeat analyzer work`() {
         val tasks = Synced().wiring.tasks
 
-        assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck")
+        assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck", "bufLint")
         assertThat(tasks.covered["detektDebug"]).containsExactly("detekt-tr")
-        assertThat(tasks.common()).containsExactly("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug").inOrder()
+        assertThat(tasks.common()).containsExactly("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug", "bufLint").inOrder()
     }
 
     @Test
@@ -213,6 +230,17 @@ class WiringTest {
         assertThat(tasks.alsoReads(setOf("spotless"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml"))).isEqualTo("app/src/main/res/layout/a.xml")
         assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt"))).isNull()
+    }
+
+    @Test
+    fun `tracks buf settings as task inputs even though no analyzer checks their edits`() {
+        val tasks = Synced().wiring.tasks
+
+        assertThat(tasks.alsoReads(setOf("buf"), listOf("app/src/main/proto/acme/v1/item.proto", "buf.yaml"))).isEqualTo("buf.yaml")
+        assertThat(tasks.alsoReads(setOf("buf"), listOf("app/buf.lock"))).isEqualTo("app/buf.lock")
+        assertThat(tasks.alsoReads(setOf("buf"), listOf("schema/buf.work.yaml"))).isEqualTo("schema/buf.work.yaml")
+        assertThat(tasks.alsoReads(setOf("buf"), listOf("app/src/main/proto/acme/v1/item.proto"))).isNull()
+        assertThat(tasks.alsoReads(setOf("spotless"), listOf("buf.yaml"))).isNull()
     }
 
     @Test

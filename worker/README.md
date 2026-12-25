@@ -38,6 +38,7 @@ A lane names compiler state only one job may use at a time. Different lanes can 
 | Pool | Lanes over `Executors.newFixedThreadPool`; `running` and `startable` queues under one lock | Let Java own threads while choosing the most urgent job whose lane is free |
 | Type-aware lanes | One per kept compiler session | Protect mutable compiler state without serializing unrelated modules |
 | Spotless and syntax detekt | No lane on the bridge path | Their requests can overlap |
+| buf | No lane; each run starts the build's buf executable | A process holds no state between requests |
 | Backlog | Skip speculative work beyond 48 queued jobs | Bound work done ahead of need |
 
 The default pool is four thirds of available processors, bounded from 2 to 32. Short analyses can share busy processors rather than wait behind long ones. Repo checks use a separate pool so their concurrency can be controlled independently.

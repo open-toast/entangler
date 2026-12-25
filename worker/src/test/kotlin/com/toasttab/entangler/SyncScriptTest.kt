@@ -4,7 +4,11 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.ProjectWiring
 import com.toasttab.entangler.workspace.SpotlessFormat
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import java.util.Base64
+import kotlin.io.path.exists
+import kotlin.io.path.name
+import kotlin.io.path.readText
 
 private val synced: ProjectWiring by lazy { formatted.build.rootProject() }
 
@@ -89,5 +93,57 @@ class SyncScriptTest {
         assertThat(synced.tasks["analyze"]).containsExactly("detekt", "spotless")
         assertThat(synced.tasks).doesNotContainKey("check")
         assertThat(synced.umbrellas).containsAtLeast("check", "build", "everything")
+    }
+
+    @Test
+    fun `reports buf's executable, config and generated workspace when the protobuf plugin is present`() {
+        val service = protobufRepository.build.project("service")
+        val buf = service.buf!!
+
+        assertThat(buf.unable).isNull()
+        val exe = Path.of(buf.exe!!)
+        assertThat(exe.name).isEqualTo(protobufRepository.exeName())
+        assertThat(exe.exists()).isTrue()
+        assertThat(Path.of(buf.config!!).readText()).isEqualTo(STANDARD_RULES)
+        assertThat(buf.formats).isFalse()
+        assertThat(buf.modules.filter { it.linted }.map { it.dir to it.name }).contains("service/src/main/proto" to "src-main-proto")
+        assertThat(buf.modules.single { it.dir == EXTRACTED }.name).isEqualTo("build-extracted--include--protos-main")
+        assertThat(buf.modules.single { it.dir == EXTRACTED }.linted).isFalse()
+        assertThat(buf.workspace).contains("STANDARD")
+        assertThat(buf.workspace).contains("path: \"src-main-proto\"")
+        assertThat(service.tasks["bufLint"]).containsExactly("buf")
+        assertThat(service.tasks.keys).containsNoneOf("bufFormatCheck", "bufFormatApply")
+    }
+
+    @Test
+    fun `reports the checkout-relative buf config path and content hash`() {
+        val buf = protobufRepository.build.project("local").buf!!
+
+        assertThat(buf.config).isEqualTo("local/buf.yaml")
+        assertThat(buf.configHash).isEqualTo(sha256(STANDARD_RULES))
+        assertThat(buf.workspace).contains("STANDARD")
+    }
+
+    @Test
+    fun `with only the buf plugin, lint and format run in the project directory`() {
+        val schema = protobufRepository.build.project("schema")
+        val buf = schema.buf!!
+
+        assertThat(buf.dir).isEqualTo("schema")
+        assertThat(buf.workspace).isNull()
+        assertThat(buf.modules).isEmpty()
+        assertThat(buf.config).isEqualTo("schema/buf.yaml")
+        assertThat(buf.workspaceFile).isFalse()
+        assertThat(buf.formats).isTrue()
+        assertThat(schema.tasks.filterValues { it == setOf("buf") }.keys).containsExactly("bufLint", "bufFormatCheck", "bufFormatApply", "check")
+    }
+
+    @Test
+    fun `lists the buf executable as an input to the Spotless buf step`() {
+        val service = protobufRepository.build.project("service")
+        val step = service.spotless!!.formats.single { it.name == "protobuf" }.steps.single()
+
+        assertThat(step.name).isEqualTo("buf")
+        assertThat(protobufRepository.build.state(step.state).strings("fetched")).containsExactly(service.buf!!.exe)
     }
 }

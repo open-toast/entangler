@@ -17,6 +17,10 @@ private const val FORMATTED_ROOT =
   {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], "steps": [{"name": "ktlint", "state": "held"}]}
 ]}}"""
 
+private const val BUF_ROOT =
+    """{"path": ":", "dir": "", "script": "build.gradle", "buf": {"dir": "", "modules": [],
+  "exe": "/cache/modules-2/files-2.1/build.buf/buf/1.71.0/0a1b/buf-1.71.0-osx-aarch_64.exe"}}"""
+
 class WiringsTest {
     @Test
     fun `sync saves project reports for the worktree to use`() {
@@ -156,6 +160,22 @@ class WiringsTest {
 
         assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
         assertThat(wirings.of(synced.worktree).state("held")).isNotNull()
+    }
+
+    @Test
+    fun `changing the buf executable version in the catalog requires a new sync`() {
+        val synced = SyncedRepository()
+        val catalog =
+            SYNCED_CATALOG.replace("[libraries]", "buf = \"1.71.0\"\n\n[libraries]") +
+                "buf = { module = \"build.buf:buf\", version.ref = \"buf\" }\n"
+        synced.main.resolve("gradle/libs.versions.toml").writeText(catalog)
+        synced.report(synced.main, BUF_ROOT, APP, emptyMap())
+        synced.wirings().sync(synced.worktree)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+
+        synced.main.resolve("gradle/libs.versions.toml").writeText(catalog.replace("1.71.0", "1.76.0"))
+
+        assertThat(synced.wirings().of(synced.worktree).unsynced).containsExactly("")
     }
 
     @Test

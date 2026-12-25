@@ -20,7 +20,7 @@ The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, insi
 | `content`, `path` | Proposed content and the file's real path |
 | `root` | The checkout the file is in, where a step's own files are read |
 | `ending` | The line ending the format leaves |
-| `steps` | In the format's order: `name`, `id`, `bytes` as the sync wrote the step, and `local`, the file to read for each file of the checkout the step names |
+| `steps` | In the format's order: `name`, `id`, `bytes` as the sync wrote the step, `local`, the file to read for each file of the checkout the step names, and optionally `file`, a file that holds the content, handed to the step in place of `path` |
 
 | Reply keys | Meaning |
 |---|---|
@@ -30,4 +30,4 @@ The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, insi
 | `failed` | Step and reason, for a step that could not work on the content |
 | `unable` | Alone in the reply: why a step could not be read |
 
-ktlint as Spotless calls it reads the file at `path` before taking the content, so the file has to exist. Spotless stops ktlint at the first error it cannot correct, so a file has at most one lint from that step, and none of that step's corrections.
+The `buf` step formats the file at the path it is handed and ignores the content, so the worker gives that step a `file`. ktlint as Spotless calls it reads the file at `path` before taking the content, so the file has to exist. Spotless stops ktlint at the first error it cannot correct, so a file has at most one lint from that step, and none of that step's corrections.
