@@ -1,7 +1,8 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.workspace.LintProfile
 import com.toasttab.entangler.workspace.ModuleClasspath
+import com.toasttab.entangler.workspace.Tool
+import com.toasttab.entangler.workspace.lintVersion
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.util.function.Function
@@ -15,9 +16,9 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
 
     private class Inputs(
         val target: Target,
-        val profile: LintProfile,
+        val config: String?,
         val toolClasspath: List<Path>,
-        val checks: Path?,
+        val checks: List<Path>,
         val baseline: Path?,
         val classpath: ModuleClasspath,
         val lane: String,
@@ -35,18 +36,24 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
         val disk = host.disk
-        val profile = worktree.profile.lint ?: return Plan.NotApplicable
-        if (!profile.files.covers(target.relPath)) {
+        if (SOURCES.none(target.relPath::endsWith)) {
             return Plan.NotApplicable
         }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("tool", "lint is not fetched yet")
-        val checks = host.toolchain.built(worktree, profile.checks)
-        if (profile.checks != null && checks == null) {
-            return Plan.Skip("rules", "no worktree has built ${profile.checks.path}")
-        }
+        val wiring = host.wirings.of(worktree)
+        val lint = wiring.owner(target.relPath, worktree.moduleOf(target.relPath))?.lint ?: return Plan.NotApplicable
+        val version =
+            lint.version ?: lint.agp?.let { lintVersion(wiring.version(Tool.ANDROID_LINT, it)) } ?: return Plan.Skip("tool", "the build does not say which lint it runs")
+        val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
+        val checks =
+            lint.checks.map { check ->
+                if (!check.endsWith(".jar")) {
+                    return Plan.Skip("rules", "lint check $check is not one this tool fetches")
+                }
+                host.toolchain.built(worktree, check) ?: return Plan.Skip("rules", "no worktree has built $check")
+            }
         val classpath = host.classpath(target) { return it }
-        val baseline = profile.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
-        val config = profile.config?.let { worktree.root.resolve(it) }
+        val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
+        val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar").takeIf(disk::exists)
         val pooling = bridge != null && target.relPath.endsWith(".kt") && breaker.allows()
         val path =
@@ -57,8 +64,8 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
         val lane = if (path == EnginePath.CLI) CLI_LANE else "lint:${classpath.identity}"
-        val inputs = Inputs(target, profile, toolClasspath, checks, baseline, classpath, lane)
-        val settings = listOf(checks, config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
+        val inputs = Inputs(target, lint.config, toolClasspath, checks, baseline, classpath, lane)
+        val settings = checks + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), disk.identity(settings), classpath.identity).joinToString("#")
         return Plan.Run(fingerprint, lane, "$id:${classpath.origin}".takeIf { path == EnginePath.BRIDGE }) {
             timed {
@@ -132,7 +139,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
     private fun verdict(inputs: Inputs, report: Report): Verdict {
         val issues = report.issues ?: return Verdict(Outcome.FAILED, emptyList(), "lint exit ${report.exit} without a report")
         val findings =
-            issues.filter { it.id !in inputs.profile.ignoredIssues && (it.severity == "Error" || it.severity == "Fatal") && it.file.endsWith(inputs.target.relPath) }
+            issues.filter { it.id !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") && it.file.endsWith(inputs.target.relPath) }
                 .map { Finding(id, it.id, it.message, it.line, it.column) }
         return Verdict(Outcome.OK, findings, cold = report.cold)
     }
@@ -145,7 +152,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             val target = inputs.target
             val classpath = inputs.classpath
             val root = target.worktree.root
-            val config = inputs.profile.config?.let { shadow.mirror(root.resolve(it), it) }
+            val config = inputs.config?.let { shadow.mirror(root.resolve(it), it) }
             directoryConfigs(target).forEach { shadow.mirror(root.resolve(it), it) }
             val report = shadow.root.resolve("lint-report.xml")
             val manifest =
@@ -224,7 +231,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
         }
     }
 
-    private fun descriptor(shadow: Shadow, target: Target, classpath: ModuleClasspath, checks: Path?, manifest: Path?): String =
+    private fun descriptor(shadow: Shadow, target: Target, classpath: ModuleClasspath, checks: List<Path>, manifest: Path?): String =
         buildString {
             append("<project incomplete=\"true\">\n")
             append("<root dir=\"${escape(shadow.root.toString())}\"/>\n")
@@ -243,9 +250,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             }
             classpath.manifest?.merged?.let { append("<merged-manifest file=\"${escape(it.toString())}\"/>\n") }
             classpath.entries.forEach { append("<classpath jar=\"${escape(it.toString())}\"/>\n") }
-            if (checks != null) {
-                append("<lint-checks jar=\"${escape(checks.toString())}\"/>\n")
-            }
+            checks.forEach { append("<lint-checks jar=\"${escape(it.toString())}\"/>\n") }
             append("</module>\n</project>\n")
         }
 
@@ -262,6 +267,9 @@ private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", 
 private const val BRIDGE = "com.toasttab.entangler.bridge.lint.LintBridge"
 private const val CLI_LANE = "lint-cli"
 private const val INTERNAL_ERROR = "LintError"
+private val SOURCES = listOf(".kt", ".java")
+
+private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", INTERNAL_ERROR, "ObsoleteLintCustomCheck")
 private const val BRIDGE_FAILURE_LIMIT = 3
 private const val BRIDGE_REST_MILLIS = 300_000L
 private const val LOADER_LIMIT = 2

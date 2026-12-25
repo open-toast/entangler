@@ -21,7 +21,7 @@ Transport uses JDK classes. A process lock prevents two workers using one instal
 - After an edit, guidance waits up to the edit budget. Late findings can leave with a later event. Lint findings wait for typed detekt's compile verdict for the same content.
 - A session keeps a record of each checkout it works in: the one it was started in, the ones its edits are in and the ones its shell commands name. The main checkout and linked worktrees are treated alike.
 - After a shell command, each checkout it concerns is looked at off the event's thread: files that differ from the commit, and files changed by commits made there since the last look, read from git's record of where HEAD has been. What a file held before becomes its baseline. The result is folded in when the look ends or at the next event, whichever is first.
-- Before a shell command, finished looks are folded in and their findings handed over. If the command asks Gradle for tasks the profile lists, the analyzers those tasks repeat run on the files the branch changes, against their content where the branch left the default branch, and the agent is told the result. The command runs as written.
+- Before a shell command, finished looks are folded in and their findings handed over. If the command asks Gradle for tasks that only repeat analyzers, the analyzers those tasks repeat run on the files the branch changes, against their content where the branch left the default branch, and the agent is told the result. The command runs as written.
 - Stop looks at every checkout the session worked in, rechecks changed files and uses the repo-check result. Remaining findings block once, avoiding an endless stop loop.
 - Session state expires after 12 idle hours. The event log records guidance separately from aggregate metrics so individual events remain inspectable.
 
@@ -71,10 +71,10 @@ Classpath identity includes when the module and its dependencies were built. Cha
 
 ## Workspace: `workspace`
 
-- A [profile](../profiles/README.md) names version-catalog keys, file scopes, configs, baselines, custom artifacts and model locations. Repository-specific paths stay outside analyzer code.
-- Registrations map a main checkout to a profile. Worktrees are discovered from git bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
-- The file's owning module is found by walking toward its build file. Lint models list their own source directories and test-source flags; the model naming the file's source directory supplies its classpath. No source-set regex list is needed. Test fixtures are not test sources.
-- Non-main models add their compiled classes, when present, beside main classes. `models.variants` and `models.locations` control which built models are considered.
+- A [sync](../docs/sync.md) reads from Gradle which task covers a file and its configs, baseline, rule jars, versions and model locations. `Wirings` stores that per state of a build's logic and `Wiring` answers for one worktree. The repo-check adapter's paths are the only repository-specific ones in the code.
+- Registrations name main checkouts. Worktrees are discovered from git bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
+- The file's owning module is the nearest synced project above it. Lint models list their own source directories and test-source flags; the model naming the file's source directory supplies its classpath. No source-set regex list is needed. Test fixtures are not test sources.
+- Non-main models add their compiled classes, when present, beside main classes. The synced lint model directories of the module are the ones considered, the usual variant's first.
 - Other modules use the jars their builds made for dependents. If a newer `META-INF/*.kotlin_module` shows compilation since the jar, use class directories instead. The analyzed module's own classes remain directories. This avoids repeated directory listings during new compiler setup.
 - Model choice, jar choice and rebuild stamps are refreshed after replies, at most once a second. Hundreds of file-time reads become slower after a pause, so they stay off the request path. The first check after a build may use the previous session.
 - A Java-only recompile is noticed when its jar is rebuilt. New output directories join the classpath once they exist.

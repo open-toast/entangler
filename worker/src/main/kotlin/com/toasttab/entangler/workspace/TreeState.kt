@@ -77,12 +77,6 @@ internal fun operationUnderWay(root: Path): Boolean {
 internal fun readMainCheckout(path: Path): Path? =
     git(path, listOf("rev-parse", "--path-format=absolute", "--git-common-dir"))?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of)?.parent
 
-internal fun readOriginName(root: Path): String? =
-    git(root, listOf("config", "--get", "remote.origin.url"))?.trim()?.let(::repositoryName)
-
-internal fun repositoryName(address: String): String? =
-    address.trimEnd('/').removeSuffix(".git").substringAfterLast('/').substringAfterLast(':').takeIf(String::isNotEmpty)
-
 internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
 
@@ -143,7 +137,7 @@ private fun committed(output: ByteArray, paths: List<String>): Map<String, Strin
     return contents
 }
 
-private fun git(root: Path, arguments: List<String>): String? =
+internal fun git(root: Path, arguments: List<String>): String? =
     runCatching {
         val process = ProcessBuilder(listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)

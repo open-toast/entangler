@@ -4,7 +4,7 @@ Tells an AI coding agent which static-analysis failures its edit introduces, whi
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
-Status: demo. largeapp is the only profile.
+Status: demo, tried on largeapp.
 
 ## Install
 
@@ -14,7 +14,7 @@ Requires macOS, JDK 27 and a built worktree of the repository.
 bin/entangle install <path to largeapp>
 ```
 
-The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. `bin/entangle report` shows what they were told.
+The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. The first one in a checkout syncs its Gradle builds in the background, which takes a minute or two. `bin/entangle report` shows what sessions were told.
 
 To remove it:
 
@@ -115,13 +115,14 @@ flowchart TB
             LI["Android lint<br/>kept sessions, a lane each"]
         end
         RC["Repo checks<br/>own pool, a job per check"]
-        WS["Workspace<br/>profile, worktrees, lint-model classpaths,<br/>sliced baselines, analyzer jars"]
+        WS["Workspace<br/>Gradle wiring, worktrees, lint-model classpaths,<br/>sliced baselines, analyzer jars"]
         CACHE[("Results<br/>Caffeine in front of SQLite")]
         LOG[("Event log")]
         METRICS[("Metrics<br/>hourly histograms in SQLite")]
     end
 
-    subgraph REPO["Repository worktrees, read only"]
+    subgraph REPO["Repository worktrees"]
+        GR["Gradle<br/>asked how each project wires the analyzers"]
         SRC["Configs, baselines, version catalog"]
         OUT["Build outputs<br/>lint models, module jars and class directories, rule jars"]
     end
@@ -147,6 +148,7 @@ flowchart TB
     DT --> WS
     LI --> WS
     RC --> WS
+    WS --> GR
     WS --> SRC
     WS --> OUT
 ```
@@ -154,12 +156,13 @@ flowchart TB
 ## Design principles
 
 - Run the real analyzers with the repository's rules.
+- Ask the build how it wires them. Nothing about a repository is hand-written.
 - Share one warm worker per machine.
 - Start analysis before the agent needs its answer.
 - Report only what the session introduced.
 - Advise: tell the agent what the analyzers find and leave its commands as it wrote them.
 - Fail open on errors and timeouts.
-- Write analysis state outside worktrees; installation adds only local agent configuration.
+- Write analysis state outside worktrees. Installation adds only local agent configuration, and a sync is an ordinary Gradle run.
 
 ## What it runs
 
@@ -171,7 +174,7 @@ flowchart TB
 | Android lint | One-file command-line analysis with kept compiler state | Lint configs, baseline, custom checks and model options |
 | Repo checks | The repository's check classes | Built `repo-checks` distribution |
 
-Versions come from the worktree's version catalog; configs and baselines come from that worktree. Missing rule jars and lint models are borrowed from built worktrees of the same repository; models supply classpaths, with other modules represented by current build jars or class directories.
+Which task covers a file, and its configs, baseline, rule jars and versions, come from a [sync](docs/sync.md): one Gradle configuration run per state of a build's logic, shared by every worktree in that state. Configs and baselines are read from the worktree. Missing rule jars and lint models are borrowed from built worktrees of the same repository; models supply classpaths, with other modules represented by current build jars or class directories.
 
 ## Where to read more
 
@@ -180,6 +183,6 @@ Versions come from the worktree's version catalog; configs and baselines come fr
 - [Detekt bridge](bridge-detekt/README.md): detekt protocol and shared compiler helpers.
 - [Lint bridge](bridge-lint/README.md): lint protocol and compiler reuse.
 - [Ktlint bridge](bridge-ktlint/README.md): Spotless behavior and protocol.
-- [Profiles](profiles/README.md): repository configuration keys.
+- [Sync](docs/sync.md): what is read from Gradle, when, and where it is kept.
 - [Performance record](bench/README.md): measurements, profiles and optimization history.
 - [Regression tests](regression/README.md): tests that run only locally, against a registered repository and a worktree.

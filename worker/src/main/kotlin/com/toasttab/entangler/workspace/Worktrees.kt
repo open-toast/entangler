@@ -4,7 +4,6 @@ import com.toasttab.entangler.FRESH_MILLIS
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.json
-import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,7 +16,7 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 
-internal class Repo(val main: Path, val profile: Profile) {
+internal class Repo(val main: Path) {
     @Volatile
     private var listed: Pair<Long, List<Path>> = 0L to emptyList()
 
@@ -37,7 +36,6 @@ internal class Repo(val main: Path, val profile: Profile) {
 }
 
 internal class Worktree(val root: Path, val repo: Repo) {
-    val profile: Profile = repo.profile
     private val modules = Fresh<String, String>(FRESH_MILLIS)
 
     fun buildRoots(): List<Path> =
@@ -69,12 +67,7 @@ internal class Worktrees(private val home: Home) {
             return repos
         }
         val entries = if (stamp.isEmpty()) emptyList() else (runCatching { json.parseToJsonElement(file.readText()) }.getOrNull() as? JsonArray).orEmpty()
-        val parsed =
-            entries.filterIsInstance<JsonObject>().mapNotNull { entry ->
-                val root = entry.str("root")?.let(Path::of) ?: return@mapNotNull null
-                val profile = home.profiles.resolve("${entry.str("profile")}.json").takeIf { it.exists() }?.let { parseObject(it.readText()) } ?: return@mapNotNull null
-                Repo(root, Profile(profile))
-            }
+        val parsed = entries.filterIsInstance<JsonObject>().mapNotNull { entry -> entry.str("root")?.let { Repo(Path.of(it)) } }
         byRoot.clear()
         loaded = stamp to parsed
         return parsed
@@ -89,7 +82,7 @@ internal class Worktrees(private val home: Home) {
         val root = roots.get(absolute.parent ?: return null, ::checkout).takeIf { it != NOWHERE } ?: return null
         val worktree = worktree(root, root.resolve(".git")) ?: return null
         val relPath = root.relativize(absolute).toString()
-        if (worktree.profile.exclude.any { relPath.startsWith(it) } || "/build/" in "/$relPath") {
+        if ("/build/" in "/$relPath") {
             return null
         }
         return worktree to relPath

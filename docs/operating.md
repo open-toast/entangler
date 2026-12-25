@@ -10,15 +10,15 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build, start it and `reinstall` |
 | `reinstall` | Write again the hooks of each harness already installed in a registered repository |
 | `start` | Start the worker if absent |
-| `status` | Show worker, pool, cache, compiler sessions, runtime JDK, analyzer versions and available built artifacts |
+| `status` | Show worker, pool, cache, compiler sessions, runtime JDK, each build's synced model, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
 | `format <file>...` | Rewrite files as Spotless would. A file with an error formatting cannot correct is left as it is, as Spotless leaves it |
 | `verify <file>...` | `check`, with detekt, typed detekt and lint also run through their stock entry points. Prints the stock answer and `verified`, or how the bridge's answer differs |
 | `repo-check <worktree>` | Run repository checks now, with per-check timings |
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
-| `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both. The profile is the one named as the repository is on `origin` |
+| `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both |
 | `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
-| `register <path> <profile>` | Register a repository under a profile `install` would not pick |
+| `sync [<path>]` | Read from Gradle, now, how the builds of the checkout at the path wire their static analysis. See [sync](sync.md) |
 | `mode [on\|off]` | Read or change guidance mode |
 | `report` | Summarize the current event log |
 | `metrics [hours]` | Merge hourly metrics over the requested window; defaults to 24 hours |
@@ -35,7 +35,7 @@ Commands that need a worker start it if absent. Bare `bin/entangle` prints the w
 | `on` (default) | Analyze, log, deliver new findings and block a stop once when findings remain |
 | `off` | Disable hook analysis and guidance |
 
-A shell command that asks Gradle for tasks the profile lists runs as written, and the agent is told what the analyzers find in the source files the branch changes. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
+A shell command that asks Gradle for tasks that only repeat the analyzers runs as written, and the agent is told what the analyzers find in the source files the branch changes. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
 
 A mode change takes effect while the worker runs and applies to this worker, not one agent session. Startup environment settings require a worker restart.
 
@@ -77,7 +77,7 @@ The worker exits after its idle interval when no MCP connections remain.
 
 | Location, relative to entangler | Contents and lifetime |
 |---|---|
-| `profiles/` | Repository profiles naming tool versions, configs and build artifacts |
+| `sync/model.init.gradle` | The Gradle init script a sync runs |
 | `build/dist/` | Built worker and bridge jars |
 | `var/repos.json` | Registered repositories |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
@@ -86,10 +86,12 @@ The worker exits after its idle interval when no MCP connections remain.
 | `var/run/worker.sock`, `var/run/worker.lock` | Unix endpoint and single-worker lock |
 | `var/port`, `var/run/token` | HTTP port and token used in Claude Code hook URLs |
 | `var/tools/` | Downloaded analyzer jars |
+| `var/sync/` | What each build's projects reported to a sync, per state of the build logic; removed 14 days after last written |
 | `var/cache/results.sqlite` | Protokt analysis results: at most 200,000 rows, expired 14 days after last use by default |
 | `var/metrics/metrics.sqlite` | Hourly histograms, retained 400 days by default |
 | `var/log/worker.log` | Worker starts and errors, and each time a bridge failed and the stock entry point answered |
 | `var/log/worker.out` | What the JVM and the analyzers print |
+| `var/log/sync.log` | What Gradle printed in each sync |
 | `var/log/events.jsonl`, `var/log/events.1.jsonl` | Append-only event log, rotated at 64 MB |
 | `var/tmp/` | Baseline slices and one-file analysis projects; scratch is cleared at worker startup |
 
@@ -151,7 +153,7 @@ Coverage measured with 120 files per source set in one worktree:
 
 Ktlint and syntax-only detekt were OK on all 120 files in every source set. Models now name their covered source directories, including test fixtures, Android tests, variant directories and added test directories. Test fixtures are not test sources. A `customTest` directory is covered when a built model names it.
 
-Typed detekt is degraded on some Android tests and unit tests that reference an uncompiled sibling in the same source set; lint's findings for those files are withheld even when lint reports OK. Passing sibling sources as context is the next work. Most skipped Android tests are in the app module, which has no `debug` variant. `models.variants` can list its variants once their models have been built. Other missing models still prevent type-aware coverage.
+Typed detekt is degraded on some Android tests and unit tests that reference an uncompiled sibling in the same source set; lint's findings for those files are withheld even when lint reports OK. Passing sibling sources as context is the next work. Most skipped Android tests are in the app module, none of whose lint models a worktree had built. Other missing models still prevent type-aware coverage.
 
 - The first check of a worker that has just started is slow. In a live session seconds after a start it took 2.5 s (lint 2.45 s, typed detekt 1.80 s, detekt 1.03 s, ktlint 0.43 s), so the reply after that edit left after its 400 ms wait and the three findings blocked the stop instead.
 - A change made through the shell is found after the command ends, so its findings arrive with the next event, not with the command's own result. A commit made in the checkout counts as the session's change; a checkout, pull, rebase or reset does not.

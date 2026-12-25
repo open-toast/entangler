@@ -97,9 +97,10 @@ case "${1:-}" in
         fi
         ask "CMD $command $target${*:+ $*}"
         ;;
-    register | repo-check)
+    sync | repo-check)
         command=$1
         shift
+        [ "$command" = sync ] && [ -z "${1:-}" ] && set -- "$PWD"
         case "${1:-}" in
             "" | /*) ;;
             *) first=$PWD/$1 && shift && set -- "$first" "$@" ;;

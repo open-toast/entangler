@@ -1,5 +1,6 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.workspace.Tool
 import java.nio.file.Path
 import java.util.function.Function
 
@@ -38,21 +39,22 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
     private fun prepare(target: Target): Prepared {
         val worktree = target.worktree
         val disk = host.disk
-        val profile = worktree.profile.ktlint ?: return Unable(Plan.NotApplicable)
-        if (!profile.files.covers(target.relPath)) {
-            return Unable(Plan.NotApplicable)
-        }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Unable(Plan.Skip("tool", "ktlint is not fetched yet"))
-        val rules = host.toolchain.built(worktree, profile.rules)
-        if (profile.rules != null && rules == null) {
-            return Unable(Plan.Skip("rules", "no worktree has built ${profile.rules.path}"))
-        }
+        val wiring = host.wirings.of(worktree)
+        val ktlint = wiring.ktlint(target.relPath) ?: return Unable(Plan.NotApplicable)
+        val tool = host.toolchain.tool(Tool.KTLINT, wiring.version(Tool.KTLINT, ktlint.version)) ?: return Unable(Plan.Skip("tool", "ktlint is not fetched yet"))
+        val rules =
+            ktlint.rules.map { rule ->
+                if (!rule.endsWith(".jar")) {
+                    return Unable(Plan.Skip("rules", "ktlint rule set $rule is not one this tool fetches"))
+                }
+                host.toolchain.built(worktree, rule) ?: return Unable(Plan.Skip("rules", "no worktree has built $rule"))
+            }
         val bridge = host.home.bridges.resolve("bridge-ktlint.jar")
         if (!disk.exists(bridge)) {
             return Unable(Plan.Skip("bridge", "the ktlint bridge is not built"))
         }
-        val editorConfig = worktree.root.resolve(profile.editorConfig)
-        return Setup(disk.jars(tool) + listOf(bridge), listOfNotNull(rules), editorConfig, disk.identity(listOf(editorConfig)))
+        val editorConfig = worktree.root.resolve(ktlint.editorConfig ?: EDITOR_CONFIG)
+        return Setup(disk.jars(tool) + listOf(bridge), rules, editorConfig, disk.identity(listOf(editorConfig)))
     }
 
     private fun ask(setup: Setup, target: Target, format: Boolean): Map<String, Any?> {
@@ -81,3 +83,4 @@ internal sealed interface Formatting {
 
 private const val BRIDGE = "com.toasttab.entangler.bridge.ktlint.KtlintBridge"
 private const val LOADER_LIMIT = 2
+private const val EDITOR_CONFIG = ".editorconfig"

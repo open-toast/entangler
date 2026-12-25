@@ -1,0 +1,260 @@
+/*
+ * Registers one task in every project of the build this is applied to. The task writes how the project's build wires its static
+ * analysis, as JSON, into the directory named by -Dentangler.out. Paths inside the checkout named by -Dentangler.root are relative
+ * to it. The model holds what the configured tasks, extensions and configurations already say: nothing is resolved, compiled or
+ * run. docs/sync.md describes the model.
+ */
+gradle.lifecycle.beforeProject { project ->
+    project.tasks.register('entanglerModel') { task ->
+        def model = project.provider {
+            def checkout = new File(System.getProperty('entangler.root')).canonicalPath
+            def rel = { File file ->
+                def path = file.canonicalPath
+                path == checkout ? '' : path.startsWith(checkout + File.separator) ? path.substring(checkout.length() + 1) : path
+            }
+            def field = { Object holder, String name ->
+                def type = holder.class
+                while (type != null) {
+                    def found = type.declaredFields.find { it.name == name }
+                    if (found != null) {
+                        found.accessible = true
+                        return found.get(holder)
+                    }
+                    type = type.superclass
+                }
+                null
+            }
+            def tree = { File at, Collection includes, Collection excludes ->
+                def entry = [path: rel(at)]
+                if (includes) { entry.includes = includes.toList() }
+                if (excludes) { entry.excludes = excludes.toList() }
+                entry
+            }
+            def trees = { Object held ->
+                def found = []
+                def add
+                add = { Object value ->
+                    if (value == null) { return }
+                    if (value instanceof org.gradle.api.file.SourceDirectorySet) { value.srcDirs.each { found << tree(it, null, null) } }
+                    else if (value instanceof org.gradle.api.file.ConfigurableFileTree) { found << tree(value.dir, value.includes, value.excludes) }
+                    else if (value instanceof org.gradle.api.file.ConfigurableFileCollection) { value.from.each { add(it) } }
+                    else if (value instanceof org.gradle.api.provider.Provider) { try { add(value.orNull) } catch (ignored) { } }
+                    else if (value instanceof org.gradle.api.file.FileCollection && value.metaClass.respondsTo(value, 'getSources')) { value.sources.each { add(it) } }
+                    else if (value instanceof org.gradle.api.file.FileCollection) { value.files.each { found << tree(it, null, null) } }
+                    else if (value instanceof File) { found << tree(value, null, null) }
+                    else if (value instanceof java.nio.file.Path) { found << tree(value.toFile(), null, null) }
+                    else if (value instanceof org.gradle.api.file.FileSystemLocation) { found << tree(value.asFile, null, null) }
+                    else if (value instanceof Iterable) { value.each { add(it) } }
+                    else if (value instanceof CharSequence) { found << tree(project.file(value.toString()), null, null) }
+                }
+                add(held)
+                found.unique()
+            }
+            def declared = { configuration ->
+                (configuration?.dependencies ?: []).collectMany { dependency ->
+                    if (dependency instanceof org.gradle.api.artifacts.FileCollectionDependency) { dependency.files.files.collect(rel) }
+                    else if (dependency instanceof org.gradle.api.artifacts.ProjectDependency) { ["project:${dependency.path}".toString()] }
+                    else { ["${dependency.group}:${dependency.name}:${dependency.version}".toString()] }
+                }
+            }
+            def types = project.tasks.names.collectEntries { [(it): project.tasks.named(it).type.name] }
+            def get = { String name -> project.tasks.named(name).get() }
+            def local = { String reference ->
+                if (!reference.contains(':')) { return reference }
+                def owner = reference.substring(0, reference.lastIndexOf(':'))
+                owner == (project.path == ':' ? '' : project.path) ? reference.substring(reference.lastIndexOf(':') + 1) : null
+            }
+            def needs = { owner ->
+                def wanted = []
+                def flat
+                flat = { Object value ->
+                    if (value instanceof CharSequence) { wanted << value.toString() }
+                    else if (value instanceof org.gradle.api.Task) { wanted << value.path }
+                    else if (value instanceof org.gradle.api.tasks.TaskProvider) { wanted << value.name }
+                    else if (value instanceof org.gradle.api.tasks.TaskCollection) { wanted.addAll(value.names) }
+                    else if (value instanceof org.gradle.api.provider.Provider) { try { flat(value.get()) } catch (ignored) { } }
+                    else if (value instanceof Iterable) { value.each { flat(it) } }
+                }
+                owner.dependsOn.each { flat(it) }
+                wanted.collect(local).findAll { it != null }.unique()
+            }
+            def analysis = [:]
+
+            def detektTasks = types.findAll { it.value == 'dev.detekt.gradle.Detekt' }.keySet().collect { name ->
+                def detekt = get(name)
+                [
+                    name: name,
+                    typed: !detekt.libraries.from.isEmpty(),
+                    configs: detekt.config.files.collect(rel),
+                    baseline: detekt.baseline.orNull?.asFile?.with(rel),
+                    buildUponDefaultConfig: detekt.buildUponDefaultConfig.getOrElse(false),
+                    jvmTarget: detekt.jvmTarget.orNull,
+                    sources: trees(field(detekt, 'sourceFiles')),
+                    includes: detekt.includes.toList(),
+                    excludes: detekt.excludes.toList(),
+                ]
+            }.findAll { !it.sources.isEmpty() }
+            detektTasks.each { analysis[it.name] = it.typed ? 'detekt-tr' : 'detekt' }
+
+            def lintTypes = types.findAll { it.value.startsWith('com.android.build.gradle.internal.lint.') && !it.key.contains('Vital') }
+            lintTypes.each { name, type ->
+                def kind = type.substring(type.lastIndexOf('.') + 1)
+                if (kind in ['AndroidLintTask', 'AndroidLintTextOutputTask', 'AndroidLintGlobalTask', 'AndroidLintAnalysisTask'] && !['lintFix', 'updateLintBaseline'].any { name.startsWith(it) }) {
+                    analysis[name] = 'lint'
+                }
+            }
+            def lint = null
+            if (!lintTypes.isEmpty()) {
+                def usual = lintTypes['lint']?.endsWith('.AndroidLintGlobalTask') ? needs(get('lint')).collect { it.replaceFirst('^lint', '') }.findAll { it } : []
+                def first = { String name -> usual.any { name.toLowerCase().contains(it.toLowerCase()) } ? 0 : 1 }
+                def models = []
+                lintTypes.each { name, type ->
+                    try {
+                        if (type.endsWith('.LintModelWriterTask')) { models << [first(name), 0, name, rel(get(name).outputDirectory.get().asFile)] }
+                        else if (type.endsWith('.AndroidLintAnalysisTask')) { models << [first(name), 1, name, rel(get(name).lintModelDirectory.get().asFile)] }
+                    } catch (ignored) { }
+                }
+                def agp = null
+                try { agp = project.tasks.named(lintTypes.keySet().first()).type.classLoader.loadClass('com.android.Version').getField('ANDROID_GRADLE_PLUGIN_VERSION').get(null) } catch (ignored) { }
+                def dsl = null
+                try { dsl = project.extensions.findByName('android')?.lint } catch (ignored) { }
+                if (dsl == null) { dsl = project.extensions.findByName('lint') }
+                def setting = { String name -> try { dsl?."$name"?.with(rel) } catch (ignored) { null } }
+                lint = [
+                    agp: agp,
+                    version: project.providers.gradleProperty('android.experimental.lint.version').orNull,
+                    checks: declared(project.configurations.findByName('lintChecks')),
+                    config: setting('lintConfig'),
+                    baseline: setting('baseline'),
+                    models: models.sort { a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] ?: a[2] <=> b[2] }.collect { it[3] }.unique(),
+                    usual: usual,
+                ]
+            }
+
+            def ktlint = null
+            def spotless = project.extensions.findByName('spotless')
+            if (spotless != null) {
+                types.findAll { it.value == 'com.diffplug.gradle.spotless.SpotlessTaskImpl' }.keySet().each { name -> try { get(name) } catch (ignored) { } }
+                def version = null
+                def coordinates = [] as Set
+                def read
+                read = { Object value, int depth ->
+                    if (value == null || depth > 6) { return }
+                    def type = value.class
+                    while (type != null && type != Object) {
+                        type.declaredFields.findAll { !java.lang.reflect.Modifier.isStatic(it.modifiers) }.each { declaredField ->
+                            try {
+                                declaredField.accessible = true
+                                def held = declaredField.get(value)
+                                if (declaredField.name == 'version' && held instanceof CharSequence) { version = version ?: held.toString() }
+                                else if (held instanceof Collection && held.every { it instanceof CharSequence }) { coordinates.addAll(held.collect { it.toString() }.findAll { it ==~ /[\w.-]+:[\w.-]+:[\w.-]+/ }) }
+                                else if (held != null && held.class.name.startsWith('com.diffplug')) { read(held, depth + 1) }
+                            } catch (ignored) { }
+                        }
+                        type = type.superclass
+                    }
+                }
+                def targets = []
+                def excluded = []
+                def others = []
+                def formatTasks = []
+                (field(spotless, 'formats') ?: [:]).each { name, format ->
+                    def step = format.steps.find { it.name == 'ktlint' }
+                    ['', 'Check', 'Apply'].each { formatTasks << "spotless${name.capitalize()}${it}".toString() }
+                    if (step == null) {
+                        others.addAll(trees(field(format, 'target')))
+                        return
+                    }
+                    read(step, 0)
+                    targets.addAll(trees(field(format, 'target')))
+                    excluded.addAll(trees(field(format, 'targetExclude')))
+                }
+                if (version != null) {
+                    def probe = project.configurations.findByName('spotlessEntanglerProbe') ?: project.configurations.create('spotlessEntanglerProbe')
+                    formatTasks.findAll { types.containsKey(it) }.each { analysis[it] = 'ktlint' }
+                    ktlint = [
+                        version: version,
+                        rules: declared(probe) + coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') },
+                        editorConfig: new File(project.rootDir, '.editorconfig').with { it.exists() ? rel(it) : null },
+                        targets: targets.unique(),
+                        excluded: excluded.unique(),
+                        others: others.unique(),
+                    ]
+                }
+            }
+
+            def heavy = [
+                'com.android.', 'org.jetbrains.kotlin.', 'com.google.devtools.ksp.', 'com.diffplug.', 'dev.detekt.', 'org.gradle.api.tasks.', 'org.gradle.jvm.',
+                'org.gradle.language.', 'org.gradle.testing.', 'org.gradle.api.plugins.', 'org.gradle.api.publish.', 'org.gradle.api.reporting.', 'org.gradle.buildinit.',
+                'org.gradle.configuration.', 'org.gradle.api.internal.',
+            ]
+            def edges = [:]
+            types.each { name, type ->
+                if (analysis.containsKey(name) || name == 'entanglerModel' || heavy.any { type.startsWith(it) }) { return }
+                try {
+                    def realized = get(name)
+                    edges[name] = [needs: needs(realized), acts: !realized.actions.isEmpty()]
+                } catch (ignored) { }
+            }
+            def reach
+            reach = { String name, Set seen ->
+                if (analysis.containsKey(name)) { return [analysis[name]] as Set }
+                if (!seen.add(name) || !edges.containsKey(name)) { return [] as Set }
+                edges[name].needs.collectMany { reach(it, seen) } as Set
+            }
+            def only
+            only = { String name, Set seen ->
+                if (analysis.containsKey(name)) { return true }
+                if (!seen.add(name) || !edges.containsKey(name) || edges[name].acts || edges[name].needs.isEmpty()) { return false }
+                edges[name].needs.every { only(it, seen) }
+            }
+            def tasks = analysis.collectEntries { [(it.key): [it.value]] }
+            def umbrellas = [:]
+            edges.keySet().each { name ->
+                def reached = reach(name, [] as Set)
+                if (!reached.isEmpty()) { (only(name, [] as Set) ? tasks : umbrellas)[name] = reached.sort() }
+            }
+
+            def usual = lint?.usual ?: []
+            def offers = project.configurations.names.findAll { it == 'apiElements' || it.endsWith('ApiElements') }.collect { project.configurations.getByName(it) }
+                .findAll { it.canBeConsumed && !it.canBeResolved && it.outgoing.capabilities.isEmpty() }
+                .collect { elements ->
+                    def byType = [:].withDefault { [] }
+                    elements.outgoing.artifacts.each { byType[it.type] << rel(it.file) }
+                    elements.outgoing.variants.each { variant -> variant.artifacts.each { byType[it.type] << rel(it.file) } }
+                    [name: elements.name, jars: (byType['android-classes-jar'] ? byType['android-classes-jar'] + byType['r-class-jar'] : byType['jar']).unique()]
+                }
+                .findAll { !it.jars.isEmpty() }
+                .sort { a, b -> (usual.any { a.name.toLowerCase().startsWith(it.toLowerCase()) } ? 0 : 1) <=> (usual.any { b.name.toLowerCase().startsWith(it.toLowerCase()) } ? 0 : 1) ?: a.name <=> b.name }
+                .collect { it.jars }
+            def classes = []
+            try { classes = project.extensions.findByName('sourceSets')?.findByName('main')?.output?.classesDirs?.files?.collect(rel) ?: [] } catch (ignored) { }
+            if (lint != null) { lint.remove('usual') }
+
+            groovy.json.JsonOutput.toJson([
+                path: project.path,
+                dir: rel(project.projectDir),
+                script: project.buildFile.exists() ? rel(project.buildFile) : null,
+                included: project.path == ':' ? project.gradle.includedBuilds.collect { rel(it.projectDir) } : [],
+                detekt: detektTasks.isEmpty() ? null : [
+                    version: project.extensions.findByName('detekt')?.toolVersion?.orNull,
+                    plugins: declared(project.configurations.findByName('detektPlugins')),
+                    tasks: detektTasks,
+                ],
+                lint: lint,
+                ktlint: ktlint,
+                offers: offers,
+                classes: classes,
+                tasks: tasks,
+                umbrellas: umbrellas,
+            ])
+        }
+        task.inputs.property('model', model)
+        def target = new File(System.getProperty('entangler.out'), project.path.replace(':', '%') + '.json')
+        task.outputs.file(target)
+        task.doLast { ran ->
+            target.parentFile.mkdirs()
+            target.text = ran.inputs.properties.model
+        }
+    }
+}

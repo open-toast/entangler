@@ -2,6 +2,7 @@ package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
+import com.toasttab.entangler.workspace.Tool
 import java.io.File
 import java.nio.file.Path
 import java.util.function.Function
@@ -15,7 +16,7 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
         val baseline: Path?,
         val buildUponDefaultConfig: Boolean,
         val classpath: ModuleClasspath?,
-        val jvmTarget: String,
+        val jvmTarget: String?,
         val setup: String,
     )
 
@@ -24,26 +25,27 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
         val disk = host.disk
-        val profile = worktree.profile.detekt ?: return Plan.NotApplicable
-        val mode = (if (full) profile.full else profile.light) ?: return Plan.NotApplicable
-        if (!mode.files.covers(target.relPath)) {
-            return Plan.NotApplicable
-        }
-        val tool = host.toolchain.tool(worktree, profile.version) ?: return Plan.Skip("tool", "detekt is not fetched yet")
-        val rules = host.toolchain.built(worktree, profile.rules)
-        if (profile.rules != null && rules == null) {
-            return Plan.Skip("rules", "no worktree has built ${profile.rules.path}")
-        }
-        val module = worktree.moduleOf(target.relPath)
-        val marker = profile.composeMarker
-        val compose = module != null && marker != null && disk.text(worktree.root.resolve("$module/build.gradle.kts"))?.contains(marker) == true
-        val composeTool = if (compose) profile.composeVersion?.let { host.toolchain.tool(worktree, it) ?: return Plan.Skip("tool", "compose rules are not fetched yet") } else null
+        val wiring = host.wirings.of(worktree)
+        val (project, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
+        val detekt = project.detekt ?: return Plan.NotApplicable
+        val version = detekt.version ?: return Plan.Skip("tool", "the build does not say which detekt ${task.name} runs")
+        val tool = host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
+        val plugins =
+            detekt.plugins.flatMap { plugin ->
+                val compose = Tool.COMPOSE_DETEKT.version(plugin)
+                when {
+                    compose != null ->
+                        disk.jars(host.toolchain.tool(Tool.COMPOSE_DETEKT, wiring.version(Tool.COMPOSE_DETEKT, compose)) ?: return Plan.Skip("tool", "compose rules are not fetched yet"))
+                    plugin.endsWith(".jar") -> listOf(host.toolchain.built(worktree, plugin) ?: return Plan.Skip("rules", "no worktree has built $plugin"))
+                    else -> return Plan.Skip("rules", "detekt plugin $plugin is not one this tool fetches")
+                }
+            }
         val classpath = if (full) host.classpath(target) { return it } else null
-        val configs = (mode.configs + if (compose) listOfNotNull(mode.composeConfig) else emptyList()).map { worktree.root.resolve(it) }.filter(disk::exists)
+        val configs = task.configs.map { worktree.root.resolve(it) }.filter(disk::exists)
         if (configs.isEmpty()) {
-            return Plan.Skip("config", "${worktree.root} has none of the profile's detekt configs")
+            return Plan.Skip("config", "${worktree.root} has none of the configs of ${task.name}")
         }
-        val baseline = mode.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
+        val baseline = task.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
         val path =
             when {
@@ -52,9 +54,8 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 else -> EnginePath.BRIDGE
             }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
-        val plugins = listOfNotNull(rules) + composeTool?.let(disk::jars).orEmpty()
-        val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), mode.buildUponDefaultConfig, classpath?.identity, profile.jvmTarget).joinToString("|"))
-        val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, mode.buildUponDefaultConfig, classpath, profile.jvmTarget, setup)
+        val setup = sha256(listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, classpath?.identity, task.jvmTarget).joinToString("|"))
+        val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
         val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
         val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
         val lane =
@@ -165,7 +166,10 @@ internal class DetektAnalyzer(override val id: String, private val full: Boolean
                 args += listOf("--baseline", host.baselines.detekt(inputs.baseline, target.fileName).toString())
             }
             if (classpath != null) {
-                args += listOf("--analysis-mode", "full", "--jvm-target", inputs.jvmTarget)
+                args += listOf("--analysis-mode", "full")
+                if (inputs.jvmTarget != null) {
+                    args += listOf("--jvm-target", inputs.jvmTarget)
+                }
                 args += listOf("--classpath", (classpath.boot + classpath.entries).joinToString(File.pathSeparator))
                 if (classpath.friends.isNotEmpty()) {
                     args += "-Xfriend-paths=${classpath.friends.joinToString(",")}"

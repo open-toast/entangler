@@ -5,8 +5,7 @@ Each file is first checked alone, twice, to get its reference findings. Then the
 every result is compared with the reference. Content differs from the file only in a trailing comment, so the cache never answers.
 Files are read from the worktree and never written. Exits 1 on any difference.
 
-Register the repository with a profile that has no baselines (profiles/project-unbaselined.json) to compare runs that have
-findings, and with a low ENTANGLER_SESSIONS to make sessions open and close while others are in use.
+Start the worker with a low ENTANGLER_SESSIONS to make sessions open and close while others are in use.
 """
 import argparse
 import os

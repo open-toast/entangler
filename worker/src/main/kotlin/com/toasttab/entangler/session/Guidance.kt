@@ -13,8 +13,9 @@ import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
-import com.toasttab.entangler.workspace.TaskProfile
+import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.TreeState
+import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.operationUnderWay
@@ -40,6 +41,7 @@ import kotlin.io.path.readText
 
 internal class Guidance(
     private val worktrees: Worktrees,
+    private val wirings: Wirings,
     private val scheduler: Scheduler,
     private val repoChecks: RepoChecks,
     private val sessions: Sessions,
@@ -58,7 +60,9 @@ internal class Guidance(
         var tasks: JsonObject? = null
     }
 
-    private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?, val answered: List<TaskProfile>)
+    private class Asked(val name: String, val analyzers: Set<String>)
+
+    private class Review(val why: String, val files: List<String>, val findings: List<Pair<String, Finding>>?, val answered: List<Asked>)
 
     private class Advice(val note: String, val told: List<Pair<String, Finding>>)
 
@@ -377,14 +381,15 @@ internal class Guidance(
     private fun advise(session: Session, event: HookEvent, concerned: List<Checkout>, record: Record): Advice? {
         val asked = gradleTasks(event.command.orEmpty())
         val worktree = concerned.singleOrNull()?.worktree ?: return null
-        val covered = worktree.profile.tasks.filter { task -> asked.any(task.names::contains) }
+        val table = wirings.of(worktree).tasks
+        val covered = asked.distinct().mapNotNull { name -> table.covered[name]?.let { Asked(name, it) } }
         if (covered.isEmpty()) {
             return null
         }
-        val names = asked.filter { name -> covered.any { name in it.names } }.distinct()
-        val review = review(worktree, covered)
+        val names = covered.map { it.name }
+        val review = review(worktree, table, covered)
         val findings = review.findings
-        val about = names.filter { name -> review.answered.any { name in it.names } }
+        val about = review.answered.map { it.name }
         val verdict =
             when {
                 findings == null -> "not checked, ${review.why}"
@@ -410,7 +415,7 @@ internal class Guidance(
         return if (untold.isEmpty()) null else Advice(found(worktree, about, untold), untold)
     }
 
-    private fun review(worktree: Worktree, covered: List<TaskProfile>): Review {
+    private fun review(worktree: Worktree, table: TaskTable, covered: List<Asked>): Review {
         val root = worktree.root
         if (operationUnderWay(root)) {
             return Review("a merge or rebase is unfinished", emptyList(), null, emptyList())
@@ -420,7 +425,7 @@ internal class Guidance(
         val sources = changes.files.filter { source(it) && worktrees.find(root.resolve(it)) != null }
         val unable =
             covered.associateWith { task ->
-                val alsoRead = changes.files.firstOrNull(task.alsoReads::covers)
+                val alsoRead = table.alsoReads(task.analyzers, changes.files)
                 when {
                     alsoRead != null -> "the branch changes $alsoRead"
                     sources.size > (if (task.analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED) -> "the branch changes ${sources.size} source files"
@@ -492,7 +497,7 @@ internal class Guidance(
     }
 
     private fun standing(worktree: Worktree): String? {
-        val tasks = worktree.profile.tasks.flatMap { it.names }
+        val tasks = wirings.peek(worktree).tasks.common()
         if (tasks.isEmpty()) {
             return null
         }

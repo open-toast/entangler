@@ -1,0 +1,180 @@
+package com.toasttab.entangler
+
+import com.toasttab.entangler.workspace.Tool
+import com.toasttab.entangler.workspace.Wiring
+import com.toasttab.entangler.workspace.WiringReader
+import com.toasttab.entangler.workspace.antRegex
+import com.toasttab.entangler.workspace.lintVersion
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val BUILD =
+    """{
+  "build": "",
+  "logic": "test",
+  "follows": [{"tool": "ktlint", "version": "1.8.0", "catalog": "gradle/libs.versions.toml", "key": "ktlint"}],
+  "projects": [
+    {
+      "path": ":", "dir": "", "script": "build.gradle", "scriptHash": "root",
+      "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar"], "tasks": [
+        {"name": "detekt", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+         "sources": [{"path": "build-logic", "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/build/**"]}], "includes": ["**/*.kt", "**/*.kts"]}
+      ]},
+      "ktlint": {"version": "1.8.0", "rules": ["rules/build/libs/ktlint-rules.jar"], "targets": [{"path": "", "includes": ["build-logic/**/*.kt"]}],
+                 "excluded": [{"path": "", "includes": ["**/build/**"]}], "others": [{"path": "", "includes": ["gradle/libs.versions.toml"]}]},
+      "tasks": {"detekt": ["detekt"], "spotlessCheck": ["ktlint"], "check": ["detekt", "ktlint"]},
+      "umbrellas": {"build": ["detekt", "ktlint"]}
+    },
+    {
+      "path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "one", "synced": 2,
+      "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar", "io.nlopez.compose.rules:detekt:0.7.0"], "tasks": [
+        {"name": "detekt", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+         "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/test/kotlin"}], "includes": ["**/*.kt"]},
+        {"name": "detektDebug", "typed": true, "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}]},
+        {"name": "detektRelease", "typed": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+         "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
+      ]},
+      "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "models": ["app/build/model/debug"]},
+      "ktlint": {"version": "1.8.0", "rules": [], "targets": [{"path": "app", "includes": ["src/**/*.kt"]}, {"path": "app", "includes": ["*.gradle.kts"]}]},
+      "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["ktlint"]},
+      "umbrellas": {"check": ["detekt", "ktlint", "lint"]}
+    },
+    {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "lint": {"agp": "9.6.0", "models": []}}
+  ]
+}"""
+
+private class Synced(appScript: String = "one", private val catalog: Map<String, String> = emptyMap()) {
+    val stale = mutableListOf<String>()
+    private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
+    val wiring = Wiring(listOf(WiringReader().build(parseObject(BUILD)!!)), { scripts.getValue(it) }, { catalog }) { build, reason -> stale += "$build: $reason" }
+}
+
+class WiringTest {
+    @Test
+    fun `matches ant patterns the same way Gradle does`() {
+        assertTrue(antRegex("src/**/*.kt").matches("src/main/kotlin/A.kt"))
+        assertTrue(antRegex("src/**/*.kt").matches("src/A.kt"))
+        assertFalse(antRegex("src/**/*.kt").matches("other/src/A.kt"))
+        assertTrue(antRegex("*.gradle.kts").matches("build.gradle.kts"))
+        assertFalse(antRegex("*.gradle.kts").matches("nested/build.gradle.kts"))
+        assertTrue(antRegex("**/build/**").matches("a/build/generated/A.kt"))
+        assertTrue(antRegex("build/").matches("build/generated/A.kt"))
+        assertFalse(antRegex("**/*.kt").matches("a/A.kts"))
+    }
+
+    @Test
+    fun `uses the nearest project's detekt task that includes the file`() {
+        val wiring = Synced().wiring
+
+        assertEquals(":app", wiring.detekt("app/src/main/kotlin/A.kt", false)!!.first.path)
+        assertEquals(":", wiring.detekt("build-logic/rules/src/main/kotlin/Rule.kt", false)!!.first.path)
+        assertNull(wiring.detekt("build-logic/rules/build/generated/Made.kt", false))
+        assertNull(wiring.detekt("app/src/main/kotlin/A.java", false))
+        assertNull(wiring.detekt("docs/Sample.kt", false))
+    }
+
+    @Test
+    fun `uses the build's separate typed task for type resolution`() {
+        val wiring = Synced().wiring
+
+        val (_, task) = wiring.detekt("app/src/main/kotlin/A.kt", true)!!
+
+        assertEquals("detektDebug", task.name)
+        assertEquals(listOf("config/typed.yml"), task.configs)
+        assertNull(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true))
+        assertNull(wiring.detekt("app/src/test/kotlin/ATest.kt", true))
+    }
+
+    @Test
+    fun `ktlint covers formatter targets except excluded files`() {
+        val wiring = Synced().wiring
+
+        assertNotNull(wiring.ktlint("app/src/main/kotlin/A.kt"))
+        assertNotNull(wiring.ktlint("app/build.gradle.kts"))
+        assertNull(wiring.ktlint("app/scripts/tool.kts"))
+        assertEquals(listOf("rules/build/libs/ktlint-rules.jar"), wiring.ktlint("build-logic/rules/src/main/kotlin/Rule.kt")!!.rules)
+        assertNull(wiring.ktlint("build-logic/rules/build/generated/Made.kt"))
+    }
+
+    @Test
+    fun `uses the project synced with the worktree's build script`() {
+        val first = Synced(appScript = "one")
+        val second = Synced(appScript = "two")
+
+        assertEquals("9.5.1", first.wiring.at("app")!!.lint!!.agp)
+        assertEquals("9.6.0", second.wiring.at("app")!!.lint!!.agp)
+        assertEquals(emptyList(), first.stale + second.stale)
+    }
+
+    @Test
+    fun `uses the last model and requests a sync for a never-synced build script`() {
+        val edited = Synced(appScript = "edited")
+
+        assertEquals("9.5.1", edited.wiring.at("app")!!.lint!!.agp)
+        assertEquals(listOf(": app/build.gradle changed since it was synced"), edited.stale)
+    }
+
+    @Test
+    fun `requests a sync for files under a build script with no synced project`() {
+        val synced = Synced()
+
+        assertEquals(":app", synced.wiring.owner("app/src/main/kotlin/A.kt", "app")!!.path)
+        assertEquals(emptyList(), synced.stale)
+        assertEquals(":", synced.wiring.owner("added/src/main/kotlin/New.kt", "added")!!.path)
+        assertEquals(listOf(": added is not synced"), synced.stale)
+    }
+
+    @Test
+    fun `lists tasks that only repeat analyzer work`() {
+        val tasks = Synced().wiring.tasks
+
+        assertEquals(setOf("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck"), tasks.covered.keys)
+        assertEquals(setOf("detekt-tr"), tasks.covered["detektDebug"])
+        assertEquals(listOf("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug"), tasks.common())
+    }
+
+    @Test
+    fun `includes rule config, baselines, rule sources and files covered by other formats`() {
+        val tasks = Synced().wiring.tasks
+
+        assertEquals("config/detekt.yml", tasks.alsoReads(setOf("detekt"), listOf("docs/a.md", "config/detekt.yml")))
+        assertEquals("config/typed-baseline.xml", tasks.alsoReads(setOf("detekt-tr"), listOf("config/typed-baseline.xml")))
+        assertNull(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml")))
+        assertEquals("rules/src/main/kotlin/Rule.kt", tasks.alsoReads(setOf("ktlint"), listOf("rules/src/main/kotlin/Rule.kt")))
+        assertEquals("gradle/libs.versions.toml", tasks.alsoReads(setOf("ktlint"), listOf("gradle/libs.versions.toml")))
+        assertEquals("app/src/main/res/layout/a.xml", tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml")))
+        assertNull(tasks.alsoReads(setOf("detekt", "ktlint"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt")))
+    }
+
+    @Test
+    fun `tracks the catalog key that pinned the tool version at sync`() {
+        val bumped = Synced(catalog = mapOf("ktlint" to "1.9.0", "detekt" to "3.0.0")).wiring
+
+        assertEquals("1.9.0", bumped.version(Tool.KTLINT, "1.8.0"))
+        assertEquals("1.7.0", bumped.version(Tool.KTLINT, "1.7.0"))
+        assertEquals("2.0.0", bumped.version(Tool.DETEKT, "2.0.0"))
+        assertEquals("1.8.0", Synced().wiring.version(Tool.KTLINT, "1.8.0"))
+    }
+
+    @Test
+    fun `lists tools and rule jars referenced by projects`() {
+        val wiring = Synced().wiring
+
+        assertEquals(setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.KTLINT to "1.8.0", Tool.ANDROID_LINT to "32.5.1"), wiring.tools())
+        assertEquals(setOf("rules/build/libs/ktlint-rules.jar", "rules/build/libs/lint-checks.jar", "rules/build/libs/rules.jar"), wiring.artifacts())
+    }
+
+    @Test
+    fun `derives lint's version by adding 23 to the Android Gradle plugin's major version`() {
+        assertEquals("32.5.1", lintVersion("9.5.1"))
+        assertEquals("32.6.0-alpha01", lintVersion("9.6.0-alpha01"))
+        assertNull(lintVersion("unknown"))
+        assertEquals("0.7.0", Tool.COMPOSE_DETEKT.version("io.nlopez.compose.rules:detekt:0.7.0"))
+        assertNull(Tool.COMPOSE_DETEKT.version("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0"))
+        assertNull(Tool.DETEKT.version("dev.detekt:detekt-cli:2.0.0"))
+    }
+}

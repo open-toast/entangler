@@ -27,9 +27,9 @@ import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
+import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.readMainCheckout
-import com.toasttab.entangler.workspace.readOriginName
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,7 +51,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
-import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.system.exitProcess
@@ -73,7 +72,9 @@ internal class Worker(private val home: Home) {
     private val disk = Disk()
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk)
-    private val host = Host(home, settings, toolchain, ModuleModels(FRESH_MILLIS) { Thread.ofVirtual().name("classpaths").start(it) }, baselines, shadows, disk, ::log)
+    private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, ::log)
+    private val models = ModuleModels(FRESH_MILLIS, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
+    private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT, disk)
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
@@ -98,7 +99,7 @@ internal class Worker(private val home: Home) {
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
     private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
-    private val guidance = Guidance(worktrees, scheduler, repoChecks, sessions, events, settings, metrics, home.launcher)
+    private val guidance = Guidance(worktrees, wirings, scheduler, repoChecks, sessions, events, settings, metrics, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates = Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
@@ -163,7 +164,7 @@ internal class Worker(private val home: Home) {
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") } ?: "usage: repo-check <worktree> [reuse]\n"
             "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
-            "register" -> register(words.drop(1))
+            "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
             "install" -> install(words.drop(1))
             "reinstall" -> reinstall()
             "uninstall" -> uninstall(words.drop(1))
@@ -174,7 +175,7 @@ internal class Worker(private val home: Home) {
                 }
                 "stopping\n"
             }
-            else -> "commands: status report metrics check format verify repo-check mode register install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format verify repo-check sync mode install reinstall uninstall stop\n"
         }
 
     private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
@@ -293,19 +294,20 @@ internal class Worker(private val home: Home) {
             append("heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, ")
             append("metaspace ${pools["Metaspace"]} MB, threads ${Thread.activeCount()}\n")
             for (repo in worktrees.repos()) {
-                append("repository ${repo.main} (${repo.profile.name}), ${repo.checkouts().size} worktrees searched for build outputs\n")
+                append("repository ${repo.main}, ${repo.checkouts().size} worktrees searched for build outputs\n")
                 val buildJava = buildJava(repo.main)
                 if (buildJava != null && buildJava != Runtime.version().feature()) {
                     append("  WARNING: this repository builds on Java $buildJava and the worker runs on ${Runtime.version().feature()}; JDK symbols can resolve differently than in the build\n")
                 }
                 val worktree = worktrees.at(repo.main) ?: continue
-                val profile = repo.profile
-                listOfNotNull(profile.detekt?.version, profile.detekt?.composeVersion, profile.lint?.version, profile.ktlint?.version).forEach { key ->
-                    append("  tool $key ${toolchain.version(worktree, key)}: ${if (toolchain.tool(worktree, key) != null) "ready" else "missing"}\n")
+                wirings.describe(worktree).forEach { append("  build $it\n") }
+                val wiring = wirings.peek(worktree)
+                wiring.tools().forEach { (tool, version) ->
+                    append("  tool ${tool.key} $version: ${if (toolchain.tool(tool, version) != null) "ready" else "missing"}\n")
                 }
-                listOfNotNull(profile.detekt?.rules, profile.lint?.checks, profile.ktlint?.rules, profile.repoChecks?.distribution).forEach { artifact ->
+                wiring.artifacts().forEach { artifact ->
                     val built = toolchain.built(worktree, artifact)
-                    append("  built ${artifact.path}: ${built?.let { "$it (${Instant.ofEpochMilli(Files.getLastModifiedTime(it).toMillis())})" } ?: "not built in any worktree"}\n")
+                    append("  built $artifact: ${built?.let { "$it (${Instant.ofEpochMilli(Files.getLastModifiedTime(it).toMillis())})" } ?: "not built in any worktree"}\n")
                 }
             }
         }
@@ -322,19 +324,9 @@ internal class Worker(private val home: Home) {
             file.readText().lineSequence().firstNotNullOfOrNull { line -> line.substringAfter("toolchainVersion=", "").trim().toIntOrNull() }
         }
 
-    private fun register(words: List<String>): String {
-        val given = words.getOrNull(0) ?: return "usage: register <path in the repository> <profile>\n"
-        val profile = words.getOrNull(1) ?: return "usage: register <path in the repository> <profile>\n"
-        val root = readMainCheckout(Path.of(given))?.toString() ?: given
-        if (!home.profiles.resolve("$profile.json").exists()) {
-            return "no profile named $profile\n"
-        }
-        val entry =
-            buildJsonObject {
-                put("root", root)
-                put("profile", profile)
-            }
-        return saveRepos(repoEntries().filterNot { it.str("root") == root } + entry)
+    private fun sync(path: Path): String {
+        val worktree = worktrees.at(path) ?: return "$path: not in a registered repository\n"
+        return wirings.sync(worktree)
     }
 
     private fun install(words: List<String>): String {
@@ -342,11 +334,11 @@ internal class Worker(private val home: Home) {
         val root = readMainCheckout(Path.of(given)) ?: return "$given is not in a git repository\n"
         val lines = mutableListOf<String>()
         if (repoEntries().none { it.str("root") == root.toString() }) {
-            val profile =
-                listOfNotNull(readOriginName(root), root.name).firstOrNull { home.profiles.resolve("$it.json").exists() }
-                    ?: return "no profile is named for the repository at $root. Register it under one first: register $root <profile>\n"
-            register(listOf(root.toString(), profile))
-            lines += "registered $root under the $profile profile"
+            saveRepos(repoEntries() + buildJsonObject { put("root", root.toString()) })
+            lines += "registered $root"
+        }
+        if (worktrees.at(root)?.let(wirings::peek)?.models?.isEmpty() == true) {
+            lines += "its Gradle builds are not synced yet. The first session in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
         }
         val install = Install(home, port(), token())
         words.drop(1).ifEmpty { HARNESSES }.forEach { harness ->

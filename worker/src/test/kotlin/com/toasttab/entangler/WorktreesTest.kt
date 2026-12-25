@@ -19,10 +19,8 @@ class WorktreesTest {
         linked.createDirectories()
         main.resolve(".git/worktrees/slot-1/gitdir").writeText("$linked/.git\n")
         linked.resolve(".git").writeText("gitdir: $main/.git/worktrees/slot-1\n")
-        base.resolve("tool/profiles").createDirectories()
-        base.resolve("tool/profiles/test.json").writeText("""{"name":"test"}""")
         base.resolve("tool/var").createDirectories()
-        base.resolve("tool/var/repos.json").writeText("""[{"root":"$main","profile":"test"}]""")
+        base.resolve("tool/var/repos.json").writeText("""[{"root":"$main"}]""")
     }
 
     private fun named(command: String): List<Path> =

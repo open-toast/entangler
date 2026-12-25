@@ -2,8 +2,10 @@ package com.toasttab.entangler
 
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.ModuleModels
-import com.toasttab.entangler.workspace.Profile
+import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.Wiring
+import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,24 +22,23 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-private const val PROFILE =
+private const val MODEL =
     """{
-  "name": "test",
-  "models": {
-    "variants": ["debug"],
-    "locations": ["build/model/{variant}", "build/model/{variant}UnitTest", "build/model/{variant}TestFixtures"],
-    "fallbackClasses": ["build/classes"],
-    "dependencyJars": [["build/jar/{variant}/classes.jar", "build/jar/{variant}/R.jar"], ["build/libs/{name}.jar"]]
-  }
+  "projects": [
+    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures"]}},
+    {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]]},
+    {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]}
+  ]
 }"""
 
 private const val COMPILED = 1_700_000_000_000L
 
 private class Checkout {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
-    val worktree = Worktree(root, Repo(root, Profile(parseObject(PROFILE)!!)))
+    val worktree = Worktree(root, Repo(root))
+    val wiring = Wiring(listOf(WiringReader().build(parseObject(MODEL)!!)), { NO_SCRIPT }, { emptyMap() }) { _, _ -> }
     val external: Path = file("external/external.jar", COMPILED)
-    val models = ModuleModels(0, Runnable::run)
+    val models = ModuleModels(0, Runnable::run) { wiring }
 
     init {
         model(

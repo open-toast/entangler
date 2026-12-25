@@ -46,23 +46,22 @@ import java.util.function.Function
 import kotlin.concurrent.withLock
 
 /**
- * A detekt bridge that analyzes in-memory files and reuses compiler sessions across requests. Calls can overlap. Send only one
- * request at a time to each setup with type resolution. Setups without type resolution can handle concurrent requests.
+ * A detekt bridge that analyzes in-memory files and reuses compiler sessions across requests. Calls can overlap. Send only one request
+ * at a time to each setup with type resolution. Setups without type resolution can handle concurrent requests.
  *
- * Each request identifies a setup by configuration, plugin set and classpath. The first request loads the rules and builds the
- * compiler session. Later requests add only their own files. Detekt runs the rules and handles suppression, path filters and
- * baseline matching.
+ * Each request identifies a setup by configuration, plugin set and classpath. The first request loads the rules and builds the compiler
+ * session. Later requests add only their own files. Detekt runs the rules and handles suppression, path filters and baseline matching.
  *
  * The request contains `setup`, `limit` (number of setups of this kind to keep), `full`, `basePath`, `configs`,
- * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifier for their contents), `classpath`, `friends`,
- * `jvmTarget`, `relPath`, `content`, `context` (relative path and content pairs for files the analyzed file may reference) and
- * `baseline`.
+ * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifier for their contents), `classpath`, `friends`, `jvmTarget`
+ * (omit to use detekt's default), `relPath`, `content`, `context` (relative path and content pairs for files the analyzed file may
+ * reference) and `baseline`.
  *
- * The reply contains `issues` (rule, message, line, column, severity, suppressed), `errors` (line, column and message for each
- * compiler error in the file) and `reused` (whether an earlier request built the setup).
+ * The reply contains `issues` (rule, message, line, column, severity, suppressed), `errors` (line, column and message for each compiler
+ * error in the file) and `reused` (whether an earlier request built the setup).
  *
- * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the
- * least recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
+ * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the least
+ * recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
  */
 class DetektBridge : Function<Map<String, Any?>, Map<String, Any?>>, AutoCloseable {
     private val lightSlots = Places(System::nanoTime, ::dispose)
@@ -230,7 +229,7 @@ private class Setup(request: Map<String, Any?>, val plugins: PluginLoader?) : Au
                     }
                 }
                 compiler {
-                    jvmTarget = request.text("jvmTarget")
+                    (request["jvmTarget"] as? String)?.let { jvmTarget = it }
                     classpath = request.texts("classpath").map(Path::of)
                     freeCompilerArgs = if (friends.isEmpty()) emptyList() else listOf("-Xfriend-paths=${friends.joinToString(",")}")
                 }

@@ -1,12 +1,15 @@
-"""How often agents ask Gradle for the tasks a profile lists, from the shell commands in local Claude Code and Codex transcripts.
+"""How often agents ask Gradle for the tasks a synced model lists, from the shell commands in local Claude Code and Codex transcripts.
 
-Usage: tasks.py <transcript directory>... [--profile <profile json>]
+Usage: tasks.py <transcript directory>... [--model <model json>]
+
+The model defaults to the newest one under var/sync for a root build. The tasks are those that only repeat analyzers.
 
 Counts commands and task names by harness and task. Finds Gradle invocations as
 worker/src/main/kotlin/com/toasttab/entangler/session/GradleTasks.kt does. Prints counts only, never a command.
 """
 import argparse
 import collections
+import glob
 import json
 import os
 import re
@@ -69,10 +72,12 @@ def commands_of(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("roots", nargs="+")
-    parser.add_argument("--profile", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "profiles", "project.json"))
+    parser.add_argument("--model")
     arguments = parser.parse_args()
-    with open(arguments.profile) as profile:
-        listed = {name for task in json.load(profile).get("tasks", []) for name in task["names"]}
+    models = glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "var", "sync", "*", "root", "*.json"))
+    with open(arguments.model or max(models, key=os.path.getmtime)) as model:
+        projects = json.load(model)["projects"]
+    listed = {name for project in projects for name in project["tasks"]} - {name for project in projects for name in project["umbrellas"]}
     files = 0
     asking = collections.Counter()
     tasks = collections.Counter()
@@ -93,7 +98,7 @@ def main():
                         tasks.update(asked)
     print("transcript files read: %d" % files)
     for harness, count in sorted(asking.items()):
-        print("%6d  %s commands asking Gradle for a task the profile lists" % (count, harness))
+        print("%6d  %s commands asking Gradle for a task the model lists" % (count, harness))
     for task, count in tasks.most_common():
         print("%6d  %s" % (count, task))
 

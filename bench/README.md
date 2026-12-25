@@ -162,7 +162,7 @@ Before dependency jars, a one-thread profile with every check in a module withou
 
 The classpath caused repeated directory listings: across 60 sample modules the median had about 280 jar roots and 300 dependency class directories, and the largest had about 1,500 directories. AGP's lint model names project dependencies without jars; the worker resolved them to class directories, which Kotlin's standalone file system lists on each lookup. Existing build jars were current for nearly all Android jars and all JVM jars.
 
-Those jars now go on the classpath (`87ac578`). A module that has compiled since its jar was made, which its newer `META-INF/*.kotlin_module` shows, stays its class directories, and so do a module's own classes. The profile names the jar locations as `dependencyJars`.
+Those jars now go on the classpath (`87ac578`). A module that has compiled since its jar was made, which its newer `META-INF/*.kotlin_module` shows, stays its class directories, and so do a module's own classes. The jar locations come from the sync, as what each project's `apiElements` configurations publish.
 
 One thread, 60 files from 60 modules, 12 kept sessions, 45 s after a 75 s warm-up, fresh worker per row (`cycle.py`):
 
@@ -470,7 +470,7 @@ Benchmarks drive the worker's read-only `CHECK` socket request with synthetic co
 | `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
 | `slices.py <worktree> ...` | Whether the baseline slices on disk equal the full baselines' entries, byte for byte |
 | `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
-| `tasks.py <transcript directory>...` | How often agents ask Gradle for the tasks a profile lists, by harness and task, from local Claude Code and Codex transcripts |
+| `tasks.py <transcript directory>...` | How often agents ask Gradle for the tasks a synced model lists, by harness and task, from local Claude Code and Codex transcripts |
 | `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
 | `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |

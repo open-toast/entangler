@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.workspace.catalogReferences
 import com.toasttab.entangler.workspace.catalogVersions
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,6 +38,32 @@ class CatalogTest {
             )
 
         assertEquals(mapOf("detekt" to "2.0.0-alpha.8", "android-lint" to "32.5.1", "guava" to "33.3.0-jre", "kotlin" to "2.5.0"), versions)
+    }
+
+    @Test
+    fun `reads version keys for a group's libraries and a plugin`() {
+        val references =
+            catalogReferences(
+                catalog(
+                    """
+                    [versions]
+                    ktlint = "1.8.0"
+                    monitor = "1.8.0"
+
+                    [libraries]
+                    ktlint-engine = { module = "com.pinterest.ktlint:ktlint-rule-engine", version.ref = "ktlint" }
+                    ktlint-rules = { group = "com.pinterest.ktlint", name = "ktlint-ruleset-standard", version.ref = "ktlint" }
+                    monitor = { module = "androidx.test:monitor", version.ref = "monitor" }
+                    plain = "com.example:plain:1.0"
+                    pinned = { module = "com.example:pinned", version = "2.0" }
+
+                    [plugins]
+                    detekt = { id = "dev.detekt", version.ref = "detekt" }
+                    """.trimIndent()
+                )
+            )
+
+        assertEquals(mapOf("com.pinterest.ktlint" to setOf("ktlint"), "androidx.test" to setOf("monitor"), "dev.detekt" to setOf("detekt")), references)
     }
 
     @Test
