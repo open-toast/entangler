@@ -11,32 +11,17 @@ import collections
 import re
 import sys
 
+import jfr_samples
+
 NONE = "(none)"
 
 
 def stacks(lines, thread):
     """Yields every sample on a thread whose whole name matches, as its frames from the outermost in."""
-    current = None
-    name = None
-    for line in lines:
-        if line.startswith("jdk.ExecutionSample") or line.startswith("jdk.NativeMethodSample"):
-            current = []
-            name = None
-            continue
-        if current is None:
-            continue
-        match = re.match(r'\s+sampledThread = "([^"]*)"', line)
-        if match:
-            name = match.group(1)
-            continue
-        match = re.match(r"\s+([\w.$<>\-]+)\(.*\)", line)
-        if match:
-            current.append(match.group(1))
-            continue
-        if line.startswith("}"):
-            if name is not None and current and re.fullmatch(thread, name):
-                yield list(reversed(current))
-            current = None
+    for _, fields, frames in jfr_samples.events(lines, jfr_samples.SAMPLES):
+        name = jfr_samples.thread(fields.get("sampledThread"))
+        if name is not None and frames and re.fullmatch(thread, name):
+            yield frames[::-1]
 
 
 def owner(frames, patterns):

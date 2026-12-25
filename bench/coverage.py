@@ -28,9 +28,10 @@ for path in tracked:
     if match and not path.startswith(excluded):
         by_set[match.group(1)].append(path)
 
+# An analyzer's line of `check`: its name, the outcome, "cached" or the time it took, and a note.
+LINE = re.compile(r"  (\S+) +(%s) +(?:cached|[\d.]+ ms) *(.*)" % "|".join(OUTCOMES))
 outcomes = collections.Counter()
 reasons = collections.Counter()
-millis = collections.defaultdict(list)
 analyzers = []
 for source_set in args.sets.split(","):
     files = by_set.get(source_set, [])
@@ -39,17 +40,15 @@ for source_set in args.sets.split(","):
         batch = sample[start:start + args.batch]
         output = subprocess.run([os.path.join(HERE, "..", "bin", "entangle"), "check"] + batch, cwd=args.worktree, capture_output=True, text=True).stdout
         for line in output.split("\n"):
-            parts = line.split(None, 4)
-            if not line.startswith("  ") or len(parts) < 4 or parts[1] not in OUTCOMES:
+            match = LINE.fullmatch(line)
+            if not match:
                 continue
-            analyzer, outcome = parts[0], parts[1]
+            analyzer, outcome, note = match.groups()
             if analyzer not in analyzers:
                 analyzers.append(analyzer)
             outcomes[(source_set, analyzer, outcome)] += 1
-            if outcome == "OK":
-                millis[(source_set, analyzer)].append(float(parts[2]))
-            elif len(parts) > 4:
-                reasons[(source_set, analyzer, outcome, re.sub(r"\d+", "N", parts[4])[:110])] += 1
+            if outcome != "OK" and note:
+                reasons[(source_set, analyzer, outcome, re.sub(r"\d+", "N", note)[:110])] += 1
     print(f"{source_set}: {len(sample)} of {len(files)} files", flush=True)
 
 print()

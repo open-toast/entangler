@@ -10,10 +10,13 @@ import collections
 import re
 import sys
 
+import jfr_samples
+
 thread_pattern = re.compile(sys.argv[1])
 rows = int(sys.argv[2]) if len(sys.argv) > 2 else 25
 
 JDK = ("java.", "jdk.", "sun.", "javax.")
+KINDS = {"jdk.JavaMonitorEnter": "monitor", "jdk.ThreadPark": "park"}
 
 
 def millis(text):
@@ -38,41 +41,19 @@ class Total:
 by_site = collections.defaultdict(Total)
 by_kind = collections.defaultdict(Total)
 idle = Total()
-kind = duration = waited_on = name = None
-frames = []
-for line in sys.stdin:
-    if line.startswith("jdk.JavaMonitorEnter") or line.startswith("jdk.ThreadPark"):
-        kind = "monitor" if line.startswith("jdk.JavaMonitorEnter") else "park"
-        duration = waited_on = name = None
-        frames = []
+for event, fields, frames in jfr_samples.events(sys.stdin, KINDS):
+    name = jfr_samples.thread(fields.get("eventThread"))
+    if "duration" not in fields or name is None or not thread_pattern.fullmatch(name):
         continue
-    if kind is None:
-        continue
-    match = re.match(r"\s+duration = (.*)", line)
-    if match:
-        duration = millis(match.group(1))
-        continue
-    match = re.match(r"\s+(?:monitorClass|parkedClass) = (\S+)", line)
-    if match:
-        waited_on = match.group(1)
-        continue
-    match = re.match(r'\s+eventThread = "([^"]*)"', line)
-    if match:
-        name = match.group(1)
-        continue
-    match = re.match(r"\s+([\w.$<>\-]+)\(.*\)", line)
-    if match:
-        frames.append(match.group(1))
-        continue
-    if line.startswith("}"):
-        if duration is not None and name is not None and thread_pattern.fullmatch(name):
-            site = next((frame for frame in frames if not frame.startswith(JDK)), None)
-            if kind == "park" and site is None:
-                idle.add(duration)
-            else:
-                by_site[(kind, waited_on or "?", site or "?")].add(duration)
-                by_kind[kind].add(duration)
-        kind = None
+    kind = KINDS[event]
+    duration = millis(fields["duration"])
+    waited_on = (fields.get("monitorClass") or fields.get("parkedClass") or "?").split()[0]
+    site = next((frame for frame in frames if not frame.startswith(JDK)), None)
+    if kind == "park" and site is None:
+        idle.add(duration)
+    else:
+        by_site[(kind, waited_on, site or "?")].add(duration)
+        by_kind[kind].add(duration)
 
 print("| Waiting in | Waits | Total ms | Longest ms |")
 print("|---|---|---|---|")

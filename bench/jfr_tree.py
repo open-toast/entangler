@@ -11,6 +11,8 @@ import collections
 import re
 import sys
 
+import jfr_samples
+
 thread = sys.argv[1]
 threshold = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else 2.0
 root_pattern = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
@@ -21,34 +23,16 @@ by_thread = collections.Counter()
 native = collections.Counter()
 samples = []
 selected_native = 0
-current = None
-name = None
-kind = None
-for line in sys.stdin:
-    if line.startswith("jdk.ExecutionSample") or line.startswith("jdk.NativeMethodSample"):
-        current = []
-        name = None
-        kind = line.split(" ")[0]
+for kind, fields, frames in jfr_samples.events(sys.stdin, jfr_samples.SAMPLES):
+    name = jfr_samples.thread(fields.get("sampledThread"))
+    if name is None or not frames:
         continue
-    if current is None:
-        continue
-    match = re.match(r'\s+sampledThread = "([^"]*)"', line)
-    if match:
-        name = match.group(1)
-        continue
-    match = re.match(r"\s+([\w.$<>\-]+)\(.*\)", line)
-    if match:
-        current.append(match.group(1))
-        continue
-    if line.startswith("}"):
-        if name is not None and current:
-            by_thread[name] += 1
-            if kind == "jdk.NativeMethodSample":
-                native[name] += 1
-            if thread != "-" and re.fullmatch(thread, name):
-                selected_native += kind == "jdk.NativeMethodSample"
-                samples.append(list(reversed(current)))
-        current = None
+    by_thread[name] += 1
+    if kind == "jdk.NativeMethodSample":
+        native[name] += 1
+    if thread != "-" and re.fullmatch(thread, name):
+        selected_native += kind == "jdk.NativeMethodSample"
+        samples.append(frames[::-1])
 
 if thread == "-":
     for name, count in by_thread.most_common(30):

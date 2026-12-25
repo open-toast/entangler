@@ -51,8 +51,9 @@ def wait(gap):
 
 for _ in range(arguments.warm):
     check()
-print("| Idle before the check | Wall ms | " + " | ".join(client.ANALYZERS) + " |")
-print("|---|---|" + "---|" * len(client.ANALYZERS))
+analyzers = client.analyzers(path, original)
+print("| Idle before the check | Wall ms | " + " | ".join(analyzers) + " |")
+print("|---|---|" + "---|" * len(analyzers))
 for gap in [float(value) for value in arguments.gaps.split(",")]:
     walls = []
     inside = {}
@@ -65,7 +66,7 @@ for gap in [float(value) for value in arguments.gaps.split(",")]:
         for _ in range(arguments.settle):
             check()
     cells = ["%g s" % gap, " / ".join("%.0f" % value for value in walls)]
-    cells += ["%.0f" % statistics.median(inside.get(analyzer, [0.0])) for analyzer in client.ANALYZERS]
+    cells += ["%.0f" % statistics.median(inside.get(analyzer, [0.0])) for analyzer in analyzers]
     print("| " + " | ".join(cells) + " |", flush=True)
 used, committed, metaspace = client.memory()
 print("\nWall: each round. Analyzers: median ms inside the analyzer. Heap %d MB used of %d MB committed, resident %d MB." % (used, committed, client.resident()))

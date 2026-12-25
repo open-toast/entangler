@@ -8,21 +8,15 @@ import subprocess
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
 LAUNCHER = os.path.join(HOME, "bin", "entangle")
-ANALYZERS = ("spotless", "detekt", "detekt-tr", "lint")
+ANALYZERS = ("spotless", "buf", "detekt", "detekt-tr", "lint")
 
 
 def ask(request):
-    connection = socket.socket(socket.AF_UNIX)
-    connection.connect(SOCKET)
-    connection.sendall(request)
-    reply = b""
-    while True:
-        chunk = connection.recv(65536)
-        if not chunk:
-            break
-        reply += chunk
-    connection.close()
-    return reply.decode()
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(SOCKET)
+        connection.sendall(request)
+        with connection.makefile("rb") as reply:
+            return reply.read().decode()
 
 
 def command(*words):
@@ -33,6 +27,12 @@ def check(path, content):
     """Analyzes content as the file at path. Returns the worker's timings."""
     body = content.encode()
     return json.loads(ask(("CHECK %d %s\n" % (len(body), path)).encode() + body))
+
+
+def analyzers(path, content):
+    """The analyzers the build wires for the file at path, in the order tables list them."""
+    wired = {analysis["analyzer"] for analysis in check(path, content)["analyses"]}
+    return [name for name in ANALYZERS if name in wired]
 
 
 def start():

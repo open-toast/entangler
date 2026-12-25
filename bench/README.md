@@ -460,12 +460,11 @@ Benchmarks drive the worker's read-only `CHECK` socket request with synthetic co
 | Script | Answers |
 |---|---|
 | `cycle.py <worktree>` | Steady analysis and per-analyzer timing; rotating through the module list builds new compiler sessions |
-| `hooks.py <worktree>` | HTTP wall time for each hook step as the agent runtime sees it, with pauses between events |
+| `hooks.py <worktree> [--harness claude\|codex]` | Wall time of each hook of a session as the harness sends it, and the time inside the worker, with pauses between events |
+| `analyzers.py <file>...` | Time inside each analyzer by repository and kind of file: the first check, after a pause and back to back |
 | `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
 | `stops.py <worktree>...` | Repo checks for 1 to 10 sessions stopping at once, alone or with `--busy` sessions checking files |
-| `turns.py <worktree>` | The stop hook end to end for a session that has edited a file |
 | `idle.py <file>` | What a check costs after the worker has been idle |
-| `latency.py <file>` | One session, per analyzer |
 | `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
 | `jvm.sh "<label>;<JVM options>;<threads>"` | `load.py` under different JVM settings and pool sizes |
 | `threads.py` | Cores in use per kind of thread, from a native sample |
@@ -476,6 +475,7 @@ Benchmarks drive the worker's read-only `CHECK` socket request with synthetic co
 | `tasks.py <transcript directory>...` | How often agents ask Gradle for the tasks a synced model lists, by harness and task, from local Claude Code and Codex transcripts |
 | `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
 | `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
+| `jfr_samples.py` | The parser of `jfr print` listings that the three readers above share |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |
 | `Cores.java`, `Ramp.java`, `pulse.py` | The machine alone: per-thread speed with N threads busy, and speed after idle |
 | `./gradlew :worker:benchmark` | JMH: pool handoff, result store, baseline slices, file facts, version catalog, hook parsing |

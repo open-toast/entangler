@@ -38,6 +38,7 @@ paths = [os.path.join(arguments.worktree, line.strip()) for line in open(argumen
 contents = {path: open(path).read() for path in paths}
 client.start()
 pid = client.worker_pid()
+analyzers = client.analyzers(paths[0], contents[paths[0]])
 
 
 def cpu_seconds():
@@ -120,7 +121,7 @@ def row(sessions, alone, alone_cpu):
     cells.append("%.0f / %.0f / %.0f" % (statistics.median(every), client.percentile(every, 0.9), client.percentile(every, 0.99)))
     cells.append("%.2f / %.2f" % (statistics.median(slowdown), max(slowdown)) if slowdown else "")
     cells.append("%.2f" % (summary["cores"] * summary["elapsed"] / expected) if expected else "")
-    for analyzer in client.ANALYZERS:
+    for analyzer in analyzers:
         values = summary["total"].get(analyzer, [0.0])
         inside = summary["run"].get(analyzer, [0.0])
         cells.append("%.0f / %.0f (%.0f)" % (statistics.median(values), client.percentile(values, 0.9), statistics.median(inside)))
@@ -145,8 +146,10 @@ if arguments.alone_seconds:
         alone_cpu[index] = summary["cores"] * summary["elapsed"] / len(wall[index])
     print("Alone, median wall ms per file: " + ", ".join("%.0f" % alone[index] for index in sorted(alone)))
     print("Alone, processor ms per check: " + ", ".join("%.0f" % (alone_cpu[index] * 1000) for index in sorted(alone_cpu)) + "\n")
-print("| Sessions | Checks/s | Wall p50 / p90 / p99 ms | Slowdown, median / worst session | Processor time against alone | spotless | detekt | detekt-tr | lint | CPU cores | GC pauses | Heap / metaspace / resident MB |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+columns = ["Sessions", "Checks/s", "Wall p50 / p90 / p99 ms", "Slowdown, median / worst session", "Processor time against alone"]
+columns += analyzers + ["CPU cores", "GC pauses", "Heap / metaspace / resident MB"]
+print("| " + " | ".join(columns) + " |")
+print("|" + "---|" * len(columns))
 for count in counts:
     row(count, alone, alone_cpu)
 print("\nPer analyzer: p50 / p90 ms from request to result, with the p50 inside the analyzer in parentheses.")

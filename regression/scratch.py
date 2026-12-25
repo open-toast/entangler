@@ -39,18 +39,12 @@ COMPARED = ("lint", "detekt-tr", "detekt")
 
 
 def ask(request):
-    connection = socket.socket(socket.AF_UNIX)
-    connection.connect(SOCKET)
-    connection.sendall(request.encode())
-    connection.shutdown(socket.SHUT_WR)
-    reply = b""
-    while True:
-        chunk = connection.recv(65536)
-        if not chunk:
-            break
-        reply += chunk
-    connection.close()
-    return reply.decode()
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(SOCKET)
+        connection.sendall(request.encode())
+        connection.shutdown(socket.SHUT_WR)
+        with connection.makefile("rb") as reply:
+            return reply.read().decode()
 
 
 def launcher(*words):

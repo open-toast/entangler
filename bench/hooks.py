@@ -1,12 +1,16 @@
-"""What each hook step costs as a harness sees it: the wall time of every event in a session that reads and edits one file.
+"""What each hook costs as a harness sees it: the wall time of every event in a session that reads and edits one file.
 
-usage: bench/hooks.py <worktree> [--rounds 12] [--think-ms 2000] [--files bench/files.txt]
+usage: bench/hooks.py <worktree> [--harness claude|codex] [--rounds 12] [--think-ms 2000] [--files bench/files.txt]
 
-Each round is a new session on the next file of the list. Events travel as the installed Claude Code hooks send them: the
-session start and the prompt through the launcher, which starts a process, and the rest to the worker's HTTP endpoint. Each has
-a pause before it as an agent has. Nothing in the worktree is written, so the reply after the edit has nothing new to wait for.
-What that reply waits for in a real session is the check of the edited content, which is measured here with the worker's CHECK
-request on content it has not seen. The first round is left out.
+Each round is a new session on the next file of the list. Events travel as the installed hooks of the harness send them. For
+Claude Code that is the launcher for the session start and the prompt, which starts a process in a shell, and the worker's HTTP
+endpoint for the rest. For Codex it is the launcher in a login shell for the session start and one MCP connection for the rest.
+Each event has a pause before it, as an agent has, except the one after an edit, which follows the edit at once.
+
+The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes of
+its own. The first stop runs the repo checks, because the edit changed the worktree, and the second answers from that run. The
+first round is left out. The second table is the same events with nothing for the worker to do, which is what the transport
+alone costs.
 """
 import argparse
 import json
@@ -19,74 +23,169 @@ import uuid
 
 import client
 
-
-def post(url, event):
-    request = urllib.request.Request(url, data=json.dumps(event).encode(), headers={"Content-Type": "application/json"})
-    started = time.perf_counter()
-    with urllib.request.urlopen(request, timeout=120) as response:
-        response.read()
-    return (time.perf_counter() - started) * 1000
+MCP_LAUNCHER = os.path.join(client.HOME, "bin", "entangle-mcp")
+GRADLE = "./gradlew spotlessCheck detekt"
+LOOK = "git status --short"
 
 
-def launch(_, event):
-    started = time.perf_counter()
-    subprocess.run([client.LAUNCHER, "hook", "claude"], input=json.dumps(event).encode(), stdout=subprocess.DEVNULL, check=True)
-    return (time.perf_counter() - started) * 1000
+class Claude:
+    """Sends events as Claude Code's hooks do."""
+
+    name = "claude"
+    reads = True
+
+    def __init__(self):
+        self.url = "http://127.0.0.1:%s/hook/claude" % open(os.path.join(client.HOME, "var", "port")).read().strip()
+
+    def opening(self, event):
+        started = time.perf_counter()
+        subprocess.run(["/bin/sh", "-c", client.LAUNCHER + " hook claude"], input=json.dumps(event).encode(), stdout=subprocess.DEVNULL, check=True)
+        return (time.perf_counter() - started) * 1000
+
+    prompt = opening
+
+    def tool(self, event):
+        request = urllib.request.Request(self.url, data=json.dumps(event).encode(), headers={"Content-Type": "application/json"})
+        started = time.perf_counter()
+        with urllib.request.urlopen(request, timeout=120) as response:
+            response.read()
+        return (time.perf_counter() - started) * 1000
+
+    def edit(self, path, content):
+        return {"tool_name": "Write", "tool_input": {"file_path": path, "content": content}}
+
+    def close(self):
+        pass
+
+
+class Codex:
+    """Sends events as Codex's hooks do: every one but the session start is a call of the worker's MCP tool."""
+
+    name = "codex"
+    reads = False
+
+    def __init__(self):
+        self.server = subprocess.Popen([MCP_LAUNCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.calls = 0
+        self.call("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}})
+
+    def call(self, method, params):
+        self.calls += 1
+        self.server.stdin.write((json.dumps({"jsonrpc": "2.0", "id": self.calls, "method": method, "params": params}) + "\n").encode())
+        self.server.stdin.flush()
+        return json.loads(self.server.stdout.readline())
+
+    def opening(self, event):
+        started = time.perf_counter()
+        command = [os.environ.get("SHELL", "/bin/zsh"), "-lc", client.LAUNCHER + " hook codex"]
+        subprocess.run(command, input=json.dumps(event).encode(), stdout=subprocess.DEVNULL, check=True)
+        return (time.perf_counter() - started) * 1000
+
+    def tool(self, event):
+        event = dict(event)
+        event["event"] = event.pop("hook_event_name")
+        started = time.perf_counter()
+        self.call("tools/call", {"name": "static_analysis", "arguments": event})
+        return (time.perf_counter() - started) * 1000
+
+    prompt = tool
+
+    def edit(self, path, content):
+        return {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: %s\n@@\n+// bench\n*** End Patch" % path}}
+
+    def close(self):
+        self.server.stdin.close()
+        self.server.wait()
+
+
+def session(harness, cwd, path, think, quiet):
+    """One session's events and what each cost, in order. A quiet session gives the worker nothing to do."""
+    common = {"session_id": "bench-" + uuid.uuid4().hex, "cwd": cwd}
+    original = None if quiet else open(path).read()
+    edited = None if quiet else original + "\n// hooks %d %s\n" % (os.getpid(), common["session_id"][-8:])
+    shell = lambda name, command: {"hook_event_name": name, "tool_name": "Bash", "tool_input": {"command": command}}
+    change = harness.edit(path, edited)
+    steps = [
+        ("Session start", harness.opening, {"hook_event_name": "SessionStart"}, True),
+        ("Prompt", harness.prompt, {"hook_event_name": "UserPromptSubmit", "prompt": "bench"}, True),
+    ]
+    if harness.reads:
+        steps.append(("Read", harness.tool, {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}, True))
+    steps += [
+        ("Before an edit", harness.tool, {"hook_event_name": "PreToolUse", **change}, True),
+        ("After an edit", harness.tool, {"hook_event_name": "PostToolUse", **change}, False),
+        ("Before a shell command", harness.tool, shell("PreToolUse", LOOK), True),
+        ("After a shell command", harness.tool, shell("PostToolUse", LOOK), True),
+        ("Before a shell command that asks Gradle for tasks the analyzers repeat", harness.tool, shell("PreToolUse", GRADLE), True),
+        ("Stop", harness.tool, {"hook_event_name": "Stop"}, True),
+    ]
+    if not quiet:
+        steps.append(("Stop again with nothing changed since", harness.tool, {"hook_event_name": "Stop"}, True))
+    measured = []
+    try:
+        for name, send, event, pause in steps:
+            if pause:
+                time.sleep(think)
+            elif not quiet:
+                with open(path, "w") as file:
+                    file.write(edited)
+            measured.append((name, send({**common, **event})))
+    finally:
+        if not quiet:
+            with open(path, "w") as file:
+                file.write(original)
+    return common["session_id"], measured
+
+
+def inside(sessions):
+    """How long the worker spent on each event of the sessions, by event and tool, in the order the events were sent."""
+    spent = {}
+    with open(os.path.join(client.HOME, "var", "log", "events.jsonl")) as log:
+        for line in log:
+            if '"session":"bench-' not in line:
+                continue
+            row = json.loads(line)
+            if row["session"] in sessions:
+                spent.setdefault(row["session"], []).append(row["micros"] / 1000)
+    return spent
+
+
+def table(title, harness, rows, worker):
+    print("| %s, %s | Wall p50 | p90 | Inside the worker p50 |" % (title, harness.name))
+    print("|---|---|---|---|")
+    for name, values in rows.items():
+        print("| %s | %.1f ms | %.1f ms | %.1f ms |" % (name, statistics.median(values), client.percentile(values, 0.9), statistics.median(worker[name])))
+    print()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("worktree")
+    parser.add_argument("--harness", choices=("claude", "codex"), default="claude")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--think-ms", type=int, default=2000)
     parser.add_argument("--files", default=os.path.join(client.HOME, "bench", "files.txt"))
     arguments = parser.parse_args()
-    worktree = os.path.abspath(arguments.worktree)
+    worktree = os.path.realpath(arguments.worktree)
     files = [line.strip() for line in open(arguments.files) if line.strip() and not line.startswith("#")]
     client.start()
-    port = open(os.path.join(client.HOME, "var", "port")).read().strip()
-    url = "http://127.0.0.1:%s/hook/claude" % port
-    think = arguments.think_ms / 1000
-    steps = {}
-    inside = {}
-    for round_number in range(arguments.rounds + 1):
-        path = os.path.join(worktree, files[round_number % len(files)])
-        content = open(path).read()
-        edited = content + "\n// hooks %d %d\n" % (os.getpid(), round_number)
-        session = {"session_id": "bench-" + uuid.uuid4().hex, "cwd": worktree}
-        events = [
-            ("Session start", launch, {"hook_event_name": "SessionStart"}),
-            ("Prompt", launch, {"hook_event_name": "UserPromptSubmit", "prompt": "bench"}),
-            ("Read", post, {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": path}}),
-            ("Before an edit", post, {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": path, "content": edited}}),
-        ]
-        measured = []
-        for name, send, event in events:
-            time.sleep(think)
-            measured.append((name, send(url, {**session, **event})))
-        measured.append(("After an edit, nothing new to wait for", post(url, {**session, "hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": path}})))
-        time.sleep(think)
-        started = time.perf_counter()
-        reply = client.check(path, edited + "// checked\n")
-        measured.append(("The check an edit's reply waits for", (time.perf_counter() - started) * 1000))
-        time.sleep(think)
-        measured.append(("Stop", post(url, {**session, "hook_event_name": "Stop"})))
-        if round_number == 0:
-            continue
-        for name, millis in measured:
-            steps.setdefault(name, []).append(millis)
-        for analysis in reply.get("analyses", []):
-            inside.setdefault(analysis["analyzer"], []).append(analysis["runMicros"] / 1000)
-    print("| Hook step | Wall p50 ms | p90 |")
-    print("|---|---|---|")
-    for name, values in steps.items():
-        print("| %s | %.1f | %.1f |" % (name, statistics.median(values), client.percentile(values, 0.9)))
-    print()
-    print("| Analyzer, inside that check | p50 ms | p90 |")
-    print("|---|---|---|")
-    for analyzer in client.ANALYZERS:
-        if analyzer in inside:
-            print("| %s | %.1f | %.1f |" % (analyzer, statistics.median(inside[analyzer]), client.percentile(inside[analyzer], 0.9)))
+    harness = Claude() if arguments.harness == "claude" else Codex()
+    try:
+        for title, quiet, cwd in (("Hook", False, worktree), ("Hook with nothing to do", True, "/")):
+            runs = []
+            for number in range(arguments.rounds + 1):
+                path = "/nowhere/A.kt" if quiet else os.path.join(worktree, files[number % len(files)])
+                runs.append(session(harness, cwd, path, 0.05 if quiet else arguments.think_ms / 1000, quiet))
+            time.sleep(1)
+            spent = inside({name for name, _ in runs[1:]})
+            rows, worker = {}, {}
+            for name, measured in runs[1:]:
+                for index, (step, millis) in enumerate(measured):
+                    rows.setdefault(step, []).append(millis)
+                    worker.setdefault(step, []).append(spent.get(name, [0] * len(measured))[index] if index < len(spent.get(name, [])) else 0)
+            table(title, harness, rows, worker)
+    finally:
+        harness.close()
 
 
 main()
