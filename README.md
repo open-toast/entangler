@@ -14,7 +14,7 @@ Requires macOS, JDK 27 and a built worktree of the repository.
 bin/entangle install <path to largeapp>
 ```
 
-The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. The first one in a checkout syncs its Gradle builds in the background, which takes a minute or two. `bin/entangle report` shows what sessions were told.
+The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. The first file a session changes in a checkout syncs its Gradle builds in the background, which takes a minute or two. `bin/entangle report` shows what sessions were told.
 
 To remove it:
 

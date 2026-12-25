@@ -47,10 +47,11 @@ private const val BUILD =
   ]
 }"""
 
-private class Synced(appScript: String = "one", private val catalog: Map<String, String> = emptyMap()) {
-    val stale = mutableListOf<String>()
+private const val SOURCE = "app/src/main/kotlin/A.kt"
+
+private class Synced(appScript: String = "one", private val catalog: Map<String, String> = emptyMap(), unsynced: List<String> = emptyList()) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
-    val wiring = Wiring(listOf(WiringReader().build(parseObject(BUILD)!!)), { scripts.getValue(it) }, { catalog }) { build, reason -> stale += "$build: $reason" }
+    val wiring = Wiring(listOf(WiringReader().build(parseObject(BUILD)!!)), unsynced, { scripts.getValue(it) }) { catalog }
 }
 
 class WiringTest {
@@ -107,25 +108,33 @@ class WiringTest {
 
         assertEquals("9.5.1", first.wiring.at("app")!!.lint!!.agp)
         assertEquals("9.6.0", second.wiring.at("app")!!.lint!!.agp)
-        assertEquals(emptyList(), first.stale + second.stale)
+        assertEquals(emptyList(), first.wiring.outdated(SOURCE, "app") + second.wiring.outdated(SOURCE, "app"))
     }
 
     @Test
-    fun `uses the last model and requests a sync for a never-synced build script`() {
-        val edited = Synced(appScript = "edited")
+    fun `uses the last model and marks a never-synced build script outdated`() {
+        val edited = Synced(appScript = "edited").wiring
 
-        assertEquals("9.5.1", edited.wiring.at("app")!!.lint!!.agp)
-        assertEquals(listOf(": app/build.gradle changed since it was synced"), edited.stale)
+        assertEquals("9.5.1", edited.at("app")!!.lint!!.agp)
+        assertEquals(listOf("" to "app/build.gradle changed since it was synced"), edited.outdated(SOURCE, "app"))
     }
 
     @Test
-    fun `requests a sync for files under a build script with no synced project`() {
-        val synced = Synced()
+    fun `marks files under a build script with no synced project outdated`() {
+        val wiring = Synced().wiring
 
-        assertEquals(":app", synced.wiring.owner("app/src/main/kotlin/A.kt", "app")!!.path)
-        assertEquals(emptyList(), synced.stale)
-        assertEquals(":", synced.wiring.owner("added/src/main/kotlin/New.kt", "added")!!.path)
-        assertEquals(listOf(": added is not synced"), synced.stale)
+        assertEquals(":app", wiring.owner(SOURCE)!!.path)
+        assertEquals(":", wiring.owner("added/src/main/kotlin/New.kt")!!.path)
+        assertEquals(listOf("" to "added is not synced"), wiring.outdated("added/src/main/kotlin/New.kt", "added"))
+    }
+
+    @Test
+    fun `marks a build outdated for its files if no model matches the worktree's build logic`() {
+        val wiring = Synced(unsynced = listOf("", "tools")).wiring
+
+        assertEquals(listOf("" to "its build logic has no synced model"), wiring.outdated(SOURCE, "app"))
+        assertEquals(listOf("", "tools"), wiring.outdated("tools/src/main/kotlin/Tool.kt", null).map { it.first })
+        assertEquals(emptyList(), Synced(unsynced = listOf("tools")).wiring.outdated(SOURCE, "app"))
     }
 
     @Test

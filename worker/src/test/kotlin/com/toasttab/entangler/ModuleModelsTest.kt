@@ -36,7 +36,7 @@ private const val COMPILED = 1_700_000_000_000L
 private class Checkout {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root))
-    val wiring = Wiring(listOf(WiringReader().build(parseObject(MODEL)!!)), { NO_SCRIPT }, { emptyMap() }) { _, _ -> }
+    val wiring = Wiring(listOf(WiringReader().build(parseObject(MODEL)!!)), emptyList(), { NO_SCRIPT }) { emptyMap() }
     val external: Path = file("external/external.jar", COMPILED)
     val models = ModuleModels(0, Runnable::run) { wiring }
 

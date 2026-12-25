@@ -23,18 +23,18 @@ A checkout has one build for each tracked settings script. A nested build with i
 ## Which model a worktree uses
 
 - `<logic>` names the build logic: root build scripts, `gradle.properties`, script plugins under `gradle/`, `buildSrc` and the builds the build includes, as tracked plus uncommitted changes. A worktree with the same build logic uses the same model, whichever worktree it was synced in.
-- Settings scripts and version catalogs are left out because they change daily. A new module is synced when a file in it is first analyzed. A tool version follows the worktree's catalog: at the sync the worker records which catalog key pinned the version, found through a library of the tool's Maven group.
+- Settings scripts and version catalogs are left out because they change daily. A new module is synced when a session first changes a file in it. A tool version follows the worktree's catalog: at the sync the worker records which catalog key pinned the version, found through a library of the tool's Maven group.
 - Inside a model each project is kept per content of its build script, three at most, and a worktree uses the one that matches its file.
-- Without an exact match the newest model or entry answers, and a sync is asked for.
+- Without an exact match the newest model or entry answers.
 
 ## When a sync runs
 
 | Trigger | Where |
 |---|---|
 | `bin/entangle sync [<path>]` | That checkout, now, every build |
-| An analysis or Gradle advice in a worktree with unsynced build logic, a changed build script or a module with no entry | That worktree, in the background, one sync at a time, at most once in 30 minutes per build |
+| A session changes a file, by an edit or through the shell, or `check`, `verify` or `format` is given one, and the file's build logic, its project's build script or its module was not synced as the worktree has it | The file's build in that worktree, in the background, one sync at a time, at most once in 30 minutes per build |
 
-`status` and the start of a session never start a sync. A failed sync is not retried for an hour, and `var/log/sync.log` has what Gradle printed.
+Nothing else starts a sync: not `status`, the start of a session, a shell command or reading a file. A session can look around a checkout, the main one included, without Gradle running there. A failed sync is not retried for an hour, and `var/log/sync.log` has what Gradle printed.
 
 On a large project's root build (about 1,000 projects) a sync takes 20 s with Gradle's configuration cache warm for the worktree and about 100 s the first time. A model is 7 MB, and one unused for 14 days is removed.
 

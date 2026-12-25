@@ -205,6 +205,7 @@ internal class Worker(private val home: Home) {
     private fun format(file: Path): String {
         val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
+        wirings.need(worktree, relPath)
         val target = Target(worktree, relPath, content)
         val done =
             when (val result = runCatching { ktlint.format(target) }.getOrElse { return "$relPath: ${it.toString().take(240)}\n" }) {
@@ -225,6 +226,7 @@ internal class Worker(private val home: Home) {
     private fun check(file: Path, verify: Boolean): String {
         val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
+        wirings.need(worktree, relPath)
         val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify), URGENT)
         return buildString {
             append(relPath).append('\n')
@@ -301,7 +303,7 @@ internal class Worker(private val home: Home) {
                 }
                 val worktree = worktrees.at(repo.main) ?: continue
                 wirings.describe(worktree).forEach { append("  build $it\n") }
-                val wiring = wirings.peek(worktree)
+                val wiring = wirings.of(worktree)
                 wiring.tools().forEach { (tool, version) ->
                     append("  tool ${tool.key} $version: ${if (toolchain.tool(tool, version) != null) "ready" else "missing"}\n")
                 }
@@ -337,8 +339,8 @@ internal class Worker(private val home: Home) {
             saveRepos(repoEntries() + buildJsonObject { put("root", root.toString()) })
             lines += "registered $root"
         }
-        if (worktrees.at(root)?.let(wirings::peek)?.models?.isEmpty() == true) {
-            lines += "its Gradle builds are not synced yet. The first session in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
+        if (worktrees.at(root)?.let(wirings::of)?.models?.isEmpty() == true) {
+            lines += "its Gradle builds are not synced yet. The first file a session changes in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
         }
         val install = Install(home, port(), token())
         words.drop(1).ifEmpty { HARNESSES }.forEach { harness ->

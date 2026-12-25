@@ -72,6 +72,10 @@ internal class Wirings(
         return view.wiring
     }
 
+    fun need(worktree: Worktree, relPath: String) {
+        of(worktree).outdated(relPath, worktree.moduleOf(relPath)).forEach { (build, reason) -> request(worktree, build, reason) }
+    }
+
     fun sync(worktree: Worktree): String {
         val builds = builds(worktree.root)
         if (builds.isEmpty()) {
@@ -79,13 +83,6 @@ internal class Wirings(
         }
         return builds.joinToString("") { build -> syncing.submit<String> { run(worktree, build) }.get() }
     }
-
-    fun peek(worktree: Worktree): Wiring =
-        views[worktree.root]?.wiring
-            ?: wiring(worktree, builds(worktree.root).mapNotNull { build -> find(worktree, build).let { (exact, newest) -> exact ?: newest } }) { _, _ -> }
-
-    fun exact(worktree: Worktree): Boolean =
-        builds(worktree.root).let { builds -> builds.isNotEmpty() && builds.all { find(worktree, it).first != null } }
 
     fun describe(worktree: Worktree): List<String> =
         builds(worktree.root).map { build ->
@@ -102,24 +99,14 @@ internal class Wirings(
         }
 
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
-        val models = builds(worktree.root).mapNotNull { model(worktree, it) }
-        if (last != null && last.models == models) {
+        val found = builds(worktree.root).associateWith { find(worktree, it) }
+        val models = found.values.mapNotNull { (exact, newest) -> exact ?: newest }
+        val unsynced = found.filterValues { (exact, _) -> exact == null }.keys.toList()
+        if (last != null && last.models == models && last.unsynced == unsynced) {
             return last
         }
-        return wiring(worktree, models) { build, reason -> request(worktree, build, reason) }
-    }
-
-    private fun wiring(worktree: Worktree, models: List<BuildModel>, stale: (String, String) -> Unit): Wiring {
         val root = worktree.root
-        return Wiring(models, { disk.identity(listOf(root.resolve(it))) }, { toolchain.versions(root.resolve(it)) }, stale)
-    }
-
-    private fun model(worktree: Worktree, build: String): BuildModel? {
-        val (exact, newest) = find(worktree, build)
-        if (exact == null) {
-            request(worktree, build, "its build logic has no synced model")
-        }
-        return exact ?: newest
+        return Wiring(models, unsynced, { disk.identity(listOf(root.resolve(it))) }, { toolchain.versions(root.resolve(it)) })
     }
 
     private fun find(worktree: Worktree, build: String): Pair<BuildModel?, BuildModel?> {
@@ -194,7 +181,7 @@ internal class Wirings(
                 }
             }
         attempts[key] = Attempt(started, running = false, failed = failed)
-        views[root]?.checked = 0
+        views.clear()
         val line = "${build.ifEmpty { "." }}: $result in ${(System.currentTimeMillis() - started) / 1000} s"
         log("sync of $root $line")
         return "$line\n"

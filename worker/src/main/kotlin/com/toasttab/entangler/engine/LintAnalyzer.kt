@@ -40,7 +40,7 @@ internal class LintAnalyzer(private val host: Host) : Analyzer {
             return Plan.NotApplicable
         }
         val wiring = host.wirings.of(worktree)
-        val lint = wiring.owner(target.relPath, worktree.moduleOf(target.relPath))?.lint ?: return Plan.NotApplicable
+        val lint = wiring.owner(target.relPath)?.lint ?: return Plan.NotApplicable
         val version =
             lint.version ?: lint.agp?.let { lintVersion(wiring.version(Tool.ANDROID_LINT, it)) } ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")

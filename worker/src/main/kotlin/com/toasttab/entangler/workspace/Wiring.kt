@@ -273,9 +273,9 @@ internal class TaskTable(projects: Collection<ProjectWiring>) {
 
 internal class Wiring(
     val models: List<BuildModel>,
+    val unsynced: List<String>,
     private val scriptHash: (String) -> String,
     private val versions: (String) -> Map<String, String>,
-    private val stale: (String, String) -> Unit,
 ) {
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH_MILLIS)
 
@@ -287,12 +287,20 @@ internal class Wiring(
     fun ktlint(relPath: String): KtlintWiring? =
         holding(relPath).firstNotNullOfOrNull { project -> project.ktlint?.takeIf { it.covers(relPath) } }
 
-    fun owner(relPath: String, nearest: String?): ProjectWiring? {
-        val owner = holding(relPath).firstOrNull() ?: return null
-        if (nearest != null && nearest != owner.dir) {
-            stale(owner.build, "$nearest is not synced")
+    /** Returns the nearest synced project whose directory contains [relPath], or null if none does. */
+    fun owner(relPath: String): ProjectWiring? =
+        holding(relPath).firstOrNull()
+
+    fun outdated(relPath: String, nearest: String?): List<Pair<String, String>> {
+        val reasons = unsynced.filter { it.isEmpty() || relPath.startsWith("$it/") }.map { it to "its build logic has no synced model" }.toMutableList()
+        val owner = owner(relPath)
+        if (owner != null && owner.scriptHash != hashOf(owner)) {
+            reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
         }
-        return owner
+        if (owner != null && nearest != null && nearest != owner.dir) {
+            reasons += owner.build to "$nearest is not synced"
+        }
+        return reasons.distinctBy { it.first }
     }
 
     fun at(dir: String): ProjectWiring? =
@@ -325,9 +333,11 @@ internal class Wiring(
         if (synced.isEmpty()) {
             return null
         }
-        return synced.firstOrNull { it.scriptHash == (it.script?.let(scriptHash) ?: NO_SCRIPT) }
-            ?: synced.first().also { stale(model.build, "${it.script ?: it.dir} changed since it was synced") }
+        return synced.firstOrNull { it.scriptHash == hashOf(it) } ?: synced.first()
     }
+
+    private fun hashOf(project: ProjectWiring): String =
+        project.script?.let(scriptHash) ?: NO_SCRIPT
 }
 
 internal const val NO_SCRIPT = "none"

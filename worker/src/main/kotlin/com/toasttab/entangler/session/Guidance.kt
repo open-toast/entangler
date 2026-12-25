@@ -154,6 +154,7 @@ internal class Guidance(
                 establishBaseline(state, headContent(state))
             }
             state.edited = true
+            wirings.need(state.worktree, state.relPath)
             submit(state, disk)
             edited = true
         }
@@ -296,11 +297,7 @@ internal class Guidance(
             Checkout(worktree).also {
                 it.commit = readHead(worktree.root)
                 it.repoBaseline = repoChecks.current(worktree, SPECULATIVE, null)
-                background.execute {
-                    if (wirings.exact(worktree)) {
-                        warm(worktree)
-                    }
-                }
+                warm(worktree)
             }
         }
 
@@ -373,6 +370,7 @@ internal class Guidance(
             val state = state(session, file) ?: continue
             establishBaseline(state, before)
             state.edited = true
+            wirings.need(state.worktree, state.relPath)
             val disk = read(file)
             if (disk == null) {
                 state.current = null
@@ -383,7 +381,7 @@ internal class Guidance(
     }
 
     private fun advise(session: Session, event: HookEvent, concerned: List<Checkout>, record: Record): Advice? {
-        val asked = gradleTasks(event.command.orEmpty())
+        val asked = gradleTasks(event.command.orEmpty()).ifEmpty { return null }
         val worktree = concerned.singleOrNull()?.worktree ?: return null
         val table = wirings.of(worktree).tasks
         val covered = asked.distinct().mapNotNull { name -> table.covered[name]?.let { Asked(name, it) } }
@@ -501,7 +499,7 @@ internal class Guidance(
     }
 
     private fun standing(worktree: Worktree): String? {
-        val tasks = wirings.peek(worktree).tasks.common()
+        val tasks = wirings.of(worktree).tasks.common()
         if (tasks.isEmpty()) {
             return null
         }

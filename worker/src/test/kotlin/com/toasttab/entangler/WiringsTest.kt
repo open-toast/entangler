@@ -14,7 +14,6 @@ import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -85,6 +84,14 @@ private class SyncedRepository {
 
     fun agp(wirings: Wirings, worktree: Worktree = this.worktree): String? =
         wirings.of(worktree).at("app")?.lint?.agp
+
+    fun await(count: Int) {
+        val deadline = System.currentTimeMillis() + 20_000
+        while (models().size < count && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
+        assertEquals(count, models().size)
+    }
 }
 
 class WiringsTest {
@@ -122,22 +129,40 @@ class WiringsTest {
     }
 
     @Test
-    fun `uses the last model while syncing changed build logic`() {
+    fun `uses the last model after build logic changes until a relevant file triggers a sync`() {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)
         synced.main.resolve("build.gradle").writeText("// root, changed\n")
         synced.report(synced.main, "9.6.0")
         val wirings = synced.wirings()
 
-        assertNotNull(synced.agp(wirings))
+        assertEquals("9.5.1", synced.agp(wirings))
+        assertEquals(listOf(""), wirings.of(synced.worktree).unsynced)
+        Thread.sleep(300)
+        assertEquals(1, synced.runs(synced.main))
 
-        val deadline = System.currentTimeMillis() + 20_000
-        while (synced.models().size < 2 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(50)
-        }
-        assertEquals(2, synced.models().size)
+        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
+        synced.await(2)
+
         assertEquals("9.6.0", synced.agp(synced.wirings()))
         assertEquals(2, synced.runs(synced.main))
+    }
+
+    @Test
+    fun `inspecting an unsynced checkout skips sync until a relevant file needs it`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+
+        assertNull(synced.agp(wirings))
+        assertEquals(listOf(".: not synced"), wirings.describe(synced.worktree))
+        Thread.sleep(300)
+        assertEquals(0, synced.runs(synced.main))
+
+        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
+        synced.await(1)
+
+        assertEquals("9.5.1", synced.agp(synced.wirings()))
+        assertEquals(1, synced.runs(synced.main))
     }
 
     @Test
