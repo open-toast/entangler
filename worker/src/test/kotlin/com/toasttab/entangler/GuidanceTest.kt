@@ -2,6 +2,7 @@ package com.toasttab.entangler
 
 import com.github.benmanes.caffeine.cache.Ticker
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Analyzer
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.Finding
@@ -165,6 +166,23 @@ class GuidanceTest {
         val prompted = parseObject(hook("UserPromptSubmit"))!!.obj("hookSpecificOutput")!!.str("additionalContext")
 
         assertThat(prompted).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
+    }
+
+    @Test
+    fun `counts findings reported to the session and those still present`() {
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        letSync()
+        hook("Stop")
+
+        val report = Report.render(events.file).lines().map { it.trim().replace(Regex(" +"), " ") }
+
+        assertThat(report).containsAtLeast(
+            "events 2, sessions 1",
+            "findings told to the agent: 1, withheld for compile errors: 0",
+            "1 detekt Marked",
+            "turn ends 1, blocked 1, findings fixed before the turn ended 0, still present 1",
+        )
     }
 
     @Test
