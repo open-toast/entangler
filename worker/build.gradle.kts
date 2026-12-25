@@ -99,8 +99,8 @@ val stampCommit =
 
 tasks.register<Sync>("dist") {
     group = "distribution"
-    description = "Assembles the worker and its analyzer bridges under the root build/dist directory."
-    into(layout.settingsDirectory.dir("build/dist"))
+    description = "Assembles the worker, its analyzer bridges and the sync under the root build/dist directory, or the one -Pdist names."
+    into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/dist")))
     from(stampCommit)
     into("lib") {
         from(configurations.runtimeClasspath)
@@ -111,5 +111,6 @@ tasks.register<Sync>("dist") {
     }
     into("sync") {
         from(syncLogic)
+        from(layout.settingsDirectory.file("sync/model.init.gradle"))
     }
 }

@@ -7,7 +7,7 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | Command after `bin/entangle` | Behavior |
 |---|---|
 | `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
-| `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build, start it and `reinstall` |
+| `update` | Pull the checkout with `git pull --ff-only` and build beside the running worker, then stop it, swap the build in, start it and `reinstall`. The hooks of open sessions fail for the seconds between |
 | `reinstall` | Write again the hooks of each harness that has them. An installation made for chosen repositories moves to one for every session |
 | `start` | Start the worker if absent |
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, each build's synced model, analyzer versions and available built artifacts |
@@ -77,8 +77,8 @@ The worker exits after its idle interval when no MCP connections remain. The fir
 
 | Location, relative to entangler | Contents and lifetime |
 |---|---|
-| `sync/model.init.gradle` | The Gradle init script a sync runs, which applies the plugin in `build/dist/sync/sync.jar` |
-| `build/dist/` | Built worker, bridge and sync jars |
+| `build/dist/` | Built worker, bridge and sync jars, and the Gradle init script a sync runs |
+| `build/dist.next/` | The build before the last update, which the next update builds over before it is swapped in |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
 | `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
 | `var/mode` | The guidance mode; `on` if absent |

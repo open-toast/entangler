@@ -84,8 +84,12 @@ case "${1:-}" in
         ;;
     update)
         git -C "$home" pull --ff-only || exit 1
+        (cd "$home" && ./gradlew -q :worker:dist :tools:fetch -Pdist=build/dist.next) || exit 1
         "$0" stop
-        "$0" build && "$0" start && "$0" reinstall
+        mkdir -p "$home/build/dist"
+        mv "$home/build/dist" "$home/build/dist.old" && mv "$home/build/dist.next" "$home/build/dist" &&
+            mv "$home/build/dist.old" "$home/build/dist.next" || exit 1
+        "$0" start && "$0" reinstall
         ;;
     install)
         if [ ! -f "$home/build/dist/lib/worker.jar" ]; then

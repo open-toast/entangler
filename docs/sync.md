@@ -4,7 +4,7 @@ A sync asks Gradle how a checkout's builds wire their static analysis: which tas
 
 ## What a sync does
 
-1. Runs `./gradlew -p <build> -I sync/model.init.gradle entanglerModel` in the checkout, at low priority and offline first. A run without `--offline` follows a failure.
+1. Runs `./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel` in the checkout, at low priority and offline first. A run without `--offline` follows a failure.
 2. The init script applies a plugin that registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It compiles nothing, and the only dependencies it resolves are those of the Spotless steps, which Spotless resolves as it does for its own tasks, and the executable and configuration of the buf plugin. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
 3. The worker stores the reports as one model in `var/sync/<repository>/<build>/<logic>.json`.
 
@@ -76,7 +76,7 @@ On a large project's root build (about 1,000 projects) a sync takes 20 s with Gr
 
 ## The sync's code
 
-`sync/model.init.gradle` only applies the plugin in `build/dist/sync/sync.jar`, whose path the worker passes. The plugin is Kotlin compiled from `sync/` against the Gradle API, for JVM 17 and the Kotlin library Gradle carries. Nothing is published. A build's own plugins are loaded by class loaders the sync cannot see, so it reads their tasks and extensions by name.
+`sync/model.init.gradle` only applies the plugin in `sync.jar`, whose path the worker passes. The build puts both in `build/dist/sync`. The plugin is Kotlin compiled from `sync/` against the Gradle API, for JVM 17 and the Kotlin library Gradle carries. Nothing is published. A build's own plugins are loaded by class loaders the sync cannot see, so it reads their tasks and extensions by name.
 
 | Tests | What they run |
 |---|---|
