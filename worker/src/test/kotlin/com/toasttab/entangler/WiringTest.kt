@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 private const val BUILD =
     """{
   "build": "",
-  "logic": "test",
   "follows": [{"tool": "detekt", "version": "2.0.0", "catalog": "gradle/libs.versions.toml", "key": "detekt"}],
   "states": {"held": {"bytes": "AAEC", "local": [".editorconfig", "rules/build/libs/ktlint-rules.jar"], "fetched": ["/gradle/cache/ktlint-cli-1.8.0.jar"]}},
   "projects": [

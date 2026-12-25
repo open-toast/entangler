@@ -30,7 +30,7 @@ internal class FileState(
 
     val folded = mutableSetOf<String>()
 
-    val delivered = mutableMapOf<String, Finding>()
+    val delivered = mutableSetOf<String>()
 }
 
 internal class Survey(

@@ -202,7 +202,7 @@ internal class Guidance(
             val state = state(session, file) ?: continue
             val disk = read(file) ?: continue
             if (!state.baselineKnown) {
-                establishBaseline(state, headContent(state))
+                establishBaseline(state, readCommitted(state.worktree.root, "HEAD", listOf(state.relPath))[state.relPath])
             }
             state.edited = true
             wirings.need(state.worktree, state.relPath)
@@ -246,7 +246,7 @@ internal class Guidance(
         record.resolved =
             byState.entries.sumOf { (state, findings) ->
                 val present = findings.groupBy { it.analyzer }.values.flatMap { keys(it, state.current?.content?.lines().orEmpty()) }.toSet()
-                state.delivered.keys.count { it !in present }
+                state.delivered.count { it !in present }
             }
         if (event.stopHookActive || (unresolved.isEmpty() && repo.isEmpty())) {
             return null
@@ -294,7 +294,7 @@ internal class Guidance(
                 }
                 val new = introduced(analysis.findings, current.content, baseline?.findings.orEmpty(), state.baseline?.content)
                 new.zip(keys(new, lines)).forEach { (finding, key) ->
-                    if (state.delivered.putIfAbsent(key, finding) == null) {
+                    if (state.delivered.add(key)) {
                         fresh += state to finding
                     }
                 }
@@ -613,19 +613,6 @@ internal class Guidance(
         val wiring = wirings.of(state.worktree)
         return Snapshot(content, target.hash, wiring, scheduler.submit(target, URGENT))
     }
-
-    private fun headContent(state: FileState): String? =
-        runCatching {
-            val process = ProcessBuilder(
-                "git",
-                "-C",
-                state.worktree.root.toString(),
-                "show",
-                "HEAD:${state.relPath}"
-            ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-            val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
-            output.takeIf { process.waitFor() == 0 }
-        }.getOrNull()
 
     private fun read(file: Path): String? =
         runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_FILE_BYTES }?.readText() }.getOrNull()

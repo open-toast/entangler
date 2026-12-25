@@ -256,7 +256,6 @@ internal class Wirings(
         val model =
             buildJsonObject {
                 put("build", build)
-                put("logic", logic)
                 put(
                     "follows",
                     buildJsonArray {

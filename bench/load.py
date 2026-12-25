@@ -38,7 +38,8 @@ paths = [os.path.join(arguments.worktree, line.strip()) for line in open(argumen
 contents = {path: open(path).read() for path in paths}
 client.start()
 pid = client.worker_pid()
-analyzers = client.analyzers(paths[0], contents[paths[0]])
+wired = set().union(*(client.analyzers(path, contents[path]) for path in paths))
+analyzers = [name for name in client.ANALYZERS if name in wired]
 
 
 def cpu_seconds():

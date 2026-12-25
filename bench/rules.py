@@ -46,14 +46,14 @@ row = next(line for line in load.split("\n") if line.startswith("| %d |" % argum
 cells = [cell.strip() for cell in row.strip("|").split("|")]
 header = next(line for line in load.split("\n") if line.startswith("| Sessions"))
 names = [cell.strip() for cell in header.strip("|").split("|")]
-inside = {name: float(re.search(r"\(([\d.]+)\)", cells[names.index(name)]).group(1)) for name, _, _, _ in ANALYZERS}
+inside = {name: float(re.search(r"\(([\d.]+)\)", cells[names.index(name)]).group(1)) for name, _, _, _ in ANALYZERS if name in names}
 
 samples = list(jfr_owners.stacks(subprocess.run([profile, "samples", arguments.name], capture_output=True, text=True, check=True).stdout.split("\n"), "analysis-.*"))
 print("%d sessions, %.0f s, %s checks/s, wall p50 / p90 / p99 %s ms, %d samples on analysis threads\n" % (arguments.sessions, arguments.seconds, cells[1], cells[2], len(samples)))
 for analyzer, root, owners, without in ANALYZERS:
     counts = jfr_owners.attribute(samples, root, owners, without)
     total = sum(counts.values())
-    if total == 0:
+    if total == 0 or analyzer not in inside:
         continue
     print("### %s: %.0f ms per check, %d samples\n" % (analyzer, inside[analyzer], total))
     print("| Rule | Share | ms per check |")
