@@ -173,7 +173,7 @@ internal class Worker(
             "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") }
                 ?: "usage: repo-check <worktree> [reuse]\n"
 
-            "mode" -> switch(home.mode, words.getOrNull(1), Mode.entries.map { it.name }, settings.mode().name)
+            "mode" -> mode(words.getOrNull(1))
 
             "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
 
@@ -194,16 +194,9 @@ internal class Worker(
             else -> "commands: status report metrics check format verify repo-check sync mode install reinstall uninstall stop\n"
         }
 
-    private fun switch(file: Path, requested: String?, allowed: List<String>, current: String): String {
-        if (requested == null) {
-            return "${current.lowercase()}\n"
-        }
-        if (requested.uppercase() !in allowed) {
-            return "expected one of ${allowed.joinToString(" ") { it.lowercase() }}\n"
-        }
-        file.writeText("$requested\n")
-        settings.refresh()
-        return "${requested.lowercase()}\n"
+    private fun mode(requested: String?): String {
+        val mode = if (requested == null) settings.mode() else settings.mode(requested)
+        return if (mode == null) "expected one of ${Mode.entries.joinToString(" ") { it.name.lowercase() }}\n" else "${mode.name.lowercase()}\n"
     }
 
     private fun hook(event: HookEvent): String {

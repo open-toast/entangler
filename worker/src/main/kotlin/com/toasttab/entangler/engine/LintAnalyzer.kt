@@ -1,8 +1,5 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.bridge.Bridge
-import com.toasttab.entangler.bridge.Reply
-import com.toasttab.entangler.bridge.Request
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.lintVersion
@@ -97,16 +94,11 @@ internal class LintAnalyzer(
     }
 
     override fun trim(idleMillis: Long, keep: Int) {
-        command(mapOf("command" to "trim", "idleMillis" to idleMillis, "keep" to keep))
+        loaders.ask(BRIDGE, mapOf("command" to "trim", "idleMillis" to idleMillis, "keep" to keep))
     }
 
     override fun kept(): String =
-        "${command(mapOf("command" to "count")).sumOf { it["count"] as Int }} sessions"
-
-    private fun command(request: Request): List<Reply> =
-        loaders.all().map { hosted ->
-            withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
-        }
+        "${loaders.ask(BRIDGE, mapOf("command" to "count")).sumOf { it["count"] as Int }} sessions"
 
     private fun directoryConfigs(target: Target): List<String> =
         generateSequence(target.relPath.substringBeforeLast('/', "")) {
@@ -236,7 +228,7 @@ internal class LintAnalyzer(
                                 "path" to shadow.file.toString(),
                                 "content" to target.content,
                             )
-                        val reply = hosted.part<Bridge>("bridge", BRIDGE).apply(request)
+                        val reply = hosted.ask(BRIDGE, request)
                         check(reply["served"] == true) { "lint did not analyze the in-memory content" }
                         cold = reply["reused"] == false
                         reply["exit"] as Int

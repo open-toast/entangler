@@ -28,7 +28,6 @@ truth = "1.4.5"
 [libraries]
 android-lint-cli = { module = "com.android.tools.lint:lint", version.ref = "android-lint" }
 buf-gradlePlugin = { module = "build.buf:buf-gradle-plugin", version.ref = "buf-gradle" }
-buf-tool = { module = "build.buf:buf", version.ref = "buf" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine", version.ref = "caffeine" }
 detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
 detekt-gradlePlugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }

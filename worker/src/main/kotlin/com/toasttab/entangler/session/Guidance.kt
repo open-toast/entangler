@@ -79,6 +79,12 @@ internal class Guidance(
         val told: List<Pair<String, Finding>>
     )
 
+    private class Told(
+        val relPath: String,
+        val file: Path,
+        val finding: Finding
+    )
+
     private val background = Executors.newVirtualThreadPerTaskExecutor()
 
     private val lastAnalyzed = ConcurrentHashMap<Path, String>()
@@ -92,7 +98,7 @@ internal class Guidance(
         if (settings.mode() == Mode.OFF) {
             return Replies.NONE
         }
-        val session = sessions.get(event.session, event.harness)
+        val session = sessions.get(event.session)
         session.turn.withLock {
             val started = System.nanoTime()
             val record = Record()
@@ -153,7 +159,7 @@ internal class Guidance(
                     event.name,
                     listOfNotNull(
                         advice,
-                        render(EDIT_HEADER, fresh).takeIf {
+                        render(EDIT_HEADER, fresh.map(::told)).takeIf {
                             fresh.isNotEmpty()
                         }
                     ).joinToString("\n")
@@ -231,7 +237,7 @@ internal class Guidance(
         val changed = edited.mapTo(mutableSetOf()) { it.worktree.root }
         val repo =
             session.checkouts.values.filter { it.worktree.root in changed && !operationUnderWay(it.worktree.root) }
-                .flatMap { repoIntroduced(session, it, trees[it], deadline, record) }
+                .flatMap { repoIntroduced(it, trees[it], deadline, record) }
         gather(session, settings.stopWaitMillis, record)
         val byState = edited.associateWith(::unresolved)
         val unresolved = byState.flatMap { (state, findings) -> findings.map { state to it } }
@@ -246,7 +252,7 @@ internal class Guidance(
         }
         return buildString {
             if (unresolved.isNotEmpty()) {
-                append(render(STOP_HEADER, unresolved))
+                append(render(STOP_HEADER, unresolved.map(::told)))
             }
             if (repo.isNotEmpty()) {
                 append("Repository checks now fail:\n")
@@ -325,7 +331,7 @@ internal class Guidance(
         return await(gate, deadline)?.let { it.outcome == Outcome.OK }
     }
 
-    private fun repoIntroduced(session: Session, checkout: Checkout, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
+    private fun repoIntroduced(checkout: Checkout, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
         val baseline = checkout.repoBaseline?.let { await(it, deadline) }
         val asked = System.nanoTime()
         val now = await(repoChecks.current(checkout.worktree, URGENT, tree), deadline)
@@ -336,7 +342,7 @@ internal class Guidance(
         metrics.record("repo checks at stop µs|${if (now.cached) "reused" else "ran"}", (System.nanoTime() - asked) / 1_000)
         record.analyses += describe(null, "repo-check", now)
         val known = baseline?.findings.orEmpty().map { "${it.rule}|${it.message}" }.toSet()
-        return now.findings.filter { "${it.rule}|${it.message}" !in known }.onEach { session.repoDelivered += "${it.rule}|${it.message}" }
+        return now.findings.filter { "${it.rule}|${it.message}" !in known }
     }
 
     private fun enter(session: Session, event: HookEvent): List<Checkout> {
@@ -547,21 +553,11 @@ internal class Guidance(
     }
 
     private fun found(worktree: Worktree, tasks: List<String>, findings: List<Pair<String, Finding>>): String =
-        buildString {
-            append("entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. ")
-            append("The tasks in that command may cover only some of these files:\n")
-            findings.take(MAX_FINDINGS).groupBy({ it.first }, { it.second }).forEach { (path, list) ->
-                append(path).append('\n')
-                list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
-            }
-            if (findings.size > MAX_FINDINGS) {
-                append("and ${findings.size - MAX_FINDINGS} more\n")
-            }
-            val unformatted = findings.filter { it.second.rule == UNFORMATTED }.map { it.first }.distinct()
-            if (unformatted.isNotEmpty()) {
-                append("To format: $launcher format ${unformatted.joinToString(" ") { worktree.root.resolve(it).toString() }}\n")
-            }
-        }
+        render(
+            "entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. " +
+                "The tasks in that command may cover only some of these files:",
+            findings.map { (path, finding) -> Told(path, worktree.root.resolve(path), finding) }
+        )
 
     private fun notNeeded(tasks: List<String>, files: List<String>): String {
         val changed = if (files.size == 1) "1 source file" else "${files.size} source files"
@@ -644,19 +640,20 @@ internal class Guidance(
         }
     }
 
-    private fun render(header: String, findings: List<Pair<FileState, Finding>>): String =
+    private fun told(found: Pair<FileState, Finding>): Told =
+        Told(found.first.relPath, found.first.worktree.root.resolve(found.first.relPath), found.second)
+
+    private fun render(header: String, findings: List<Told>): String =
         buildString {
             append(header).append('\n')
-            findings.take(MAX_FINDINGS).groupBy({ it.first.relPath }, { it.second }).forEach { (path, list) ->
+            findings.take(MAX_FINDINGS).groupBy({ it.relPath }, { it.finding }).forEach { (path, list) ->
                 append(path).append('\n')
                 list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
             if (findings.size > MAX_FINDINGS) {
                 append("and ${findings.size - MAX_FINDINGS} more\n")
             }
-            val unformatted = findings.filter {
-                it.second.rule == UNFORMATTED
-            }.map { it.first.worktree.root.resolve(it.first.relPath) }.distinct()
+            val unformatted = findings.filter { it.finding.rule == UNFORMATTED }.map { it.file }.distinct()
             if (unformatted.isNotEmpty()) {
                 append("To format: $launcher format ${unformatted.joinToString(" ")}\n")
             }

@@ -1,0 +1,83 @@
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.util.concurrent.Executor
+
+private const val INTERVAL_MILLIS = 20L
+
+class RefreshedTest {
+    private val later = mutableListOf<Runnable>()
+    private val reads = mutableListOf<Pair<String, Int?>>()
+
+    private fun counting(refresher: Executor): Refreshed<String, Int> =
+        Refreshed(INTERVAL_MILLIS, refresher) { key, last ->
+            reads += key to last
+            (last ?: 0) + 1
+        }
+
+    @Test
+    fun `reads a key once and reuses the value within the refresh interval`() {
+        val refreshed = counting(later::add)
+
+        assertThat(refreshed.get("a")).isEqualTo(1)
+        assertThat(refreshed.get("a")).isEqualTo(1)
+        assertThat(refreshed.get("b")).isEqualTo(1)
+
+        assertThat(reads).containsExactly("a" to null, "b" to null).inOrder()
+    }
+
+    @Test
+    fun `returns the old value while refreshing after the interval and the new value on the next request`() {
+        val refreshed = counting(later::add)
+        refreshed.get("a")
+        Thread.sleep(INTERVAL_MILLIS * 2)
+
+        val stale = refreshed.get("a")
+        val again = refreshed.get("a")
+        later.toList().forEach(Runnable::run)
+
+        assertThat(stale).isEqualTo(1)
+        assertThat(again).isEqualTo(1)
+        assertThat(refreshed.get("a")).isEqualTo(2)
+        assertThat(reads).containsExactly("a" to null, "a" to 1).inOrder()
+    }
+
+    @Test
+    fun `returns the fresh value when the refresh runs inline after the interval`() {
+        val refreshed = counting(Runnable::run)
+        refreshed.get("a")
+        Thread.sleep(INTERVAL_MILLIS * 2)
+
+        assertThat(refreshed.get("a")).isEqualTo(2)
+    }
+
+    @Test
+    fun `keeps the last value when a refresh fails`() {
+        var failing = false
+        val refreshed =
+            Refreshed<String, Int>(INTERVAL_MILLIS, Runnable::run) { _, last ->
+                check(!failing) { "cannot be read" }
+                (last ?: 0) + 1
+            }
+        refreshed.get("a")
+        Thread.sleep(INTERVAL_MILLIS * 2)
+        failing = true
+
+        assertThat(refreshed.get("a")).isEqualTo(1)
+        failing = false
+        Thread.sleep(INTERVAL_MILLIS * 2)
+        assertThat(refreshed.get("a")).isEqualTo(2)
+    }
+
+    @Test
+    fun `reads from scratch on the first request after clearing the cache`() {
+        val refreshed = counting(later::add)
+        refreshed.get("a")
+
+        refreshed.clear()
+
+        assertThat(refreshed.get("a")).isEqualTo(1)
+        assertThat(reads).containsExactly("a" to null, "a" to null)
+    }
+}

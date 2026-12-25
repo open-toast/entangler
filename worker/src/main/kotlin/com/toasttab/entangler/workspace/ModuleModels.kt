@@ -1,12 +1,12 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -44,8 +44,8 @@ internal class ModuleClasspath(
 }
 
 internal class ModuleModels(
-    private val freshMillis: Long,
-    private val refresher: Executor,
+    freshMillis: Long,
+    refresher: Executor,
     private val wiring: (Worktree) -> Wiring
 ) {
     private sealed interface Library
@@ -103,45 +103,38 @@ internal class ModuleModels(
         val test: Boolean
     )
 
-    private class Resolved {
-        @Volatile
-        var model: Model? = null
+    private class Sources(
+        val worktree: Worktree,
+        val module: String,
+        val directory: String
+    ) {
+        private val name = "${worktree.root}|$module|$directory"
 
-        @Volatile
-        var classpath: ModuleClasspath? = null
+        override fun equals(other: Any?): Boolean =
+            other is Sources && other.name == name
 
-        @Volatile
-        var checked = 0L
-        val checking = AtomicBoolean()
+        override fun hashCode(): Int =
+            name.hashCode()
     }
 
-    private val resolved = ConcurrentHashMap<String, Resolved>()
+    private class Resolved(
+        val model: Model?,
+        val classpath: ModuleClasspath?
+    )
+
+    private val resolved = Refreshed<Sources, Resolved>(freshMillis, refresher, ::look)
     private val coverages = ConcurrentHashMap<Path, Coverage>()
     private val offers = Fresh<String, Offered>(freshMillis)
     private val declared = ConcurrentHashMap<String, List<Path>>()
     private val markers = ConcurrentHashMap<String, List<Path>>()
 
-    fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? {
-        val key = "${worktree.root}|$module|$sources"
-        val known = resolved[key] ?: Resolved().also { look(worktree, module, sources, it) }.also { resolved[key] = it }
-        if (System.nanoTime() - known.checked >= freshMillis * 1_000_000 && known.checking.compareAndSet(false, true)) {
-            refresher.execute {
-                try {
-                    look(worktree, module, sources, known)
-                } finally {
-                    known.checking.set(false)
-                }
-            }
-        }
-        return known.classpath
-    }
+    fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? =
+        resolved.get(Sources(worktree, module, sources)).classpath
 
-    private fun look(worktree: Worktree, module: String, sources: String, known: Resolved) {
-        val place = locate(worktree, module, sources)
-        val model = place?.let { known.model?.takeIf { last -> last.stamp == it.stamp } ?: parse(it, module) }
-        known.classpath = model?.let { assemble(worktree, module, it, known.classpath) }
-        known.model = model
-        known.checked = System.nanoTime()
+    private fun look(sources: Sources, known: Resolved?): Resolved {
+        val place = locate(sources.worktree, sources.module, sources.directory)
+        val model = place?.let { known?.model?.takeIf { last -> last.stamp == it.stamp } ?: parse(it, sources.module) }
+        return Resolved(model, model?.let { assemble(sources.worktree, sources.module, it, known?.classpath) })
     }
 
     private fun locate(worktree: Worktree, module: String, sources: String): Located? {

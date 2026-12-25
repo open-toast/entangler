@@ -15,7 +15,6 @@ The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, insi
 | `configs`, `buildUponDefaultConfig` | Configuration paths and whether to merge defaults |
 | `plugins`, `pluginsName` | Rule jars and a name for their contents |
 | `classpath`, `friends`, `jvmTarget` | Compiler dependencies, friend paths and target |
-| `context` | Pairs of relative path and content the target may refer to |
 | `baseline` | Baseline path |
 
 | Reply keys | Meaning |

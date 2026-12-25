@@ -48,16 +48,12 @@ internal class Checkout(
     var repoBaseline: CompletableFuture<Analysis?>? = null
 }
 
-internal class Session(
-    val id: String,
-    val harness: String
-) {
+internal class Session {
     val turn = ReentrantLock()
     val files = mutableMapOf<Path, FileState>()
 
     @Volatile
     var lastEvent = 0L
-    val repoDelivered = mutableSetOf<String>()
 
     val reviewed = mutableSetOf<String>()
 
@@ -80,8 +76,8 @@ internal class Sessions(
             return sessions.estimatedSize().toInt()
         }
 
-    fun get(id: String, harness: String): Session =
-        sessions.get(id) { Session(id, harness) }.also { it.lastEvent = ticker.read() }
+    fun get(id: String): Session =
+        sessions.get(id) { Session() }.also { it.lastEvent = ticker.read() }
 
     fun active(millis: Long): Int {
         val since = ticker.read() - millis * 1_000_000

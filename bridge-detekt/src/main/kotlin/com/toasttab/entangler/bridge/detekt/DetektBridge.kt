@@ -1,9 +1,5 @@
 package com.toasttab.entangler.bridge.detekt
 
-import com.intellij.openapi.util.text.StringUtilRt
-import com.intellij.psi.PsiFileFactory
-import com.intellij.psi.impl.PsiFileFactoryImpl
-import com.intellij.testFramework.LightVirtualFile
 import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
@@ -12,6 +8,7 @@ import com.toasttab.entangler.bridge.Places
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.Reply
 import com.toasttab.entangler.bridge.Request
+import com.toasttab.entangler.bridge.kotlinFile
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer
@@ -37,9 +34,8 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInPsiFile
-import org.jetbrains.kotlin.idea.KotlinFileType
-import org.jetbrains.kotlin.idea.KotlinLanguage
 import org.jetbrains.kotlin.psi.KtFile
+import java.io.Writer
 import java.net.URLClassLoader
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -48,22 +44,22 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt bridge that analyzes in-memory files and reuses compiler sessions across requests. Calls can overlap. Send only one request
- * at a time to each setup with type resolution. Setups without type resolution can handle concurrent requests.
+ * A bridge to detekt that analyzes in-memory files and reuses compiler sessions across requests. A setup without type resolution can
+ * handle concurrent requests. With type resolution, the caller must send only one request at a time per setup.
  *
- * Each request identifies a setup by configuration, plugin set and classpath. The first request loads the rules and builds the compiler
- * session. Later requests add only their own files. Detekt runs the rules and handles suppression, path filters and baseline matching.
+ * Each request identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
+ * compiler session. Later requests add only their files. Detekt runs the rules, applies suppressions and path filters, and matches
+ * findings against the baseline.
  *
- * The request contains `setup`, `limit` (number of setups of this kind to keep), `full`, `basePath`, `configs`,
- * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifier for their contents), `classpath`, `friends`, `jvmTarget`
- * (omit to use detekt's default), `relPath`, `content`, `context` (relative path and content pairs for files the analyzed file may
- * reference) and `baseline`.
+ * Request keys include `setup`, `limit` (how many setups of this kind to keep), `full`, `basePath`, `configs`,
+ * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifies the contents of those jars), `classpath`, `friends`,
+ * `jvmTarget` (omit to use detekt's own target), `relPath`, `content` and `baseline`.
  *
- * The reply contains `issues` (rule, message, line, column, severity, suppressed), `errors` (line, column and message for each compiler
- * error in the file) and `reused` (whether an earlier request built the setup).
+ * The reply contains `issues` (rule, message, line, column, severity and suppressed), `errors` (line, column and message for each
+ * compiler error in the file) and `reused` (whether an earlier request built the setup).
  *
- * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`, then close the least
- * recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
+ * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`. If more than `keep`
+ * remain, the bridge closes the least recently used ones first. Set `command` to `count` to get the number of live setups of that kind.
  */
 class DetektBridge :
     Bridge,
@@ -103,8 +99,6 @@ class DetektBridge :
                     create(request)
                 }
             val target = setup.file(request.text("relPath"), request.text("content"))
-            val context = request.pairs("context").map { (relPath, content) -> setup.file(relPath, content) }
-            setup.join(listOf(target) + context)
             full = setup.takeIf { it.full }
             val errors = mutableListOf<List<String>>()
             val issues = if (setup.full) typed(setup, target, errors) else setup.run(target)
@@ -237,8 +231,8 @@ private class Setup(
         val spec =
             ProcessingSpec {
                 logging {
-                    outputChannel = Discard
-                    errorChannel = Discard
+                    outputChannel = Writer.nullWriter()
+                    errorChannel = Writer.nullWriter()
                 }
                 project {
                     basePath = base
@@ -272,17 +266,11 @@ private class Setup(
         }
     }
 
-    fun file(relPath: String, content: String): KtFile {
-        val virtualFile = PathedFile(base.resolve(relPath), StringUtilRt.convertLineSeparators(content))
-        val factory = PsiFileFactory.getInstance(module.project) as PsiFileFactoryImpl
-        return factory.trySetupPsiForFile(virtualFile, KotlinLanguage.INSTANCE, true, false) as KtFile
-    }
-
     @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
-    fun join(files: List<KtFile>) {
-        val dangling = KaDanglingFileModuleImpl(files, module, KaDanglingFileResolutionMode.PREFER_SELF)
-        files.forEach { it.explicitModule = dangling }
-    }
+    fun file(relPath: String, content: String): KtFile =
+        kotlinFile(module.project, base.resolve(relPath), content).also {
+            it.explicitModule = KaDanglingFileModuleImpl(listOf(it), module, KaDanglingFileResolutionMode.PREFER_SELF)
+        }
 
     /**
      * Call only between requests on a setup that serves one request at a time. Clearing its caches also
@@ -300,33 +288,11 @@ private class Setup(
     }
 }
 
-private class PathedFile(
-    private val real: Path,
-    text: String
-) : LightVirtualFile(real.fileName.toString(), KotlinFileType.INSTANCE, text) {
-    override fun getPath(): String =
-        real.toString()
-}
-
-private object Discard : Appendable {
-    override fun append(text: CharSequence?): Appendable =
-        this
-
-    override fun append(text: CharSequence?, start: Int, end: Int): Appendable =
-        this
-
-    override fun append(character: Char): Appendable =
-        this
-}
-
 private fun Request.text(key: String): String =
     this[key] as String
 
 private fun Request.texts(key: String): List<String> =
     (this[key] as? List<*>).orEmpty().map { it as String }
-
-private fun Request.pairs(key: String): List<Pair<String, String>> =
-    (this[key] as? List<*>).orEmpty().map { (it as List<*>).let { pair -> pair[0] as String to pair[1] as String } }
 
 private val WORKAROUND_CONFIGURATION =
     Class.forName("dev.detekt.core.tooling.ProcessingSpecSettingsBridgeKt")

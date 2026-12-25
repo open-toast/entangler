@@ -22,5 +22,4 @@ internal class Home(
     val syncLogic: Path = root.resolve("build/dist/sync/sync.jar")
     val bridges: Path = root.resolve("build/dist/bridges")
     val launcher: Path = root.resolve("bin/entangle")
-    val mcpLauncher: Path = root.resolve("bin/entangle-mcp")
 }

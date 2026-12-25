@@ -193,8 +193,6 @@ internal class Follow(
 )
 
 internal class BuildModel(
-    val build: String,
-    val logic: String,
     val follows: List<Follow>,
     val states: Map<String, StepState>,
     entries: List<ProjectWiring>
@@ -234,8 +232,6 @@ internal class WiringReader {
                 }
             }.orEmpty().toMap()
         return BuildModel(
-            build,
-            source.str("logic").orEmpty(),
             follows,
             states,
             source.list("projects").filterIsInstance<JsonObject>().map {

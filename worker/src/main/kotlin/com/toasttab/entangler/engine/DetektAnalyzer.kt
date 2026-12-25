@@ -1,8 +1,5 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.bridge.Bridge
-import com.toasttab.entangler.bridge.Reply
-import com.toasttab.entangler.bridge.Request
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
@@ -84,8 +81,7 @@ internal class DetektAnalyzer(
             )
         val inputs =
             Inputs(target, toolClasspath, toolStamp, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
-        val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
-        val fingerprint = listOf(path.name, toolStamp, setup, disk.identity(listOf(baseline)), context).joinToString("#")
+        val fingerprint = listOf(path.name, toolStamp, setup, disk.identity(listOf(baseline))).joinToString("#")
         val lane =
             when {
                 path == EnginePath.CLI -> CLI_LANE
@@ -104,20 +100,23 @@ internal class DetektAnalyzer(
     }
 
     override fun trim(idleMillis: Long, keep: Int) {
-        command(mapOf("command" to "trim", "full" to full, "idleMillis" to idleMillis, "keep" to if (full) keep else LIGHT_SETUP_LIMIT))
+        loaders.ask(
+            BRIDGE,
+            mapOf(
+                "command" to "trim",
+                "full" to full,
+                "idleMillis" to idleMillis,
+                "keep" to if (full) keep else LIGHT_SETUP_LIMIT
+            )
+        )
     }
 
     override fun kept(): String =
-        "${command(mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
-
-    private fun command(request: Request): List<Reply> =
-        loaders.all().map { hosted ->
-            withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
-        }
+        "${loaders.ask(BRIDGE, mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
 
     private fun bridgeOrCli(inputs: Inputs): Verdict =
         try {
-            bridge(inputs, inputs.target.context).also { breaker.succeeded() }
+            bridge(inputs).also { breaker.succeeded() }
         } catch (failure: Throwable) {
             host.report("detekt bridge failed on ${inputs.target.relPath}, using the command-line runner: ${describe(failure)}")
             breaker.failed()
@@ -128,7 +127,7 @@ internal class DetektAnalyzer(
         val reference = cli(inputs)
         val difference =
             try {
-                val fast = bridge(inputs, emptyList())
+                val fast = bridge(inputs)
                 when {
                     fast.outcome != reference.outcome ->
                         "outcome ${fast.outcome} (${fast.note}), reference ${reference.outcome} (${reference.note})"
@@ -157,7 +156,7 @@ internal class DetektAnalyzer(
         )
     }
 
-    private fun bridge(inputs: Inputs, context: List<Source>): Verdict {
+    private fun bridge(inputs: Inputs): Verdict {
         val target = inputs.target
         val classpath = inputs.classpath
         val request =
@@ -175,12 +174,9 @@ internal class DetektAnalyzer(
                 "jvmTarget" to inputs.jvmTarget,
                 "relPath" to target.relPath,
                 "content" to target.content,
-                "context" to context.filter { it.relPath.endsWith(".kt") }.map { listOf(it.relPath, it.content) },
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
-        val hosted = loaders.get(inputs.toolStamp, inputs.toolClasspath)
-        val reply =
-            withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
+        val reply = loaders.get(inputs.toolStamp, inputs.toolClasspath).ask(BRIDGE, request)
         val findings =
             (reply["issues"] as List<*>).map { it as List<*> }
                 .filter { it[4] == "Error" && it[5] == "false" }

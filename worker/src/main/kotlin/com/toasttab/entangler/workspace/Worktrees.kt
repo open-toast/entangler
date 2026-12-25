@@ -13,24 +13,17 @@ import kotlin.io.path.readText
 internal class Repo(
     val main: Path
 ) {
-    @Volatile
-    private var listed: Pair<Long, List<Path>> = 0L to emptyList()
+    private val listed = Fresh<Path, List<Path>>(CHECKOUTS_MILLIS)
 
-    fun checkouts(): List<Path> {
-        val (at, known) = listed
-        if (System.currentTimeMillis() - at < 60_000) {
-            return known
-        }
-        val all =
+    fun checkouts(): List<Path> =
+        listed.get(main) {
             listOf(main) +
                 main.resolve(".git/worktrees").takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty().mapNotNull { entry ->
                     entry.resolve("gitdir").takeIf {
                         it.isRegularFile()
                     }?.readText()?.trim()?.let { Path.of(it).parent }?.takeIf { it.isDirectory() }
                 }
-        listed = System.currentTimeMillis() to all
-        return all
-    }
+        }
 }
 
 internal class Worktree(
@@ -111,6 +104,7 @@ internal class Worktrees {
 private val NOWHERE: Path = Path.of("")
 private val USER_HOME: String = System.getProperty("user.home")
 private const val LINKED = "/.git/worktrees/"
+private const val CHECKOUTS_MILLIS = 60_000L
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
 

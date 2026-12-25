@@ -3,6 +3,7 @@ package com.toasttab.entangler.workspace
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Disk
 import com.toasttab.entangler.Home
+import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.list
 import com.toasttab.entangler.long
 import com.toasttab.entangler.obj
@@ -28,7 +29,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -43,41 +43,22 @@ internal class Wirings(
     private val home: Home,
     private val disk: Disk,
     private val toolchain: Toolchain,
-    private val refresher: Executor,
+    refresher: Executor,
     private val log: (String) -> Unit,
 ) {
-    private class View(
-        @Volatile var wiring: Wiring,
-        @Volatile var checked: Long
-    ) {
-        val checking = AtomicBoolean()
-    }
-
     private class Attempt(
         val at: Long,
         val running: Boolean,
         val failed: Boolean
     )
 
-    private val views = ConcurrentHashMap<Path, View>()
+    private val views = Refreshed<Worktree, Wiring>(VIEW_MILLIS, refresher, ::look)
     private val loaded = Caffeine.newBuilder().maximumSize(MODELS_KEPT).executor(Runnable::run).build<Path, Pair<String, BuildModel>>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon(true).name("sync").factory())
 
-    fun of(worktree: Worktree): Wiring {
-        val view = views.computeIfAbsent(worktree.root) { View(look(worktree, null), System.currentTimeMillis()) }
-        if (System.currentTimeMillis() - view.checked >= VIEW_MILLIS && view.checking.compareAndSet(false, true)) {
-            refresher.execute {
-                try {
-                    view.wiring = look(worktree, view.wiring)
-                    view.checked = System.currentTimeMillis()
-                } finally {
-                    view.checking.set(false)
-                }
-            }
-        }
-        return view.wiring
-    }
+    fun of(worktree: Worktree): Wiring =
+        views.get(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
         of(worktree).outdated(relPath, worktree.moduleOf(relPath)).forEach { (build, reason) -> request(worktree, build, reason) }

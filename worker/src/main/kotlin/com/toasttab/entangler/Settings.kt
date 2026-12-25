@@ -4,6 +4,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 internal enum class Mode {
     ON,
@@ -32,17 +33,15 @@ internal class Settings(
 
     val repoCheckThreads: Int = environment["ENTANGLER_REPO_CHECK_THREADS"]?.toIntOrNull() ?: 8
 
-    private val switches = Fresh<Path, String>(FRESH_MILLIS)
-
-    fun refresh() {
-        switches.clear()
-    }
+    private val modes = Fresh<Path, Mode>(FRESH_MILLIS)
 
     fun mode(): Mode =
-        read(home.mode, Mode.entries) ?: Mode.ON
+        modes.get(home.mode) { file -> Mode.entries.firstOrNull { file.exists() && it.name == file.readText().trim().uppercase() } ?: Mode.ON }
 
-    private fun <T : Enum<T>> read(file: Path, values: List<T>): T? {
-        val name = switches.get(file) { if (it.exists()) it.readText().trim().uppercase() else "" }
-        return values.firstOrNull { it.name == name }
+    fun mode(requested: String): Mode? {
+        val mode = Mode.entries.firstOrNull { it.name == requested.uppercase() } ?: return null
+        home.mode.writeText("${mode.name.lowercase()}\n")
+        modes.clear()
+        return mode
     }
 }

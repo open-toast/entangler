@@ -1,6 +1,5 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.SpotlessFormat
 import com.toasttab.entangler.workspace.StepState
@@ -136,8 +135,6 @@ internal class SpotlessAnalyzer(
         }
 
     private fun run(setup: Setup, format: Format, target: Target, content: String, copy: Path?): Result {
-        val hosted = loaders.get(setup.loader, setup.loaded)
-        val bridge = hosted.part<Bridge>("bridge", BRIDGE)
         val request =
             mapOf(
                 "content" to content,
@@ -155,7 +152,7 @@ internal class SpotlessAnalyzer(
                         )
                     },
             )
-        val reply = withContextLoader(hosted.loader) { bridge.apply(request) }
+        val reply = loaders.get(setup.loader, setup.loaded).ask(BRIDGE, request)
         (reply["unable"] as String?)?.let { return Result(content, emptyList(), "Spotless's ${format.name} format could not be read: $it") }
         (reply["failed"] as List<*>).firstOrNull()?.let { it as List<*> }?.let {
             return Result(content, emptyList(), "Spotless's ${it[0]} step could not work on the file: ${(it[1] as String).take(SHOWN_LENGTH)}")
