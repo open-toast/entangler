@@ -54,6 +54,7 @@ dependencies {
 }
 
 tasks.test {
+    val launcher = layout.settingsDirectory.file("bin/entangle")
     val syncScript = layout.settingsDirectory.file("sync/model.init.gradle")
     val logicJar: FileCollection = syncLogic
     val pluginJars: FileCollection = syncPlugins
@@ -62,6 +63,7 @@ tasks.test {
     val ktlint = libs.versions.ktlint.get()
     val bufExe: FileCollection = configurations.getByName("bufTool")
     val buf = libs.versions.buf.asProvider().get()
+    inputs.file(launcher).withPropertyName("launcher").withPathSensitivity(PathSensitivity.NONE)
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
     inputs.files(logicJar).withPropertyName("syncLogic").withNormalizer(ClasspathNormalizer::class)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
@@ -73,6 +75,7 @@ tasks.test {
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {
             listOf(
+                "-Dentangler.launcher=${launcher.asFile}",
                 "-Dentangler.syncScript=${syncScript.asFile}",
                 "-Dentangler.syncLogic=${logicJar.singleFile}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
