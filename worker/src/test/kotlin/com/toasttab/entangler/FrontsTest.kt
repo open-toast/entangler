@@ -5,6 +5,7 @@ import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.transport.MCP_TOOL
 import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.net.InetAddress
@@ -23,10 +24,6 @@ private const val JSON = "Content-Type: application/json"
 private const val DONE = "done\n"
 private const val TIMINGS = """{"planMicros":1}"""
 private const val MULTIBYTE = "val greeting = \"héllo ✓\"\n"
-
-/** Use `/tmp` because a path under the test's temporary directory can be too long for a Unix socket address. */
-private fun socketPath(): Path =
-    Files.createTempDirectory(Path.of("/tmp"), "fronts").resolve("s")
 
 private fun ask(socket: Path, request: String): String =
     SocketChannel.open(UnixDomainSocketAddress.of(socket)).use { channel ->
@@ -75,8 +72,18 @@ class FrontsTest {
             },
             onError = { _, failure -> throw failure },
         )
+    private val directories = mutableListOf<Path>()
     private val port by lazy { fronts.listenHttp(0) }
     private val socket by lazy { socketPath().also(fronts::listenUnix) }
+
+    /** Use `/tmp` because a path under the test's temporary directory can be too long for a Unix socket address. */
+    private fun socketPath(): Path =
+        Files.createTempDirectory(Path.of("/tmp"), "fronts").also { directories.add(it) }.resolve("s")
+
+    @AfterEach
+    fun remove() {
+        directories.forEach { it.toFile().deleteRecursively() }
+    }
 
     private fun handled(): List<String> =
         events.map { "${it.harness} ${it.name} ${it.session}" }
@@ -126,6 +133,13 @@ class FrontsTest {
     fun `passes socket commands to the worker as separate arguments`() {
         assertThat(ask(socket, "CMD mode  off\n")).isEqualTo(DONE)
         assertThat(commands).containsExactly(listOf("mode", "off"))
+    }
+
+    @Test
+    fun `splits arguments on tabs after the first tab to preserve spaces`() {
+        ask(socket, "CMD check\t/a b/One.kt\t/c/Two.kt\n")
+
+        assertThat(commands).containsExactly(listOf("check", "/a b/One.kt", "/c/Two.kt"))
     }
 
     @Test

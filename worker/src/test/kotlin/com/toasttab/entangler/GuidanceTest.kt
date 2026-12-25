@@ -16,6 +16,7 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.engine.timed
 import com.toasttab.entangler.harness.HookEvent
@@ -40,6 +41,8 @@ private const val AFTER = "class A {\n    val old = name!!\n    val new = other!
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle", "tasks": {"detekt": ["detekt"]}}"""
 private const val APP_PROJECT = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}}"""
 private const val EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SOURCE","old_string":"a","new_string":"b"}"""
+private const val SPACED = "app/src/Two Words.kt"
+private const val SPACED_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SPACED","old_string":"a","new_string":"b"}"""
 
 private class Marked(
     private val wirings: Wirings
@@ -55,7 +58,11 @@ private class Marked(
                     Verdict(
                         Outcome.OK,
                         target.content.lines().mapIndexedNotNull { index, line ->
-                            Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1).takeIf { "!!" in line }
+                            when {
+                                "!!" in line -> Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1)
+                                line.endsWith(" ") -> Finding("detekt", UNFORMATTED, "ends in a space", index + 1, 1)
+                                else -> null
+                            }
                         }
                     )
                 }
@@ -183,6 +190,18 @@ class GuidanceTest {
             "1 detekt Marked",
             "turn ends 1, blocked 1, findings fixed before the turn ended 0, still present 1",
         )
+    }
+
+    @Test
+    fun `quotes a path with spaces as one argument in the format command`() {
+        go.writeText("")
+        wirings.sync(synced.worktree)
+        synced.main.resolve(SPACED).writeText("class TwoWords \n")
+
+        hook("PostToolUse", SPACED_EDIT)
+        val reason = parseObject(hook("Stop"))!!.str("reason")
+
+        assertThat(reason).contains("To format: ${home.launcher} format '${synced.main.resolve(SPACED)}'\n")
     }
 
     @Test

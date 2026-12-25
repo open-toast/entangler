@@ -85,6 +85,7 @@ internal class Guidance(
         val finding: Finding
     )
 
+    private val command = word(launcher.toString())
     private val background = Executors.newVirtualThreadPerTaskExecutor()
 
     private val lastAnalyzed = ConcurrentHashMap<Path, String>()
@@ -566,7 +567,7 @@ internal class Guidance(
         val them = if (tasks.size == 1) "it" else "them"
         return "entangler: ${tasks.joinToString(", ")} in that command $repeats analyzers that had already checked the $changed this branch " +
             "changes and found no problems. Leave $them out of later commands. To see for yourself what the analyzers find in a file, in " +
-            "seconds: $launcher check <file>...\n"
+            "seconds: $command check <file>...\n"
     }
 
     private fun standing(worktree: Worktree): String? {
@@ -579,8 +580,8 @@ internal class Guidance(
             "changes reach you with a later tool call, and anything left is reported before you finish. Do not run those tasks through " +
             "Gradle to validate your changes: they repeat the same analyzers and take minutes. The same goes for an umbrella task that " +
             "includes them, such as check or build: run the tasks you do need, such as the tests, by name. To verify files yourself, run " +
-            "$launcher check <file>... which prints what each analyzer finds, in seconds. To format a file as the repository's formatter " +
-            "would: $launcher format <file>\n"
+            "$command check <file>... which prints what each analyzer finds, in seconds. To format a file as the repository's formatter " +
+            "would: $command format <file>\n"
     }
 
     private fun state(session: Session, file: Path): FileState? {
@@ -656,7 +657,7 @@ internal class Guidance(
             }
             val unformatted = findings.filter { it.finding.rule == UNFORMATTED }.map { it.file }.distinct()
             if (unformatted.isNotEmpty()) {
-                append("To format: $launcher format ${unformatted.joinToString(" ")}\n")
+                append("To format: $command format ${unformatted.joinToString(" ") { word(it.toString()) }}\n")
             }
         }
 
@@ -714,3 +715,7 @@ private const val MAX_REVIEWED_COMPILING = 40
 private val COMPILING = setOf("detekt-tr", "lint")
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java", ".proto", ".toml")
+private val PLAIN_WORD = Regex("""[\w@%+=:,./-]+""")
+
+private fun word(text: String): String =
+    if (PLAIN_WORD.matches(text)) text else "'${text.replace("'", "'\\''")}'"

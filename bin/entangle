@@ -2,6 +2,8 @@
 # Talks to the one warm worker over its Unix socket and starts it when it is not running.
 home=$(cd "$(dirname "$0")/.." && pwd -P)
 socket="$home/var/run/worker.sock"
+# Paths are sent after tabs, so that the worker takes one with a space in it as one word.
+tab=$(printf '\t')
 
 send() {
     nc -U "$socket" 2>/dev/null
@@ -105,7 +107,11 @@ case "${1:-}" in
             "" | /*) ;;
             *) first=$PWD/$1 && shift && set -- "$first" "$@" ;;
         esac
-        ask "CMD $command${*:+ $*}"
+        words=""
+        for word in "$@"; do
+            words="$words$tab$word"
+        done
+        ask "CMD $command$words"
         ;;
     check | format | verify)
         command=$1
@@ -116,7 +122,7 @@ case "${1:-}" in
                 /*) ;;
                 *) file="$PWD/$file" ;;
             esac
-            files="$files $file"
+            files="$files$tab$file"
         done
         ask "CMD $command$files"
         ;;

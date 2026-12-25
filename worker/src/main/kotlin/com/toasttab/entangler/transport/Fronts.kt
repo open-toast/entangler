@@ -107,12 +107,17 @@ internal class Fronts(
         val reply =
             when (words.firstOrNull()) {
                 "HOOK" -> readJsonObject(input)?.let(::parseObject)?.let { answer(words.getOrElse(1) { "claude" }, it) } ?: "{}"
-                "CMD" -> admin(words.drop(1))
+                "CMD" -> admin(arguments(line))
                 "CHECK" -> checkContent(line, input)
                 else -> ""
             }
         output.write(reply.toByteArray())
         output.flush()
+    }
+
+    private fun arguments(line: String): List<String> {
+        val parts = line.removePrefix("CMD").split('\t')
+        return parts.first().split(' ').filter { it.isNotEmpty() } + parts.drop(1)
     }
 
     private fun serveMcp(input: InputStream, output: OutputStream) {
