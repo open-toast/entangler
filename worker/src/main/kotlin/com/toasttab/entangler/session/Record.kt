@@ -17,6 +17,7 @@ internal class Record {
     val late = sortedSetOf<String>()
     var pending = 0
     var withheld = 0
+    var later = 0
     var unresolved = -1
     var resolved = -1
     var tasks: JsonObject? = null
@@ -47,6 +48,7 @@ internal class Record {
             put("micros", (monotonic() - started).toMicros())
             put("pending", pending)
             put("withheld", withheld)
+            put("later", later)
             put("blocked", blocked)
             if (unresolved >= 0) {
                 put("unresolved", unresolved)

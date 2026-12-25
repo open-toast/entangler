@@ -15,13 +15,30 @@ class WordingTest {
     private val wording = Wording(Path.of("/opt/my tools/bin/entangle"))
 
     @Test
-    fun `groups findings by file and counts those beyond the first 15`() {
-        val findings = (1..9).map { told("app/A.kt", "Marked", it) } + (1..9).map { told("app/B.kt", "Marked", it) }
+    fun `groups findings by file and counts the rest`() {
+        val findings = (1..2).map { told("app/A.kt", "Marked", it) } + told("app/B.kt", "Marked", 1)
 
-        val lines = wording.introduced(findings).lines()
+        val lines = wording.introduced(findings, 3).lines()
 
         assertThat(lines.first()).isEqualTo("This repository's static analysis reports problems your changes introduced. Fix them now.")
-        assertThat(lines.slice(1..2)).containsExactly("app/A.kt", "  1:3 detekt Marked: says so").inOrder()
+        assertThat(lines.drop(1)).containsExactly(
+            "app/A.kt",
+            "  1:3 detekt Marked: says so",
+            "  2:3 detekt Marked: says so",
+            "app/B.kt",
+            "  1:3 detekt Marked: says so",
+            "and 3 more",
+            "",
+        ).inOrder()
+        assertThat(wording.introduced(findings, 0)).doesNotContain("more")
+    }
+
+    @Test
+    fun `lists up to 15 remaining findings at turn end and counts the rest`() {
+        val findings = (1..9).map { told("app/A.kt", "Marked", it) } + (1..9).map { told("app/B.kt", "Marked", it) }
+
+        val lines = wording.remaining(findings).lines()
+
         assertThat(lines.filter { it.startsWith("  ") }.size).isEqualTo(15)
         assertThat(lines).contains("app/B.kt")
         assertThat(lines).contains("and 3 more")
@@ -43,7 +60,7 @@ class WordingTest {
 
     @Test
     fun `lists findings without a command`() {
-        assertThat(wording.introduced(listOf(told("app/A.kt", "Marked", 1)))).doesNotContain("To format")
+        assertThat(wording.introduced(listOf(told("app/A.kt", "Marked", 1)), 0)).doesNotContain("To format")
     }
 
     @Test
@@ -58,7 +75,7 @@ class WordingTest {
 
     @Test
     fun `includes Gradle task names with their analyzers' findings`() {
-        val said = wording.found(listOf("detekt", "lint"), listOf(told("app/A.kt", "Marked", 4)))
+        val said = wording.found(listOf("detekt", "lint"), listOf(told("app/A.kt", "Marked", 4)), 0)
 
         assertThat(said).startsWith("entangler: the analyzers behind detekt, lint report these problems in the source files")
         assertThat(said).endsWith("app/A.kt\n  4:3 detekt Marked: says so\n")
@@ -66,8 +83,10 @@ class WordingTest {
 
     @Test
     fun `lists tasks covered by analyzers and stays silent if there are none`() {
-        assertThat(wording.standing(emptyList())).isNull()
-        assertThat(wording.standing(listOf("detekt", "lint"))).contains("the Gradle tasks detekt, lint check each source file")
-        assertThat(wording.standing(listOf("detekt"))).contains("'/opt/my tools/bin/entangle' check <file>...")
+        assertThat(wording.standing(emptyList(), false)).isNull()
+        assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("the Gradle tasks detekt, lint check each source file")
+        assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("lint reads only Kotlin files here")
+        assertThat(wording.standing(listOf("detekt"), false)).contains("'/opt/my tools/bin/entangle' check <file>...")
+        assertThat(wording.standing(listOf("detekt"), false)).doesNotContain("lint")
     }
 }

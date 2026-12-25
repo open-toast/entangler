@@ -15,17 +15,22 @@ internal class Wording(
 ) {
     private val command = word(launcher.toString())
 
-    fun introduced(findings: List<Told>): String =
-        render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings)
+    fun introduced(findings: List<Told>, later: Int): String =
+        render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings, later)
 
     fun remaining(findings: List<Told>): String =
-        render("This repository's static analysis still reports problems your changes introduced. Fix them before finishing.", findings)
+        render(
+            "This repository's static analysis still reports problems your changes introduced. Fix them before finishing.",
+            findings.take(MAX_TOLD),
+            findings.size - MAX_TOLD
+        )
 
-    fun found(tasks: List<String>, findings: List<Told>): String =
+    fun found(tasks: List<String>, findings: List<Told>, later: Int): String =
         render(
             "entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. " +
                 "The tasks in that command may cover only some of these files:",
-            findings
+            findings,
+            later
         )
 
     fun notNeeded(tasks: List<String>, files: Int): String {
@@ -37,28 +42,30 @@ internal class Wording(
             "seconds: $command check <file>...\n"
     }
 
-    fun standing(tasks: List<String>): String? {
+    fun standing(tasks: List<String>, lint: Boolean): String? {
         if (tasks.isEmpty()) {
             return null
         }
+        val exception =
+            if (lint) " One exception: lint reads only Kotlin files here, so after changing Java, XML or a build file, run its task." else ""
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks " +
             "${tasks.joinToString(", ")} check each source file you change, by an edit or through the shell. Their findings on your " +
             "changes reach you with a later tool call, and anything left is reported before you finish. Do not run those tasks through " +
             "Gradle to validate your changes: they repeat the same analyzers and take minutes. The same goes for an umbrella task that " +
-            "includes them, such as check or build: run the tasks you do need, such as the tests, by name. To verify files yourself, run " +
-            "$command check <file>... which prints what each analyzer finds, in seconds. To format a file as the repository's formatter " +
-            "would: $command format <file>\n"
+            "includes them, such as check or build: run the tasks you do need, such as the tests, by name.$exception To verify files " +
+            "yourself, run $command check <file>... which prints what each analyzer finds, in seconds. To format a file as the " +
+            "repository's formatter would: $command format <file>\n"
     }
 
-    private fun render(header: String, findings: List<Told>): String =
+    private fun render(header: String, findings: List<Told>, more: Int): String =
         buildString {
             append(header).append('\n')
-            findings.take(MAX_FINDINGS).groupBy({ it.relPath }, { it.finding }).forEach { (path, list) ->
+            findings.groupBy({ it.relPath }, { it.finding }).forEach { (path, list) ->
                 append(path).append('\n')
                 list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
-            if (findings.size > MAX_FINDINGS) {
-                append("and ${findings.size - MAX_FINDINGS} more\n")
+            if (more > 0) {
+                append("and $more more\n")
             }
             val unformatted = findings.filter { it.finding.rule == UNFORMATTED }.map { it.file }.distinct()
             if (unformatted.isNotEmpty()) {
@@ -67,7 +74,7 @@ internal class Wording(
         }
 }
 
-private const val MAX_FINDINGS = 15
+internal const val MAX_TOLD = 15
 private const val MAX_MESSAGE = 300
 private val PLAIN_WORD = Regex("""[\w@%+=:,./-]+""")
 

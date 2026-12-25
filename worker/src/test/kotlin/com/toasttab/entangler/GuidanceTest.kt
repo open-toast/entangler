@@ -21,12 +21,11 @@ import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
-import java.nio.file.attribute.FileTime
 import java.time.Duration
-import java.time.Instant
 import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 private const val SOURCE = "app/src/A.kt"
@@ -45,6 +44,11 @@ private const val BROKEN = "class A {\n    val old = name!!\n    broken\n}\n"
 private const val SHELL = ""","tool_name":"Bash","tool_input":{"command":"python3 rewrite.py"}"""
 private const val GRADLE = ""","tool_name":"Bash","tool_input":{"command":"./gradlew detekt"}"""
 private const val SPACED = "app/src/Two Words.kt"
+private val TWENTY = "class A {\n" + "    val a = name!!\n".repeat(20) + "}\n"
+private const val LINTED = """"lint": {"agp": "9.5.1", "models": []}, "tasks": {"lint": ["lint"], """
+
+private fun lines(said: String): List<Int> =
+    said.lines().filter { "detekt Marked" in it }.map { it.trim().substringBefore(':').toInt() }
 private const val SPACED_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SPACED","old_string":"a","new_string":"b"}"""
 
 private class Marked(
@@ -55,18 +59,22 @@ private class Marked(
     @Volatile
     var able = true
 
+    @Volatile
+    var strict = true
+
     override fun plan(target: Target): Plan =
         if (wirings.of(target.worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
             Plan.Skip("classpath", "nothing is built yet")
         } else {
-            Plan.Run("marked", null, null) {
+            val strict = strict
+            Plan.Run("marked $strict", null, null) {
                 Verdict(
                     if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
                     target.content.lines().mapIndexedNotNull { index, line ->
                         when {
-                            "!!" in line -> Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1)
+                            "!!" in line && strict -> Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1)
                             line.endsWith(" ") -> Finding("detekt", UNFORMATTED, "ends in a space", index + 1, 1)
                             else -> null
                         }
@@ -218,10 +226,66 @@ class GuidanceTest {
     }
 
     @Test
+    fun `processes files committed by a shell command in batches`() {
+        sync()
+        hook("SessionStart")
+        repeat(45) { synced.main.resolve("app/src/Many$it.kt").writeText(MARKED) }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "many")
+
+        hook("PostToolUse", SHELL)
+        hook("Stop")
+        val reason = parseObject(hook("Stop"))!!.str("reason")
+
+        assertThat(reason).contains("and 30 more\n")
+    }
+
+    @Test
+    fun `matches shell changes to edits made through a checkout symlink`() {
+        sync()
+        val linked = Files.createSymbolicLink(synced.base.resolve("link"), synced.main).resolve(SOURCE)
+        val edit = ""","tool_name":"Edit","tool_input":{"file_path":"$linked","old_string":"a","new_string":"b"}"""
+        hook("PreToolUse", edit)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", edit)
+        synced.main.resolve(SOURCE).writeText(LONGER)
+
+        hook("PostToolUse", SHELL)
+        val reason = parseObject(hook("Stop"))!!.str("reason")!!
+
+        assertThat(reason.lines().filter { "detekt Marked" in it }.map { it.trim().substringBefore(' ') }).containsExactly("3:1", "4:1")
+    }
+
+    @Test
+    fun `withholds findings when git can't read the previous file content`() {
+        sync()
+        corrupt(synced.main, BEFORE)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", EDIT)
+
+        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `uses the committed version when a file was too large to read before the edit`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(BEFORE + "// filler\n".repeat(120_000))
+        synced.git("commit", "--quiet", "-am", "large")
+
+        hook("PreToolUse", EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        val reason = parseObject(hook("Stop"))!!.str("reason")
+
+        assertThat(reason).contains("3:1 detekt Marked")
+        assertThat(reason).doesNotContain("2:1 detekt Marked")
+    }
+
+    @Test
     fun `ignores changes already present when the session entered the checkout`() {
         sync()
         synced.main.resolve(OTHER).writeText(MARKED)
-        Files.setLastModifiedTime(synced.main.resolve(OTHER), FileTime.from(Instant.now() - Duration.ofMinutes(1)))
         hook("SessionStart")
 
         hook("PostToolUse", SHELL)
@@ -241,6 +305,60 @@ class GuidanceTest {
 
         assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
         assertThat(hook("UserPromptSubmit")).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `defers excess findings to the next reply`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(TWENTY)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val first = said(hook("UserPromptSubmit"))
+        val second = said(hook("UserPromptSubmit"))
+
+        assertThat(lines(first)).containsExactlyElementsIn(2..16).inOrder()
+        assertThat(first).contains("and 5 more\n")
+        assertThat(lines(second)).containsExactlyElementsIn(17..21).inOrder()
+        assertThat(second).doesNotContain("more")
+    }
+
+    @Test
+    fun `lists newly reported findings first at turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(TWENTY)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("UserPromptSubmit")
+
+        val reason = parseObject(hook("Stop"))!!.str("reason")!!
+
+        assertThat(lines(reason)).containsExactlyElementsIn((17..21) + (2..11)).inOrder()
+        assertThat(reason).contains("and 5 more\n")
+    }
+
+    @Test
+    fun `rechecks an unchanged file at turn end if analyzer rules changed`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        marked.strict = false
+
+        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `skips recording an analysis already reported if nothing changed before turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("UserPromptSubmit")
+
+        hook("Stop")
+
+        assertThat(parseObject(events.file.readLines().last())!!.list("analyses")).isEmpty()
     }
 
     @Test
@@ -284,6 +402,20 @@ class GuidanceTest {
     }
 
     @Test
+    fun `carries excess Gradle task findings over to the next reply`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(TWENTY)
+
+        val first = said(hook("PreToolUse", GRADLE))
+        val second = said(hook("PreToolUse", GRADLE))
+
+        assertThat(lines(first)).containsExactlyElementsIn(2..16).inOrder()
+        assertThat(first).contains("and 5 more\n")
+        assertThat(lines(second)).containsExactlyElementsIn(17..21).inOrder()
+    }
+
+    @Test
     fun `says covered Gradle tasks are unnecessary when the analyzers find nothing`() {
         sync()
         branchFromHere()
@@ -292,6 +424,45 @@ class GuidanceTest {
         val advised = said(hook("PreToolUse", GRADLE))
 
         assertThat(advised).contains("detekt in that command repeats analyzers that had already checked the 1 source file this branch changes")
+    }
+
+    @Test
+    fun `skips Gradle advice when git can't read the branch base`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        corrupt(synced.main, BEFORE)
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `skips Gradle advice when a file changed on the branch is unreadable`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve("app/src/C.kt").writeText(CLEAN + "// filler\n".repeat(120_000))
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `skips Gradle advice when a build script has changed since sync`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve("app/src/C.kt").writeText(CLEAN)
+        synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `skips Gradle advice when the list of new files is incomplete`() {
+        sync()
+        branchFromHere()
+        val added = synced.main.resolve("added").createDirectories()
+        repeat(5_001) { added.resolve("$it.txt").writeText("") }
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
     }
 
     @Test
@@ -311,7 +482,16 @@ class GuidanceTest {
         val started = parseObject(hook("SessionStart"))!!.obj("hookSpecificOutput")!!.str("additionalContext")
 
         assertThat(started).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
+        assertThat(started).doesNotContain("lint")
         assertThat(hook("UserPromptSubmit")).isEqualTo(Replies.NONE)
+    }
+
+    @Test
+    fun `explains lint coverage limits at session start when the checkout runs lint`() {
+        synced.report(synced.main, ROOT_PROJECT, APP_PROJECT.replace(""""tasks": {""", LINTED), emptyMap())
+        sync()
+
+        assertThat(said(hook("SessionStart"))).contains("One exception: lint reads only Kotlin files here")
     }
 
     @Test

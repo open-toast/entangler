@@ -1,5 +1,6 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.monotonic
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -13,7 +14,8 @@ import kotlin.io.path.readText
 
 internal class TreeState(
     val commit: String?,
-    val present: List<String>
+    val present: List<String>,
+    val whole: Boolean
 )
 
 internal class Commit(
@@ -64,11 +66,14 @@ internal fun readTreeState(root: Path): TreeState? {
             present += path
         }
     }
-    if (directories.isNotEmpty()) {
-        val inside = git(root, listOf("ls-files", "--others", "--exclude-standard", "-z", "--") + directories) ?: return null
-        present += inside.split(NUL).filter(String::isNotEmpty).take(UNTRACKED_LIMIT)
-    }
-    return TreeState(commit, present)
+    val inside =
+        if (directories.isEmpty()) {
+            emptyList()
+        } else {
+            (git(root, listOf("ls-files", "--others", "--exclude-standard", "-z", "--") + directories) ?: return null).split(NUL)
+                .filter(String::isNotEmpty)
+        }
+    return TreeState(commit, present + inside.take(UNTRACKED_LIMIT), inside.size <= UNTRACKED_LIMIT)
 }
 
 internal fun gitDirectory(root: Path): Path? {
@@ -93,22 +98,26 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map
             return null
         }
         val tree = readTreeState(root) ?: return null
+        val commits = if (since != null && tree.commit != null && tree.commit != since) readCommitsSince(root, since) else emptyList()
         val changed = linkedMapOf<String, String?>()
-        if (since != null && tree.commit != null && tree.commit != since) {
-            for (commit in readCommitsSince(root, since)) {
-                val sources = commit.files.filter { isSource(it) && it !in changed }.take(MAX_DISCOVERED - changed.size)
-                val before = readCommitted(root, "${commit.id}^", sources)
-                sources.forEach { changed[it] = before[it] }
+        val modified = mutableMapOf<String, FileTime>()
+        var whole = true
+        for ((files, revision, floor) in commits.map { Triple(it.files, "${it.id}^", null) } + Triple(tree.present, "HEAD", entered)) {
+            val fresh =
+                files.filter { isSource(it) && it !in changed }.mapNotNull { relPath ->
+                    val written = runCatching { Files.getLastModifiedTime(root.resolve(relPath)) }.getOrNull()
+                    val after = seen[relPath] ?: floor
+                    written?.takeIf { after == null || it > after }?.let { relPath to it }
+                }
+            val taken = fresh.take(MAX_DISCOVERED - changed.size)
+            val before = readCommitted(root, revision, taken.map { it.first }) ?: return null
+            taken.forEach { (relPath, written) ->
+                changed[relPath] = before[relPath]
+                modified[relPath] = written
             }
+            whole = whole && (floor != null || taken.size == fresh.size)
         }
-        val modified =
-            tree.present.asSequence().filter { isSource(it) && it !in changed }.mapNotNull { relPath ->
-                val written = runCatching { Files.getLastModifiedTime(root.resolve(relPath)) }.getOrNull()
-                written?.takeIf { it > (seen[relPath] ?: entered) }?.let { relPath to it }
-            }.take(MAX_DISCOVERED - changed.size).toMap()
-        val committed = readCommitted(root, "HEAD", modified.keys.toList())
-        modified.keys.forEach { changed[it] = committed[it] }
-        Survey(tree.commit, changed, modified)
+        Survey(tree.commit.takeIf { whole } ?: since, changed, modified)
     }.getOrNull()
 
 internal fun readHead(root: Path): String? =
@@ -137,12 +146,19 @@ internal fun readBranchChanges(root: Path, tree: TreeState): BranchChanges? {
     return BranchChanges(base, (committed.split(NUL).filter(String::isNotEmpty) + tree.present).distinct())
 }
 
-internal fun readCommitted(root: Path, revision: String, paths: List<String>): Map<String, String> {
+/**
+ * Check the tree before treating a path as absent. When Git cannot read a blob, `cat-file --batch` can give the same answer
+ * as for a missing path.
+ */
+internal fun readCommitted(root: Path, revision: String, paths: List<String>): Map<String, String>? {
     if (paths.isEmpty()) {
         return emptyMap()
     }
     val requests = paths.joinToString("") { "$revision:$it\n" }.toByteArray()
-    return run(root, listOf("cat-file", "--batch"), emptyMap(), requests)?.let { committed(it, paths) }.orEmpty()
+    val contents = run(root, listOf("cat-file", "--batch"), emptyMap(), requests)?.let { committed(it, paths) } ?: return null
+    val unread = paths - contents.keys
+    val listed = if (unread.isEmpty()) null else git(root, listOf("--literal-pathspecs", "ls-tree", "-z", revision, "--") + unread)
+    return contents.takeIf { listed.orEmpty().split(NUL).none { " blob " in it.substringBefore('\t') && it.substringAfter('\t') in unread } }
 }
 
 private fun committed(output: ByteArray, paths: List<String>): Map<String, String> {
@@ -168,29 +184,33 @@ internal fun git(root: Path, arguments: List<String>, environment: Map<String, S
     run(root, arguments, environment, null)?.toString(Charsets.UTF_8)
 
 private fun run(root: Path, arguments: List<String>, environment: Map<String, String>, input: ByteArray?): ByteArray? =
+    output(listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments, environment, input, GIT_LIMIT)
+
+internal fun output(command: List<String>, environment: Map<String, String>, input: ByteArray?, limit: Duration): ByteArray? =
     runCatching {
-        val builder = ProcessBuilder(
-            listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments
-        ).redirectError(ProcessBuilder.Redirect.DISCARD)
+        val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
         if (input == null) {
             builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
         }
         builder.environment() += environment
+        val deadline = monotonic() + limit
         val process = builder.start()
-        if (input != null) {
-            PIPES.execute {
-                try {
-                    process.outputStream.use { it.write(input) }
-                } catch (_: IOException) {
+        try {
+            if (input != null) {
+                PIPES.execute {
+                    try {
+                        process.outputStream.use { it.write(input) }
+                    } catch (_: IOException) {
+                    }
                 }
             }
-        }
-        val output = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES)
-        if (process.waitFor(GIT_LIMIT.toSeconds(), TimeUnit.SECONDS)) {
-            output.get().takeIf { process.exitValue() == 0 }
-        } else {
-            process.destroyForcibly()
-            null
+            val printed = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES).get(limit.toNanos(), TimeUnit.NANOSECONDS)
+            printed.takeIf { process.waitFor((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS) && process.exitValue() == 0 }
+        } finally {
+            if (process.isAlive) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly)
+                process.destroyForcibly()
+            }
         }
     }.getOrNull()
 

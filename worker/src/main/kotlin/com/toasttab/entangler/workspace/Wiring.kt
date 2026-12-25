@@ -92,6 +92,13 @@ internal class DetektWiring(
 
     fun task(relPath: String, typed: Boolean): DetektTask? =
         (if (typed) this.typed else plain).firstOrNull { it.covers(relPath) }
+
+    /**
+     * Returns true if all tasks of the selected kind have the same configuration, so any task covering a file can check it.
+     * Selects type-aware tasks when typed is true and plain tasks otherwise.
+     */
+    fun alike(typed: Boolean): Boolean =
+        (if (typed) this.typed else plain).let { tasks -> tasks.all { it.configuredLike(tasks.first()) } }
 }
 
 internal class LintWiring(
@@ -345,13 +352,19 @@ internal class TaskTable(
     val covered: Map<String, Set<String>>
     private val counts = mutableMapOf<String, Int>()
     private val reads: Map<String, List<Tree>>
+    private val formatted: Collection<Tree>
 
     init {
         val umbrellas = projects.flatMapTo(mutableSetOf()) { it.umbrellas }
         val analyzers = mutableMapOf<String, MutableSet<String>>()
         for (project in projects) {
+            val unable =
+                setOfNotNull(
+                    "detekt".takeIf { project.detekt?.alike(typed = false) == false },
+                    "detekt-tr".takeIf { project.detekt?.alike(typed = true) == false || project.lint == null },
+                )
             for ((name, runs) in project.tasks) {
-                if (name !in umbrellas) {
+                if (name !in umbrellas && runs.none(unable::contains)) {
                     counts.merge(name, 1, Int::plus)
                     analyzers.getOrPut(name) { sortedSetOf() } += runs
                 }
@@ -360,7 +373,8 @@ internal class TaskTable(
         covered = analyzers
         val everything = Patterns(emptyList(), emptyList())
         val files = mutableMapOf<String, MutableSet<String>>()
-        val formats = mutableMapOf<Pair<String, Patterns>, Tree>()
+        val unread = mutableMapOf<Pair<String, Patterns>, Tree>()
+        val read = mutableMapOf<Pair<String, Patterns>, Tree>()
         val bufSettings = Patterns(BUF_SETTINGS.map { "**/$it" }, emptyList())
         val settings = mutableListOf<Tree>()
         for (project in projects) {
@@ -374,8 +388,8 @@ internal class TaskTable(
                 files.getOrPut("lint") { sortedSetOf() } +=
                     listOfNotNull(it.config, it.baseline) + it.checks.mapNotNull(::sourceOf)
             }
-            for (unread in project.spotless?.formats.orEmpty().filter { it.unable != null }.flatMap { it.targets }) {
-                formats.putIfAbsent(unread.path to unread.patterns, unread)
+            for (format in project.spotless?.formats.orEmpty()) {
+                format.targets.forEach { (if (format.unable != null) unread else read).putIfAbsent(it.path to it.patterns, it) }
             }
             project.buf?.let { buf ->
                 settings += Tree(buf.dir, bufSettings)
@@ -387,11 +401,12 @@ internal class TaskTable(
             files.mapValues { (analyzer, paths) ->
                 paths.map { Tree(it, everything) } +
                     when (analyzer) {
-                        SPOTLESS -> formats.values
+                        SPOTLESS -> unread.values
                         BUF -> settings
                         else -> emptyList()
                     }
             }
+        formatted = read.values
     }
 
     fun common(): List<String> =
@@ -406,7 +421,10 @@ internal class TaskTable(
     fun alsoReads(analyzers: Set<String>, files: List<String>): String? {
         val trees = analyzers.flatMap { reads[it].orEmpty() }
         val suffixes = if ("lint" in analyzers) LINT_ALSO_READS else emptyList()
-        return files.firstOrNull { file -> suffixes.any(file::endsWith) || trees.any { it.covers(file) } }
+        val others = if (SPOTLESS in analyzers) formatted else emptyList()
+        return files.firstOrNull { file ->
+            suffixes.any(file::endsWith) || trees.any { it.covers(file) } || (!isSource(file) && others.any { it.covers(file) })
+        }
     }
 
     private fun sourceOf(artifact: String): String? =

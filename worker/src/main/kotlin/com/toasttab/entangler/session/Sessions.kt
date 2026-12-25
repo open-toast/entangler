@@ -36,8 +36,16 @@ internal class Snapshot(
 ) {
     val folded = mutableSetOf<String>()
 
-    fun whole(): Boolean =
-        analyses.values.all { it.getNow(null)?.outcome == Outcome.OK }
+    val untold = mutableListOf<Pair<Finding, String>>()
+
+    fun agrees(other: Snapshot): Boolean =
+        analyses.keys == other.analyses.keys &&
+            analyses.all { (analyzer, mine) ->
+                val theirs = other.analyses.getValue(analyzer)
+                val now = mine.getNow(null)
+                val then = theirs.getNow(null)
+                mine === theirs || (now != null && then != null && now.outcome == then.outcome && now.findings == then.findings)
+            }
 
     fun reading(analyzer: String, deadline: Duration): Reading {
         val analysis = await(analyses[analyzer] ?: return Reading.Unreliable(0), deadline) ?: return Reading.Pending
@@ -87,6 +95,7 @@ internal class Checkout(
 
 internal class Session {
     val turn = ReentrantLock()
+
     val files = mutableMapOf<Path, FileState>()
 
     @Volatile

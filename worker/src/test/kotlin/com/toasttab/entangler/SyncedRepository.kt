@@ -7,6 +7,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -41,6 +42,14 @@ internal fun git(root: Path, args: List<String>) {
     val process = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true).start()
     val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
+}
+
+internal fun corrupt(root: Path, content: String) {
+    val blob = "blob ${content.length}\u0000$content".toByteArray()
+    val id = MessageDigest.getInstance("SHA-1").digest(blob).joinToString("") { "%02x".format(it) }
+    val stored = root.resolve(".git/objects/${id.take(2)}/${id.drop(2)}")
+    stored.toFile().setWritable(true)
+    stored.writeText("unreadable")
 }
 
 internal fun standIn(root: Path) {

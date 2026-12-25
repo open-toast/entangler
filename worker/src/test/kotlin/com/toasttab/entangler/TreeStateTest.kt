@@ -2,17 +2,23 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.operationUnderWay
+import com.toasttab.entangler.workspace.output
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
+import com.toasttab.entangler.workspace.readSurvey
 import com.toasttab.entangler.workspace.readTreeState
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private fun git(root: Path, vararg args: String) {
@@ -60,11 +66,76 @@ class TreeStateTest {
     }
 
     @Test
+    fun `flags a truncated list of new files`() {
+        val root = repository()
+        val added = root.resolve("added").createDirectories()
+        repeat(5_001) { added.resolve("$it.txt").writeText("") }
+
+        val state = readTreeState(root)!!
+
+        assertThat(state.present).hasSize(5_000)
+        assertThat(state.whole).isFalse()
+        assertThat(readTreeState(repository())!!.whole).isTrue()
+    }
+
+    @Test
     fun `reads several files as they were at the commit`() {
         val root = repository()
         root.resolve("src/Kept.kt").writeText("class Changed\n")
         val committed = readCommitted(root, "HEAD", listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
         assertThat(committed).containsExactlyEntriesIn(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"))
+    }
+
+    @Test
+    fun `treats committed content as unknown when git can't report it`() {
+        assertThat(readCommitted(Files.createTempDirectory("not-a-repository"), "HEAD", listOf("src/Kept.kt"))).isNull()
+    }
+
+    @Test
+    fun `distinguishes an unreadable file in a commit from a missing file`() {
+        val root = repository()
+        corrupt(root, "class Kept\n")
+
+        assertThat(readCommitted(root, "HEAD", listOf("src/Kept.kt", "src/Missing.kt"))).isNull()
+    }
+
+    @Test
+    fun `processes committed files in batches and advances only after the last batch`() {
+        val root = repository()
+        val start = readHead(root)!!
+        val entered = FileTime.from(Instant.now())
+        repeat(45) { root.resolve("src/Many$it.kt").writeText("class Many$it\n") }
+        git(root, "add", ".")
+        git(root, "commit", "--quiet", "-m", "many")
+
+        val first = readSurvey(root, start, entered, emptyMap())!!
+        val second = readSurvey(root, first.commit, entered, first.modified)!!
+
+        assertThat(first.changed).hasSize(40)
+        assertThat(first.commit).isEqualTo(start)
+        assertThat(second.changed).hasSize(5)
+        assertThat(second.changed.keys).containsNoneIn(first.changed.keys)
+        assertThat(second.commit).isEqualTo(readHead(root))
+    }
+
+    @Test
+    fun `kills the command and its child processes on timeout`() {
+        val pid = Files.createTempDirectory("started").resolve("pid")
+
+        val printed = output(listOf("sh", "-c", "sleep 60 & echo ${'$'}! > '$pid'; wait"), emptyMap(), null, Duration.ofMillis(500))
+
+        assertThat(printed).isNull()
+        await { ProcessHandle.of(pid.readText().trim().toLong()).map { !it.isAlive }.orElse(true) }
+    }
+
+    @Test
+    fun `stops waiting at the timeout if output stays open after the command exits`() {
+        val started = Instant.now()
+
+        val printed = output(listOf("sh", "-c", "(sleep 5 &); echo printed"), emptyMap(), null, Duration.ofMillis(500))
+
+        assertThat(printed).isNull()
+        assertThat(Duration.between(started, Instant.now())).isLessThan(Duration.ofSeconds(4))
     }
 
     @Test

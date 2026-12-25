@@ -62,6 +62,7 @@ private const val BUILD =
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 
 private class Synced(
+    build: String = BUILD,
     appScript: String = "one",
     private val catalog: Map<String, String> = emptyMap(),
     unsynced: List<String> = emptyList(),
@@ -69,7 +70,7 @@ private class Synced(
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring =
-        Wiring(listOf(WiringReader().build("", parseObject(BUILD)!!)), unsynced, { scripts.getValue(it) }, { catalog }) {
+        Wiring(listOf(WiringReader().build("", parseObject(build)!!)), unsynced, { scripts.getValue(it) }, { catalog }) {
             Instant.ofEpochMilli(written[it] ?: 0)
         }
 }
@@ -227,6 +228,37 @@ class WiringTest {
         assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck", "bufLint")
         assertThat(tasks.covered["detektDebug"]).containsExactly("detekt-tr")
         assertThat(tasks.common()).containsExactly("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug", "bufLint").inOrder()
+    }
+
+    @Test
+    fun `typed detekt tasks aren't covered in projects without lint`() {
+        val lint = BUILD.lines().single { it.trim().startsWith("\"lint\": {\"agp\": \"9.5.1\"") }
+
+        val tasks = Synced(build = BUILD.replace(lint, "")).wiring.tasks
+
+        assertThat(tasks.covered.keys).containsAtLeast("detekt", "spotlessCheck")
+        assertThat(tasks.covered.keys).doesNotContain("detektDebug")
+    }
+
+    @Test
+    fun `excludes detekt tasks from coverage when the project configures tasks of that type differently`() {
+        val release = "{\"name\": \"detektRelease\", \"typed\": true, \"configs\": [\"config/detekt.yml\"]"
+
+        val tasks = Synced(build = BUILD.replace(release, release.replace("detekt.yml", "release.yml"))).wiring.tasks
+
+        assertThat(tasks.covered.keys).containsAtLeast("detekt", "spotlessCheck")
+        assertThat(tasks.covered.keys).doesNotContain("detektDebug")
+    }
+
+    @Test
+    fun `identifies files a Spotless format covers but the worker doesn't check`() {
+        val scripts = "[\"*.gradle.kts\"]"
+
+        val tasks = Synced(build = BUILD.replace(scripts, "[\"*.gradle.kts\", \"docs/*.md\"]")).wiring.tasks
+
+        assertThat(tasks.alsoReads(setOf("spotless"), listOf("app/build.gradle.kts", "app/docs/a.md"))).isEqualTo("app/docs/a.md")
+        assertThat(tasks.alsoReads(setOf("detekt"), listOf("app/docs/a.md"))).isNull()
+        assertThat(Synced().wiring.tasks.alsoReads(setOf("spotless"), listOf("app/docs/a.md"))).isNull()
     }
 
     @Test
