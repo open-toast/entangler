@@ -152,7 +152,7 @@ internal class SpotlessAnalyzer(
                         )
                     },
             )
-        val reply = loaders.get(setup.loader, setup.loaded).ask(BRIDGE, request)
+        val reply = loaders.use(setup.loader, setup.loaded) { it.ask(BRIDGE, request) }
         (reply["unable"] as String?)?.let { return Result(content, emptyList(), "Spotless's ${format.name} format could not be read: $it") }
         (reply["failed"] as List<*>).firstOrNull()?.let { it as List<*> }?.let {
             return Result(content, emptyList(), "Spotless's ${it[0]} step could not work on the file: ${(it[1] as String).take(SHOWN_LENGTH)}")

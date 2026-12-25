@@ -214,30 +214,31 @@ internal class LintAnalyzer(
             if (options.warningsAsErrors) {
                 args += "-Werror"
             }
-            val hosted = loaders.get(inputs.toolStamp, inputs.toolClasspath)
             var cold = false
             val exit =
-                withContextLoader(hosted.loader) {
-                    if (pooled) {
-                        val request =
-                            mapOf(
-                                "args" to args,
-                                "environment" to classpath.identity,
-                                "limit" to host.settings.sessionLimit,
-                                "empty" to emptyDirectory.toString(),
-                                "path" to shadow.file.toString(),
-                                "content" to target.content,
-                            )
-                        val reply = hosted.ask(BRIDGE, request)
-                        check(reply["served"] == true) { "lint did not analyze the in-memory content" }
-                        cold = reply["reused"] == false
-                        reply["exit"] as Int
-                    } else {
-                        val main = hosted.loader.loadClass("com.android.tools.lint.Main")
-                        main.getMethod(
-                            "run",
-                            Array<String>::class.java
-                        ).invoke(main.getDeclaredConstructor().newInstance(), args.toTypedArray()) as Int
+                loaders.use(inputs.toolStamp, inputs.toolClasspath) { hosted ->
+                    withContextLoader(hosted.loader) {
+                        if (pooled) {
+                            val request =
+                                mapOf(
+                                    "args" to args,
+                                    "environment" to classpath.identity,
+                                    "limit" to host.settings.sessionLimit,
+                                    "empty" to emptyDirectory.toString(),
+                                    "path" to shadow.file.toString(),
+                                    "content" to target.content,
+                                )
+                            val reply = hosted.ask(BRIDGE, request)
+                            check(reply["served"] == true) { "lint did not analyze the in-memory content" }
+                            cold = reply["reused"] == false
+                            reply["exit"] as Int
+                        } else {
+                            val main = hosted.loader.loadClass("com.android.tools.lint.Main")
+                            main.getMethod(
+                                "run",
+                                Array<String>::class.java
+                            ).invoke(main.getDeclaredConstructor().newInstance(), args.toTypedArray()) as Int
+                        }
                     }
                 }
             val issues = if (report.exists()) issues(report, shadow) else null

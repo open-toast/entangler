@@ -176,7 +176,7 @@ internal class DetektAnalyzer(
                 "content" to target.content,
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
-        val reply = loaders.get(inputs.toolStamp, inputs.toolClasspath).ask(BRIDGE, request)
+        val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE, request) }
         val findings =
             (reply["issues"] as List<*>).map { it as List<*> }
                 .filter { it[4] == "Error" && it[5] == "false" }
@@ -221,39 +221,42 @@ internal class DetektAnalyzer(
                     args += "-Xfriend-paths=${classpath.friends.joinToString(",")}"
                 }
             }
-            val loader = loaders.get(inputs.toolStamp, inputs.toolClasspath).loader
-            val output = StringBuilder()
-            val result =
-                withContextLoader(loader) {
-                    val runner = loader.loadClass("dev.detekt.cli.CliRunner")
-                    val run = runner.getMethod("run", Array<String>::class.java, Appendable::class.java, Appendable::class.java)
-                    run.invoke(runner.getDeclaredConstructor().newInstance(), args.toTypedArray(), output, output)
-                }
-            val container =
-                result?.call("getContainer")
-                    ?: return@use Verdict(
-                        Outcome.FAILED,
-                        emptyList(),
-                        "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}"
-                    )
-            val findings =
-                (container.call("getIssues") as List<*>).filterNotNull().mapNotNull { issue ->
-                    val suppressed = (issue.call("getSuppressReasons") as List<*>).isNotEmpty()
-                    if (suppressed || issue.call("getSeverity").toString() != "Error") {
-                        return@mapNotNull null
-                    }
-                    val source = issue.call("getLocation")!!.call("getSource")!!
-                    Finding(
-                        id,
-                        issue.call("getRuleInstance")!!.call("getId").toString(),
-                        issue.call("getMessage").toString(),
-                        source.call("getLine") as Int,
-                        source.call("getColumn") as Int
-                    )
-                }.sortedWith(FINDING_ORDER)
-            val compilerErrors = COMPILER_ERRORS.find(output)?.groupValues?.get(1)?.toInt() ?: 0
-            if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors") else Verdict(Outcome.OK, findings)
+            loaders.use(inputs.toolStamp, inputs.toolClasspath) { stock(it.loader, args) }
         }
+
+    private fun stock(loader: ClassLoader, args: List<String>): Verdict {
+        val output = StringBuilder()
+        val result =
+            withContextLoader(loader) {
+                val runner = loader.loadClass("dev.detekt.cli.CliRunner")
+                val run = runner.getMethod("run", Array<String>::class.java, Appendable::class.java, Appendable::class.java)
+                run.invoke(runner.getDeclaredConstructor().newInstance(), args.toTypedArray(), output, output)
+            }
+        val container =
+            result?.call("getContainer")
+                ?: return Verdict(
+                    Outcome.FAILED,
+                    emptyList(),
+                    "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}"
+                )
+        val findings =
+            (container.call("getIssues") as List<*>).filterNotNull().mapNotNull { issue ->
+                val suppressed = (issue.call("getSuppressReasons") as List<*>).isNotEmpty()
+                if (suppressed || issue.call("getSeverity").toString() != "Error") {
+                    return@mapNotNull null
+                }
+                val source = issue.call("getLocation")!!.call("getSource")!!
+                Finding(
+                    id,
+                    issue.call("getRuleInstance")!!.call("getId").toString(),
+                    issue.call("getMessage").toString(),
+                    source.call("getLine") as Int,
+                    source.call("getColumn") as Int
+                )
+            }.sortedWith(FINDING_ORDER)
+        val compilerErrors = COMPILER_ERRORS.find(output)?.groupValues?.get(1)?.toInt() ?: 0
+        return if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors") else Verdict(Outcome.OK, findings)
+    }
 
     private fun describe(failure: Throwable): String {
         val cause = generateSequence(failure) { it.cause }.last()
