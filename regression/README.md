@@ -1,24 +1,22 @@
 # Regression tests that run only locally
 
-These drive a running worker against a checkout of a large Android project and write one scratch source file into a worktree, which they remove again. They need what a build server does not have: the repository's built worktrees, the installed hooks and, for one of them, a signed-in agent. The unit tests under each module's `src/test` cover what can run anywhere.
+These scripts exercise entangler against a built worktree of a large Android project, creating one scratch Kotlin file and removing it afterwards. Module tests cover behavior that does not need that environment.
 
-| Test | What it drives | Needs |
+Use a worktree set aside for the run, with no uncommitted changes or branch changes against the default branch. Both scripts reject uncommitted changes and an existing scratch file; they do not check the branch's base. They start an absent worker and require guidance mode `on`.
+
+| Command | Exercises | Prerequisites |
 |---|---|---|
-| `python3 regression/shell_session.py <worktree>` | The hook events of a session started in the main checkout whose shell commands change files in `<worktree>`. No model is called | A worktree with no changes of its own, synced with `bin/entangle sync <worktree>` |
-| `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | A real headless agent that writes a file through the shell and has to leave it passing static analysis | The above, the installed hooks and a signed-in harness. Costs a few cents |
+| `python3 regression/shell_session.py <worktree>` | Replayed hook events from a session in the main checkout whose shell edits happen in another worktree; no model call | Synced wiring and built analysis inputs |
+| `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | A headless agent asked to write through the shell and leave the file passing analysis | The above, installed hooks and a signed-in harness; Codex hooks already trusted in that home |
 
-Both stop before writing anything when the worktree has changes of its own, because the answers they check are about what the branch changes. Use a worktree set aside for the purpose. The worker's mode must be `on`.
+The real-agent script also accepts `--model <name>` and `--transcript <file>`. It incurs model usage costs; save and inspect the transcript before treating a failure as a regression.
 
-What `shell_session.py` holds the worker to:
+`shell_session.py` checks:
 
-1. A session that starts in the repository is told which Gradle tasks the analyzers repeat.
-2. Nothing is told about a file with conflict markers in it. Problems a shell command wrote are told at a later shell command, an unformatted file with the command that formats it.
-3. A command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, each finding once.
-4. Once the branch introduces nothing, the agent is told the tasks were not needed.
-5. The commands the advice names do what it says: `check` prints what the analyzers find, for one file or several, and `format` rewrites a file as Spotless would. The advice names no other command.
-6. `verify` finds the detekt, typed detekt and lint bridges saying what their stock entry points say, of the file with problems and of the file without.
-7. No reply refuses or changes a command, and a stop is not blocked once the file is clean.
+- Standing guidance names repeated Gradle tasks and the `check` and `format` commands.
+- Conflict-marker content produces no guidance; shell edits produce findings at a later event.
+- Gradle-task advice reports branch findings once, then reports no problems after correction, without refusing or rewriting commands.
+- `check` accepts multiple files; `format` corrects the unformatted scratch file; `verify` agrees with stock detekt and lint on problematic and clean content.
+- A clean stop is allowed and the event log records task verdicts.
 
-`agent_session.py` holds when the file the agent leaves has no problems and the agent never asked Gradle for those tasks. The agent decides what it does, so read its run (`--transcript <file>` saves it) before treating a failure as a regression.
-
-The scratch file, the rules expected to fire on it and the Gradle tasks are the registered repository's, in `scratch.py`.
+`agent_session.py` requires recorded hook events, a file with no reported findings and no requests for Gradle tasks the analyzers repeat. `scratch.py` defines the project's scratch location, expected rules and tasks.

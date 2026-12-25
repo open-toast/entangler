@@ -1,182 +1,186 @@
 # Operating entangler
 
-The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. A `<path>` below is any path in a checkout, relative or not, and `sync` takes the current directory when given none. State belongs to this entangler installation under `var/`.
+[Install](../README.md#install) once; hooks then work in every git checkout with `gradlew` at its root. Commands below follow `bin/entangle`. File and checkout paths may be relative or absolute.
 
 ## Commands
 
-| Command after `bin/entangle` | Behavior |
+| Command | Behavior |
 |---|---|
-| `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
-| `update` | Pull the checkout with `git pull --ff-only` and build beside the running worker, then stop it, swap the build in, start it and `reinstall`. The hooks of open sessions fail for the seconds between |
-| `reinstall` | Write again the hooks of each harness that has them. An installation made for chosen repositories moves to one for every session |
+| `build` | Build the worker, bridges and sync plugin; fetch analyzer jars without starting the worker |
+| `update` | Pull with `git pull --ff-only`, build into `build/dist.next` while the worker runs, then stop, swap distributions, start and `reinstall` |
+| `reinstall` | Refresh installed harness hooks; migrate old per-repository installations to user settings |
 | `start` | Start the worker if absent |
-| `status` | Show worker, pool, cache, compiler sessions, runtime JDK, each build's synced model, analyzer versions and available built artifacts |
-| `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
-| `format <file>...` | Rewrite files as Spotless would. A file with an error formatting cannot correct is left as it is, as Spotless leaves it |
-| `verify <file>...` | `check`, with detekt, typed detekt and lint also run through their stock entry points. Prints the stock answer and `verified`, or how the bridge's answer differs |
-| `repo-check <worktree>` | Run repository checks now, with per-check timings |
-| `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
-| `install [claude] [codex]` | Build on first use and write the hooks of the harnesses named, or of both, into the settings of every install of them |
-| `uninstall` | Remove entangler's hook handlers, marked MCP config entries and link, preserving other settings |
-| `sync [<path>]` | Read from Gradle, now, how the builds of the checkout at the path wire their static analysis. See [sync](sync.md) |
+| `stop` | Stop the worker and wait for exit; never starts one |
+| `status` | Show runtime, pools, results, compiler sessions, synced builds, analyzer versions and available build outputs |
+| `check <file>...` | Analyze disk content, including findings that predate a session |
+| `format <file>...` | Apply Spotless's corrections, or buf's where Spotless does not cover the file; report uncorrectable lints |
+| `verify <file>...` | Check with detekt and lint bridges compared against their stock entry points; print the stock answer and `verified` or the difference |
+| `repo-check <worktree>` | Run repo checks with per-check timings |
+| `repo-check <worktree> reuse` | Reuse the last run when the worktree and check jars match |
+| `install [claude] [codex]` | Build on first use and install user-level hooks for the named harnesses, or both |
+| `uninstall` | Remove entangler's hooks, marked MCP entries and installation link; preserve other settings and local analysis state |
+| `sync [<path>]` | Sync every build in the checkout; default to the current directory. See [sync](sync.md) |
 | `mode [on\|off]` | Read or change guidance mode |
 | `report` | Summarize the current event log |
-| `metrics [hours]` | Merge hourly metrics over the requested window; defaults to 24 hours |
-| `stop` | Stop the worker and wait for exit; never starts a worker |
+| `metrics [hours]` | Merge hourly metrics; default to 24 hours |
 
-Commands that need a worker start it if absent. Bare `bin/entangle` prints the worker command list. Hook integrations use `hook claude` or the `bin/entangle-mcp` transport; these are installation endpoints, not commands needed during ordinary operation.
+Commands needing a worker start it if absent. Bare `bin/entangle` prints the command list. `hook claude` and `bin/entangle-mcp` serve installed hooks.
 
-`check` prints each analyzer's outcome, whether its result was cached or its run time, notes and findings. Outcome names are `OK`, `DEGRADED`, `SKIPPED` and `FAILED`. Read notes before interpreting an empty result as a clean file: a missing build model or unresolved classpath can prevent analysis.
+An update's measured downtime is 0.85 s: stop 0.51 s, swap 0.001 s, start 0.34 s. The previous distribution remains in `build/dist.next`. To remove entangler, run `bin/entangle uninstall`, then `bin/entangle stop`.
 
-## Mode
+`check` prints each analyzer's outcome, cached status or run time, notes and findings. Outcomes are `OK`, `DEGRADED`, `SKIPPED` and `FAILED`; an empty result with a skip or failure is not evidence of a clean file. `format` keeps corrections from successful Spotless steps even when another step reports an uncorrectable lint; that step's corrections are discarded.
 
-| Guidance mode | Effect |
+## Mode and report
+
+| Mode | Effect |
 |---|---|
-| `on` (default) | Analyze, log, deliver new findings and block a stop once when findings remain |
-| `off` | Disable hook analysis and guidance |
+| `on` (default) | Analyze, log and deliver new findings; block a stop once with unresolved findings |
+| `off` | Disable hook analysis, guidance, event logging and update notices |
 
-A shell command that asks Gradle for tasks that only repeat the analyzers runs as written, and the agent is told what the analyzers find in the source files the branch changes. `report` counts these requests and the sessions that made them, which shows whether the advice keeps agents from asking.
+Mode is persisted for the installation and can change while the worker runs. Environment settings require a restart.
 
-A mode change takes effect while the worker runs and applies to this worker, not one agent session. Startup environment settings require a worker restart.
+`report` reads the current `var/log/events.jsonl` and summarizes:
 
-## Report
+- Events, sessions and worker hook timings by harness and event.
+- Analyzer timings, cached counts and outcomes.
+- Findings delivered by analyzer and rule, including those first delivered at a stop; withheld findings.
+- Requests for Gradle tasks the analyzers repeat, and sessions making them.
+- Blocked stops and findings resolved or still present at turn end.
 
-`bin/entangle report` reads `var/log/events.jsonl`. It reports:
-
-- Event and session counts, hook timing by harness and event.
-- Analyzer run timings, cached counts and outcomes.
-- Findings delivered by analyzer and rule, and findings withheld for compile errors.
-- Stops, blocked stops, and findings resolved or still present at turn end.
-
-The report reads the current log only. Rotation keeps the preceding log as `events.1.jsonl`. The log records what fired and what disappeared; scoring findings against PR build results and distinguishing agent work from human work are not built.
+The report excludes the rotated log. Scoring guidance against build results or distinguishing agent edits from human edits is not implemented.
 
 ## Settings
 
-Environment settings are read when the worker starts. After stopping it, use `ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangle start` to change the heap. JVM options follow the start-script pattern: `DEFAULT_JVM_OPTS` in `bin/entangle`, then `JAVA_OPTS`, then `ENTANGLER_OPTS`. Later values for the same option win. For example, `ENTANGLER_OPTS=-XX:+UseZGC` switches collectors; the defaults do not explicitly select one. The measured default remains G1 with a 2 GB heap starting at its limit.
-
 | Variable | Default | Meaning |
 |---|---|---|
-| `ENTANGLER_THREADS` | A third more than the cores, at most 32 | Analyses at once |
-| `ENTANGLER_REPO_CHECK_THREADS` | 8 | Repo checks at once |
-| `ENTANGLER_SESSIONS` | 12 | Kept sessions per type-aware analyzer |
-| `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | When an unused kept session is closed |
-| `ENTANGLER_METRIC_DAYS` | 400 | Days of hourly metrics retained |
-| `ENTANGLER_RESULT_DAYS` | 14 | When an unused result leaves the store |
-| `ENTANGLER_EDIT_WAIT_MS` | 400 | How long a reply after an edit waits for analyses |
-| `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits |
-| `ENTANGLER_TASK_WAIT_MS` | 15000 | How long advice about Gradle tasks waits for the analyzers before nothing is said |
-| `ENTANGLER_IDLE_MINUTES` | 120 | When an unused worker exits |
-| `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | Additional JVM options, applied in this order after launcher defaults |
-| `ENTANGLER_JAVA` | JDK discovery | The `java` executable to run |
+| `ENTANGLER_THREADS` | Four thirds of available processors, bounded from 2 to 32 | Concurrent analyses |
+| `ENTANGLER_REPO_CHECK_THREADS` | 8 | Concurrent repo checks |
+| `ENTANGLER_SESSIONS` | 12 | Kept compiler sessions per type-aware analyzer |
+| `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | Close unused compiler sessions after this interval |
+| `ENTANGLER_METRIC_DAYS` | 400 | Hourly metrics retention |
+| `ENTANGLER_RESULT_DAYS` | 14 | Expire unused stored results |
+| `ENTANGLER_EDIT_WAIT_MS` | 400 | Analysis wait budget after an edit |
+| `ENTANGLER_STOP_WAIT_MS` | 20000 | Analysis wait budget at a stop |
+| `ENTANGLER_TASK_WAIT_MS` | 15000 | Analysis wait budget for Gradle-task advice |
+| `ENTANGLER_IDLE_MINUTES` | 120 | Worker idle-exit interval, with no MCP connections |
+| `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in this order after launcher defaults |
+| `ENTANGLER_JAVA` | JDK discovery | Java executable |
 
-Without `ENTANGLER_JAVA`, the launcher looks for JDK 27, then 25, then 21, then uses `java` on `PATH`. Defaults set equal initial and maximum heaps, bound metaspace, allow periodic G1 collection, fix marking at 70%, cap the common fork-join pool at 2, exit on out-of-memory errors and run headless. JDK 24+ also gets unsafe/native-access permissions. See [launcher options](../worker/README.md#launcher-jvm-options) for each flag and its reason. JDK 27 enables compact object headers by default.
+For example, after stopping the worker:
 
-The worker exits after its idle interval when no MCP connections remain. The first prompt of any session starts it again, whether or not the session is in a Gradle checkout: a hook that found no worker would show as failed.
+```sh
+ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangle start
+```
+
+[Launcher JVM options](../worker/README.md#launcher-jvm-options) lists defaults and JDK discovery. The launcher runs git with `GIT_OPTIONAL_LOCKS=0`, preventing optional index writes.
+
+Requirements beyond [installation](../README.md#install):
+
+- Artifact repository access for analyzer dependencies.
+- Built lint models and compiled module outputs in a worktree of the repository for type-aware analysis. `status` lists available artifacts; `check <file>` explains missing inputs.
+- JDK 27 to build. `status` warns when the worker's JDK differs from the repository's build JDK.
 
 ## State on disk
 
-| Location, relative to entangler | Contents and lifetime |
+Locations are relative to the entangler installation.
+
+| Location | Contents and lifetime |
 |---|---|
-| `build/dist/` | Built worker, bridge and sync jars, and the Gradle init script a sync runs |
-| `build/dist.next/` | The build before the last update, which the next update builds over before it is swapped in |
-| `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
-| `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
-| `var/mode` | The guidance mode; `on` if absent |
+| `build/dist/` | Worker, bridge and sync jars, plus the sync init script |
+| `build/dist.next/` | Update build, then the previous distribution after the swap |
+| `build/dist/commit` | Build commit; empty outside a git checkout |
+| `var/update.json` | Last remote update answer, its time and associated build |
+| `var/mode` | Guidance mode; defaults to `on` |
 | `var/run/worker.sock`, `var/run/worker.lock` | Unix endpoint and single-worker lock |
-| `var/port` | HTTP port used in Claude Code hook URLs |
-| `var/tools/` | Downloaded analyzer jars |
-| `var/sync/` | What each build's projects reported to a sync, per state of the build logic; removed 14 days after last written |
-| `var/cache/results.sqlite` | Protokt analysis results: at most 200,000 rows, expired 14 days after last use by default |
-| `var/metrics/metrics.sqlite` | Hourly histograms, retained 400 days by default |
-| `var/log/worker.log` | Worker starts and errors, and each time a bridge failed and the stock entry point answered |
-| `var/log/worker.out` | What the JVM and the analyzers print |
-| `var/log/sync.log` | What Gradle printed in each sync |
-| `var/log/events.jsonl`, `var/log/events.1.jsonl` | Append-only event log, rotated at 64 MB |
-| `var/tmp/` | Baseline slices and one-file analysis projects; scratch is cleared at worker startup |
+| `var/port` | HTTP port used by Claude Code hooks |
+| `var/tools/` | Fetched analyzer jars |
+| `var/sync/` | [Synced models](sync.md#which-model-a-worktree-uses) |
+| `var/cache/results.sqlite` | Protokt results: at most 200,000 rows, expiring after the configured idle interval |
+| `var/cache/lint/` | Lint's cache |
+| `var/metrics/metrics.sqlite` | Hourly histograms |
+| `var/log/worker.log` | Starts, errors, bridge fallbacks and sync/fetch activity |
+| `var/log/worker.out` | JVM and analyzer output |
+| `var/log/sync.log`, `var/log/fetch.log` | Gradle output from syncs and analyzer fetches |
+| `var/log/events.jsonl`, `var/log/events.1.jsonl` | Current and preceding event logs, rotated at 64 MB |
+| `var/tmp/` | Baseline slices, one-file projects and sync scratch; startup clears baseline slices and one-file projects |
 
-Caffeine keeps 4,000 results in memory in front of SQLite and shares identical in-flight runs. SQLite result writes happen in batches on a separate thread. Configs and jars are checked at most once a second. Model choice and classpath rebuild checks refresh after replies, so the first check after a build may use the previous compiler session. Agent session state expires after 12 idle hours; compiler sessions have their separate count and idle limits.
+The worker keeps 4,000 results in memory ahead of SQLite, sharing identical in-flight runs. Writes are batched on a separate thread. Agent sessions expire after 12 idle hours. See [worker](../worker/README.md#workspace-workspace) for model and classpath refresh intervals.
 
-Installation writes outside `var/`, under your home directory: the link `~/.entangler` to this installation, hooks in the `settings.json` of each Claude Code install, and hooks and a marked `entangler` MCP server block in the `hooks.json` and `config.toml` of each Codex install. An install is the directory `.claude` or `.codex`, or one named after it with a suffix, such as `.claude-second`. Other settings in those files are kept. What is written names the launcher through the link and holds nothing else of this machine, so the files can be shared between machines. Uninstall removes those entries and the link without deleting the local state above.
-
-What the machine needs beyond the README's line:
-
-- Artifact repository access, for `build` to fetch the analyzer jars.
-- Generated lint models and compiled module outputs in some worktree, for type-aware analysis. `status` lists what it found, and `check <file>` shows each analyzer's outcome for a file.
-- JDK 27 to build. JDK 25 or 21 can also run the worker, and `status` warns when the worker's JDK differs from the one the repository builds on.
-
-Codex runs its session-start hook when the first turn begins, so what entangler says at the start of a session appears with the first prompt.
+Installation points `~/.entangler` at this checkout. It writes hooks in `settings.json` under `.claude` and `.claude-*` homes, and hooks plus a marked MCP entry in `hooks.json` and `config.toml` under `.codex` and `.codex-*` homes. Other settings are preserved. Hook definitions use the installation link and a loopback URL without a token.
 
 ## Metrics store
 
-A series is a metric name plus dimensions, separated by `|`, such as `analysis µs|lint|OK|kept session`. Each series has one compressed HdrHistogram per hour in SQLite. Recording updates an in-memory recorder without waiting; housekeeping flushes every 30 s and shutdown also flushes. Histograms use two significant digits.
+A series is a name plus dimensions separated by `|`, for example `analysis µs|lint|OK|kept session`. SQLite holds one compressed HdrHistogram per series per hour, with two significant digits. Recording updates memory; housekeeping flushes every 30 s and shutdown flushes again.
 
 ```sh
 bin/entangle metrics 6
 ```
 
-The table merges histograms over that window and shows value count, mean, p50, p90, p99 and highest. Names containing `µs` are displayed in milliseconds. Counting series show their count rather than percentiles. Recent events may still be awaiting the next flush.
+The command merges the window and prints count, mean, p50, p90, p99 and maximum. It displays `µs` series in milliseconds and counting series as counts. Recent events may await a flush.
 
-| Series family | How to use it |
+| Series | Measures |
 |---|---|
-| `hook µs` by harness and event | Measure the delay the harness sees |
-| `analysis µs` by analyzer, outcome and kept/new session | Separate warm analysis from compiler-session setup |
-| `plan µs` by analyzer | Measure what a check costs before any analyzer runs: reading the analyzer's jars, rules and classpath |
-| `wait for a thread µs` by analyzer and priority | Distinguish scheduling delay from analyzer work |
-| `requests` by analyzer and answer source | Compare memory hits, shared runs, disk hits, actual runs and skip reasons |
-| `sessions built\|<analyzer>\|<reason>\|<need>` | Count compiler sessions built and why: `first use`, `inputs changed` (the module or something on its classpath was rebuilt, or rules or config changed), `closed idle`, `evicted`. `waited on` means an agent's reply needed the result; `ahead of need` means a read started it. |
-| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Count replies after an edit that went out `complete`, and those that went out `late` with the analyzers still running |
-| `gap before an urgent check ms`, `jobs waiting at an urgent check` | Relate idle gaps and backlog to latency |
-| `sessions active within a minute`, `content bytes` | Describe load; `content bytes` currently records the Kotlin string length |
-| `tree state at stop µs`, `repo checks at stop µs` | Distinguish git scanning from reused or rerun repo checks |
-| `findings told` by analyzer | Count delivered findings; each recorded value is the number delivered in that event |
-| `heap used MB`, `collecting ms per half minute` | Watch memory use and collection time while hooks are active |
+| `hook µs` by harness and event | Time inside the worker, excluding transport and process starts |
+| `analysis µs` by analyzer, outcome and kept/new session | Analyzer execution and compiler-session setup |
+| `plan µs` by analyzer | Planning before execution |
+| `wait for a thread µs` by analyzer and priority | Scheduling delay |
+| `requests` by analyzer and answer source | Memory hits, shared runs, disk hits, runs and skips |
+| `sessions built\|<analyzer>\|<reason>\|<need>` | Reasons: `first use`, `inputs changed`, `closed idle`, `evicted`. Need: `waited on` or `ahead of need` |
+| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the edit reply |
+| `gap before an urgent check ms`, `jobs waiting at an urgent check` | Idle gaps and backlog |
+| `sessions active within a minute`, `content bytes` | Load; `content bytes` records Kotlin string length |
+| `tree state after a shell command µs`, `tree state at stop µs` | Git scanning |
+| `repo checks at stop µs` by `ran`/`reused` | Repo-check work |
+| `findings told` by analyzer | Number delivered per event |
+| `gradle tasks` by verdict | Requests for repeated analysis |
+| `heap used MB`, `collecting ms per half minute` | Heap and collection time while hooks are active |
 
-For raw hourly aggregates, open the store read-only:
+Read raw aggregates without changing the store:
 
 ```sh
 sqlite3 -readonly var/metrics/metrics.sqlite \
   'SELECT hour, name, count, mean, highest FROM series ORDER BY hour DESC, name;'
 ```
 
-`hour` is the Unix epoch hour; raw values use the unit in the series name. The primary key is `(hour, name)`. The `histogram` blob stores the compressed histogram used by the command to compute percentiles; hourly percentiles cannot be averaged to obtain a window percentile. Expiry removes old hours according to `ENTANGLER_METRIC_DAYS`.
+`hour` is the Unix epoch hour; `(hour, name)` is the primary key. Raw units follow the series name. The `histogram` blob supplies window percentiles; averaging hourly percentiles does not.
 
 ## Working on entangler
 
-- Build logic lives in `buildSrc`. Each `entangler.*` convention plugin is a few calls to functions that own one library's configuration: `lintKotlin`, `lintProtobuf`, `lintVersionCatalog`, `kotlinModule`, `generateProtobuf` and `benchmarks`. The build runs with the configuration cache and isolated projects.
-- Spotless formats Kotlin and Kotlin scripts with ktlint, protobuf with buf, and the version catalog. Kotlin lines run up to 145 characters, and no rule set beyond ktlint's own is used. The buf plugin lints protobuf under a shared buf configuration. `./gradlew check` runs all of it with the tests.
-- Tests are JUnit Jupiter tests with Truth assertions.
-- Entangler checks itself: once installed, a session in its checkout gets Spotless's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
+- `buildSrc` convention plugins configure each module. Configuration cache and isolated projects are enabled.
+- Spotless formats Kotlin and Kotlin scripts with ktlint, protobuf with buf, and the version catalog. Kotlin allows 145-character lines and uses no custom rule set. The buf plugin lints protobuf with a shared configuration.
+- Tests use JUnit Jupiter and Truth. Run needed test tasks by name, such as `./gradlew :worker:test :sync:test`.
+- Installed hooks analyze entangler's own Kotlin, scripts, protobuf and version catalog through the same wiring.
 
 ## Limits
 
-Coverage measured with 120 files per source set in one worktree:
+| Area | Limit |
+|---|---|
+| Discovery | The git checkout must have `gradlew` at its root; nested builds with their own wrapper are not synced |
+| First use | The first changed file in an unsynced checkout starts Gradle there in the background; findings arrive after sync |
+| Worker start | The first prompt of any session starts an absent worker, whether or not the session is in a Gradle checkout |
+| Codex lifecycle | Restarting the worker ends the MCP connection; restart an open Codex session to restore hooks |
+| Codex trust | Changed hooks must be trusted again in every Codex home; session-start guidance arrives with the first turn |
+| Files | Shell discovery covers `.kt`, `.kts`, `.java`, `.proto` and `.toml`, at most 40 files per survey; hook reads ignore files over 1,000,000 bytes and files under `build/` |
+| Shell edits | Analysis starts after the command; findings arrive at a later event. Commits made in the checkout count as session changes; checkout, pull, rebase and reset do not |
+| Existing edits | Uncommitted files discovered on a survey are adopted as session changes, compared with committed content |
+| Git operations | Unfinished merges, rebases, cherry-picks and reverts suppress shell adoption, Gradle-task advice and repo checks |
+| Invalid content | A failed Spotless analysis withholds all hook findings for that content. Degraded typed detekt withholds its findings and lint's |
+| Classpaths | Uncompiled sibling sources are not passed to the analyzers; sibling-source analysis is not implemented |
+| Rebuilds | Background refresh can leave the first check using an older compiler session. Java-only recompilation is noticed when its jar is rebuilt |
+| Lint scope | A detector reading the module directory sees a one-file project; Java uses lint's stock entry point |
+| Repo checks | Checks that enumerate tracked files through git miss new files until added |
+| Outside coverage | XML resource analysis, compilation and tests are not run by the file analyzers |
+| Private APIs | Some compiler caches are cleared by private field name; a missing field is reported once in `worker.out` and that cache is left for JVM collection |
 
-| Source set | Lint | Detekt with type resolution |
+Gradle-task advice compares all changed source files with the branch's base against `origin`'s default branch, regardless of the projects named in the command. Each task is considered separately. No advice is given for a task when its inputs changed outside analyzer coverage, an analyzer could not check a file, or the branch changes more than 400 source files (40 for type-aware tasks). Commands always run unchanged; the advice can affect later commands only.
+
+Earlier coverage, before Spotless replaced the ktlint bridge, sampled 120 files per source set in one worktree:
+
+| Source set | Lint | detekt with type resolution |
 |---|---|---|
 | `main` | 107 OK, 13 skipped | 103 OK, 4 degraded, 13 skipped |
 | `test` | 101 OK, 19 skipped | 81 OK, 20 degraded, 19 skipped |
 | `testFixtures` | 115 OK, 5 skipped | 115 OK, 5 skipped |
 | `androidTest` | 86 OK, 34 skipped | 18 OK, 68 degraded, 34 skipped |
 
-Ktlint and syntax-only detekt were OK on all 120 files in every source set. Models now name their covered source directories, including test fixtures, Android tests, variant directories and added test directories. Test fixtures are not test sources. A `customTest` directory is covered when a built model names it.
-
-Typed detekt is degraded on some Android tests and unit tests that reference an uncompiled sibling in the same source set; lint's findings for those files are withheld even when lint reports OK. Passing sibling sources as context is the next work. Most skipped Android tests are in the app module, none of whose lint models a worktree had built. Other missing models still prevent type-aware coverage.
-
-- The first check of a worker that has just started is slow. In a live session seconds after a start it took 2.5 s (lint 2.45 s, typed detekt 1.80 s, detekt 1.03 s, ktlint 0.43 s), so the reply after that edit left after its 400 ms wait and the three findings blocked the stop instead.
-- A change made through the shell is found after the command ends, so its findings arrive with the next event, not with the command's own result. A commit made in the checkout counts as the session's change; a checkout, pull, rebase or reset does not.
-- Advice about Gradle tasks covers the source files the branch changes and nothing else, whatever part of the repository the command's tasks cover. A check that needs the whole module, such as an unused resource, is left to CI.
-- Advice reaches the agent with the command's result, so it cannot spare the command it is about, only later ones. In local transcripts agents often asked Gradle for these tasks (`bench/tasks.py`).
-- A file that does not compile against the last built classpath yields no type-aware findings. An edit that depends on another file changed in the same session is in this group, because analyzers do not receive the session's other changed files yet.
-- The worker looks for rebuilt modules after it answers a check, at most once a second, so the first check after a build may still use the kept session from before it. The stop re-analyzes every changed file.
-- A module that recompiles only Java is noticed when its jar is rebuilt, not before.
-- Lint analyzes a one-file copy of the module, so a check that reads the module directory itself sees only that file. largeapp's `a custom check` reads `src/testFixtures` this way and cannot fire here.
-- Repo checks that list files through git do not see a file the session created and has not added.
-- A file that already differed from the commit when a session first looked at its checkout counts as the session's from then on.
-- Java sources go through lint's stock entry point.
-- XML resources, PR size, dependency and feature-flag checks, compile errors and test failures are not covered.
-- That analyses running at once do not disturb each other is tested (`bench/consistency.py`), not proven.
-- Configs, baselines and jars are re-read at most once a second.
-- Some compiler caches cleared between requests are reached by private field name. A version that renames one is reported once in `var/log/worker.out`, and that cache then waits for the JVM to drop it.
-- The event log records what fired. Scoring it against PR build results is not built.
-
-See the [performance record](../bench/README.md#what-is-left) for remaining source coverage and latency work. The busy thread is removed; the heap stays 2 GB and starts there; G1 stays.
+Degraded tests referenced uncompiled siblings; missing lint models caused skips. [Sync limits](sync.md#limits) cover unsupported wiring; the [performance record](../bench/README.md#what-is-left) records remaining latency work.

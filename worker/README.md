@@ -1,114 +1,128 @@
 # Worker
 
-One JVM serves every git checkout on the machine that has a Gradle wrapper at its root. Analysis reads worktrees and writes scratch, results and telemetry under entangler's `var/`. Installation separately writes each harness's settings. See [operating](../docs/operating.md) for commands and limits.
+One JVM shares analysis across sessions and Gradle checkouts. `Main.kt` assembles transport, guidance, analyzers and workspace services. [Operating](../docs/operating.md) owns commands, settings, stored state and limits; [sync](../docs/sync.md) owns Gradle wiring.
 
 ## Transport: `transport`
 
-| Entry | Use | Reason |
-|---|---|---|
-| Loopback HTTP | Claude Code `http` hooks. Refuses what a web page could send: a request that names an origin, carries no JSON or names another host | Answer hooks without starting a process per event |
-| Unix socket | Codex MCP through `bin/entangle-mcp`, CLI and line requests | Share the same worker across clients |
-| Launcher | Session start in both harnesses and Claude Code's prompt, as `command` hooks | Start a worker that is not running; Codex has no MCP connection yet at session start |
-| Line protocol | `HOOK`, `CMD`, `CHECK <bytes> <path>` | Carry hook JSON, commands and synthetic file content |
+| Entry | Client and behavior |
+|---|---|
+| Loopback HTTP | Claude Code tool and stop hooks. Accepts JSON POSTs with no `Origin` and a local `Host` |
+| Unix socket | CLI requests, command hooks and Codex's persistent MCP connection |
+| Launcher | Both harnesses' session-start hooks and Claude Code's prompt; starts an absent worker |
+| MCP | Offers `static_analysis`, called by Codex hooks |
 
-Transport uses JDK classes. A process lock prevents two workers using one installation. Hook errors fail open so analysis cannot fail an agent tool call.
+Both launchers use `/bin/dash`. Transport uses JDK classes; a file lock prevents two workers sharing one installation. Hook exceptions return an empty reply.
+
+The socket accepts these requests:
+
+```text
+HOOK <harness>\n<hook JSON>
+CMD <words>\n
+CHECK <content length in bytes> <absolute path>\n<content>
+```
+
+A connection starting with `{` instead serves MCP JSON messages until disconnected. `CHECK` analyzes supplied content without changing the file and returns JSON timings. `CMD` splits its words at spaces up to the first tab and at tabs from there; the launcher sends paths after tabs, so a path may contain spaces.
 
 ## Guidance: `session` and `harness`
 
-- `harness` translates agent-runtime events into reads, proposed edits, completed edits, prompts and stops.
-- `session` keeps each file's starting content, current content and delivered findings. Comparing starting and current results reports only problems introduced by the session.
-- Reads start speculative analysis. Before an edit, guidance keeps starting content and predicts the edited content so analysis can overlap the write.
-- After an edit, guidance waits up to the edit budget. Late findings can leave with a later event. Lint findings wait for typed detekt's compile verdict for the same content.
-- A session keeps a record of each checkout it works in: the one it was started in, the ones its edits are in and the ones its shell commands name. A command that names none concerns the checkout it changes into, or else the one it runs in, and none when it changes into a directory outside every checkout. The main checkout and linked worktrees are treated alike.
-- After a shell command, each checkout it concerns is looked at off the event's thread: files that differ from the commit, and files changed by commits made there since the last look, read from git's record of where HEAD has been. What a file held before becomes its baseline. The result is folded in when the look ends or at the next event, whichever is first.
-- Before a shell command, finished looks are folded in and their findings handed over. If the command asks Gradle for tasks that only repeat analyzers, the analyzers those tasks repeat run on the files the branch changes, against their content where the branch left the default branch, and the agent is told the result. The command runs as written.
-- Stop looks at every checkout the session worked in, rechecks changed files and uses the repo-check result. Remaining findings block once, avoiding an endless stop loop.
-- Session state expires after 12 idle hours. The event log records guidance separately from aggregate metrics so individual events remain inspectable.
+`HookEvent` translates harness input. `Guidance` serializes events within a session and keeps starting content, current analysis and delivered findings for each file.
+
+| Event | Work |
+|---|---|
+| First sight of a checkout | Record `HEAD`, start baseline repo checks and warm the last analyzed file if known |
+| Read | Start speculative analysis without adopting the file as edited |
+| Before an edit | Save starting content; predict `Write`, `Edit` and `MultiEdit` content. Codex patches are not applied ahead of the edit |
+| After an edit | Request needed syncs, analyze disk content and gather findings within the edit budget |
+| After a shell command | Survey concerned checkouts in the background; adopt changed files when the session lock is available or at the next event |
+| Before a shell command | Fold surveys and deliver findings; review repeated Gradle tasks against the branch's base |
+| Prompt | Deliver late findings; give standing task guidance if a sync made it available |
+| Stop | Survey all session checkouts, reread edited files, gather analysis and compare repo checks with their starting results |
+
+A shell command concerns checkouts named by paths in it. If it names none, its first `cd` selects the checkout, relative to the command's directory; without a `cd`, that directory selects it. A `cd` outside every checkout selects none. Git's reflog distinguishes new commits from branch changes when surveying files.
+
+Ordinary replies subtract starting findings and withhold ones already delivered. A stop can repeat unresolved findings and blocks only when `stop_hook_active` is false. A failed Spotless result withholds all findings for that snapshot; lint also waits for an OK typed-detekt result when one applies. After sync, changed wiring causes starting and current content to be analyzed again. Findings first delivered at a stop enter the event log and delivery metrics.
 
 ## Engine: `engine`
 
-### Scheduler, pool and lanes
+### Scheduling and results
 
-A lane names compiler state only one job may use at a time. Different lanes can run concurrently.
+A lane identifies mutable state that only one job may use at a time.
 
-| Component | Mechanism | Reason |
-|---|---|---|
-| Scheduler | Plans each analyzer, slowest first; joins identical in-flight runs | Avoid duplicate analysis and start the longest work early |
-| Priority | Urgent replies over speculative reads; promote a queued read when a caller needs it | Speculation must not delay an edit reply |
-| Pool | Lanes over `Executors.newFixedThreadPool`; `running` and `startable` queues under one lock | Let Java own threads while choosing the most urgent job whose lane is free |
-| Type-aware lanes | One per kept compiler session | Protect mutable compiler state without serializing unrelated modules |
-| Spotless and syntax detekt | No lane on the bridge path | Their requests can overlap |
-| buf | No lane; each run starts the build's buf executable | A process holds no state between requests |
-| Backlog | Skip speculative work beyond 48 queued jobs | Bound work done ahead of need |
+| Component | Mechanism |
+|---|---|
+| `Scheduler` | Plans analyzers in order: `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`; shares identical in-flight runs |
+| `Pool` | Fixed Java executor; under one lock, choose the most urgent queued job whose lane is free |
+| Priority | Urgent requests over speculative work; promote queued work when an urgent request joins it |
+| Compiler lanes | One per typed-detekt setup or lint environment; stock entry points use analyzer-wide lanes |
+| Other analyzers | Syntax detekt and Spotless have no scheduler lane; buf starts a process per run |
+| Speculation | Skip uncached speculative work when more than 48 jobs are queued |
 
-The default pool is four thirds of available processors, bounded from 2 to 32. Short analyses can share busy processors rather than wait behind long ones. Repo checks use a separate pool so their concurrency can be controlled independently.
+Result keys hash the worker build stamp, analyzer, planned inputs, relative path and content. Planned inputs cover applicable jars, rules, configuration, baselines and classpaths. Equivalent worktrees can share results. Caffeine coalesces runs and fronts the SQLite store; failed results are discarded. Batched writes run on a separate thread and reads borrow connections. See [stored-state limits](../docs/operating.md#state-on-disk).
 
-### Result cache and store
+### Analyzer isolation and bridge contract
 
-- A result key hashes the worker build stamp, analyzer, planned inputs, relative path and content hash. Planned inputs include analyzer jars, rules, configuration, baseline and classpath as applicable. Identical content can reuse results across sessions and equivalent worktrees without reusing an answer from different inputs.
-- Caffeine holds 4,000 results and in-flight futures. Completed results also live as protokt messages in SQLite, bounded to 200,000 rows and expired after 14 unused days by default.
-- Writes are batched on a separate thread; read connections are borrowed rather than serialized through one reader. Disk persistence stays outside the analysis pool's main work.
+`Loaders` creates isolated URL class loaders with the platform loader as parent. Both detekt modes share loaders. A caller holds a loader while using it; each analyzer keeps the two classpaths it used last, repo checks three, and closes the least recently used beyond that once no caller holds it. `Hosted.ask` creates each bridge once per loader and sets the thread context loader for calls. Detekt and lint fall back to stock entry points after bridge failures; `verify` compares the paths for one request.
 
-### Analyzers and compiler sessions
+`bridge-protocol` defines type aliases over JDK types:
 
-Each analyzer version has an isolated class loader so embedded Kotlin compilers do not collide. Both detekt modes share their version's loader. Bridges keep compiler state between requests; detekt and lint fall back to their stock entry points when a bridge fails, and `bin/entangle verify` compares both paths on a file.
+```kotlin
+typealias Request = Map<String, Any?>
+typealias Reply = Map<String, Any?>
+typealias Bridge = java.util.function.Function<Request, Reply>
+```
 
-| Kept state | What names it | Reason |
-|---|---|---|
-| Detekt setup | Mode, plugins, configs, default-config choice, classpath identity and JVM target | Reuse rules and compiler setup only for equivalent inputs |
-| Lint environment | Classpath identity, including model inputs and build stamps | Retain resolved libraries while noticing rebuilt modules |
-| Type-aware session limits | 12 per analyzer; close after 30 idle minutes, then least recently used beyond the limit | Bound retained compiler state |
+Only JDK values cross the loader boundary. The [detekt](../bridge-detekt/README.md#protocol), [lint](../bridge-lint/README.md#protocol) and [Spotless](../bridge-spotless/README.md#protocol) READMEs define request and reply fields.
 
-Classpath identity includes when the module and its dependencies were built. Changed inputs name new sessions and results. Request files and compiler caches are cleared after runs so retained sessions do not retain every edit. See the [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md) bridge protocols.
+| Kept state | Identity |
+|---|---|
+| Detekt setup | Mode, plugins, configs, default-config choice, classpath and JVM target |
+| Lint environment | Classpath identity, including model and build stamps |
+| Compiler sessions | Trim idle entries and then least recently used entries beyond the configured limit |
+
+Rebuilt inputs name new sessions and results. Bridges clear request files and compiler caches between typed runs. Shared compiler helpers are [documented with detekt](../bridge-detekt/README.md#shared-compiler-helpers).
 
 ### Repo checks and baselines
 
-| Work | Mechanism | Reason |
-|---|---|---|
-| Repo checks | Load the repository's own check classes; one job per check, slowest first, on a separate pool | Preserve check behavior while overlapping independent checks |
-| Reuse | Keep a run while commit, index, differing files' sizes and modification times, untracked files and check jars match | Avoid rerunning checks for an unchanged worktree |
-| Committed content | One `cat-file --batch` process for shell-changed files | Avoid paying object lookup in a process per file |
-| Baseline slices | Search baseline bytes for one file; stream its entries with `FileChannel.transferTo`, write once; share an empty slice | Detekt and lint require paths, but need only that file's accepted findings |
+- `RepoChecks` loads largeapp's check classes from `repo-checks/build/install/repo-checks/lib`. A repository without that distribution has no repo checks here.
+- Each check gets a job on a separate pool, slowest from the preceding run first. A successful run is reused while tree state and check jars match.
+- `TreeState` fingerprints `HEAD`, index changes, differing files' sizes and modification times, and untracked files. Committed content is read through one `git cat-file --batch` process per batch.
+- `Baselines` searches baseline bytes for the target file and streams matching entries into a reusable slice. Files with no entries share an empty slice.
 
 ## Workspace: `workspace`
 
-- A [sync](../docs/sync.md) reads from Gradle which task covers a file and its configs, baseline, rule jars, versions and model locations. `Wirings` stores that per state of a build's logic and `Wiring` answers for one worktree. The repo-check adapter's paths are the only repository-specific ones in the code.
-- A file belongs to the closest git checkout above it, and only when that has a Gradle wrapper at its root. A linked worktree belongs to the repository of its main checkout, whose other worktrees are found from git's bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
-- The file's owning module is the nearest synced project above it. Lint models list their own source directories and test-source flags; the model naming the file's source directory supplies its classpath. No source-set regex list is needed. Test fixtures are not test sources.
-- Non-main models add their compiled classes, when present, beside main classes. The synced lint model directories of the module are the ones considered, the usual variant's first.
-- Other modules use the jars their builds made for dependents. If a newer `META-INF/*.kotlin_module` shows compilation since the jar, use class directories instead. The analyzed module's own classes remain directories. This avoids repeated directory listings during new compiler setup.
-- Model choice, jar choice and rebuild stamps are refreshed after replies, at most once a second. Hundreds of file-time reads become slower after a pause, so they stay off the request path. The first check after a build may use the previous session.
-- A fetched analyzer is named by its directory's modification time and size, which change when a jar is added or removed. Planning a check reads that once per analyzer, not once per jar.
-- A Java-only recompile is noticed when its jar is rebuilt. New output directories join the classpath once they exist.
+| Component | Responsibility |
+|---|---|
+| `Worktrees` | Find the closest git checkout with a root wrapper; group linked worktrees with their main checkout |
+| `Wirings` / `Wiring` | Load synced build models and answer which project and analyzers cover a file |
+| `Toolchain` | Fetch supported analyzer versions; prefer current-worktree artifacts, otherwise the most recently built copy in the same repository |
+| `ModuleModels` | Find built lint models covering a file's source directory and assemble its compiler classpath |
+
+Lint models supply source directories and test flags. Test fixtures are not test sources; non-main models add their compiled outputs beside main classes. Other modules use the jars their builds publish, falling back to class directories when jars are absent or older than Kotlin's `META-INF/*.kotlin_module` marker. The analyzed module's own classes remain directories.
+
+`Wirings` and `ModuleModels` use `Refreshed`, backed by Caffeine's `refreshAfterWrite`: the first lookup reads synchronously; an older answer returns immediately and starts a background refresh. Wiring views refresh after a minute, classpaths after a second. A completed sync clears wiring views. The first lookup after a build can therefore use an older compiler session.
+
+`Disk` remembers file attributes and content for a second. Fetched analyzers are stamped by directory modification time and size, with one attribute read per file; jars are listed again only when the directory changes. A tool is unavailable while being fetched.
 
 ## Metrics and update checks
 
-| Series | Question it answers |
-|---|---|
-| `hook µs`, `plan µs`, `analysis µs`, `wait for a thread µs` | Is delay in hooks, planning, analyzers or scheduling? |
-| `requests` | How often do memory, shared runs, disk, execution or skips answer? |
-| `sessions built\|<analyzer>\|<reason>\|<need>` | Why is setup repeated, and is an edit waiting? Reasons: `first use`, `inputs changed`, `closed idle`, `evicted`; need: `waited on`, `ahead of need` |
-| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | How often do findings miss the edit reply, and which analyzers remain? |
-| Urgent gaps, queue depth, active sessions, content size | How does real usage differ from benchmark traffic? |
-| Stop tree/repo-check timings, findings told, heap and GC | What delays stops, what guidance leaves, and what resources it takes |
+[Operating](../docs/operating.md#metrics-store) defines the series and storage. `Scheduler` records planning, queue waits, execution and result sources; `Guidance` records delivery, late replies, surveys and task advice. Worker housekeeping trims sessions, records memory and flushes metrics.
 
-Metrics are hourly compressed HdrHistograms in SQLite, retained 400 days by default. Recording updates memory; housekeeping flushes every 30 seconds and shutdown flushes again. Aggregate metrics stay separate from the event log. Exact series and queries are in [operating](../docs/operating.md#metrics-store).
-
-A build records its commit. The update check compares it with `origin`'s `main` at most hourly, using `git ls-remote` with prompts disabled and a ten second limit. Failures keep the last answer. `var/update.json` ties the answer to the build; a new build triggers a fresh lookup. Differences appear in `status` and once per agent session as a notice to the person. Mode `off` suppresses session notices. `bin/entangle update` pulls with `--ff-only`, stops, builds, starts and writes the installed hooks again.
+`Updates` compares the build commit with `origin`'s `main` at most hourly, using `git ls-remote` with prompts disabled and a ten-second timeout. Failures keep the last answer; a new build prompts a fresh lookup. Differences appear in `status` and session notices while guidance is on. The [update command](../docs/operating.md#commands) builds beside the running worker before swapping distributions.
 
 ## Launcher JVM options
 
-`bin/entangle` applies `DEFAULT_JVM_OPTS`, then `JAVA_OPTS`, then `ENTANGLER_OPTS`. Later values override earlier values for the same option. `ENTANGLER_JAVA` selects the executable; otherwise the launcher tries JDK 27, 25, 21, then `java` on `PATH`.
+Options apply in order: `DEFAULT_JVM_OPTS`, `JAVA_OPTS`, `ENTANGLER_OPTS`. Later values for the same option win. `ENTANGLER_JAVA` selects the executable; otherwise discovery tries JDK 27, 25, 21, then `java` on `PATH`.
 
-| Default | Reason |
+| Default | Purpose |
 |---|---|
-| `-Xms2g -Xmx2g` | Keep the heap at its limit so shrinking does not leave it continually at the marking threshold |
-| `-XX:MaxMetaspaceSize=1g` | Bound class metadata retained by analyzer loaders |
-| `-XX:G1PeriodicGCInterval=60000` | Allow periodic collection during idle time |
-| `-XX:G1IHOP=70` on JDK 27, `-XX:InitiatingHeapOccupancyPercent=70` earlier; `-XX:-G1UseAdaptiveIHOP` | Start G1 marking at a fixed occupancy; the adaptive threshold otherwise keeps marking around retained compiler state |
-| `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Limit threads awakened for Analysis API cache upkeep |
-| `-XX:+ExitOnOutOfMemoryError` | Exit an exhausted worker so a later request can start another |
-| `-Djava.awt.headless=true` | Run compiler infrastructure without a UI |
-| On JDK 24+: `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` | Permit analyzer dependencies' unsafe and native access |
+| `-Xms2g -Xmx2g` | Start at the heap limit to avoid repeated marking as the heap shrinks |
+| `-XX:MaxMetaspaceSize=1g` | Bound analyzer class metadata |
+| `-XX:G1PeriodicGCInterval=60000` | Allow idle collection |
+| `-XX:G1IHOP=70` on JDK 27+, `-XX:InitiatingHeapOccupancyPercent=70` earlier; `-XX:-G1UseAdaptiveIHOP` | Fix G1's marking threshold |
+| `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Limit compiler-cache upkeep threads |
+| `-XX:+ExitOnOutOfMemoryError` | Exit on exhausted memory |
+| `-Djava.awt.headless=true` | Run without a UI |
+| JDK 24+: `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` | Allow analyzer dependencies' unsafe and native access |
+| JDK 26+: `--enable-final-field-mutation=ALL-UNNAMED` | Allow reflective final-field mutation by dependencies |
 
-The defaults do not select a collector explicitly. G1 remains the default; compact object headers are enabled by JDK 27 itself. Pretouch and ZGC were measured and not adopted; see the [performance record](../bench/README.md).
+No collector is explicitly selected; G1 is the measured default. JDK 27 enables compact object headers. [Benchmarks](../bench/README.md) record heap and collector experiments.

@@ -1,103 +1,111 @@
 # Sync
 
-A sync asks Gradle how a checkout's builds wire their static analysis: which task analyzes which files, with which configuration, baseline, rule jars and versions. Nothing about a repository is hand-written.
+A sync asks Gradle which files each analyzer covers and which versions, configuration, baselines and rules it uses. The worker shares the resulting model across worktrees with matching build logic.
 
 ## What a sync does
 
-1. Runs `./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel` in the checkout, at low priority and offline first. A run without `--offline` follows a failure.
-2. The init script applies a plugin that registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It compiles nothing, and the only dependencies it resolves are those of the Spotless steps, which Spotless resolves as it does for its own tasks, and the executable and configuration of the buf plugin. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
-3. The worker stores the reports as one model in `var/sync/<repository>/<build>/<logic>.json`.
+1. Find builds by tracked settings scripts under a checkout with `gradlew` at its root. Leave nested builds with their own wrapper alone.
+2. Run the checkout's wrapper at low priority, offline first; retry without `--offline` after failure.
+3. Apply the shipped init script and Kotlin plugin. Each project's `entanglerModel` task reports configured analysis wiring.
+4. Store reports in `var/sync/<repository>/<build>/<logic>.json`.
 
-A checkout has one build for each tracked settings script. A nested build with its own wrapper runs on another Gradle and is left alone.
+The Gradle invocation includes:
+
+```sh
+./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel \
+  -Dentangler.classpath=<entangler>/build/dist/sync/sync.jar \
+  -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
+  --no-scan --priority low --console=plain -q --offline
+```
+
+The reporting tasks do not compile project sources. They resolve only Spotless steps and the buf executable and configuration. Gradle configuration can still compile an out-of-date included build. Each attempt has a 20-minute timeout.
 
 ## What the model holds
 
-| Per project | Read from |
+| Per project | Source |
 |---|---|
-| detekt version, plugins and tasks: typed or not, whether `check` runs it, configs, baseline, JVM target, source directories and patterns | Each `dev.detekt.gradle.Detekt` task, the `detekt` extension and the `detektPlugins` configuration |
-| Lint: Android Gradle plugin version, config, baseline, custom checks and lint model directories | The Android lint tasks, the `lint` DSL and the `lintChecks` configuration |
-| Spotless: each format's targets, line ending and steps, and the jars of Spotless itself | The Spotless formats and the steps of their tasks |
-| buf: the executable, the configuration, whether the build has buf check the format, and with the protobuf plugin the workspace the buf plugin makes | The buf plugin's `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` tasks |
-| Jars built for dependents, and main class directories | The `apiElements` configurations and the `main` source set |
-| Tasks that only run analyzers, and umbrella tasks that run them among other work | The declared dependencies of lifecycle tasks |
+| detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt` tasks, `detekt` extension and `detektPlugins` configuration |
+| Lint version, config, baseline, custom checks and model locations | Android lint tasks and DSL, `lintChecks` configuration |
+| Spotless formats, encoding, line endings, targets, exclusions, steps and libraries | Spotless extension and configured format tasks |
+| buf executable, configuration, format enforcement and generated workspace | `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` tasks |
+| Published module jars and main class directories | API-element configurations and the `main` source set |
+| Analyzer-only tasks, umbrella tasks and detekt tasks reached by `check` | Lifecycle task dependencies |
 
-## Spotless steps
+### Detekt task selection
 
-A step is the object the build configured, not a description of it. The sync writes each one with Java serialization, which Gradle's configuration cache also relies on, and the worker reads it back on the same Spotless jars the build loaded.
+The plugin registers tasks a build may never run. Selection uses:
 
-- What a step would do needs no interpretation: its version, properties, rule sets and anything else it was given are inside it, with the jars Spotless resolved for it.
-- A file inside the checkout is written relative to the checkout, so every worktree reads the step with its own `.editorconfig`. A jar inside the checkout is the copy that worktree built, or else the most recent copy another worktree built. While no worktree has built it, Spotless is skipped and says so.
-- A step can name a file as a path, as the `buf` step names its executable, so a string that names a file outside the checkout counts as one Gradle fetched.
-- A model holds each distinct step once. A large project's roughly 1,000 projects with Spotless share three.
-
-## buf
-
-The buf plugin runs buf in one of three ways, and the worker gives buf the same workspace as an archive on its input, so the content under analysis is never written to disk.
-
-| Project | The plugin runs | The archive holds |
-|---|---|---|
-| With the protobuf plugin | `buf lint <directory>` for each protobuf source directory, in a workspace it sets up under `build/bufbuild` | The `buf.yaml` that the plugin's own generator writes, kept in the model, and the protobuf of each directory of that workspace under the name the plugin gives it |
-| With a `buf.work.yaml` | `buf lint` in the project's directory | The protobuf and the buf settings git has under that directory |
-| Otherwise | `buf lint --config <configuration>` there | The same, and buf gets that configuration as the plugin passes it |
-
-- The other files of the workspace are read from the worktree. `build/extracted-include-protos/main`, where the protobuf plugin puts the protobuf of a project's dependencies, is the worktree's own or else the most recent copy another worktree built.
-- While no worktree has built such a directory, a file that does not compile is degraded and nothing is reported for it, since a failed import may be the missing directory's.
-- Where the build has buf check the format, the worker runs `buf format` on the file alone. Where Spotless formats with its `buf` step, the Spotless analyzer runs that step and hands it a copy that holds the content, because the step formats the file at the path it is given.
-- A configuration in the checkout goes into the generated `buf.yaml` at the sync. When it changes, buf is skipped for that project until the next sync.
-
-## Which detekt tasks count
-
-The detekt plugin registers a task for every source set and variant, and a build runs few of them.
-
-| Kind | Tasks that analyze a file |
+| Mode | Tasks considered |
 |---|---|
-| Without type resolution | Those the project's `check` runs. All of them when it runs none |
-| With type resolution | Those `check` runs, and those configured differently from every task without type resolution, which is how a build sets up one that it runs by name |
+| Syntax-only | Tasks reached by the project's `check`, or all syntax-only tasks if none are reached |
+| Type resolution | Tasks reached by `check`, plus typed tasks whose configs, baseline or default-config choice differ from every syntax-only task |
+
+The first selected task whose sources cover the file supplies its inputs.
+
+### Spotless steps
+
+A step is the configured object, serialized by Gradle and deserialized inside the build's Spotless libraries. Its version, properties and rule sets stay inside that object.
+
+- Paths inside the checkout become relative references. On use, settings come from the current worktree; rule jars use [build-output lookup](../worker/README.md#workspace-workspace). Missing rule jars skip Spotless with a reason.
+- External files remain absolute references to Gradle's cache. File-valued strings count too, including the buf executable path.
+- Equal serialized steps are stored once, referenced by content ID.
+
+The [Spotless bridge](../bridge-spotless/README.md) defines execution and the protocol.
+
+### buf workspace
+
+The worker sends a workspace archive on buf's standard input, replacing the target file with the content under analysis.
+
+| Build setup | Workspace and configuration |
+|---|---|
+| Protobuf plugin | Generated `buf.yaml` from the plugin's own generator, plus each protobuf directory under the plugin's assigned name |
+| `buf.work.yaml` without the protobuf plugin | Protobuf and buf settings under the project, enumerated by git |
+| Otherwise | The same files, with configuration passed as the plugin passes it |
+
+Other files come from the worktree. Generated dependency protobuf under `build/extracted-include-protos/main` can come from another worktree. Failed compilation with missing generated directories produces a degraded result without findings.
+
+Where buf enforces formatting, the worker formats the target alone. Spotless's buf step instead runs through the Spotless bridge. With the protobuf plugin, the generated workspace captures configuration at sync time; a changed local configuration skips buf until another sync. Without that plugin, buf reads the current configuration.
 
 ## Which model a worktree uses
 
-- `<logic>` names the build logic: root build scripts, `gradle.properties`, script plugins under `gradle/`, `buildSrc` and the builds the build includes, as tracked plus uncommitted changes. A worktree with the same build logic uses the same model, whichever worktree it was synced in.
-- `<logic>` also names the sync script and the jar of its plugin, so an update of entangler that changes what a sync reports is followed by a sync of each build.
-- Settings scripts and version catalogs are left out because they change daily. A new module is synced when a session first changes a file in it. A detekt or lint version follows the worktree's catalog: at the sync the worker records which catalog key pinned the version, found through a library of the tool's Maven group.
-- A Spotless step is stored as built, so the catalog keys that pinned the jars Spotless loaded are part of `<logic>` with the versions they pin. A worktree that pins another ktlint or Spotless gets a model of its own. The key that pinned the buf executable counts the same way.
-- Inside a model each project is kept per content of its build script, three at most, and a worktree uses the one that matches its file.
-- Without an exact match the newest model or entry answers.
+| Identity | Inputs |
+|---|---|
+| Build logic (`<logic>`) | Root build scripts, `gradle.properties`, scripts under `gradle/`, `buildSrc`, known included builds, and the shipped sync script and jar |
+| Held tool versions | Catalog keys identified at sync time for Spotless's loaded dependencies and the buf executable |
+| Project entry | Current content of the project's build script |
+
+Build-logic identity includes tracked content and uncommitted changes. The build's own settings script and unlisted keys in its catalog are excluded. Detekt, compose rules and Android lint follow the worktree's catalog when the sync identified an unambiguous version reference.
+
+A matching build model answers across worktrees; without one, the newest model answers. Each model keeps up to three build-script variants per project, choosing an exact match or the newest entry. Successful syncs clear worktree views and remove other model files written more than 14 days ago.
 
 ## When a sync runs
 
-| Trigger | Where |
+| Trigger | Scope |
 |---|---|
-| `bin/entangle sync [<path>]` | That checkout, now, every build |
-| A session changes a file, by an edit or through the shell, or `check`, `verify` or `format` is given one, and the file's build logic, its project's build script or its module was not synced as the worktree has it | The file's build in that worktree, in the background, one sync at a time, at most once in 30 minutes per build |
+| `bin/entangle sync [<path>]` | All discovered builds in that checkout, immediately; default path is the current directory |
+| A changed file, or a file passed to `check`, `verify` or `format` | Background sync of an enclosing build lacking matching logic, project-script content or a module entry |
 
-Nothing else starts a sync: not `status`, the start of a session, a shell command or reading a file. A session can look around a checkout, the main one included, without Gradle running there. A failed sync is not retried for an hour, and `var/log/sync.log` has what Gradle printed.
+Automatic syncs run one at a time, at most once per 30 minutes per checkout/build; a failed attempt waits an hour. The single sync executor also serializes explicit requests. Merely starting a session, reading a file, naming a checkout in a command or asking for status starts no sync. A shell edit can trigger one after its changed file is discovered.
 
-On a large project's root build (about 1,000 projects) a sync takes 20 s with Gradle's configuration cache warm for the worktree and about 100 s the first time. A model is 9 MB, and one unused for 14 days is removed.
+`var/log/sync.log` records Gradle output. [Current timings](../bench/README.md#sync-and-update) cover largeapp's builds.
 
 ## The sync's code
 
-`sync/model.init.gradle` only applies the plugin in `sync.jar`, whose path the worker passes. The build puts both in `build/dist/sync`. The plugin is Kotlin compiled from `sync/` against the Gradle API, for JVM 17 and the Kotlin library Gradle carries. Nothing is published. A build's own plugins are loaded by class loaders the sync cannot see, so it reads their tasks and extensions by name.
+`sync/model.init.gradle` applies the plugin from the jar named by `entangler.classpath`; both ship in `build/dist/sync/`. Kotlin readers in `sync/` compile against Gradle's API for JVM 17 and Kotlin API 2.3. They inspect build plugins by name because those plugins live in separate class loaders. Nothing is published.
 
-| Tests | What they run |
+| Tests | Coverage |
 |---|---|
-| `sync/src/test` | Each reader in the test's JVM, on projects with stand-ins shaped like the detekt, Android lint, buf and Spotless plugins. `check` fails when they run under 95% of the lines |
-| `SyncScriptTest` and the analyzer tests in `worker/src/test` | Gradle, through the init script, on builds with the detekt, Spotless, buf, protobuf and Kotlin plugins, once answered from the configuration cache with isolated projects |
+| `sync/src/test` | 51 in-process tests with plugin-shaped stand-ins; JaCoCo requires 95% line coverage, measured at 98.8% |
+| `worker/src/test` | TestKit builds with real plugins, including a configuration-cache replay with isolated projects |
 
-The plugin was checked on Gradle 8.14.6, 9.8.1 and 9.9.4.
+The Kotlin implementation matched the former Groovy script byte for byte on several builds. Compatibility was checked on Gradle 8.14.6, 9.8.1 and 9.9.4.
 
 ## Limits
 
-- A build that runs the detekt plugin's default typed tasks by name, without `check` depending on them and without a configuration of their own, gets no typed analysis.
-- Type resolution takes its classpath from an Android lint model. A module that does not run Android lint has none, and typed detekt is skipped there.
-- A detekt plugin or lint check named by Maven coordinate is not fetched, except the compose rules. The analyzer is skipped for such a project and says why.
-- Spotless steps can be read from the Spotless Gradle plugin 7.0 on, the first in which every step can be written and read back. A step made of code in a build script cannot be read outside Gradle. A format with a step that cannot be read is skipped and says why.
-- A jar Gradle fetched for a step is read from where Gradle put it. If Gradle's cache drops the jar, Spotless is skipped and says so until the next sync. The same goes for the buf executable.
-- With the protobuf plugin, a buf older than 1.32.0 is not read: the plugin sets its workspace up another way.
-- A change to buf's settings is not itself analyzed. A Gradle task that runs buf is then left out of what the worker answers for.
-- A jar a build adds to configurations named `spotless*` is not part of a step: Spotless has resolved through detached configurations since 8.5.0, so such a jar no longer reaches ktlint in Gradle either.
-- A format with no `target` of its own, which Spotless then takes from the source sets, covers the files that existed at the sync.
-- A format that takes its line endings from `.gitattributes` is taken to leave `\n`. `ratchetFrom` is not applied: a file is checked whether or not it differs from that ref.
-- Lint runs wherever the Android Gradle plugin registers its tasks, whether or not the repository's CI runs them.
-- The repo checks are largeapp's and are found by path, not synced.
-- A change to build logic made only in a settings script is not noticed until another sync.
-- A checkout is worked in only when its Gradle wrapper is at its root. A build with a wrapper of its own in a subdirectory is left alone.
+- Default typed-detekt tasks invoked only by name are excluded when their configuration matches a syntax-only task. Typed detekt also needs a built Android lint model for its classpath.
+- Maven-coordinate detekt plugins and lint checks are not fetched, except compose detekt rules. Missing supported artifacts skip analysis with a reason.
+- Unreadable Spotless steps skip their format. Build-script-defined step classes cannot be loaded outside Gradle; missing Gradle-cache jars or buf executables require another sync.
+- Spotless supports UTF-8 here. Implicit source-set targets cover files present at sync time. Git-derived line endings are treated as `\n`; `ratchetFrom` is not applied.
+- With the protobuf plugin, buf versions older than 1.32.0 use an unsupported workspace layout.
+- Settings-only build-logic changes do not invalidate a model. A new module is noticed when a file in it needs analysis.
+- Lint tasks count wherever registered, regardless of external build-server task selection. Whole-repository checks are project-specific and are not synced.
