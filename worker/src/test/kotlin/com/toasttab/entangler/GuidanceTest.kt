@@ -74,7 +74,7 @@ class GuidanceTest {
     private val scheduler =
         Scheduler(
             analyzers = listOf(Marked(wirings)),
-            cache = ResultCache(null, 100) { _, _ -> },
+            cache = ResultCache(100),
             buildStamp = "",
             executor = Executors.newVirtualThreadPerTaskExecutor(),
             metrics = metrics,

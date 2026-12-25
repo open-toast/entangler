@@ -1,6 +1,5 @@
 plugins {
     id("entangler.kotlin")
-    id("entangler.proto")
     id("entangler.benchmarks")
 }
 
@@ -22,6 +21,7 @@ val syncPlugins =
     }
 
 val ktlintFixture = toolClasspath("ktlintFixture")
+val bufFixture = bufExecutable("bufFixture")
 
 dependencies {
     implementation(project(":bridge-protocol"))
@@ -61,7 +61,7 @@ tasks.test {
     val bridgeJars: FileCollection = bridges
     val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
-    val bufExe: FileCollection = configurations.getByName("bufTool")
+    val bufExe: FileCollection = bufFixture
     val buf = libs.versions.buf.asProvider().get()
     inputs.file(launcher).withPropertyName("launcher").withPathSensitivity(PathSensitivity.NONE)
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)

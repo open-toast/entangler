@@ -11,7 +11,6 @@ import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.ResultCache
-import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
@@ -71,7 +70,7 @@ internal class Worker(
     private val models = ModuleModels(FRESH_MILLIS, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT)
-    private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
+    private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
     private val spotless = SpotlessAnalyzer(host)
     private val buf = BufAnalyzer(host)
@@ -111,12 +110,12 @@ internal class Worker(
         System.setProperty("java.awt.headless", "true")
         System.setProperty("kotlin.environment.keepalive", "true")
         System.setProperty("android.lint.skip.bytecode.verifier", "true")
+        System.setProperty("org.sqlite.tmpdir", home.scratch.resolve("sqlite").createDirectories().toString())
         shadows.clear()
         baselines.clear()
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 home.socket.deleteIfExists()
-                cache.close()
                 metrics.close()
             }
         )
@@ -284,7 +283,7 @@ internal class Worker(
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${scheduler.underWay()} jobs under way\n")
-            append("kept: ${scheduler.kept().joinToString(", ")}, ${results()}\n")
+            append("kept: ${scheduler.kept().joinToString(", ")}, ${cache.inMemory()}\n")
             append(
                 "heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, "
             )
@@ -314,9 +313,6 @@ internal class Worker(
             }
         }
     }
-
-    private fun results(): String =
-        cache.inMemory() + cache.rows().let { if (it < 0) "" else ", $it on disk" }
 
     private fun gc(): String =
         ManagementFactory.getGarbageCollectorMXBeans().joinToString(", ") {
@@ -359,18 +355,6 @@ internal class Worker(
     private fun outside(path: Path): String =
         "$path: not in a git checkout with a Gradle wrapper\n"
 
-    private fun openStore(): ResultStore? =
-        try {
-            System.setProperty("org.sqlite.tmpdir", home.scratch.resolve("sqlite").createDirectories().toString())
-            ResultStore.open(home.cache, settings.resultTtlMillis, RESULTS_ON_DISK, System::currentTimeMillis)
-        } catch (failure: Exception) {
-            fail("result store", failure)
-            null
-        } catch (failure: LinkageError) {
-            fail("result store", failure)
-            null
-        }
-
     private fun port(): Int =
         home.port.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: DEFAULT_PORT.also { home.port.writeText("$it\n") }
 
@@ -392,7 +376,6 @@ private const val STARTS =
         "checkout, its Gradle builds are synced in the background, which takes a minute or two."
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
-private const val RESULTS_ON_DISK = 200_000
 private const val MEGABYTE = 1024 * 1024
 private const val HOUSEKEEPING_MILLIS = 30_000L
 private const val ACTIVE_MILLIS = 60_000L

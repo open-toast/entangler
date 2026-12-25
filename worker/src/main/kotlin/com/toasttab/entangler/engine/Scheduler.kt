@@ -73,7 +73,6 @@ internal class Scheduler(
     private fun run(analyzer: Analyzer, target: Target, plan: Plan.Run): CompletableFuture<Analysis> {
         val key = sha256("$buildStamp|${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")
         cache.known(key)?.let { return answered(analyzer, if (it.isDone) "from memory" else "shared a run", it) }
-        cache.stored(key)?.let { return answered(analyzer, "from disk", CompletableFuture.completedFuture(it)) }
         return answered(analyzer, "ran", cache.begin(key) { fly(analyzer, target, key, plan) })
     }
 

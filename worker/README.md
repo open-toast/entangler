@@ -2,7 +2,7 @@
 
 One JVM per machine, shared by every agent session and every checkout. `Main.kt` wires together the parts below. Commands and settings are in [bin](../bin/README.md); how the Gradle build is read is in [sync](../sync/README.md).
 
-Every task the worker starts runs on its own virtual thread: a connection, an analysis, a sync, the result store's writes. Where something cannot be shared, such as a compiler session, a lock makes its users take turns, and a thread that is waiting holds no processor.
+Every task the worker starts runs on its own virtual thread: a connection, an analysis, a sync. Where something cannot be shared, such as a compiler session, a lock makes its users take turns, and a thread that is waiting holds no processor.
 
 ## Transport: `transport`
 
@@ -68,7 +68,7 @@ A command that asks for one anyway still runs unchanged. The reply adds what the
 | `Scheduler` | Plans each analyzer that covers the file, in the order `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`, and starts a thread for each run. Identical requests share one run |
 | Turns | A cached compiler session serves one run at a time, in the order the runs asked. detekt's bridge locks each type-resolution setup. Lint's bridge locks each environment, and the worker locks the tree of files it keeps for that environment. Syntax-only detekt and Spotless run side by side, and buf starts a process per run |
 
-A result is keyed by a hash of the worker build, the analyzer, its planned inputs (jars, rules, configuration, baseline and classpath), the file's relative path and its content, so worktrees with the same inputs share results. Caffeine keeps 4,000 results in memory in front of a SQLite store of at most 200,000 rows. Writes are batched on their own thread, reads borrow a connection, and failed results are not stored.
+A result is keyed by a hash of the worker build, the analyzer, its planned inputs (jars, rules, configuration, baseline and classpath), the file's relative path and its content, so worktrees with the same inputs share results. Caffeine keeps 4,000 results in memory while the worker runs, and failed results are not kept. A worker that restarts analyzes again.
 
 ### Class loaders and bridges
 
@@ -120,7 +120,6 @@ Paths are relative to the installation.
 | `var/update.json` | The last answer about a newer version |
 | `var/tools/` | Fetched analyzer jars |
 | `var/sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
-| `var/cache/results.sqlite` | Stored results, encoded with protokt. Unused rows expire after `ENTANGLER_RESULT_DAYS` |
 | `var/cache/lint/` | Lint's own cache |
 | `var/metrics/metrics.sqlite` | Metrics |
 | `var/log/worker.log` | Starts, errors, syncs and fetches |
@@ -158,7 +157,7 @@ That merges the last six hours and prints count, mean, p50, p90, p99 and maximum
 | `analysis µs` by analyzer, outcome and whether the compiler session was cached | Analyzer run time, including building a compiler session and waiting its turn for one |
 | `plan µs` by analyzer | Working out an analyzer's inputs before it runs |
 | `wait for a thread µs` by analyzer | Time from the request until the run's thread started |
-| `requests` by analyzer and source | Whether an answer came from memory, a shared run, disk or a new run, or was skipped |
+| `requests` by analyzer and source | Whether an answer came from memory, a shared run or a new run, or was skipped |
 | `sessions built` by analyzer and reason | Why a compiler session was built: `first use`, `inputs changed`, `closed idle` or `evicted` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the reply after an edit |
 | `gap before a check ms`, `jobs under way at a check` | How idle or how busy the worker was |

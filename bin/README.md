@@ -53,7 +53,6 @@ Environment variables, read when the worker starts.
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits for analysis |
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
-| `ENTANGLER_RESULT_DAYS` | 14 | How long an unused stored result is kept |
 | `ENTANGLER_METRIC_DAYS` | 400 | How long metrics are kept |
 | `ENTANGLER_JAVA` | See below | The `java` executable to run the worker on |
 | `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below |
