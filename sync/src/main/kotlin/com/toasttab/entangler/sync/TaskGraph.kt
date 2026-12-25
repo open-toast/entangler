@@ -100,15 +100,15 @@ internal class TaskGraph(
         return edge.needs.flatMapTo(linkedSetOf()) { reach(it, seen) }
     }
 
-    private fun only(name: String, seen: MutableSet<String>): Boolean {
+    private fun only(name: String, following: MutableSet<String>): Boolean {
         if (name in analysis) {
             return true
         }
         val edge = edges[name]
-        if (!seen.add(name) || edge == null || edge.acts || edge.opaque || edge.needs.isEmpty()) {
+        if (edge == null || edge.acts || edge.opaque || edge.needs.isEmpty() || !following.add(name)) {
             return false
         }
-        return edge.needs.all { only(it, seen) }
+        return edge.needs.all { only(it, following) }.also { following.remove(name) }
     }
 
     private fun check(name: String, seen: MutableSet<String>) {
