@@ -116,6 +116,19 @@ class LauncherTest {
     }
 
     @Test
+    fun `rejects tabs and line breaks in paths to avoid splitting the worker request`() {
+        listen()
+
+        val tabbed = run("", "format", "a\t/other/checkout/B.kt")
+        val broken = run("", "check", "a\nb.kt")
+
+        assertThat(tabbed.exit).isEqualTo(2)
+        assertThat(tabbed.errors).startsWith("entangler: a path with a tab or a line break in it cannot be sent to the worker")
+        assertThat(broken.exit).isEqualTo(2)
+        assertThat(commands).isEmpty()
+    }
+
+    @Test
     fun `sync uses the current directory or a path relative to it`() {
         listen()
 

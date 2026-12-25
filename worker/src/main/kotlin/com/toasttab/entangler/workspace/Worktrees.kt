@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -57,6 +58,9 @@ internal class Worktrees {
 
     fun find(file: Path): Pair<Worktree, String>? {
         val absolute = file.toAbsolutePath().normalize()
+        if (absolute.isSymbolicLink()) {
+            return null
+        }
         val (root, within) = roots.get(absolute.parent ?: return null, ::checkout) ?: return null
         val relPath = if (within.isEmpty()) absolute.name else "$within/${absolute.name}"
         if ("/build/" in "/$relPath") {
@@ -100,7 +104,10 @@ internal class Worktrees {
         while (directory != null && !directory.resolve(".git").exists()) {
             directory = directory.parent
         }
-        return directory?.takeIf { it.resolve(WRAPPER).exists() }?.let { it.toRealPath() to it.relativize(start).toString() }
+        val root = directory?.takeIf { it.resolve(WRAPPER).exists() } ?: return null
+        val real = root.toRealPath()
+        val inside = if (start.exists()) start.toRealPath() else real.resolve(root.relativize(start))
+        return (real to real.relativize(inside).toString()).takeIf { inside.startsWith(real) }
     }
 
     private fun worktree(root: Path): Worktree =

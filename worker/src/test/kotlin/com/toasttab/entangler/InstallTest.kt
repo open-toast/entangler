@@ -118,6 +118,24 @@ class InstallTest {
     }
 
     @Test
+    fun `keeps another program's hook with a similar address during install and removal`() {
+        val theirs = "http://127.0.0.1:9000/proxy/hook/claude"
+        settings.writeText(
+            EXISTING.replace(
+                "\"type\": \"command\",\n            \"command\": \"/other/tool\"",
+                "\"type\": \"http\",\n            \"url\": \"$theirs\""
+            )
+        )
+        val before = settings.readText()
+
+        install.claude()
+        assertThat(settings.readText()).contains(theirs)
+        install.remove()
+
+        assertThat(settings.readText()).isEqualTo(before)
+    }
+
+    @Test
     fun `uninstall preserves links to other installations`() {
         Files.createSymbolicLink(link, base.resolve("elsewhere"))
 

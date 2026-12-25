@@ -34,8 +34,7 @@ internal class Status(
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
         val up = Duration.ofMillis(ManagementFactory.getRuntimeMXBean().uptime).toSeconds()
         return buildString {
-            val port = fronts.httpPort ?: "${home.httpPort()} could not be listened on"
-            append("pid ${ProcessHandle.current().pid()}, up $up s, port $port, mode ${settings.mode()}, ")
+            append("pid ${ProcessHandle.current().pid()}, up $up s, port ${fronts.httpPort}, mode ${settings.mode()}, ")
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")

@@ -25,6 +25,7 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
+import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -123,13 +124,15 @@ internal class Worker(
                 stats.close()
             }
         )
-        fronts.listenUnix(home.socket)
         try {
             fronts.listenHttp(home.httpPort())
-        } catch (failure: Exception) {
+        } catch (failure: IOException) {
             log.failure("http listener", failure)
+            System.err.println("entangler: port ${home.httpPort()} is taken, perhaps by another installation's worker. $PORT_ADVICE")
+            exitProcess(1)
         }
-        log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort ?: "none"}")
+        fronts.listenUnix(home.socket)
+        log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort}")
         while (true) {
             Thread.ofVirtual().name("updates").start(updates::refresh)
             Thread.sleep(HOUSEKEEPING)
@@ -171,6 +174,7 @@ internal class Worker(
 }
 
 private const val RESULTS_IN_MEMORY = 4_000
+private const val PORT_ADVICE = "Stop that, or name another port in var/port."
 private const val MEGABYTE = 1024 * 1024
 private val HOUSEKEEPING = Duration.ofSeconds(30)
 private val STATS_EVERY = Duration.ofMinutes(10)

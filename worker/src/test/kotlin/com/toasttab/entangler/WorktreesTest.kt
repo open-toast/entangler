@@ -93,6 +93,21 @@ class WorktreesTest {
     }
 
     @Test
+    fun `matches no checkout for file symlinks or paths through symlinks that leave the checkout`() {
+        val outside = base.resolve("outside").createDirectories()
+        outside.resolve("Elsewhere.kt").writeText("class Elsewhere\n")
+        main.resolve("app/src").createDirectories()
+        Files.createSymbolicLink(main.resolve("app/src/Linked.kt"), outside.resolve("Elsewhere.kt"))
+        Files.createSymbolicLink(main.resolve("vendor"), outside)
+        Files.createSymbolicLink(main.resolve("alias"), main.resolve("app"))
+
+        assertThat(worktrees.find(main.resolve("app/src/Linked.kt"))).isNull()
+        assertThat(worktrees.find(main.resolve("vendor/Elsewhere.kt"))).isNull()
+        assertThat(worktrees.at(main.resolve("vendor"))).isNull()
+        assertThat(worktrees.find(main.resolve("alias/src/A.kt"))!!.second).isEqualTo("app/src/A.kt")
+    }
+
+    @Test
     fun `ignores checkouts without a Gradle wrapper`() {
         val plain = base.resolve("plain")
         plain.resolve(".git").createDirectories()

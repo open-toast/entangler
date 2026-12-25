@@ -4,6 +4,8 @@ home=$(cd "$(dirname "$0")/.." && pwd -P)
 socket="$home/var/run/worker.sock"
 # Paths are sent after tabs, so that the worker takes one with a space in it as one word.
 tab=$(printf '\t')
+newline='
+'
 
 send() {
     nc -U "$socket" 2>/dev/null
@@ -45,11 +47,14 @@ start_worker() {
     GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
         -cp "$home/build/dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$home/var/log/worker.out" 2>&1 </dev/null &
+    worker=$!
     tries=0
     while [ "$tries" -lt 150 ]; do
         if printf 'CMD ping\n' | send >/dev/null; then
             return 0
         fi
+        # A process that is gone either found another worker running, which answers shortly, or could not start.
+        kill -0 "$worker" 2>/dev/null || tries=$((tries + 4))
         tries=$((tries + 1))
         sleep 0.1
     done
@@ -131,6 +136,12 @@ case "${1:-}" in
             case "$file" in
                 /*) ;;
                 *) file="$PWD/$file" ;;
+            esac
+            case "$file" in
+                *"$tab"* | *"$newline"*)
+                    echo "entangler: a path with a tab or a line break in it cannot be sent to the worker: $file" >&2
+                    exit 2
+                    ;;
             esac
             files="$files$tab$file"
         done

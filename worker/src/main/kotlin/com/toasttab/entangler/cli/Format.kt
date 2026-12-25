@@ -30,6 +30,9 @@ internal class Format(
             }
         val changed = done.content != content
         if (changed) {
+            if (runCatching { file.readText() }.getOrNull() != content) {
+                return "$relPath: changed while it was being formatted, so it was left as it is. Run the command again.\n"
+            }
             file.writeText(done.content)
         }
         if (done.uncorrected.isNotEmpty()) {
