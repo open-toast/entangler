@@ -65,7 +65,7 @@ internal object Report {
                     val time = Instant.ofEpochMilli(event.long("at") ?: 0).toString().take(16)
                     append("  %4d %s, last %s in %s\n".format(group.size, what, time, analysis.str("file")))
                 }
-            append("\nfindings told to the agent: ${told.size}, withheld for compile errors: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
+            append("\nfindings told to the agent: ${told.size}, withheld as unreliable: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
             told.groupingBy {
                 "${it.str("analyzer")} ${it.str("rule")}"
             }.eachCount().entries.sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }

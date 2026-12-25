@@ -70,17 +70,31 @@ internal class Worktrees {
         roots.get(directory.toAbsolutePath().normalize(), ::checkout).takeIf { it != NOWHERE }?.let(::worktree)
 
     fun concerned(command: String, directory: Path?): List<Worktree> {
-        val expanded = command.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
+        val expanded = expand(command)
         val named = PATHS.findAll(expanded).mapNotNull { path -> runCatching { at(Path.of(path.value)) }.getOrNull() }.distinct().toList()
         if (named.isNotEmpty() || directory == null) {
             return named
         }
-        val into = CHANGE.find(expanded)?.groupValues?.get(1)?.trim('"', '\'')
-        if (into != null && SHELL_ONLY.containsMatchIn(into)) {
-            return emptyList()
-        }
-        return listOfNotNull(runCatching { at(if (into == null) directory else directory.resolve(into)) }.getOrNull())
+        return visits(expanded, directory).orEmpty().mapNotNull { runCatching { at(it) }.getOrNull() }.distinct()
     }
+
+    fun ranIn(command: String, directory: Path): Worktree? =
+        visits(expand(command), directory)?.map { runCatching { at(it) }.getOrNull() }?.distinct()?.singleOrNull()
+
+    private fun visits(command: String, directory: Path): List<Path>? {
+        val visited = mutableListOf<Path>()
+        for (change in CHANGE.findAll(command)) {
+            val into = change.groupValues[2].trim('"', '\'')
+            if (change.groupValues[1] != "cd" || SHELL_ONLY.containsMatchIn(into)) {
+                return null
+            }
+            visited.add((visited.lastOrNull() ?: directory).resolve(into).normalize())
+        }
+        return visited.ifEmpty { listOf(directory) }
+    }
+
+    private fun expand(command: String): String =
+        command.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
 
     private fun checkout(start: Path): Path {
         var directory: Path? = start
@@ -112,6 +126,6 @@ private val CHECKOUTS = Duration.ofMinutes(1)
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
 
-private val CHANGE = Regex("""(?:^|[;&|(])\s*cd\s+([^\s;&|()<>]+)""")
+private val CHANGE = Regex("""(?:^|[;&|(\n])\s*(cd|pushd|popd)\b[ \t]*([^\s;&|()<>]*)""")
 
-private val SHELL_ONLY = Regex("""^-$|[`$*?\[{~]""")
+private val SHELL_ONLY = Regex("""^-?$|[`$*?\[{~]""")

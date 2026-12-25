@@ -3,6 +3,9 @@ package com.toasttab.entangler.session
 internal fun gradleTasks(command: String): List<String> =
     GRADLE.findAll(command.replace(HEREDOC, " $3\n").replace(QUOTED, " quoted ")).flatMap { invocation ->
         val words = invocation.groupValues[1].split(SPACE).filter(String::isNotEmpty)
+        if (words.any(ELSEWHERE::contains)) {
+            return@flatMap emptyList()
+        }
         words.filterIndexed { index, word -> !word.startsWith("-") && words.getOrNull(index - 1) !in OPTIONS_WITH_A_VALUE && TASK.matches(word) }
     }.filterNot { it == "quoted" }.map { it.substringAfterLast(':') }.toList()
 
@@ -16,6 +19,8 @@ private val SPACE = Regex("""\s+""")
 private val TASK = Regex("""[:A-Za-z][:\w.-]*""")
 private val OPTIONS_WITH_A_VALUE =
     """
-    -p --project-dir -x --exclude-task --tests -I --init-script -g --gradle-user-home -b --build-file -c --settings-file
-    --max-workers --priority --console --warning-mode --project-cache-dir --include-build --configuration --dependency
+    -x --exclude-task --tests -I --init-script -g --gradle-user-home --max-workers --priority --console --warning-mode
+    --project-cache-dir --include-build --configuration --dependency --task
     """.split(SPACE).filter(String::isNotEmpty).toSet()
+
+private val ELSEWHERE = setOf("-p", "--project-dir", "-b", "--build-file", "-c", "--settings-file")

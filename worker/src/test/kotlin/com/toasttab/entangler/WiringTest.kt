@@ -222,6 +222,10 @@ class WiringTest {
     fun `tracks rule configs, baselines, rule sources and files covered by unread formats as task inputs`() {
         val tasks = Synced().wiring.tasks
 
+        assertThat(tasks.alsoReads(setOf("spotless"), listOf("app/src/main/kotlin/A.kt", ".editorconfig"))).isEqualTo(".editorconfig")
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/java/A.java"))).isEqualTo("app/src/main/java/A.java")
+        assertThat(tasks.alsoReads(setOf("detekt"), listOf("app/src/main/java/A.java", ".editorconfig"))).isNull()
+
         assertThat(tasks.alsoReads(setOf("detekt"), listOf("docs/a.md", "config/detekt.yml"))).isEqualTo("config/detekt.yml")
         assertThat(tasks.alsoReads(setOf("detekt-tr"), listOf("config/typed-baseline.xml"))).isEqualTo("config/typed-baseline.xml")
         assertThat(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml"))).isNull()

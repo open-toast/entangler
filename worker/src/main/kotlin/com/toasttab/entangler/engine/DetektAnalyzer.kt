@@ -55,7 +55,7 @@ internal class DetektAnalyzer(
             }
         val classpath = if (full) host.classpath(target) { return it } else null
         val configs = task.configs.map { worktree.root.resolve(it) }.filter(disk::exists)
-        if (configs.isEmpty()) {
+        if (configs.isEmpty() && task.configs.isNotEmpty()) {
             return Plan.Skip("config", "${worktree.root} has none of the configs of ${task.name}")
         }
         val baseline = task.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)

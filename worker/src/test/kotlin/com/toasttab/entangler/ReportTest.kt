@@ -37,7 +37,7 @@ class ReportTest {
             "claude PostToolUse n=2 p50=1.0 p90=1.0 max=3.0",
             "codex PreToolUse n=1 p50=9.0 p90=9.0 max=9.0",
             "lint n=2 cached=1 p50=40.0 p90=40.0 {OK=2}",
-            "findings told to the agent: 1, withheld for compile errors: 2",
+            "findings told to the agent: 1, withheld as unreliable: 2",
             "1 lint NewApi",
             "Gradle asked for tasks the analyzers repeat: 1 times, in 1 of 2 sessions",
             "1 nothing found: detekt lint",

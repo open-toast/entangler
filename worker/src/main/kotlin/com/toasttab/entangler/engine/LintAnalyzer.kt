@@ -115,6 +115,7 @@ internal class LintAnalyzer(
             val config = inputs.config?.let { shadow.mirror(root.resolve(it), it) }
             directoryConfigs(target).forEach { shadow.mirror(root.resolve(it), it) }
             val report = shadow.root.resolve("lint-report.xml")
+            report.deleteIfExists()
             val manifest =
                 classpath.manifest?.let { facts ->
                     shadow.write(
@@ -160,9 +161,7 @@ internal class LintAnalyzer(
                 )
             val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE) { bridge -> bridge.analyze(request) } }
             check(reply.served) { "lint did not analyze the in-memory content" }
-            val issues = if (report.exists()) issues(report, shadow) else null
-            report.deleteIfExists()
-            Report(reply.exit, issues, !reply.reused)
+            Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused)
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {

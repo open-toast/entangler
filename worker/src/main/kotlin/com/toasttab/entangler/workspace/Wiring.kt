@@ -391,7 +391,7 @@ internal class TaskTable(
                 files.getOrPut(BUF) { sortedSetOf() } += listOfNotNull(buf.config?.takeIf { !it.startsWith('/') })
             }
         }
-        files.getOrPut(SPOTLESS) { sortedSetOf() } += states.flatMap { it.local }.mapNotNull(::sourceOf)
+        files.getOrPut(SPOTLESS) { sortedSetOf() } += states.flatMap { it.local }.map { sourceOf(it) ?: it }
         reads =
             files.mapValues { (analyzer, paths) ->
                 paths.map { Tree(it, everything) } +
@@ -516,4 +516,4 @@ private const val PROTO = ".proto"
 internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 private const val COMMON_PER_ANALYZER = 4
 
-private val LINT_ALSO_READS = listOf(".xml", ".toml", ".gradle", ".gradle.kts")
+private val LINT_ALSO_READS = listOf(".java", ".xml", ".toml", ".gradle", ".gradle.kts")
