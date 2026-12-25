@@ -81,7 +81,11 @@ internal class Wirings(
     }
 
     fun peek(worktree: Worktree): Wiring =
-        wiring(worktree, builds(worktree.root).mapNotNull { build -> find(worktree, build).let { (exact, newest) -> exact ?: newest } }) { _, _ -> }
+        views[worktree.root]?.wiring
+            ?: wiring(worktree, builds(worktree.root).mapNotNull { build -> find(worktree, build).let { (exact, newest) -> exact ?: newest } }) { _, _ -> }
+
+    fun exact(worktree: Worktree): Boolean =
+        builds(worktree.root).let { builds -> builds.isNotEmpty() && builds.all { find(worktree, it).first != null } }
 
     fun describe(worktree: Worktree): List<String> =
         builds(worktree.root).map { build ->

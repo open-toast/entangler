@@ -296,7 +296,11 @@ internal class Guidance(
             Checkout(worktree).also {
                 it.commit = readHead(worktree.root)
                 it.repoBaseline = repoChecks.current(worktree, SPECULATIVE, null)
-                warm(worktree)
+                background.execute {
+                    if (wirings.exact(worktree)) {
+                        warm(worktree)
+                    }
+                }
             }
         }
 
