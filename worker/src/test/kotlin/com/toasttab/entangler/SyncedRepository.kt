@@ -42,6 +42,25 @@ internal fun git(root: Path, args: List<String>) {
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
 }
 
+internal fun standIn(root: Path) {
+    root.resolve("gradlew").writeText(GRADLE_STAND_IN)
+    root.resolve("gradlew").toFile().setExecutable(true)
+}
+
+internal fun commitSynced(root: Path, vararg ignored: String) {
+    standIn(root)
+    root.resolve(".gitignore").writeText((listOf("reported/", "runs", ".gradle/", "build/") + ignored).joinToString("") { "$it\n" })
+    git(root, listOf("init", "--quiet"))
+    git(root, listOf("add", "."))
+    git(root, listOf("commit", "--quiet", "-m", "first"))
+}
+
+internal fun linkedTo(main: Path): Worktree {
+    val linked = Files.createTempDirectory("linked").toRealPath().resolve("checkout")
+    git(main, listOf("worktree", "add", "--quiet", "--detach", linked.toString()))
+    return Worktree(linked, Repo(main))
+}
+
 internal class SyncedRepository {
     val base: Path = Files.createTempDirectory("wirings").toRealPath()
     val main: Path = base.resolve("repo").createDirectories()
@@ -51,8 +70,7 @@ internal class SyncedRepository {
     init {
         listOf(home.logs, home.scratch).forEach { it.createDirectories() }
         git(main, listOf("init", "--quiet"))
-        main.resolve("gradlew").writeText(GRADLE_STAND_IN)
-        main.resolve("gradlew").toFile().setExecutable(true)
+        standIn(main)
         main.resolve("settings.gradle").writeText("include ':app'\n")
         main.resolve("build.gradle").writeText("// root\n")
         main.resolve("app").createDirectories()
@@ -101,10 +119,7 @@ internal class SyncedRepository {
         wirings.of(worktree).at("app")?.lint?.agp
 
     fun await(count: Int) {
-        val deadline = System.currentTimeMillis() + 20_000
-        while (models().size < count && System.currentTimeMillis() < deadline) {
-            Thread.sleep(50)
-        }
+        await { models().size >= count }
         assertThat(models().size).isEqualTo(count)
     }
 }

@@ -157,24 +157,13 @@ internal class FormattedRepository {
     val host: Host
 
     init {
-        val root = build.root
         build.sync().build()
-        root.resolve("gradlew").writeText(GRADLE_STAND_IN)
-        root.resolve("gradlew").toFile().setExecutable(true)
-        root.resolve(".gitignore").writeText("reported/\nruns\nbuilt/\n.gradle/\nbuild/\n")
-        git(root, listOf("init", "--quiet"))
-        git(root, listOf("add", "."))
-        git(root, listOf("commit", "--quiet", "-m", "first"))
-        val home = Home(Files.createTempDirectory("formatted-home").toRealPath())
-        listOf(home.logs, home.scratch).forEach { it.createDirectories() }
-        host = hostOver(home, worktree)
+        commitSynced(build.root, "built/")
+        host = hostOf(worktree)
     }
 
-    fun linked(): Worktree {
-        val linked = Files.createTempDirectory("formatted-linked").toRealPath().resolve("checkout")
-        git(build.root, listOf("worktree", "add", "--quiet", "--detach", linked.toString()))
-        return Worktree(linked, Repo(build.root))
-    }
+    fun linked(): Worktree =
+        linkedTo(build.root)
 
     fun target(checkout: Worktree, relPath: String, content: String): Target {
         val file = checkout.root.resolve(relPath)

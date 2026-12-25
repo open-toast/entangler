@@ -36,6 +36,12 @@ internal fun hostOver(home: Home, worktree: Worktree): Host {
     }
 }
 
+internal fun hostOf(worktree: Worktree): Host {
+    val home = Home(Files.createTempDirectory("home").toRealPath())
+    listOf(home.logs, home.scratch).forEach { it.createDirectories() }
+    return hostOver(home, worktree)
+}
+
 internal class SyncedEngine(
     rootProject: String,
     app: String,

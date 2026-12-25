@@ -92,6 +92,7 @@ class GuidanceTest {
             disk
         ) {
         }
+    private val events = EventLog(home.logs)
     private val guidance =
         Guidance(
             Worktrees(),
@@ -99,7 +100,7 @@ class GuidanceTest {
             scheduler,
             RepoChecks(host, Pool("repo-check", 1) { _, _ -> }),
             Sessions(TimeUnit.HOURS.toMillis(1), Ticker.systemTicker()),
-            EventLog(home.logs),
+            events,
             settings,
             metrics,
             home.launcher,
@@ -124,11 +125,7 @@ class GuidanceTest {
 
     private fun letSync() {
         go.writeText("")
-        val deadline = System.currentTimeMillis() + 20_000
-        while (wirings.of(synced.worktree).models.isEmpty() && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
-        }
-        assertThat(wirings.of(synced.worktree).models).isNotEmpty()
+        await { wirings.of(synced.worktree).models.isNotEmpty() }
     }
 
     @Test
@@ -168,5 +165,17 @@ class GuidanceTest {
         val prompted = parseObject(hook("UserPromptSubmit"))!!.obj("hookSpecificOutput")!!.str("additionalContext")
 
         assertThat(prompted).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
+    }
+
+    @Test
+    fun `sends no guidance and records nothing when the mode is off`() {
+        go.writeText("")
+        wirings.sync(synced.worktree)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        settings.mode("off")
+
+        assertThat(hook("PostToolUse", EDIT)).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(events.file.exists()).isFalse()
     }
 }

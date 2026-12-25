@@ -50,12 +50,4 @@ class ToolchainTest {
         await { toolchain.tool(Tool.DETEKT, VERSION) != null }
         assertThat(directory.resolve("second.jar").exists()).isTrue()
     }
-
-    private fun await(done: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 20_000
-        while (!done() && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
-        }
-        assertThat(done()).isTrue()
-    }
 }

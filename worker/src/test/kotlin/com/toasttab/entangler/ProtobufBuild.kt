@@ -124,25 +124,14 @@ internal class ProtobufRepository {
     val host: Host
 
     init {
-        val root = build.root
         build.sync().build()
-        root.resolve("gradlew").writeText(GRADLE_STAND_IN)
-        root.resolve("gradlew").toFile().setExecutable(true)
-        root.resolve(".gitignore").writeText("reported/\nruns\n.gradle/\nbuild/\n")
-        git(root, listOf("init", "--quiet"))
-        git(root, listOf("add", "."))
-        git(root, listOf("commit", "--quiet", "-m", "first"))
-        root.resolve("$EXTRACTED/acme/shared/v1").createDirectories().resolve("shared.proto").writeText(protobuf("shared", "Shared"))
-        val home = Home(Files.createTempDirectory("protobuf-home").toRealPath())
-        listOf(home.logs, home.scratch).forEach { it.createDirectories() }
-        host = hostOver(home, worktree)
+        commitSynced(build.root)
+        build.root.resolve("$EXTRACTED/acme/shared/v1").createDirectories().resolve("shared.proto").writeText(protobuf("shared", "Shared"))
+        host = hostOf(worktree)
     }
 
-    fun linked(): Worktree {
-        val linked = Files.createTempDirectory("protobuf-linked").toRealPath().resolve("checkout")
-        git(build.root, listOf("worktree", "add", "--quiet", "--detach", linked.toString()))
-        return Worktree(linked, Repo(build.root))
-    }
+    fun linked(): Worktree =
+        linkedTo(build.root)
 
     fun target(relPath: String, content: String, checkout: Worktree = worktree): Target =
         Target(checkout, relPath, content)
