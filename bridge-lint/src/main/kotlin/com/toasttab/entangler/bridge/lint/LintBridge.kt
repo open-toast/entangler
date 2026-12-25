@@ -2,12 +2,14 @@ package com.toasttab.entangler.bridge.lint
 
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
+import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
+import com.toasttab.entangler.bridge.Reply
+import com.toasttab.entangler.bridge.Request
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
-import java.util.function.Function
 import kotlin.concurrent.withLock
 
 /**
@@ -26,7 +28,7 @@ import kotlin.concurrent.withLock
  * at most `keep` remain. Set it to `count` to get the number of live environments.
  */
 class LintBridge :
-    Function<Map<String, Any?>, Map<String, Any?>>,
+    Bridge,
     AutoCloseable {
     private val seats =
         Places<Seat>(System::nanoTime) { seat ->
@@ -38,7 +40,7 @@ class LintBridge :
         EventThread.retire()
     }
 
-    override fun apply(request: Map<String, Any?>): Map<String, Any?> =
+    override fun apply(request: Request): Reply =
         when (request["command"]) {
             "trim" -> mapOf("closed" to seats.trim(request["idleMillis"] as Long, request["keep"] as Int))
             "count" -> mapOf("count" to seats.all().count { it.environment != null })
@@ -50,7 +52,7 @@ class LintBridge :
         UastEnvironment.disposeApplicationEnvironment()
     }
 
-    private fun analyze(request: Map<String, Any?>): Map<String, Any?> {
+    private fun analyze(request: Request): Reply {
         val seat = seats.enter(request["environment"] as String) { Seat(request["environment"] as String) }
         try {
             return seat.turn.withLock {

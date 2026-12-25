@@ -13,7 +13,7 @@ Steps are kept between requests by step, checkout and the files they read, and a
 
 ## Protocol
 
-The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside the class loader that holds Spotless.
+The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, inside the class loader that holds Spotless. Both are `Map<String, Any?>` with values of JDK types, the only classes the worker and a bridge share.
 
 | Request keys | Meaning |
 |---|---|

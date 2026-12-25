@@ -34,6 +34,9 @@ sourceSets {
 }
 
 kotlin {
+    sourceSets.main {
+        kotlin.srcDir(rootProject.file("bridge-protocol/src/main/kotlin"))
+    }
     target {
         compilations.getByName("benchmarks").associateWith(compilations.getByName("main"))
     }

@@ -6,7 +6,7 @@ Syntax-only setups can serve overlapping requests; type-aware requests for one s
 
 ## Protocol
 
-The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside detekt's class loader.
+The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, inside detekt's class loader. Both are `Map<String, Any?>` with values of JDK types, the only classes the worker and a bridge share.
 
 | Request keys | Meaning |
 |---|---|

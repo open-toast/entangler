@@ -1,6 +1,7 @@
 package com.toasttab.entangler.bridge.detekt
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.bridge.Request
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,7 +42,7 @@ class RebuiltJarTest {
 
 private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
 
-private fun request(setup: String, base: Path, jar: Path, content: String): Map<String, Any?> =
+private fun request(setup: String, base: Path, jar: Path, content: String): Request =
     mapOf(
         "setup" to setup,
         "limit" to 4,

@@ -23,7 +23,7 @@ plugins {
 val lintConfig = LintKotlinConfig.defaults
 lintKotlin(
     lintConfig.copy(
-        kotlinTargets = lintConfig.kotlinTargets + "bridge-shared/src/**/*.kt",
+        kotlinTargets = lintConfig.kotlinTargets + "bridge-protocol/src/**/*.kt" + "bridge-shared/src/**/*.kt",
         editorConfigOverride = lintConfig.editorConfigOverride + ("max_line_length" to 145),
     )
 )

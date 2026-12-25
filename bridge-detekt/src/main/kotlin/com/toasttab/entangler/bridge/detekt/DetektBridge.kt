@@ -4,11 +4,14 @@ import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.impl.PsiFileFactoryImpl
 import com.intellij.testFramework.LightVirtualFile
+import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
 import com.toasttab.entangler.bridge.RebuiltJars
+import com.toasttab.entangler.bridge.Reply
+import com.toasttab.entangler.bridge.Request
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer
@@ -42,7 +45,6 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
-import java.util.function.Function
 import kotlin.concurrent.withLock
 
 /**
@@ -64,7 +66,7 @@ import kotlin.concurrent.withLock
  * recently used until at most `keep` remain. Set it to `count` to get the number of open setups of that kind.
  */
 class DetektBridge :
-    Function<Map<String, Any?>, Map<String, Any?>>,
+    Bridge,
     AutoCloseable {
     private val lightSlots = Places(System::nanoTime, ::dispose)
     private val fullSlots = Places(System::nanoTime, ::dispose)
@@ -74,7 +76,7 @@ class DetektBridge :
         EventThread.retire()
     }
 
-    override fun apply(request: Map<String, Any?>): Map<String, Any?> =
+    override fun apply(request: Request): Reply =
         when (request["command"]) {
             "trim" -> mapOf("closed" to slots(request).trim(request["idleMillis"] as Long, request["keep"] as Int))
             "count" -> mapOf("count" to slots(request).all().size)
@@ -86,10 +88,10 @@ class DetektBridge :
         fullSlots.close()
     }
 
-    private fun slots(request: Map<String, Any?>): Places<Slot> =
+    private fun slots(request: Request): Places<Slot> =
         if (request["full"] == true) fullSlots else lightSlots
 
-    private fun analyze(request: Map<String, Any?>): Map<String, Any?> {
+    private fun analyze(request: Request): Reply {
         val slots = slots(request)
         val slot = slots.enter(request.text("setup")) { Slot(request.text("setup")) }
         var full: Setup? = null
@@ -129,7 +131,7 @@ class DetektBridge :
             setup.run(target)
         }
 
-    private fun create(request: Map<String, Any?>): Setup {
+    private fun create(request: Request): Setup {
         val plugins = plugins(request)
         try {
             RebuiltJars.forget(request.texts("classpath"))
@@ -140,7 +142,7 @@ class DetektBridge :
         }
     }
 
-    private fun plugins(request: Map<String, Any?>): PluginLoader? {
+    private fun plugins(request: Request): PluginLoader? {
         val jars = request.texts("plugins")
         if (jars.isEmpty()) {
             return null
@@ -219,7 +221,7 @@ private class Slot(
 }
 
 private class Setup(
-    request: Map<String, Any?>,
+    request: Request,
     val plugins: PluginLoader?
 ) : AutoCloseable {
     val full = request["full"] == true
@@ -317,13 +319,13 @@ private object Discard : Appendable {
         this
 }
 
-private fun Map<String, Any?>.text(key: String): String =
+private fun Request.text(key: String): String =
     this[key] as String
 
-private fun Map<String, Any?>.texts(key: String): List<String> =
+private fun Request.texts(key: String): List<String> =
     (this[key] as? List<*>).orEmpty().map { it as String }
 
-private fun Map<String, Any?>.pairs(key: String): List<Pair<String, String>> =
+private fun Request.pairs(key: String): List<Pair<String, String>> =
     (this[key] as? List<*>).orEmpty().map { (it as List<*>).let { pair -> pair[0] as String to pair[1] as String } }
 
 private val WORKAROUND_CONFIGURATION =

@@ -6,7 +6,7 @@ Runs lint's command-line flow for one Kotlin file while retaining the UAST compi
 
 ## Protocol
 
-The bridge implements `Function<Map<String, Any?>, Map<String, Any?>>` inside lint's class loader.
+The bridge implements `Bridge`, a `Function` from a `Request` to a `Reply`, inside lint's class loader. Both are `Map<String, Any?>` with values of JDK types, the only classes the worker and a bridge share.
 
 | Request keys | Meaning |
 |---|---|

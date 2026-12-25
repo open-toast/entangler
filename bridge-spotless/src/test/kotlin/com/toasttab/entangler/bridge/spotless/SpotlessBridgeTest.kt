@@ -6,6 +6,7 @@ import com.diffplug.spotless.generic.EndWithNewlineStep
 import com.diffplug.spotless.generic.ReplaceRegexStep
 import com.diffplug.spotless.generic.TrimTrailingWhitespaceStep
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.bridge.Reply
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -62,12 +63,12 @@ private fun step(made: FormatterStep, local: Map<String, String> = emptyMap()): 
     return mapOf("name" to made.name, "id" to made.name, "bytes" to bytes.toByteArray(), "local" to local)
 }
 
-private fun ask(content: String, steps: List<Map<String, Any?>>, root: Path = Path.of("/checkout"), ending: String = "\n"): Map<String, Any?> =
+private fun ask(content: String, steps: List<Map<String, Any?>>, root: Path = Path.of("/checkout"), ending: String = "\n"): Reply =
     SpotlessBridge().apply(
         mapOf("content" to content, "path" to "$root/src/A.kt", "root" to root.toString(), "ending" to ending, "steps" to steps)
     )
 
-private fun Map<String, Any?>.list(key: String): List<*> =
+private fun Reply.list(key: String): List<*> =
     this[key] as List<*>
 
 class SpotlessBridgeTest {

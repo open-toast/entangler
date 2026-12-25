@@ -1,11 +1,13 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.bridge.Bridge
+import com.toasttab.entangler.bridge.Reply
+import com.toasttab.entangler.bridge.Request
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
 import java.io.File
 import java.nio.file.Path
-import java.util.function.Function
 
 internal class DetektAnalyzer(
     override val id: String,
@@ -105,9 +107,9 @@ internal class DetektAnalyzer(
     override fun kept(): String =
         "${command(mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
 
-    private fun command(request: Map<String, Any?>): List<Map<String, Any?>> =
+    private fun command(request: Request): List<Reply> =
         loaders.all().map { hosted ->
-            withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
+            withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
         }
 
     private fun bridgeOrCli(inputs: Inputs): Verdict =
@@ -175,7 +177,7 @@ internal class DetektAnalyzer(
             )
         val hosted = loaders.get(inputs.toolClasspath, emptyList())
         val reply =
-            withContextLoader(hosted.loader) { hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE).apply(request) }
+            withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
         val findings =
             (reply["issues"] as List<*>).map { it as List<*> }
                 .filter { it[4] == "Error" && it[5] == "false" }

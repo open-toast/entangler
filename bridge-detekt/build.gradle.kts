@@ -32,6 +32,7 @@ tasks.test {
 
 kotlin {
     sourceSets.main {
+        kotlin.srcDir(rootProject.file("bridge-protocol/src/main/kotlin"))
         kotlin.srcDir(rootProject.file("bridge-shared/src/main/kotlin"))
     }
     compilerOptions {

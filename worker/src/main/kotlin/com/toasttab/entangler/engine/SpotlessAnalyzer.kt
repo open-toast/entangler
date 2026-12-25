@@ -1,10 +1,10 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.SpotlessFormat
 import com.toasttab.entangler.workspace.StepState
 import java.nio.file.Path
-import java.util.function.Function
 import kotlin.io.path.name
 
 internal class SpotlessAnalyzer(
@@ -127,7 +127,7 @@ internal class SpotlessAnalyzer(
 
     private fun run(setup: Setup, format: Format, target: Target, content: String): Result {
         val hosted = loaders.get(setup.loaded, emptyList(), setup.rules)
-        val bridge = hosted.part<Function<Map<String, Any?>, Map<String, Any?>>>("bridge", BRIDGE)
+        val bridge = hosted.part<Bridge>("bridge", BRIDGE)
         val request =
             mapOf(
                 "content" to content,
