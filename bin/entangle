@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/dash
 # Talks to the one warm worker over its Unix socket and starts it when it is not running.
 home=$(cd "$(dirname "$0")/.." && pwd -P)
 socket="$home/var/run/worker.sock"

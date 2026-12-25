@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/dash
 # MCP stdio server for Codex: one long-lived connection to the warm worker, so a hook costs no process start.
 home=$(cd "$(dirname "$0")/.." && pwd -P)
 "$home/bin/entangle" start >/dev/null 2>&1
