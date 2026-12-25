@@ -64,9 +64,8 @@ A command that asks for one anyway still runs unchanged. The reply adds what the
 | Part | What it does |
 |---|---|
 | `Scheduler` | Plans each analyzer that covers the file, in the order `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`. Identical requests share one run |
-| `Pool` | A fixed-size Java executor that picks the most urgent queued job whose lane is free |
+| `Pool` | A fixed-size Java executor that runs jobs oldest first, never two of one lane at once |
 | Lanes | A lane is state that only one job may use at a time: each detekt type-resolution setup and each lint environment is one. Syntax-only detekt and Spotless have none, and buf starts a process per run. The stock entry points, used after a bridge fails, run one at a time per analyzer |
-| Priorities | Urgent: content a session wrote or is about to write, the note about Gradle tasks, and `check`, `format` and `verify`. Speculative: a file the agent only read, and the warm-up at a session's first event in a checkout. A speculative job turns urgent when an urgent request needs the same result. Speculative work that is not cached is skipped while more than 48 jobs are queued |
 
 A result is keyed by a hash of the worker build, the analyzer, its planned inputs (jars, rules, configuration, baseline and classpath), the file's relative path and its content, so worktrees with the same inputs share results. Caffeine keeps 4,000 results in memory in front of a SQLite store of at most 200,000 rows. Writes are batched on their own thread, reads borrow a connection, and failed results are not stored.
 
@@ -157,11 +156,11 @@ That merges the last six hours and prints count, mean, p50, p90, p99 and maximum
 | `hook µs` by harness and event | Time inside the worker for a hook, without transport or process starts |
 | `analysis µs` by analyzer, outcome and whether the compiler session was cached | Analyzer run time, including building a compiler session |
 | `plan µs` by analyzer | Working out an analyzer's inputs before it runs |
-| `wait for a thread µs` by analyzer and priority | Time queued |
+| `wait for a thread µs` by analyzer | Time queued |
 | `requests` by analyzer and source | Whether an answer came from memory, a shared run, disk or a new run, or was skipped |
-| `sessions built` by analyzer, reason and need | Why a compiler session was built (`first use`, `inputs changed`, `closed idle`, `evicted`) and whether a hook was waiting for it |
+| `sessions built` by analyzer and reason | Why a compiler session was built: `first use`, `inputs changed`, `closed idle` or `evicted` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the reply after an edit |
-| `gap before an urgent check ms`, `jobs waiting at an urgent check` | How idle or how backed up the worker was |
+| `gap before a check ms`, `jobs waiting at a check` | How idle or how backed up the worker was |
 | `sessions active within a minute`, `content bytes` | Load |
 | `tree state after a shell command µs`, `tree state at stop µs` | Git scanning |
 | `findings told` by analyzer | Findings reported per event |

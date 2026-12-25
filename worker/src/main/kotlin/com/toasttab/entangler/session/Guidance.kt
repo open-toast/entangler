@@ -6,11 +6,9 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.SPECULATIVE
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
-import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.workspace.SPOTLESS
@@ -191,7 +189,7 @@ internal class Guidance(
             val located = worktrees.find(file)
             val content = read(file)
             if (located != null && content != null && file !in session.files) {
-                scheduler.submit(Target(located.first, located.second, content), SPECULATIVE)
+                scheduler.submit(Target(located.first, located.second, content))
             }
         }
         var edited = false
@@ -331,7 +329,7 @@ internal class Guidance(
     private fun warm(worktree: Worktree) {
         val relPath = lastAnalyzed[worktree.repo.main] ?: return
         val content = read(worktree.root.resolve(relPath)) ?: return
-        scheduler.submit(Target(worktree, relPath, "$content\n// warm-up ${System.nanoTime()}\n"), SPECULATIVE)
+        scheduler.submit(Target(worktree, relPath, "$content\n// warm-up ${System.nanoTime()}\n"))
     }
 
     private fun look(session: Session, checkout: Checkout) {
@@ -488,8 +486,8 @@ internal class Guidance(
             sources.mapNotNull { relPath ->
                 read(root.resolve(relPath))?.let { content ->
                     val now = Target(worktree, relPath, content)
-                    val then = before[relPath]?.let { scheduler.submit(Target(worktree, relPath, it), URGENT, started) }
-                    Triple(relPath, Snapshot(content, now.hash, wirings.of(worktree), scheduler.submit(now, URGENT, started)), then)
+                    val then = before[relPath]?.let { scheduler.submit(Target(worktree, relPath, it), started) }
+                    Triple(relPath, Snapshot(content, now.hash, wirings.of(worktree), scheduler.submit(now, started)), then)
                 }
             }
         val deadline = System.nanoTime() + settings.taskWaitMillis * 1_000_000
@@ -578,7 +576,7 @@ internal class Guidance(
         val target = Target(state.worktree, state.relPath, content)
         lastAnalyzed[state.worktree.repo.main] = state.relPath
         val wiring = wirings.of(state.worktree)
-        return Snapshot(content, target.hash, wiring, scheduler.submit(target, URGENT))
+        return Snapshot(content, target.hash, wiring, scheduler.submit(target))
     }
 
     private fun read(file: Path): String? =

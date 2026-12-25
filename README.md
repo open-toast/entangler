@@ -97,7 +97,7 @@ flowchart TB
         SOCK["Unix socket"]
         GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
         SCHED["Scheduler<br/>cached results, identical requests share one run"]
-        POOL["Pool<br/>checks of edits ahead of checks of reads,<br/>one job at a time per compiler session"]
+        POOL["Pool<br/>one job at a time per compiler session"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
             SP["Spotless bridge<br/>the build's own steps and libraries"]
             DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions"]

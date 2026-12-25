@@ -2,8 +2,6 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Pool
-import com.toasttab.entangler.engine.SPECULATIVE
-import com.toasttab.entangler.engine.URGENT
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,7 +24,7 @@ class PoolTest {
 
         repeat(400) { index ->
             val lane = "lane-${index % 4}"
-            pool.submit(URGENT, lane) {
+            pool.submit(lane) {
                 val inLane = running.computeIfAbsent(lane) { AtomicInteger() }
                 if (inLane.incrementAndGet() > 1) {
                     overlaps.incrementAndGet()
@@ -48,7 +46,7 @@ class PoolTest {
         val done = CountDownLatch(4)
 
         repeat(4) { index ->
-            pool.submit(URGENT, "lane-$index") {
+            pool.submit("lane-$index") {
                 together.countDown()
                 if (together.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
                     done.countDown()
@@ -60,15 +58,15 @@ class PoolTest {
     }
 
     @Test
-    fun `urgent jobs run before speculative jobs queued earlier`() {
+    fun `jobs waiting for a thread start in submission order`() {
         val pool = pool(1)
         val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
         val done = CountDownLatch(3)
-        pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
+        pool.submit(null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
 
-        listOf("first" to SPECULATIVE, "second" to SPECULATIVE, "urgent" to URGENT).forEach { (name, priority) ->
-            pool.submit(priority, null) {
+        listOf("first" to null, "second" to "lane", "third" to null).forEach { (name, lane) ->
+            pool.submit(lane) {
                 order += name
                 done.countDown()
             }
@@ -76,31 +74,7 @@ class PoolTest {
         gate.countDown()
 
         assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
-        assertThat(order).containsExactly("urgent", "first", "second").inOrder()
-    }
-
-    @Test
-    fun `a promoted job runs ahead of earlier jobs`() {
-        val pool = pool(1)
-        val order = CopyOnWriteArrayList<String>()
-        val gate = CountDownLatch(1)
-        val done = CountDownLatch(2)
-        pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
-        pool.submit(SPECULATIVE, null) {
-            order += "first"
-            done.countDown()
-        }
-        val second =
-            pool.submit(SPECULATIVE, null) {
-                order += "second"
-                done.countDown()
-            }
-
-        pool.promote(second, URGENT)
-        gate.countDown()
-
-        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
-        assertThat(order).containsExactly("second", "first").inOrder()
+        assertThat(order).containsExactly("first", "second", "third").inOrder()
     }
 
     @Test
@@ -109,13 +83,13 @@ class PoolTest {
         val gate = CountDownLatch(1)
         val behind = CountDownLatch(1)
         val done = CountDownLatch(2)
-        pool.submit(URGENT, "lane") {
+        pool.submit("lane") {
             gate.await(WAIT_SECONDS, TimeUnit.SECONDS)
             done.countDown()
         }
-        pool.submit(URGENT, "lane") { done.countDown() }
+        pool.submit("lane") { done.countDown() }
 
-        pool.submit(URGENT, null) { behind.countDown() }
+        pool.submit(null) { behind.countDown() }
 
         assertThat(behind.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
         gate.countDown()
@@ -123,15 +97,15 @@ class PoolTest {
     }
 
     @Test
-    fun `urgent jobs pass queued speculative jobs in the same lane`() {
-        val pool = pool(1)
+    fun `jobs waiting for a lane run in submission order`() {
+        val pool = pool(2)
         val order = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
-        val done = CountDownLatch(2)
-        pool.submit(URGENT, null) { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
+        val done = CountDownLatch(3)
+        pool.submit("lane") { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
 
-        listOf("speculative" to SPECULATIVE, "urgent" to URGENT).forEach { (name, priority) ->
-            pool.submit(priority, "lane") {
+        listOf("first", "second", "third").forEach { name ->
+            pool.submit("lane") {
                 order += name
                 done.countDown()
             }
@@ -139,29 +113,7 @@ class PoolTest {
         gate.countDown()
 
         assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
-        assertThat(order).containsExactly("urgent", "speculative").inOrder()
-    }
-
-    @Test
-    fun `a promoted job runs first among jobs waiting in its lane`() {
-        val pool = pool(2)
-        val order = CopyOnWriteArrayList<String>()
-        val gate = CountDownLatch(1)
-        val done = CountDownLatch(3)
-        pool.submit(URGENT, "lane") { gate.await(WAIT_SECONDS, TimeUnit.SECONDS) }
-        val jobs =
-            listOf("first", "second", "third").map { name ->
-                pool.submit(SPECULATIVE, "lane") {
-                    order += name
-                    done.countDown()
-                }
-            }
-
-        pool.promote(jobs[2], URGENT)
-        gate.countDown()
-
-        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
-        assertThat(order).containsExactly("third", "first", "second").inOrder()
+        assertThat(order).containsExactly("first", "second", "third").inOrder()
     }
 
     @Test
@@ -170,15 +122,15 @@ class PoolTest {
         val started = CountDownLatch(1)
         val gate = CountDownLatch(1)
         val done = CountDownLatch(4)
-        pool.submit(URGENT, "lane") {
+        pool.submit("lane") {
             started.countDown()
             gate.await(WAIT_SECONDS, TimeUnit.SECONDS)
             done.countDown()
         }
         assertThat(started.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
 
-        repeat(2) { pool.submit(URGENT, "lane") { done.countDown() } }
-        pool.submit(URGENT, null) { done.countDown() }
+        repeat(2) { pool.submit("lane") { done.countDown() } }
+        pool.submit(null) { done.countDown() }
 
         assertThat(pool.backlog()).isEqualTo(3)
         gate.countDown()

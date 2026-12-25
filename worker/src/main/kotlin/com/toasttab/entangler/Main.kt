@@ -18,7 +18,6 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.URGENT
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.session.EventLog
@@ -235,7 +234,7 @@ internal class Worker(
         val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
-        val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify), URGENT)
+        val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify))
         return buildString {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
@@ -251,7 +250,7 @@ internal class Worker(
         val (worktree, relPath) = worktrees.find(Path.of(path))
             ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
         val start = System.nanoTime()
-        val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
+        val analyses = scheduler.submit(Target(worktree, relPath, content))
         val planned = System.nanoTime()
         val finished = ConcurrentHashMap<String, Long>()
         analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = System.nanoTime() } }

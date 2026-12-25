@@ -1,7 +1,6 @@
 package com.toasttab.entangler
 
 import com.toasttab.entangler.engine.Pool
-import com.toasttab.entangler.engine.URGENT
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.State
@@ -30,7 +29,7 @@ class PoolBenchmark {
 
     private fun submit(lane: String?): CompletableFuture<Int> {
         val done = CompletableFuture<Int>()
-        pool.submit(URGENT, lane) { done.complete(1) }
+        pool.submit(lane) { done.complete(1) }
         return done
     }
 }
