@@ -3,8 +3,9 @@
 usage: regression/agent_session.py <worktree> [--harness claude|codex] [--command <executable>] [--model <name>] [--transcript <file>]
 
 Starts a headless Claude Code or Codex session in <worktree> with the installed hooks, and asks it to write the scratch file with
-a shell command and to leave it passing the repository's static analysis. Holds when the file the agent leaves has no problems
-and the agent never asked Gradle for the tasks the analyzers repeat, which is what the worker's advice is for.
+a shell command and to leave it passing the repository's static analysis. Holds when the worker heard of the agent's shell
+commands, every analyzer checked the file the agent leaves and found no problems in it, and the agent never asked Gradle for the
+tasks the analyzers repeat, which is what the worker's advice is for.
 
 The agent decides what it does, so this can fail without a regression: read what it did, which --transcript saves as the harness
 printed it, before concluding. Runs only where the harness is installed and signed in, costs a few cents, and needs a worktree
@@ -60,13 +61,15 @@ def main():
         checks.expect(run.returncode == 0 and session is not None, "the %s session ran" % arguments.harness, run.stderr[-600:])
         events = scratch.events_of(session) if session else []
         asked = ["%s: %s" % (event["tasks"]["asked"], event["tasks"]["verdict"]) for event in events if event.get("tasks")]
-        checks.expect(len(events) > 0, "its hook events reached the worker", "none recorded for session %s" % session)
+        heard = sorted({event.get("event") for event in events if event.get("tool")})
+        checks.expect("PostToolUse" in heard, "the worker heard of its shell commands", "tool events recorded for session %s: %s" % (session, heard))
         told = [finding for event in events for finding in event.get("told", [])]
         print("      findings told: %d; stops blocked: %d" % (len(told), sum(1 for event in events if event.get("blocked"))))
         checks.expect(not asked, "the agent did not ask Gradle for the tasks the analyzers repeat", asked)
         report = scratch.launcher("check", path) if os.path.exists(path) else "the agent left no file"
-        findings = [line for line in report.splitlines() if line.startswith("    ")]
-        checks.expect(os.path.exists(path) and not findings and "OK" in report, "the file the agent left has no problems", report)
+        lines, rules = scratch.printed(report)
+        checked = all(" OK " in lines.get(analyzer, "") for analyzer in scratch.ANALYZERS)
+        checks.expect(checked and not any(rules.values()), "every analyzer checked the file the agent left and found no problems", report)
     finally:
         if os.path.exists(path):
             os.remove(path)

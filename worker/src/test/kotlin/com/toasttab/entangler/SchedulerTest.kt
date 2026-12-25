@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,12 +24,16 @@ private const val WARM_UP_RUNS = 3
 
 private class Counting : Analyzer {
     val runs = AtomicInteger()
+    val release = CountDownLatch(1)
     override val id = "counting"
 
     override fun plan(target: Target): Plan =
         Plan.Run("fingerprint", null, null) {
             runs.incrementAndGet()
             Thread.sleep(Duration.ofMillis(2))
+            if ("wait" in target.content) {
+                release.await()
+            }
             check("boom" !in target.content) { "boom" }
             Verdict(Outcome.OK, emptyList())
         }
@@ -81,6 +86,50 @@ class SchedulerTest {
 
         assertThat(failed.outcome).isEqualTo(Outcome.FAILED)
         await { scheduler.underWay() == 0 }
+    }
+
+    @Test
+    fun `reports a run as stalled once it exceeds the time limit`() {
+        val scheduler = scheduler(0) { _, _ -> }
+        val hung = scheduler.submit(target("wait")).getValue("counting")
+
+        await { scheduler.stalled(Duration.ofMillis(50)) != null }
+        assertThat(scheduler.stalled(Duration.ofMillis(50))).isEqualTo("counting on src/A.kt")
+        assertThat(scheduler.stalled(Duration.ofMinutes(5))).isNull()
+
+        counting.release.countDown()
+        hung.join()
+        await { scheduler.underWay() == 0 }
+        assertThat(scheduler.stalled(Duration.ZERO)).isNull()
+    }
+
+    @Test
+    fun `times each warm-up run separately`() {
+        val scheduler = scheduler(300) { _, _ -> }
+        val limit = Duration.ofMillis(400)
+        var stalled: String? = null
+
+        scheduler.submit(target("class A")).getValue("counting").join()
+        while (scheduler.underWay() > 0) {
+            stalled = stalled ?: scheduler.stalled(limit)
+            Thread.sleep(Duration.ofMillis(5))
+        }
+
+        assertThat(counting.runs.get()).isEqualTo(301)
+        assertThat(stalled).isNull()
+    }
+
+    @Test
+    fun `skips warm-up after a failure and repeats the first successful run`() {
+        val scheduler = scheduler(WARM_UP_RUNS) { _, _ -> }
+
+        scheduler.submit(target("boom")).getValue("counting").join()
+        await { scheduler.underWay() == 0 }
+        assertThat(counting.runs.get()).isEqualTo(1)
+
+        scheduler.submit(target("class A")).getValue("counting").join()
+        await { scheduler.underWay() == 0 }
+        assertThat(counting.runs.get()).isEqualTo(2 + WARM_UP_RUNS)
     }
 
     @Test

@@ -245,6 +245,38 @@ class WiringsTest {
     }
 
     @Test
+    fun `discards sync results if a build logic file is deleted during sync`() {
+        val synced = SyncedRepository()
+        synced.main.resolve("gradle/extra.gradle").writeText("// extra\n")
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + "rm \"\$here/gradle/extra.gradle\"\n")
+
+        assertThat(synced.wirings().sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(synced.models()).isEmpty()
+    }
+
+    @Test
+    fun `discards sync results if a version catalog changes during sync`() {
+        val synced = SyncedRepository()
+        val edits = "sleep 0.05\necho '# written while Gradle ran' >> \"\$here/gradle/libs.versions.toml\"\n"
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits)
+
+        assertThat(synced.wirings().sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(synced.models()).isEmpty()
+    }
+
+    @Test
+    fun `settings changes invalidate build logic unless only project includes change`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+
+        synced.main.resolve("settings.gradle").writeText("include ':app'\ninclude(':added')\n")
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+
+        synced.main.resolve("settings.gradle").writeText("includeBuild 'tools'\ninclude ':app'\n")
+        assertThat(synced.wirings().of(synced.worktree).unsynced).containsExactly("")
+    }
+
+    @Test
     fun `concurrent requests for relevant files share one sync`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()

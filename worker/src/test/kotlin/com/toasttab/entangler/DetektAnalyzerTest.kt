@@ -32,14 +32,16 @@ class DetektAnalyzerTest {
     }
 
     @Test
-    fun `uses only the task's configs present in the checkout`() {
-        assertThat(plan(""""config/detekt.yml", "config/more.yml"""", listOf("config/detekt.yml"))).isInstanceOf(Plan.Run::class.java)
+    fun `runs the task with its specified configs`() {
+        val both = listOf("config/detekt.yml", "config/more.yml")
+
+        assertThat(plan(""""config/detekt.yml", "config/more.yml"""", both)).isInstanceOf(Plan.Run::class.java)
     }
 
     @Test
-    fun `skips the task when none of its configs exist in the checkout`() {
-        val skipped = plan(""""config/detekt.yml"""", emptyList()) as Plan.Skip
+    fun `skips the task if any specified config is missing`() {
+        val skipped = plan(""""config/detekt.yml", "config/more.yml"""", listOf("config/detekt.yml")) as Plan.Skip
 
-        assertThat(skipped.reason).contains("has none of the configs of detekt")
+        assertThat(skipped.reason).endsWith("config/more.yml is gone, a config of detekt")
     }
 }

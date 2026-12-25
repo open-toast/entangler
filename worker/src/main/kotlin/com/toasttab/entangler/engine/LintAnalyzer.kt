@@ -2,12 +2,12 @@ package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
+import com.toasttab.entangler.parseXml
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -159,9 +159,7 @@ internal class LintAnalyzer(
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {
         val prefix = "${shadow.root}/"
-        val elements = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(
-            report.toFile()
-        ).documentElement.getElementsByTagName("issue")
+        val elements = parseXml(report).getElementsByTagName("issue")
         return (0 until elements.length).map { elements.item(it) as Element }.map { issue ->
             val location = issue.getElementsByTagName("location").item(0) as? Element
             Issue(

@@ -33,8 +33,13 @@ internal fun ProjectReader.spotless(states: MutableMap<String, String>): Entry? 
             }
             entry["ending"] = (format!!.field("lineEndings") ?: spotless.read<Any>("lineEndings")).toString()
             entry["encoding"] = (format.field("encoding") ?: spotless.read<Any>("encoding")).toString()
-            entry["targets"] = trees(format.field("target"))
-            entry["excluded"] = trees(format.field("targetExclude"))
+            val targets = trees(format.field("target"))
+            val excluded = trees(format.field("targetExclude"))
+            if ((targets + excluded).any { it["inexact"] == true }) {
+                entry.putIfAbsent("unable", "what it covers is narrowed by more than patterns tell")
+            }
+            entry["targets"] = targets
+            entry["excluded"] = excluded
             entry
         }
     return entry("lib" to lib.toList(), "formats" to formats)

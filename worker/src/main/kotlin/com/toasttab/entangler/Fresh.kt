@@ -7,6 +7,8 @@ import java.util.concurrent.Executor
 
 internal val FRESH: Duration = Duration.ofSeconds(1)
 
+internal val UNUSED: Duration = Duration.ofMinutes(30)
+
 internal class Fresh<K : Any, V>(
     interval: Duration
 ) {
@@ -22,11 +24,12 @@ internal class Fresh<K : Any, V>(
 
 internal class Refreshed<K : Any, V : Any>(
     interval: Duration,
+    unused: Duration,
     refresher: Executor,
     read: (K, V?) -> V
 ) {
     private val answers =
-        Caffeine.newBuilder().refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1))).executor(refresher).build(
+        Caffeine.newBuilder().refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1))).expireAfterAccess(unused).executor(refresher).build(
             object : CacheLoader<K, V> {
                 override fun load(key: K): V =
                     read(key, null)

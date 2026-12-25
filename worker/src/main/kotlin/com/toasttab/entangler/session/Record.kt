@@ -34,7 +34,7 @@ internal class Record {
                 put("micros", analysis.took.toMicros())
                 put("cached", analysis.cached)
                 put("findings", analysis.findings.size)
-                put("note", analysis.note)
+                put("note", analysis.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT))
             }
     }
 
@@ -71,3 +71,5 @@ internal class Record {
             )
         }
 }
+
+private const val NOTE_KEPT = 300

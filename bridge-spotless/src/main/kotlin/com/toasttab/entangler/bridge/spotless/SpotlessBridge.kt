@@ -78,8 +78,18 @@ class SpotlessBridge :
         asked.forEachIndexed { index, one ->
             val first = thrown[index]
             val handed = one.file ?: file
-            val failure = if (first == null || saw[index] == content) first else again(one.step, content, handed)
-            val told = if (first == null) reported(one.step, content, handed) else failure?.let(::lintsOf)
+            var failure = if (first == null || saw[index] == content) first else again(one.step, content, handed)
+            val told =
+                if (first == null) {
+                    try {
+                        reported(one.step, content, handed)
+                    } catch (unable: Exception) {
+                        failure = unable
+                        null
+                    }
+                } else {
+                    failure?.let(::lintsOf)
+                }
             when {
                 told != null -> told.forEach { lints += SpotlessLint(it.lineStart, it.shortCode, it.detail.replace('\n', ' ')) }
                 failure != null -> failed += SpotlessFailure(one.name, failure.toString().lineSequence().first())
@@ -100,8 +110,6 @@ class SpotlessBridge :
         try {
             step.lint(content, file).orEmpty()
         } catch (_: LinkageError) {
-            emptyList()
-        } catch (_: Exception) {
             emptyList()
         }
 

@@ -12,6 +12,7 @@ import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import kotlin.io.path.writeText
 
 private val PROJECTS = listOf("service", "local", "schema")
@@ -149,6 +150,23 @@ class BufAnalyzerTest {
         val broken = analyzer.format(repository.target(repository.item("schema"), "syntax = \"proto3\";\nmessage {\n"))
 
         assertThat(assertInstanceOf(Formatting.Unable::class.java, broken).reason).startsWith("buf could not format the file: ")
+    }
+
+    @Test
+    fun `doesn't pass protobuf that buf can lint but can't format`() {
+        val buf = Files.createTempFile("buf", ".sh")
+        buf.writeText("#!/bin/sh\ncat > /dev/null\n[ \"${'$'}1\" = lint ] || { echo 'no formatter here' >&2; exit 1; }\n")
+        val engine =
+            SyncedEngine(
+                """{"path": ":", "dir": "", "script": "build.gradle"}""",
+                """{"path": ":app", "dir": "app", "script": "app/build.gradle", "buf": {"dir": "app", "exe": "$buf", "format": true}}"""
+            )
+        val plan = BufAnalyzer(engine.host).plan(engine.target("app/src/main/proto/item.proto", "syntax = \"proto3\";\n"))
+
+        val verdict = assertInstanceOf(Plan.Run::class.java, plan).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note).contains("no formatter here")
     }
 
     @Test

@@ -86,13 +86,14 @@ internal class BufAnalyzer(
                 )}, so what the file imports from there is missing: build the module once"
             )
         }
-        val unformatted =
-            if (setup.formats && !uncompiled) {
-                formatted(setup, content).takeIf { it.exit == 0 }?.let { rewritten(id, "buf", content, it.output) }
-            } else {
-                null
-            }
-        return Verdict(Outcome.OK, reported + listOfNotNull(unformatted))
+        if (!setup.formats || uncompiled) {
+            return Verdict(Outcome.OK, reported)
+        }
+        val rewrite = formatted(setup, content)
+        if (rewrite.exit != 0) {
+            return Verdict(Outcome.FAILED, emptyList(), "buf format could not run: ${said(rewrite)}")
+        }
+        return Verdict(Outcome.OK, reported + listOfNotNull(rewritten(id, "buf", content, rewrite.output)))
     }
 
     private fun formatted(setup: Setup, content: String): Ran {

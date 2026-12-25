@@ -56,10 +56,8 @@ internal class DetektAnalyzer(
                 }
             }
         val classpath = if (full) host.classpath(target) { return it } else null
-        val configs = task.configs.map { worktree.root.resolve(it) }.filter(disk::exists)
-        if (configs.isEmpty() && task.configs.isNotEmpty()) {
-            return Plan.Skip("config", "${worktree.root} has none of the configs of ${task.name}")
-        }
+        val configs = task.configs.map { worktree.root.resolve(it) }
+        configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar")
         val toolClasspath = disk.jars(tool) + listOf(bridge)

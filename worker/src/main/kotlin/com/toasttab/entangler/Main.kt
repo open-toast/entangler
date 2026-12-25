@@ -56,7 +56,7 @@ internal class Worker(
     private val worktrees = Worktrees()
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(home, log::line)
-    private val disk = Disk(FRESH)
+    private val disk = Disk(FRESH, UNUSED)
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
@@ -136,6 +136,10 @@ internal class Worker(
         while (true) {
             Thread.ofVirtual().name("updates").start(updates::refresh)
             Thread.sleep(HOUSEKEEPING)
+            scheduler.stalled(RUN_LIMIT)?.let {
+                log.line("$it has run for more than ${RUN_LIMIT.toMinutes()} minutes, so this worker ends and the next event starts another")
+                exitProcess(1)
+            }
             if (fronts.mcpConnections.get() == 0 && Duration.between(guidance.lastEvent, Instant.now()) > settings.idleLimit) {
                 log.line("idle exit")
                 exitProcess(0)
@@ -177,6 +181,8 @@ private const val RESULTS_IN_MEMORY = 4_000
 private const val PORT_ADVICE = "Stop that, or name another port in var/port."
 private const val MEGABYTE = 1024 * 1024
 private val HOUSEKEEPING = Duration.ofSeconds(30)
+
+private val RUN_LIMIT = Duration.ofMinutes(5)
 private val STATS_EVERY = Duration.ofMinutes(10)
 private val ACTIVE = Duration.ofMinutes(1)
 private val SESSION_KEPT = Duration.ofHours(12)

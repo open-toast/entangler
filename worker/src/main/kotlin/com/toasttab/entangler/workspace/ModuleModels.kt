@@ -3,13 +3,13 @@ package com.toasttab.entangler.workspace
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
+import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.parseXml
 import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -115,8 +115,8 @@ internal class ModuleModels(
         val classpath: ModuleClasspath?
     )
 
-    private val resolved = Refreshed<Sources, Resolved>(fresh, refresher, ::look)
-    private val coverages = ConcurrentHashMap<Path, Coverage>()
+    private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, ::look)
+    private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
     private val declared = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
     private val markers = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
@@ -147,10 +147,10 @@ internal class ModuleModels(
         if (stamp == 0L) {
             return null
         }
-        coverages[directory]?.takeIf { it.stamp == stamp }?.let { return it }
+        coverages.getIfPresent(directory)?.takeIf { it.stamp == stamp }?.let { return it }
         val libraries = runCatching { directory.listDirectoryEntries("*-artifact-libraries.xml") }.getOrNull()?.firstOrNull() ?: return null
         val variant = libraries.fileName.toString().removeSuffix("-artifact-libraries.xml")
-        val element = runCatching { document(directory.resolve("$variant.xml")) }.getOrNull() ?: return null
+        val element = runCatching { parseXml(directory.resolve("$variant.xml")) }.getOrNull() ?: return null
         val covered =
             Coverage(
                 stamp = stamp,
@@ -160,7 +160,7 @@ internal class ModuleModels(
                 fixtures = element.sources("testFixturesSourceProviders"),
                 outputs = element.children("artifact").flatMap { it.getAttribute("classOutputs").split(':') }.filter { it.isNotEmpty() },
             )
-        coverages[directory] = covered
+        coverages.put(directory, covered)
         return covered
     }
 
@@ -173,21 +173,21 @@ internal class ModuleModels(
     private fun parse(place: Located, module: String): Model {
         val directory = place.directory
         val variant = place.coverage.variant
-        val moduleElement = document(directory.resolve("module.xml"))
+        val moduleElement = parseXml(directory.resolve("module.xml"))
         val compileNames = mutableSetOf<String>()
-        document(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
+        parseXml(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
             compileNames += compile.getAttribute("roots").split(',').filter { it.isNotEmpty() }
             compile.descendants("dependency").forEach { compileNames += it.getAttribute("name") }
         }
         val options = moduleElement.children("lintOptions").firstOrNull()
-        val variantElement = document(directory.resolve("$variant.xml"))
+        val variantElement = parseXml(directory.resolve("$variant.xml"))
         val android = moduleElement.getAttribute("type") != "JAVA_LIBRARY"
         return Model(
             place = place,
             android = android,
             boot = moduleElement.getAttribute("bootClassPath").split(':').filter { it.isNotEmpty() }.map(Path::of),
             libraries =
-            document(directory.resolve("$variant-artifact-libraries.xml")).children("library").filter {
+            parseXml(directory.resolve("$variant-artifact-libraries.xml")).children("library").filter {
                 it.getAttribute("name") in
                     compileNames
             }.mapNotNull { library ->
@@ -307,9 +307,6 @@ internal class ModuleModels(
         val base = root.resolve(module)
         return main.outputs.map { base.resolve(it) }.also { declared.put(key, it) }
     }
-
-    private fun document(file: Path): Element =
-        DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file.toFile()).documentElement
 
     private fun Element.children(name: String): List<Element> =
         generateSequence(firstChild) { it.nextSibling }.filterIsInstance<Element>().filter { it.tagName == name }.toList()

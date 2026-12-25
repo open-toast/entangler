@@ -49,6 +49,20 @@ private class Throwing : FormatterStep {
     }
 }
 
+private class Unreporting : FormatterStep {
+    override fun getName(): String =
+        "unreporting"
+
+    override fun format(rawUnix: String, file: File): String? =
+        null
+
+    override fun lint(content: String, file: File): List<Lint> =
+        error("cannot check")
+
+    override fun close() {
+    }
+}
+
 private class Heading(
     private val read: File
 ) : FormatterStep {
@@ -155,6 +169,14 @@ class SpotlessBridgeTest {
         val reply = ask("fine\n", listOf(step(Throwing()), step(EndWithNewlineStep.create())))
 
         assertThat(reply.failed).containsExactly(SpotlessFailure("throwing", "java.lang.IllegalStateException: not source yet"))
+        assertThat(reply.lints).isEmpty()
+    }
+
+    @Test
+    fun `reports a step failure when the step can't report its findings`() {
+        val reply = ask("fine\n", listOf(step(Unreporting())))
+
+        assertThat(reply.failed).containsExactly(SpotlessFailure("unreporting", "java.lang.IllegalStateException: cannot check"))
         assertThat(reply.lints).isEmpty()
     }
 

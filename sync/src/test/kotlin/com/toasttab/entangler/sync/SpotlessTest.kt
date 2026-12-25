@@ -121,6 +121,18 @@ class SpotlessTest {
     }
 
     @Test
+    fun `flags a format as unreadable but keeps its steps if patterns can't express its scope`() {
+        val tested = project.fileTree("src") { it.include { element -> element.name.startsWith("A") } }
+        spotless(format("kotlin", listOf(Step("ktlint", emptyList(), emptyList())), FormatExtension(tested, null, null, null)))
+
+        val format = checkout.reported().at("spotless").all("formats").single()
+
+        assertThat(format["unable"]).isEqualTo("what it covers is narrowed by more than patterns tell")
+        assertThat(format["targets"]).isEqualTo(listOf(mapOf("path" to "src", "inexact" to true)))
+        assertThat(format.all("steps").map { it["name"] }).containsExactly("ktlint")
+    }
+
+    @Test
     fun `omits Spotless when absent and lists no jars when there are no formats`() {
         val other = checkout.child("other")
         other.extensions.add("spotless", SpotlessExtension(emptyMap()))
