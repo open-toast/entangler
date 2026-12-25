@@ -135,8 +135,8 @@ class GuidanceTest {
         synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     }
 
-    private fun hook(name: String, more: String = ""): String =
-        guidance.handle(HookEvent.parse("claude", parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!))
+    private fun hook(name: String, more: String = "", harness: String = "claude"): String =
+        guidance.handle(HookEvent.parse(harness, parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!))
 
     private fun letSync() {
         go.writeText("")
@@ -386,6 +386,22 @@ class GuidanceTest {
         assertThat(afterAnEdit).contains("3:1 detekt Marked")
         assertThat(afterAnEdit).doesNotContain(LATER)
         assertThat(afterASearch).contains(LATER)
+    }
+
+    @Test
+    fun `always rechecks at turn end if the harness reports only shell commands and patches`() {
+        sync()
+        hook("SessionStart", harness = "codex")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL, "codex")
+        var told = false
+        await {
+            told = told || OTHER in hook("PreToolUse", SHELL, "codex")
+            told
+        }
+        synced.main.resolve(LATER).writeText(MARKED)
+
+        assertThat(parseObject(hook("Stop", harness = "codex"))!!.str("reason")).contains(LATER)
     }
 
     @Test

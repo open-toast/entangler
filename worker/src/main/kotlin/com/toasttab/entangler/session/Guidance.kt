@@ -106,7 +106,7 @@ internal class Guidance(
                 }
 
                 "Stop" -> if (heard && !event.stopHookActive) {
-                    blocked = stop(session, record, fresh)
+                    blocked = stop(session, event, record, fresh)
                 }
             }
             log.append(record.entry(event, started, fresh, blocked != null))
@@ -169,11 +169,11 @@ internal class Guidance(
         return edited
     }
 
-    private fun stop(session: Session, record: Record, fresh: MutableList<Told>): String? {
+    private fun stop(session: Session, event: HookEvent, record: Record, fresh: MutableList<Told>): String? {
         val asked = monotonic()
         val looks =
             session.checkouts.values.mapNotNull { checkout ->
-                val look = if (checkout.looked) checkout.survey else survey(checkout)
+                val look = if (checkout.looked && event.tellsEveryCall) checkout.survey else survey(checkout)
                 look?.let { checkout to it }
             }
         looks.forEach { (checkout, look) ->

@@ -23,6 +23,8 @@ internal class HookEvent(
 ) {
     val command: String? = if (tool == "Bash") input?.str("command") else null
 
+    val tellsEveryCall: Boolean = harness == "claude"
+
     fun editedFiles(): List<Path> =
         when (tool) {
             "Edit", "Write", "MultiEdit" -> listOfNotNull(input?.str("file_path")?.let(::resolve))
