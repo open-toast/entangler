@@ -129,4 +129,13 @@ class WorktreesTest {
         assertThat(concerned("cd .. && gradle build", linked)).isEmpty()
         assertThat(concerned("cd ~/no-such-checkout-${System.nanoTime()} && ./gradlew detekt", linked)).isEmpty()
     }
+
+    @Test
+    fun `matches no checkout when only the shell can resolve the cd destination`() {
+        assertThat(concerned("cd \"\$REPO/app\" && ./gradlew detekt", linked)).isEmpty()
+        assertThat(concerned("cd \$(git rev-parse --show-toplevel) && ./gradlew detekt", linked)).isEmpty()
+        assertThat(concerned("cd `pwd`/app && ./gradlew detekt", linked)).isEmpty()
+        assertThat(concerned("cd - && ./gradlew detekt", linked)).isEmpty()
+        assertThat(concerned("cd ~ && ./gradlew detekt", linked)).isEmpty()
+    }
 }

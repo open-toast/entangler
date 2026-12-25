@@ -75,7 +75,10 @@ internal class Worktrees {
         if (named.isNotEmpty() || directory == null) {
             return named
         }
-        val into = CHANGE.find(expanded)?.groupValues?.get(1)
+        val into = CHANGE.find(expanded)?.groupValues?.get(1)?.trim('"', '\'')
+        if (into != null && SHELL_ONLY.containsMatchIn(into)) {
+            return emptyList()
+        }
         return listOfNotNull(runCatching { at(if (into == null) directory else directory.resolve(into)) }.getOrNull())
     }
 
@@ -109,4 +112,6 @@ private val CHECKOUTS = Duration.ofMinutes(1)
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
 
-private val CHANGE = Regex("""(?:^|[;&|(])\s*cd\s+["']?([^\s'"`;&|()<>]+)""")
+private val CHANGE = Regex("""(?:^|[;&|(])\s*cd\s+([^\s;&|()<>]+)""")
+
+private val SHELL_ONLY = Regex("""^-$|[`$*?\[{~]""")
