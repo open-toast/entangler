@@ -33,7 +33,7 @@ If an update changes the hooks, Codex asks you to trust them again.
 
 ## Why
 
-In the 30 days to 2026-12-24, largeapp's PR builds reported several thousand code-quality rule failures across more than a hundred rules: Android lint about half, the two detekt modes most of the rest, repo checks a few percent. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
+In the 30 days to 2026-12-25, largeapp's PR builds reported a few thousand lint and detekt rule failures across more than a hundred rules, and the Spotless check failed a few hundred times. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
 
 ## How it works
 
@@ -53,7 +53,7 @@ What each hook does in Claude Code, and how long the agent waits for it:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
-| Session start | Tells the agent which Gradle tasks to skip and starts the baseline repo checks | 99.9 / 110.3 ms |
+| Session start | Tells the agent which Gradle tasks to skip | 99.9 / 110.3 ms |
 | Prompt | Passes on findings that arrived after the last tool call | 75.5 / 78.8 ms |
 | Read | Starts analyzing the file, in case an edit follows | 7.1 / 8.3 ms |
 | Before an edit | Starts analyzing the new content | 6.8 / 8.8 ms |
@@ -61,8 +61,7 @@ What each hook does in Claude Code, and how long the agent waits for it:
 | Before a shell command | Passes on findings in files that earlier commands changed | 3.4 / 3.6 ms |
 | After a shell command | Starts looking for files the command changed | 3.0 / 3.5 ms |
 | Before a shell command that runs those Gradle tasks | Adds the note about the branch's findings | 243.0 / 247.0 ms |
-| Stop after a change | Rechecks the changed files and runs the repo checks | 805.5 / 854.1 ms |
-| Stop with nothing changed since the last one | Reuses the repo-check results | 212.0 / 214.0 ms |
+| Stop | Rechecks the files the session changed, and holds the turn once if findings remain | 212.0 / 214.0 ms |
 
 Analysis starts before the edit is written, so the reply after an edit waits less than a whole check takes:
 
@@ -74,8 +73,6 @@ Analysis starts before the edit is written, so the reply after an edit waits les
 | Android lint | largeapp `.kt` | 62.6 / 200.2 ms |
 | Spotless (buf format) | entangler `.proto` | 51.8 / 54.5 ms |
 | buf lint | entangler `.proto` | 60.5 / 62.4 ms |
-
-largeapp's repo checks take about 0.6 s together. They run in the background when a session first touches a checkout, and again at a stop.
 
 Measured 2026-12-25 on an Apple M5 Max with JDK 27. The hook times are from 12 sessions that each edit one Kotlin file in largeapp. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 39 ms reply adds 0.4%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
@@ -100,14 +97,13 @@ flowchart TB
         SOCK["Unix socket"]
         GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
         SCHED["Scheduler<br/>cached results, identical requests share one run"]
-        POOL["Pool<br/>urgent jobs first,<br/>one job at a time per compiler session"]
+        POOL["Pool<br/>checks of edits ahead of checks of reads,<br/>one job at a time per compiler session"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
             SP["Spotless bridge<br/>the build's own steps and libraries"]
             DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions"]
             LI["lint bridge<br/>cached compiler sessions"]
             BU["buf<br/>the build's executable,<br/>one process per run"]
         end
-        RC["Repo checks<br/>largeapp only"]
         WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
         CACHE[("Results<br/>Caffeine in front of SQLite")]
         LOG[("Event log and metrics")]
@@ -128,7 +124,6 @@ flowchart TB
     HTTP --> GUIDE
     SOCK --> GUIDE
     GUIDE --> SCHED
-    GUIDE --> RC
     GUIDE --> LOG
     SCHED --> LOG
     SCHED --> CACHE
@@ -141,7 +136,6 @@ flowchart TB
     DT --> WS
     LI --> WS
     BU --> WS
-    RC --> WS
     WS -- "sync" --> GR
     WS --> SRC
     WS --> OUT
@@ -167,7 +161,6 @@ flowchart TB
 | detekt | In memory, syntax only | Configs, baseline, custom and Compose rules |
 | detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |
 | Android lint | Lint's command-line flow for one file, on a cached compiler session | Lint config, baseline, custom checks and lint models |
-| Repo checks | largeapp only: the whole-repository checks its PR build runs, loaded from the built `repo-checks` distribution | The whole checkout |
 
 A [sync](sync/README.md) asks Gradle once per build which of these cover which files. The two type-aware analyzers need a built checkout: lint models and compiled classes, from this worktree or another worktree of the same repository.
 

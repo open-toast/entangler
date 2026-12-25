@@ -15,7 +15,6 @@
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
 | `verify <file>...` | Runs detekt and lint through the bridges and through their stock entry points, then prints the stock answer and `verified` or the difference |
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
-| `repo-check <worktree> [reuse]` | Runs largeapp's repo checks and prints each check's time. With `reuse`, answers from the last run if the worktree and the check jars have not changed |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
 | `metrics [hours]` | Prints the worker's timing metrics for the last 24 hours, or the number given. See [metrics](../worker/README.md#metrics) |
@@ -50,7 +49,6 @@ Environment variables, read when the worker starts.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ENTANGLER_THREADS` | Four thirds of the processor count, between 2 and 32 | Analyses that can run at the same time |
-| `ENTANGLER_REPO_CHECK_THREADS` | 8 | Repo checks that can run at the same time |
 | `ENTANGLER_SESSIONS` | 12 | Compiler sessions cached per type-aware analyzer |
 | `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | How long an unused compiler session is kept |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long the reply after an edit waits for analysis |

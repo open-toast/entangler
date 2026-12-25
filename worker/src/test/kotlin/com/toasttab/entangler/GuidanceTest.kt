@@ -4,17 +4,13 @@ import com.github.benmanes.caffeine.cache.Ticker
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Analyzer
-import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.Pool
-import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
-import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.Verdict
@@ -24,8 +20,6 @@ import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
-import com.toasttab.entangler.workspace.ModuleModels
-import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
@@ -75,7 +69,6 @@ class GuidanceTest {
     private val home = synced.home
     private val go = synced.base.resolve("go")
     private val wirings = synced.wirings()
-    private val disk = Disk(0)
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "10000"))
     private val metrics = Metrics(home.metrics, 1, System::currentTimeMillis) { _, _ -> }
     private val scheduler =
@@ -88,25 +81,12 @@ class GuidanceTest {
             history = SessionHistory(60_000, System::currentTimeMillis),
             onError = { _, _ -> },
         )
-    private val host =
-        Host(
-            home,
-            settings,
-            Toolchain(home) {},
-            wirings,
-            ModuleModels(0, Runnable::run, wirings::of),
-            Baselines(home.scratch, disk),
-            Shadows(home.scratch, disk),
-            disk
-        ) {
-        }
     private val events = EventLog(home.logs)
     private val guidance =
         Guidance(
             Worktrees(),
             wirings,
             scheduler,
-            RepoChecks(host, Pool("repo-check", 1) { _, _ -> }),
             Sessions(TimeUnit.HOURS.toMillis(1), Ticker.systemTicker()),
             events,
             settings,

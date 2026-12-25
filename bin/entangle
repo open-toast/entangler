@@ -99,19 +99,13 @@ case "${1:-}" in
         fi
         ask "CMD $*"
         ;;
-    sync | repo-check)
-        command=$1
-        shift
-        [ "$command" = sync ] && [ -z "${1:-}" ] && set -- "$PWD"
-        case "${1:-}" in
-            "" | /*) ;;
-            *) first=$PWD/$1 && shift && set -- "$first" "$@" ;;
+    sync)
+        target=${2:-$PWD}
+        case "$target" in
+            /*) ;;
+            *) target="$PWD/$target" ;;
         esac
-        words=""
-        for word in "$@"; do
-            words="$words$tab$word"
-        done
-        ask "CMD $command$words"
+        ask "CMD sync$tab$target"
         ;;
     check | format | verify)
         command=$1

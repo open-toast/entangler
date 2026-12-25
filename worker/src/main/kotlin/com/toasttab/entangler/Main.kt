@@ -11,7 +11,6 @@ import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.Pool
-import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
@@ -30,7 +29,6 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
-import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -43,7 +41,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -99,8 +96,7 @@ internal class Worker(
         )
     private val events = EventLog(home.logs)
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
-    private val repoChecks = RepoChecks(host, Pool("repo-check", settings.repoCheckThreads, ::fail))
-    private val guidance = Guidance(worktrees, wirings, scheduler, repoChecks, sessions, events, settings, metrics, home.launcher)
+    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, metrics, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates =
         Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
@@ -170,9 +166,6 @@ internal class Worker(
 
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
 
-            "repo-check" -> words.getOrNull(1)?.let { repoCheck(Path.of(it), words.getOrNull(2) == "reuse") }
-                ?: "usage: repo-check <worktree> [reuse]\n"
-
             "mode" -> mode(words.getOrNull(1))
 
             "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
@@ -191,7 +184,7 @@ internal class Worker(
                 "stopping\n"
             }
 
-            else -> "commands: status report metrics check format verify repo-check sync mode install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format verify sync mode install reinstall uninstall stop\n"
         }
 
     private fun mode(requested: String?): String {
@@ -251,28 +244,6 @@ internal class Worker(
                 append("  %-10s %-9s %-9s %s\n".format(analyzer, analysis.outcome, source, analysis.note.orEmpty()))
                 analysis.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }
-        }
-    }
-
-    private fun repoCheck(directory: Path, reuse: Boolean): String {
-        val worktree = worktrees.at(directory) ?: return outside(directory)
-        val checks = ConcurrentLinkedQueue<Pair<String, Long>>()
-        val started = System.nanoTime()
-        val run = if (reuse) {
-            repoChecks.current(worktree, URGENT, readTreeState(worktree.root))
-        } else {
-            repoChecks.start(worktree, URGENT) { name, micros ->
-                checks +=
-                    name to micros
-            }
-        }
-        val analysis = run.get(5, TimeUnit.MINUTES) ?: return "no repo checks are built for ${worktree.root}\n"
-        val millis = if (reuse) (System.nanoTime() - started) / 1e6 else analysis.micros / 1000.0
-        val notes = listOfNotNull("reused".takeIf { analysis.cached }, analysis.note).joinToString("") { ", $it" }
-        return buildString {
-            append("repo-check %s %.1f ms, %d findings%s\n".format(analysis.outcome, millis, analysis.findings.size, notes))
-            checks.sortedByDescending { it.second }.forEach { (name, micros) -> append("  %8.1f ms  %s\n".format(micros / 1000.0, name)) }
-            analysis.findings.take(20).forEach { append("    ${it.rule}: ${it.message.take(200)}\n") }
         }
     }
 

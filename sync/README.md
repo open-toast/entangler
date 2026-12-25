@@ -105,4 +105,3 @@ Checked on Gradle 8.14.6, 9.8.1 and 9.9.4.
 - With the protobuf plugin, buf before 1.32.0 lays out its workspace in a way that is not supported.
 - A change to a settings script alone does not invalidate a model. A new module is picked up when a file in it is first checked.
 - Every registered lint task counts, whether or not the repository's PR build runs it.
-- Repo checks are not synced. They are [wired by hand](../worker/README.md#repo-checks).

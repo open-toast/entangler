@@ -36,16 +36,10 @@ private fun repository(): Path {
     return root
 }
 
-private fun fingerprint(root: Path): String =
-    readTreeState(root)!!.fingerprint
-
 class TreeStateTest {
     @Test
-    fun `an unchanged tree keeps its fingerprint and lists no changes`() {
-        val root = repository()
-        val first = readTreeState(root)!!
-        assertThat(first.present).isEmpty()
-        assertThat(fingerprint(root)).isEqualTo(first.fingerprint)
+    fun `lists no changes for an unchanged tree`() {
+        assertThat(readTreeState(repository())!!.present).isEmpty()
     }
 
     @Test
@@ -66,30 +60,7 @@ class TreeStateTest {
         root.resolve("new module/src/First.kt").writeText("class First\n")
         root.resolve("new module/src/deep/Second.kt").writeText("class Second\n")
         root.resolve("new module/build/Generated.kt").writeText("class Generated\n")
-        val before = readTreeState(root)!!
-        assertThat(before.present.toSet()).containsExactly("new module/src/First.kt", "new module/src/deep/Second.kt")
-        root.resolve("new module/src/deep/Second.kt").writeText("class Second { }\n")
-        assertThat(fingerprint(root)).isNotEqualTo(before.fingerprint)
-    }
-
-    @Test
-    fun `file content, index and commit changes affect the fingerprint`() {
-        val root = repository()
-        val seen = mutableListOf<String>()
-        seen += fingerprint(root)
-        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
-        seen += fingerprint(root)
-        root.resolve("src/Kept.kt").writeText("class Kept {   }\n")
-        seen += fingerprint(root)
-        root.resolve("src/Untracked.kt").writeText("class Untracked\n")
-        seen += fingerprint(root)
-        root.resolve("src/Untracked.kt").writeText("class Untracked { }\n")
-        seen += fingerprint(root)
-        git(root, "add", ".")
-        seen += fingerprint(root)
-        git(root, "commit", "--quiet", "-m", "second")
-        seen += fingerprint(root)
-        assertThat(seen.toSet().size).isEqualTo(seen.size)
+        assertThat(readTreeState(root)!!.present.toSet()).containsExactly("new module/src/First.kt", "new module/src/deep/Second.kt")
     }
 
     @Test

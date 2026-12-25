@@ -44,8 +44,6 @@ internal class Checkout(
     var commit: String? = null
 
     var survey: CompletableFuture<Survey>? = null
-
-    var repoBaseline: CompletableFuture<Analysis?>? = null
 }
 
 internal class Session {

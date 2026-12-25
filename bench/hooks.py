@@ -8,9 +8,8 @@ endpoint for the rest. For Codex it is the launcher in a login shell for the ses
 Each event has a pause before it, as an agent has, except the one after an edit, which follows the edit at once.
 
 The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes of
-its own. The first stop runs the repo checks, because the edit changed the worktree, and the second answers from that run. The
-first round is left out. The second table is the same events with nothing for the worker to do, which is what the transport
-alone costs.
+its own. The first round is left out. The second table is the same events with nothing for the worker to do, which is what the
+transport alone costs.
 """
 import argparse
 import json
@@ -116,11 +115,9 @@ def session(harness, cwd, path, think, quiet):
         ("After an edit", harness.tool, {"hook_event_name": "PostToolUse", **change}, False),
         ("Before a shell command", harness.tool, shell("PreToolUse", LOOK), True),
         ("After a shell command", harness.tool, shell("PostToolUse", LOOK), True),
-        ("Before a shell command that asks Gradle for tasks the analyzers repeat", harness.tool, shell("PreToolUse", GRADLE), True),
+        ("Before a shell command that runs Gradle's analyzer tasks", harness.tool, shell("PreToolUse", GRADLE), True),
         ("Stop", harness.tool, {"hook_event_name": "Stop"}, True),
     ]
-    if not quiet:
-        steps.append(("Stop again with nothing changed since", harness.tool, {"hook_event_name": "Stop"}, True))
     measured = []
     try:
         for name, send, event, pause in steps:
@@ -151,10 +148,10 @@ def inside(sessions):
 
 
 def table(title, harness, rows, worker):
-    print("| %s, %s | Wall p50 | p90 | Inside the worker p50 |" % (title, harness.name))
-    print("|---|---|---|---|")
+    print("| %s, %s | Response time (p50 / p90) | Inside the worker (p50) |" % (title, harness.name))
+    print("|---|---|---|")
     for name, values in rows.items():
-        print("| %s | %.1f ms | %.1f ms | %.1f ms |" % (name, statistics.median(values), client.percentile(values, 0.9), statistics.median(worker[name])))
+        print("| %s | %.1f / %.1f ms | %.1f ms |" % (name, statistics.median(values), client.percentile(values, 0.9), statistics.median(worker[name])))
     print()
 
 

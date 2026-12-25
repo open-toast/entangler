@@ -6,7 +6,6 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.RepoChecks
 import com.toasttab.entangler.engine.SPECULATIVE
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
@@ -16,7 +15,6 @@ import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
-import com.toasttab.entangler.workspace.TreeState
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
@@ -45,7 +43,6 @@ internal class Guidance(
     private val worktrees: Worktrees,
     private val wirings: Wirings,
     private val scheduler: Scheduler,
-    private val repoChecks: RepoChecks,
     private val sessions: Sessions,
     private val log: EventLog,
     private val settings: Settings,
@@ -218,12 +215,10 @@ internal class Guidance(
             checkout to
                 CompletableFuture.supplyAsync({ survey(checkout.worktree, checkout.commit) }, background)
         }
-        val trees =
-            looks.associate { (checkout, look) ->
-                checkout.survey = null
-                adopt(session, checkout, look.join())
-                checkout to look.join().tree
-            }
+        looks.forEach { (checkout, look) ->
+            checkout.survey = null
+            adopt(session, checkout, look.join())
+        }
         metrics.record("tree state at stop µs", (System.nanoTime() - asked) / 1_000)
         val edited = session.files.values.filter { it.edited }
         for (state in edited) {
@@ -234,33 +229,20 @@ internal class Guidance(
                 submit(state, disk)
             }
         }
-        val deadline = System.nanoTime() + settings.stopWaitMillis * 1_000_000
-        val changed = edited.mapTo(mutableSetOf()) { it.worktree.root }
-        val repo =
-            session.checkouts.values.filter { it.worktree.root in changed && !operationUnderWay(it.worktree.root) }
-                .flatMap { repoIntroduced(it, trees[it], deadline, record) }
         val first = gather(session, settings.stopWaitMillis, record)
         val byState = edited.associateWith(::unresolved)
         val unresolved = byState.flatMap { (state, findings) -> findings.map { state to it } }
-        record.unresolved = unresolved.size + repo.size
+        record.unresolved = unresolved.size
         record.resolved =
             byState.entries.sumOf { (state, findings) ->
                 val present = findings.groupBy { it.analyzer }.values.flatMap { keys(it, state.current?.content?.lines().orEmpty()) }.toSet()
                 state.delivered.count { it !in present }
             }
-        if (event.stopHookActive || (unresolved.isEmpty() && repo.isEmpty())) {
+        if (event.stopHookActive || unresolved.isEmpty()) {
             return null
         }
         fresh += first
-        return buildString {
-            if (unresolved.isNotEmpty()) {
-                append(render(STOP_HEADER, unresolved.map(::told)))
-            }
-            if (repo.isNotEmpty()) {
-                append("Repository checks now fail:\n")
-                repo.take(MAX_FINDINGS).forEach { append("  ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
-            }
-        }
+        return render(STOP_HEADER, unresolved.map(::told))
     }
 
     private fun gather(session: Session, waitMillis: Long, record: Record): List<Pair<FileState, Finding>> {
@@ -333,20 +315,6 @@ internal class Guidance(
         return await(gate, deadline)?.let { it.outcome == Outcome.OK }
     }
 
-    private fun repoIntroduced(checkout: Checkout, tree: TreeState?, deadline: Long, record: Record): List<Finding> {
-        val baseline = checkout.repoBaseline?.let { await(it, deadline) }
-        val asked = System.nanoTime()
-        val now = await(repoChecks.current(checkout.worktree, URGENT, tree), deadline)
-        if (now == null) {
-            record.pending++
-            return emptyList()
-        }
-        metrics.record("repo checks at stop µs|${if (now.cached) "reused" else "ran"}", (System.nanoTime() - asked) / 1_000)
-        record.analyses += describe(null, "repo-check", now)
-        val known = baseline?.findings.orEmpty().map { "${it.rule}|${it.message}" }.toSet()
-        return now.findings.filter { "${it.rule}|${it.message}" !in known }
-    }
-
     private fun enter(session: Session, event: HookEvent): List<Checkout> {
         val concerned = event.command?.let { worktrees.concerned(it, event.cwd) } ?: listOfNotNull(event.cwd?.let(worktrees::at))
         return concerned.map { checkout(session, it) }
@@ -356,7 +324,6 @@ internal class Guidance(
         session.checkouts.getOrPut(worktree.root) {
             Checkout(worktree).also {
                 it.commit = readHead(worktree.root)
-                it.repoBaseline = repoChecks.current(worktree, SPECULATIVE, null)
                 warm(worktree)
             }
         }
@@ -648,9 +615,9 @@ internal class Guidance(
             }
         }
 
-    private fun describe(state: FileState?, analyzer: String, analysis: Analysis): JsonObject =
+    private fun describe(state: FileState, analyzer: String, analysis: Analysis): JsonObject =
         buildJsonObject {
-            put("file", state?.relPath)
+            put("file", state.relPath)
             put("analyzer", analyzer)
             put("outcome", analysis.outcome.name)
             put("micros", analysis.micros)

@@ -31,8 +31,6 @@ internal class Settings(
 
     val threads: Int = environment["ENTANGLER_THREADS"]?.toIntOrNull() ?: (Runtime.getRuntime().availableProcessors() * 4 / 3).coerceIn(2, 32)
 
-    val repoCheckThreads: Int = environment["ENTANGLER_REPO_CHECK_THREADS"]?.toIntOrNull() ?: 8
-
     private val modes = Fresh<Path, Mode>(FRESH_MILLIS)
 
     fun mode(): Mode =

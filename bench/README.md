@@ -20,8 +20,7 @@ Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Cor
 | Before a shell command | 3.4 / 3.6 ms | 0.3 ms |
 | After a shell command | 3.0 / 3.5 ms | 0.3 ms |
 | Before a shell command that runs Gradle's analyzer tasks | 243.0 / 247.0 ms | 240.8 ms |
-| Stop, after the session changed a file | 805.5 / 854.1 ms | 803.2 ms |
-| Stop again with nothing changed since | 212.0 / 214.0 ms | 209.8 ms |
+| Stop | 212.0 / 214.0 ms | 209.8 ms |
 
 In a session outside any checkout, where the worker has nothing to do, session start took 73.5 ms, prompt 70.9 ms and an HTTP hook 1.2 to 2.2 ms. That is the transport alone.
 
@@ -38,8 +37,7 @@ In a session outside any checkout, where the worker has nothing to do, session s
 | Before a shell command | 1.8 / 2.0 ms | 0.3 ms |
 | After a shell command | 1.8 / 1.9 ms | 0.4 ms |
 | Before a shell command that runs Gradle's analyzer tasks | 241.8 / 244.4 ms | 240.9 ms |
-| Stop, after the session changed a file | 800.7 / 833.4 ms | 799.9 ms |
-| Stop again with nothing changed since | 213.1 / 216.0 ms | 212.2 ms |
+| Stop | 213.1 / 216.0 ms | 212.2 ms |
 
 With nothing to do, session start took 135.7 ms and an MCP hook 0.4 to 1.0 ms. The reply after an edit is slower than Claude Code's because Codex's event before an edit carries a patch, which the worker does not apply ahead of time. Analysis of the new content therefore starts after the write, where for Claude Code it starts before.
 
@@ -71,10 +69,6 @@ From the worker's metrics for the same sessions. The git commands were also time
 | `git status` as the worker asks for it | 190 ms |
 | The same without untracked files | 111 ms |
 | A git process that only resolves `HEAD` | 11 to 21 ms |
-| Repo checks when the worktree changed since their last run, p50 | 594 ms |
-| Repo checks answered from their last run | 0.3 ms |
-
-The repo checks run side by side, so a run takes as long as its slowest check. In two runs `example-check-one` took 640 and 577 ms, `example-check-two` 573 and 511 ms and `example-check-three` 428 and 433 ms. Together they used 2.5 s of thread time. The checks are largeapp's code.
 
 The worktree had `core.untrackedCache` on and `core.fsmonitor` off.
 
@@ -117,20 +111,6 @@ One file, by analyzer, back to back and after the worker has been idle (`bench/i
 | 1 s | 55 | 18 | 17 | 48 | 52 |
 | 60 s | 59 | 18 | 17 | 48 | 54 |
 
-### End of a turn
-
-Stops on earlier builds. All rows but the first are from before the git repack and upgrade.
-
-| Stop | Wall p50 / p90 ms |
-|---|---|
-| Stop hook, nothing changed since the last repo-check run (worker metrics) | 199.7 / 202.8 |
-| Stop hook, repo checks run | 1127 (one run) |
-| Repo checks alone, 1 worktree (`bench/stops.py`) | 684 / 962 |
-| Repo checks alone, 4 worktrees at once | 1959 / 2831 |
-| Repo checks alone, 10 worktrees at once | 4399 / 7572 |
-
-One stop's repo checks slow file checks in four other sessions from 27 / 53 ms to 40 / 85 ms (p50 / p90) while they run.
-
 ### Memory and collection
 
 Under load the worker's resident memory is 3.0 to 3.2 GB, with a 2 GB heap and 240 to 280 MB of metaspace. The table is from before the heap started at its limit, so its collection counts are higher than today's.
@@ -167,7 +147,7 @@ A degraded file used a sibling source file that had not been compiled. A skipped
 | Many sessions back to back | Allocation: at 6 sessions a check used 1.4 times its processor time alone; allocating threads retained 0.88 of their speed at 6 threads and 0.71 at 18 in `Cores.java`. |
 | Paced sessions | Cores slowing during idle gaps |
 | New compiler sessions | Classpath setup and first resolution |
-| Stop with reusable repo checks | `git status` |
+| Stop | `git status` |
 
 ## Earlier profiles
 
@@ -407,15 +387,13 @@ Oldest first within each group. Each row's numbers come from the build of that e
 | Share cached sessions across worktrees by rules, configuration and classpath | Equivalent worktrees can reuse compiler state | Kept, as part of the shared-pool rewrite. Not measured on its own. | `e992b1d` |
 | Share detekt loaders and memoize file facts | Repeated planning and loaders added work and metaspace | Combined rewrite: planning 2.36 to 0.26 ms, metaspace 273 to 211 MB, wall p50 70 to 62 ms. | `e992b1d` |
 | Ktlint format once, lint positions only if content changes | Avoid repeating work on clean files | Ktlint 18.5 to 9.8 ms in the combined rewrite. | `e992b1d` |
-| One job per repo check on a separate pool | Run the repo checks side by side | Kept. Not measured on its own. | `e992b1d` |
 | Clear each request's compiler caches | Soft references retained every request file and syntax tree | Reachable request files 2,108 to none; live heap about 1.35 GB to 783 MB. Ten sessions 106 to 116 checks/s, pauses 8.6% to 3.3%, p99 247 to 182 ms; one-session p50 38 to 34 ms. Lint also loads the file once per run. | `ac7be2d` |
 | Size analysis pool above core count | Twelve threads queued short work behind long jobs | 12 to 24 threads: ten-session throughput 116 to 170 checks/s; worst slowdown 5.8 to 2.9 times alone. Default is four thirds of cores, capped at 32. | `9f88e22` |
-| Queue repo checks slowest first | A run ends when its slowest check does | Kept. Not measured on its own. | `9f88e22` |
 | Fixed G1 marking threshold and common pool of 2 | Concurrent marking used 1.67 cores and cache upkeep 0.95 at six sessions | Six-session throughput 158 to 181 checks/s, ten 167 to 200; lone p50 / p90 / p99 34 / 41 / 56 to 32 / 35 / 41 ms; ten-session resident 3.0 to 2.7 GB. | `0647b85` |
-| Cheaper git tree state and repo-check reuse | Full untracked scan cost 2.1 s; unchanged stops reran checks | Status fell to 0.42 s using cached untracked directories and targeted listing. Unchanged stop about 2.8 s to 471 ms, before later git work. Reuse also includes check jars. | `0660b62`, `8d11e47` |
+| Cheaper git tree state | A full scan for untracked files cost 2.1 s | Status fell to 0.42 s by asking git for whole untracked directories, which it answers from its cache, and listing only inside those. | `0660b62`, `8d11e47` |
 | Batch committed content reads | One `git show` per shell-changed file paid object lookup each time | Forty files had cost 12 s of the stop's 20 s budget; one `cat-file --batch` replaces those processes. | `c26d118` |
 | Geometric git repack and git upgrade | Thousands of packs made every object-opening command slow | Status 424 to 162 ms; unchanged stop 449 / 468 to 200 / 203 ms, first-event edit 330 / 350 to 17 / 45 ms. Git upgraded to 2.98.0. | |
-| Caffeine result cache, memo, sessions and repo-check runs | Replace handwritten caches and coalesce in-flight work | In-memory lookup at ten threads 0.623 to 0.026 µs; one thread 0.008 to 0.037 µs. Expired entries now leave without being read again. No measurable change to a whole check. | `d98edfc` |
+| Caffeine result cache, memo and sessions | Replace handwritten caches and coalesce in-flight work | In-memory lookup at ten threads 0.623 to 0.026 µs; one thread 0.008 to 0.037 µs. Expired entries now leave without being read again. No measurable change to a whole check. | `d98edfc` |
 | Concurrent loader cache and borrowed SQLite read connections | Lock profile found jar stamping under a shared lock and one queued JDBC reader | Across 7,165 checks, loader waits were 436 ms, worst 10.9 ms; SQLite 140 ms, worst 13.2 ms. Both disappeared; all monitor waits 1,308 to 568 ms, worst 19.3 to 8.4 ms. | `09b4190` |
 | Stream baseline slices and search bytes | Avoid ISO-8859-1 string round trips and per-entry copies | New slice 444 to 154 µs; no-entry slice 444 to 0.043 µs. First detekt slice 3,075 to 3,939 µs, lint 21,949 to 21,773 µs. Non-ASCII paths also match correctly. | `ea9b0a8` |
 | Put other modules on the classpath as the jars their builds made | A profile of new sessions had 25% of its samples listing directories | New-session wall p50 141 to 81 ms; 264 to 438 checks in 45 s; files with a lint median over 400 ms 7 to 0. Same outcomes and findings on 302 files. | `87ac578` |
@@ -460,7 +438,6 @@ The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found e
 | Too few analysis threads | Test whether a smaller pool reduced overhead | Early 8 threads: 66.5 checks/s at ten sessions; 16 threads 112.3. Later 12/24 comparison is above. | |
 | User-interactive or time-constraint scheduling; helpers spinning during checks | Try to avoid idle ramp without constant work | No change after idle. | |
 | Most-recently-idle thread wakeups in a handwritten pool | Reuse hot threads and wake only startable jobs | Handoff 4.0 versus Java executor's 5.4 µs; no whole-check difference. Thread ownership moved to Java concurrency. | `9f88e22`, replaced by `1c3123f` |
-| 16 or 24 repo-check threads instead of 8 | Speed up concurrent stops | No stop improvement; 24 raised concurrent file-check p90 from 112 to 283 ms during four stops. | `9f88e22` |
 | Memory-mapped baselines | Avoid reading and copying baseline data | First 25 MB slice 33,278 versus 21,773 µs; new slice 109 versus 154 µs with all baselines mapped. Dropped. | |
 | Duty-cycled busy thread | Keep cores fast with less CPU | Only a thread that is busy all the time keeps cores fast. See [After idle](#after-idle). | |
 | Defer compiler diagnostics until findings need them | Diagnostics were 51.4% of detekt with type resolution | Still 20 ms/check. Cost moved to rules: `UnreachableCode` 6.9% to 20.2%, `NoNameShadowing` 0.8% to 12.4%. Ten sessions 183.3 versus 171.0 checks/s was noise. | `43275aa`, reverted by `0e5ca29` |
@@ -495,9 +472,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the bridges and the settings files |
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
 | Codex's reply after an edit | 61 ms against Claude Code's 39 ms | Applying Codex's patch ahead of the write would close the gap. Not done |
-| Stop with nothing changed | 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
-| Stop after a change | About 0.6 s more for the slowest repo check | largeapp's checks already run side by side |
-| Repo checks ahead of the stop | Running them after each shell change would take a stop from 0.8 s to 0.2 s | Not done: a run uses 2.5 s of thread time and slowed other sessions from 27 / 53 ms to 40 / 85 ms |
+| Stop | 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
 | Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT. The worker does not warm itself up at start |
 | Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
 | largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
@@ -516,7 +491,6 @@ Most scripts send content to the worker over its socket and leave files alone. `
 | `hooks.py <worktree> [--harness claude\|codex]` | Wall time of each hook of a session as the harness sends it, and the time inside the worker, with pauses between events |
 | `analyzers.py <file>...` | Time inside each analyzer by repository and kind of file: the first check, after a pause and back to back |
 | `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
-| `stops.py <worktree>...` | Repo checks for 1 to 10 sessions stopping at once, alone or with `--busy` sessions checking files |
 | `idle.py <file>` | What a check costs after the worker has been idle |
 | `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
 | `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>;<threads>"...` | `load.py` under different JVM settings and pool sizes |

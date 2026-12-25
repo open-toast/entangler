@@ -31,7 +31,6 @@ WAITING = (
 )
 KINDS = [
     ("analysis pool", r"analysis-"),
-    ("repo-check pool", r"repo-check-"),
     ("GC pauses", r"GC Thread"),
     ("GC concurrent marking", r"G1 (Main Marker|Conc)"),
     ("GC refinement and service", r"G1 (Refine|Service)"),
