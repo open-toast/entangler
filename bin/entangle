@@ -1,6 +1,8 @@
 #!/bin/dash
 # Talks to the worker, a background process, over its Unix socket and starts it when it is not running.
-home=$(cd "$(dirname "$0")/.." && pwd -P)
+directory=${0%/*}
+[ "$directory" != "$0" ] || directory=.
+home=$(cd "$directory/.." && pwd -P)
 socket="$home/var/run/worker.sock"
 # Paths are sent after tabs, so that the worker takes one with a space in it as one word.
 tab=$(printf '\t')
