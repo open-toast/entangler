@@ -151,7 +151,7 @@ internal class Wirings(
                 .filter {
                     it.length > PORCELAIN_PREFIX
                 }.map { it.substring(PORCELAIN_PREFIX) }.sorted().joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
-        return sha256("$tracked\n$changed").take(NAME_LENGTH)
+        return sha256("$tracked\n$changed\n${disk.identity(listOf(home.syncScript))}").take(NAME_LENGTH)
     }
 
     private fun request(worktree: Worktree, build: String, reason: String) {

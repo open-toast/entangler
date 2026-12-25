@@ -32,6 +32,7 @@ The detekt plugin registers a task for every source set and variant, and a build
 ## Which model a worktree uses
 
 - `<logic>` names the build logic: root build scripts, `gradle.properties`, script plugins under `gradle/`, `buildSrc` and the builds the build includes, as tracked plus uncommitted changes. A worktree with the same build logic uses the same model, whichever worktree it was synced in.
+- `<logic>` also names the sync script, so an update of entangler that changes what a sync reports is followed by a sync of each build.
 - Settings scripts and version catalogs are left out because they change daily. A new module is synced when a session first changes a file in it. A tool version follows the worktree's catalog: at the sync the worker records which catalog key pinned the version, found through a library of the tool's Maven group.
 - Inside a model each project is kept per content of its build script, three at most, and a worktree uses the one that matches its file.
 - Without an exact match the newest model or entry answers.
