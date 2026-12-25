@@ -9,10 +9,7 @@ import com.toasttab.entangler.long
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.str
 import com.toasttab.entangler.strings
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.time.Instant
 import java.util.Base64
 
@@ -214,8 +211,7 @@ internal class WiringReader {
     private val patterns = HashMap<Pair<List<String>, List<String>>, Patterns>()
     private val sets = HashMap<List<String>, Set<String>>()
 
-    fun build(source: JsonObject): BuildModel {
-        val build = source.str("build").orEmpty()
+    fun build(build: String, source: JsonObject): BuildModel {
         val follows =
             source.list("follows").filterIsInstance<JsonObject>().mapNotNull { follow ->
                 Follow(
@@ -256,10 +252,8 @@ internal class WiringReader {
             buf = source.obj("buf")?.let(::buf),
             offers = source.lists("offers"),
             classes = source.strings("classes"),
-            tasks = source.obj("tasks")?.entries?.associate { (name, analyzers) ->
-                shared(name) to sharedSet(names(analyzers as? JsonArray))
-            }.orEmpty(),
-            umbrellas = source.obj("umbrellas")?.keys?.let { sharedSet(it.toList()) }.orEmpty(),
+            tasks = source.obj("tasks")?.let { tasks -> tasks.keys.associate { shared(it) to sharedSet(tasks.strings(it)) } }.orEmpty(),
+            umbrellas = sharedSet(source.strings("umbrellas")),
         )
 
     private fun detekt(source: JsonObject): DetektWiring =
@@ -333,9 +327,6 @@ internal class WiringReader {
         patterns.getOrPut(source.strings("includes") to source.strings("excludes")) {
             Patterns(source.strings("includes"), source.strings("excludes"))
         }
-
-    private fun names(source: JsonArray?): List<String> =
-        source.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
     private fun shared(text: String): String =
         strings.getOrPut(text) { text }
@@ -427,6 +418,7 @@ internal class Wiring(
     val unsynced: List<String>,
     private val scriptHash: (String) -> String,
     private val versions: (String) -> Map<String, String>,
+    private val modified: (String) -> Instant,
 ) {
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
 
@@ -459,7 +451,10 @@ internal class Wiring(
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
         }
         if (owner != null && nearest != null && nearest != owner.dir) {
-            reasons += owner.build to "$nearest is not synced"
+            val decide = BUILD_SCRIPTS.map { "$nearest/$it" } + SETTINGS.map { if (owner.build.isEmpty()) it else "${owner.build}/$it" }
+            if (decide.any { modified(it) > owner.synced }) {
+                reasons += owner.build to "$nearest is not synced"
+            }
         }
         return reasons.distinctBy { it.first }
     }
@@ -473,12 +468,19 @@ internal class Wiring(
         }.firstOrNull { it.tool == tool.key && it.version == synced }?.let { versions(it.catalog)[it.key] }
             ?: synced
 
+    fun lintVersion(lint: LintWiring): String? =
+        lint.version ?: lint.agp?.let { lintVersion(version(Tool.ANDROID_LINT, it)) }
+
     fun tools(): Set<Pair<Tool, String>> =
         models.flatMap { it.latest() }.flatMapTo(sortedSetOf(compareBy({ it.first }, { it.second }))) { project ->
             listOfNotNull(
-                project.detekt?.version?.let { Tool.DETEKT to it },
-                project.lint?.let { lint -> (lint.version ?: lint.agp?.let(::lintVersion))?.let { Tool.ANDROID_LINT to it } },
-            ) + project.detekt?.plugins.orEmpty().mapNotNull { plugin -> Tool.COMPOSE_DETEKT.version(plugin)?.let { Tool.COMPOSE_DETEKT to it } }
+                project.detekt?.version?.let { Tool.DETEKT to version(Tool.DETEKT, it) },
+                project.lint?.let(::lintVersion)?.let { Tool.ANDROID_LINT to it },
+            ) +
+                project.detekt?.plugins.orEmpty().mapNotNull(::composeDetektVersion).map {
+                    Tool.COMPOSE_DETEKT to
+                        version(Tool.COMPOSE_DETEKT, it)
+                }
         }
 
     fun artifacts(): Set<String> =
@@ -508,6 +510,8 @@ internal class Wiring(
 }
 
 internal const val NO_SCRIPT = "none"
+internal val BUILD_SCRIPTS = listOf("build.gradle", "build.gradle.kts")
+internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
 internal const val SPOTLESS = "spotless"
 internal const val BUF = "buf"
 private val ANALYZERS = listOf(SPOTLESS, "detekt", "detekt-tr", "lint", BUF)

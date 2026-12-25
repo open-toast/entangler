@@ -4,7 +4,6 @@ import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
-import com.toasttab.entangler.workspace.lintVersion
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
@@ -55,9 +54,7 @@ internal class LintAnalyzer(
         }
         val wiring = host.wirings.of(worktree)
         val lint = wiring.owner(target.relPath)?.lint ?: return Plan.NotApplicable
-        val version =
-            lint.version ?: lint.agp?.let { lintVersion(wiring.version(Tool.ANDROID_LINT, it)) }
-                ?: return Plan.Skip("tool", "the build does not say which lint it runs")
+        val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
         val checks =
             lint.checks.map { check ->

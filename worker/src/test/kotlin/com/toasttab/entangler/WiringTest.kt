@@ -5,13 +5,15 @@ import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.antRegex
+import com.toasttab.entangler.workspace.composeDetektVersion
 import com.toasttab.entangler.workspace.lintVersion
 import org.junit.jupiter.api.Test
+import java.time.Instant
 
 private const val BUILD =
     """{
-  "build": "",
-  "follows": [{"tool": "detekt", "version": "2.0.0", "catalog": "gradle/libs.versions.toml", "key": "detekt"}],
+  "follows": [{"tool": "detekt", "version": "2.0.0", "catalog": "gradle/libs.versions.toml", "key": "detekt"},
+              {"tool": "android-lint", "version": "9.5.1", "catalog": "gradle/libs.versions.toml", "key": "agp"}],
   "states": {"held": {"bytes": "AAEC", "local": [".editorconfig", "rules/build/libs/ktlint-rules.jar"], "fetched": ["/gradle/cache/ktlint-cli-1.8.0.jar"]}},
   "projects": [
     {
@@ -28,7 +30,7 @@ private const val BUILD =
       ]},
       "buf": {"dir": "", "exe": "/gradle/cache/buf.exe", "config": "buf.yaml", "configHash": "named", "format": true, "modules": []},
       "tasks": {"detekt": ["detekt"], "spotlessCheck": ["spotless"], "check": ["detekt", "spotless"]},
-      "umbrellas": {"build": ["detekt", "spotless"]}
+      "umbrellas": ["build"]
     },
     {
       "path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "one", "synced": 2,
@@ -51,7 +53,7 @@ private const val BUILD =
         "modules": [{"dir": "app/src/main/proto", "name": "src-main-proto", "linted": true},
                     {"dir": "app/build/extracted-include-protos/main", "name": "build-extracted--include--protos-main"}]},
       "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["spotless"], "bufLint": ["buf"]},
-      "umbrellas": {"check": ["detekt", "spotless", "lint"]}
+      "umbrellas": ["check"]
     },
     {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "lint": {"agp": "9.6.0", "models": []}}
   ]
@@ -62,10 +64,14 @@ private const val SOURCE = "app/src/main/kotlin/A.kt"
 private class Synced(
     appScript: String = "one",
     private val catalog: Map<String, String> = emptyMap(),
-    unsynced: List<String> = emptyList()
+    unsynced: List<String> = emptyList(),
+    private val written: Map<String, Long> = emptyMap()
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
-    val wiring = Wiring(listOf(WiringReader().build(parseObject(BUILD)!!)), unsynced, { scripts.getValue(it) }) { catalog }
+    val wiring =
+        Wiring(listOf(WiringReader().build("", parseObject(BUILD)!!)), unsynced, { scripts.getValue(it) }, { catalog }) {
+            Instant.ofEpochMilli(written[it] ?: 0)
+        }
 }
 
 class WiringTest {
@@ -100,7 +106,6 @@ class WiringTest {
 
         assertThat(task.name).isEqualTo("detektDebug")
         assertThat(task.configs).containsExactly("config/typed.yml")
-        assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)).isNull()
         assertThat(wiring.detekt("app/src/test/kotlin/ATest.kt", true)).isNull()
     }
 
@@ -114,8 +119,8 @@ class WiringTest {
 
     @Test
     fun `includes all untyped detekt tasks when check runs none`() {
-        val unchecked = WiringReader().build(parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
-        val wiring = Wiring(listOf(unchecked), emptyList(), { "one" }) { emptyMap() }
+        val unchecked = WiringReader().build("", parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
+        val wiring = Wiring(listOf(unchecked), emptyList(), { "one" }, { emptyMap() }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
         assertThat(wiring.detekt(SOURCE, false)!!.second.name).isEqualTo("detekt")
@@ -127,7 +132,7 @@ class WiringTest {
             "\"name\": \"detektRelease\", \"typed\": true, ",
             "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
         )
-        val wiring = Wiring(listOf(WiringReader().build(parseObject(checked)!!)), emptyList(), { "one" }) { emptyMap() }
+        val wiring = Wiring(listOf(WiringReader().build("", parseObject(checked)!!)), emptyList(), { "one" }, { emptyMap() }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
         assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")
@@ -192,12 +197,18 @@ class WiringTest {
     }
 
     @Test
-    fun `marks files under a build script with no synced project outdated`() {
+    fun `marks files in an unsynced project stale when its build script or the settings script changes`() {
+        val added = "added/src/main/kotlin/New.kt"
         val wiring = Synced().wiring
 
         assertThat(wiring.owner(SOURCE)!!.path).isEqualTo(":app")
-        assertThat(wiring.owner("added/src/main/kotlin/New.kt")!!.path).isEqualTo(":")
-        assertThat(wiring.outdated("added/src/main/kotlin/New.kt", "added")).containsExactly("" to "added is not synced")
+        assertThat(wiring.owner(added)!!.path).isEqualTo(":")
+        assertThat(wiring.outdated(added, "added")).isEmpty()
+        assertThat(
+            Synced(written = mapOf("added/build.gradle.kts" to 1)).wiring.outdated(added, "added")
+        ).containsExactly("" to "added is not synced")
+        assertThat(Synced(written = mapOf("settings.gradle" to 1)).wiring.outdated(added, "added")).containsExactly("" to "added is not synced")
+        assertThat(Synced(written = mapOf("app/build.gradle" to 1, "other/settings.gradle" to 1)).wiring.outdated(added, "added")).isEmpty()
     }
 
     @Test
@@ -257,6 +268,14 @@ class WiringTest {
     }
 
     @Test
+    fun `lists and runs the versions in the current tool catalog`() {
+        val bumped = Synced(catalog = mapOf("detekt" to "3.0.0", "agp" to "9.7.0")).wiring
+
+        assertThat(bumped.tools()).containsExactly(Tool.DETEKT to "3.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.ANDROID_LINT to "32.7.0")
+        assertThat(bumped.lintVersion(bumped.at("app")!!.lint!!)).isEqualTo("32.7.0")
+    }
+
+    @Test
     fun `lists tools and rule jars built in the repository`() {
         val wiring = Synced().wiring
 
@@ -270,8 +289,7 @@ class WiringTest {
         assertThat(lintVersion("9.5.1")).isEqualTo("32.5.1")
         assertThat(lintVersion("9.6.0-alpha01")).isEqualTo("32.6.0-alpha01")
         assertThat(lintVersion("unknown")).isNull()
-        assertThat(Tool.COMPOSE_DETEKT.version("io.nlopez.compose.rules:detekt:0.7.0")).isEqualTo("0.7.0")
-        assertThat(Tool.COMPOSE_DETEKT.version("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0")).isNull()
-        assertThat(Tool.DETEKT.version("dev.detekt:detekt-cli:2.0.0")).isNull()
+        assertThat(composeDetektVersion("io.nlopez.compose.rules:detekt:0.7.0")).isEqualTo("0.7.0")
+        assertThat(composeDetektVersion("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0")).isNull()
     }
 }

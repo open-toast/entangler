@@ -8,24 +8,24 @@ import org.tomlj.TomlTable
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 
 internal enum class Tool(
     val key: String,
-    val groups: List<String>,
-    private val module: String? = null
+    val groups: List<String>
 ) {
     DETEKT("detekt", listOf("dev.detekt")),
-    COMPOSE_DETEKT("compose-detekt", listOf("io.nlopez.compose.rules"), "io.nlopez.compose.rules:detekt"),
+    COMPOSE_DETEKT("compose-detekt", listOf("io.nlopez.compose.rules")),
 
     ANDROID_LINT("android-lint", listOf("com.android.tools.build", "com.android.application", "com.android.library")),
-    ;
-
-    fun version(coordinate: String): String? =
-        module?.let { coordinate.removePrefix("$it:").takeIf { version -> version != coordinate } }
 }
+
+internal fun composeDetektVersion(coordinate: String): String? =
+    coordinate.removePrefix(COMPOSE_DETEKT_MODULE).takeIf { it != coordinate }
 
 internal fun lintVersion(agp: String): String? =
     agp.substringBefore('.').toIntOrNull()?.let { "${it + AGP_TO_LINT_MAJOR}.${agp.substringAfter('.')}" }
@@ -44,6 +44,7 @@ internal class Toolchain(
     private val directories = Fresh<Path, Boolean>(FRESH)
     private val artifacts = Fresh<Pair<Path, String>, Path?>(FRESH)
     private val fetching = ConcurrentHashMap.newKeySet<String>()
+    private val failed = ConcurrentHashMap<String, Instant>()
 
     fun versions(catalog: Path): Map<String, String> =
         catalogs.get(catalog, ::read)?.values.orEmpty()
@@ -62,19 +63,20 @@ internal class Toolchain(
         if (name !in fetching && directories.get(directory) { it.isDirectory() }) {
             return directory
         }
-        if (fetching.add(name)) {
+        val resting = failed[name]?.let { Duration.between(it, Instant.now()) < FETCH_REST } == true
+        if (!resting && fetching.add(name)) {
             log("fetching ${tool.key} $version")
             Thread.ofVirtual().start {
                 val command = listOf(home.root.resolve("gradlew").toString(), "-q", ":tools:fetch", "-P${tool.key}.version=$version")
+                val output = ProcessBuilder.Redirect.appendTo(home.logs.resolve("fetch.log").toFile())
                 val exit =
                     runCatching {
-                        ProcessBuilder(
-                            command
-                        ).directory(
-                            home.root.toFile()
-                        ).redirectErrorStream(true).redirectOutput(home.logs.resolve("fetch.log").toFile()).start().waitFor()
+                        ProcessBuilder(command).directory(home.root.toFile()).redirectErrorStream(true).redirectOutput(output).start().waitFor()
                     }.getOrDefault(-1)
                 log("fetch ${tool.key} $version exit=$exit")
+                if (!directory.isDirectory()) {
+                    failed[name] = Instant.now()
+                }
                 fetching.remove(name)
             }
         }
@@ -118,4 +120,6 @@ internal fun catalogReferences(catalog: Path): Map<String, Set<String>> {
 }
 
 private val RICH_VERSION_KEYS = listOf("require", "strictly", "prefer")
+private const val COMPOSE_DETEKT_MODULE = "io.nlopez.compose.rules:detekt:"
+private val FETCH_REST = Duration.ofMinutes(10)
 private const val AGP_TO_LINT_MAJOR = 23

@@ -5,6 +5,7 @@ import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
+import com.toasttab.entangler.workspace.composeDetektVersion
 import java.nio.file.Path
 import java.time.Duration
 
@@ -39,7 +40,7 @@ internal class DetektAnalyzer(
             host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
         val plugins =
             detekt.plugins.flatMap { plugin ->
-                val compose = Tool.COMPOSE_DETEKT.version(plugin)
+                val compose = composeDetektVersion(plugin)
                 when {
                     compose != null ->
                         disk.jars(

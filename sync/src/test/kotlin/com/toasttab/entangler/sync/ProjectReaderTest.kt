@@ -23,7 +23,7 @@ class ProjectReaderTest {
             "offers", emptyList<Any>(),
             "classes", emptyList<String>(),
             "tasks", emptyMap<String, Any>(),
-            "umbrellas", emptyMap<String, Any>()
+            "umbrellas", emptyList<String>()
         )
         assertThat(checkout.reader().read().states).isEmpty()
     }

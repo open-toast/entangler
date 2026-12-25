@@ -34,6 +34,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -52,8 +53,16 @@ internal class Wirings(
         val failed: Boolean
     )
 
+    private class Loaded(
+        val stamp: String,
+        val characters: Int,
+        val model: BuildModel
+    )
+
     private val views = Refreshed<Worktree, Wiring>(VIEW, refresher, ::look)
-    private val loaded = Caffeine.newBuilder().maximumSize(MODELS_KEPT).executor(Runnable::run).build<Path, Pair<String, BuildModel>>()
+    private val loaded =
+        Caffeine.newBuilder().maximumWeight(MODEL_CHARACTERS_KEPT).weigher<Path, Loaded> { _, it -> it.characters }.executor(Runnable::run)
+            .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
 
@@ -94,23 +103,33 @@ internal class Wirings(
             return last
         }
         val root = worktree.root
-        return Wiring(models, unsynced, { disk.identity(listOf(root.resolve(it))) }, { toolchain.versions(root.resolve(it)) })
+        return Wiring(
+            models,
+            unsynced,
+            { disk.identity(listOf(root.resolve(it))) },
+            { toolchain.versions(root.resolve(it)) },
+            { Instant.ofEpochMilli(root.resolve(it).toFile().lastModified()) },
+        )
     }
 
     private fun find(worktree: Worktree, build: String): Pair<BuildModel?, BuildModel?> {
         val directory = store(worktree.repo.main, build)
         val files = runCatching { directory.listDirectoryEntries("*.json") }.getOrDefault(emptyList())
-        val newest = files.maxByOrNull { it.toFile().lastModified() }?.let(::load)
-        val logic = logic(worktree.root, build, newest?.included.orEmpty(), newest?.follows.orEmpty())
-        return directory.resolve("$logic.json").takeIf { it in files }?.let(::load) to newest
+        val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
+        val logic = logicFiles(worktree.root, build, newest?.included.orEmpty())?.let { logic(worktree.root, it, newest?.follows.orEmpty()) }
+        return logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) } to newest
     }
 
-    private fun load(file: Path): BuildModel? {
+    private fun load(file: Path, build: String): BuildModel? {
         val stamp = disk.stamp(file)
-        loaded.getIfPresent(file)?.takeIf { it.first == stamp }?.let { return it.second }
-        val model = runCatching { parseObject(file.readText())?.let(WiringReader()::build) }.getOrNull() ?: return null
-        loaded.put(file, stamp to model)
-        return model
+        loaded.getIfPresent(file)?.takeIf { it.stamp == stamp }?.let { return it.model }
+        val read =
+            runCatching {
+                val text = file.readText()
+                parseObject(text)?.let { Loaded(stamp, text.length, WiringReader().build(build, it)) }
+            }.getOrNull() ?: return null
+        loaded.put(file, read)
+        return read.model
     }
 
     private fun builds(root: Path): List<String> {
@@ -124,28 +143,30 @@ internal class Wirings(
         }.toList()
     }
 
-    private fun logic(root: Path, build: String, included: List<String>, follows: List<Follow>): String {
-        val specs = LOGIC.map { if (build.isEmpty()) it else "$build/$it" } + included
-        val tracked = git(root, listOf("ls-files", "-s", "--") + specs).orEmpty()
-        val changed =
-            git(root, listOf("status", "--porcelain", "--no-renames", "--untracked-files=all", "--") + specs).orEmpty().lineSequence()
-                .filter {
-                    it.length > PORCELAIN_PREFIX
-                }.map { it.substring(PORCELAIN_PREFIX) }.sorted().joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
+    private fun logic(root: Path, files: List<String>, follows: List<Follow>): String {
+        val contents = files.joinToString("\n") { "$it ${disk.identity(listOf(root.resolve(it)))}" }
         val pinned =
             follows.filter { it.tool in HELD }.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
                 .distinct().sorted().joinToString("\n")
-        return sha256("$tracked\n$changed\n${disk.identity(listOf(home.syncScript, home.syncLogic))}\n$pinned").take(NAME_LENGTH)
+        return sha256("$contents\n${disk.identity(listOf(home.syncScript, home.syncLogic))}\n$pinned").take(NAME_LENGTH)
+    }
+
+    private fun logicFiles(root: Path, build: String, included: List<String>): List<String>? {
+        val specs = LOGIC.map { if (build.isEmpty()) it else "$build/$it" } + included.filter { !it.startsWith('/') }
+        val listed = git(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
+        return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
     }
 
     private fun request(worktree: Worktree, build: String, reason: String) {
-        val key = "${worktree.root}|$build"
-        val now = Instant.now()
-        val last = attempts[key]
-        if (last != null && (last.running || Duration.between(last.at, now) < (if (last.failed) FAILED_REST else REST))) {
+        val mine = Attempt(Instant.now(), running = true, failed = false)
+        val current =
+            attempts.compute("${worktree.root}|$build") { _, last ->
+                val resting = last != null && (last.running || Duration.between(last.at, mine.at) < (if (last.failed) FAILED_REST else REST))
+                if (resting) last else mine
+            }
+        if (current !== mine) {
             return
         }
-        attempts[key] = Attempt(now, running = true, failed = false)
         log("sync of ${worktree.root} ${build.ifEmpty { "." }} asked for: $reason")
         syncing.execute { run(worktree, build) }
     }
@@ -164,7 +185,7 @@ internal class Wirings(
                 out.createDirectories()
                 val exit = gradle(root, build, out, offline = true).takeIf { it == 0 } ?: gradle(root, build, out, offline = false)
                 if (exit == 0) {
-                    ingest(worktree, build, out).also { failed = false }
+                    ingest(worktree, build, out, started).also { failed = false }
                 } else {
                     "Gradle exit $exit, see ${home.logs.resolve(SYNC_LOG)}"
                 }
@@ -176,9 +197,14 @@ internal class Wirings(
                 } catch (_: IOException) {
                 }
             }
-        attempts[key] = Attempt(started, running = false, failed = failed)
+        if (result == null) {
+            attempts.remove(key)
+        } else {
+            attempts[key] = Attempt(started, running = false, failed = failed)
+        }
         views.clear()
-        val line = "${build.ifEmpty { "." }}: $result in ${Duration.between(started, Instant.now()).toSeconds()} s"
+        val told = result ?: "a build file changed during the sync, so nothing was stored"
+        val line = "${build.ifEmpty { "." }}: $told in ${Duration.between(started, Instant.now()).toSeconds()} s"
         log("sync of $root $line")
         return "$line\n"
     }
@@ -194,17 +220,8 @@ internal class Wirings(
             StandardOpenOption.APPEND
         )
         val command =
-            listOf(
-                root.resolve(WRAPPER).toString(),
-                "-p",
-                root.resolve(build).toString(),
-                "-I",
-                home.syncScript.toString(),
-                TASK,
-                "-Dentangler.classpath=${home.syncLogic}",
-                "-Dentangler.out=$out",
-                "-Dentangler.root=$root"
-            ) +
+            listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
+                syncArguments(home.syncScript, home.syncLogic, out, root) +
                 listOf("--no-scan", "--priority", "low", "--console=plain", "-q") + listOfNotNull("--offline".takeIf { offline })
         val builder =
             ProcessBuilder(
@@ -223,7 +240,7 @@ internal class Wirings(
         return process.exitValue()
     }
 
-    private fun ingest(worktree: Worktree, build: String, out: Path): String {
+    private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant): String? {
         val root = worktree.root
         val now = Instant.now()
         val reported =
@@ -241,7 +258,12 @@ internal class Wirings(
             runCatching { out.resolve(STATES).listDirectoryEntries("*.json") }.getOrDefault(emptyList())
                 .mapNotNull { state -> parseObject(state.readText())?.let { state.name.removeSuffix(".json") to it } }.toMap()
         val follows = follows(root, build, reported, states.values)
-        val logic = logic(root, build, reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty(), follows)
+        val included = reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty()
+        val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
+        if ((files + reported.mapNotNull { it.str("script") }).any { root.resolve(it).toFile().lastModified() > started.toEpochMilli() }) {
+            return null
+        }
+        val logic = logic(root, files, follows)
         val directory = store(worktree.repo.main, build).createDirectories()
         val file = directory.resolve("$logic.json")
         val fresh = reported.mapTo(mutableSetOf()) { it.str("dir") to it.str("scriptHash") }
@@ -255,7 +277,6 @@ internal class Wirings(
         val named = (reported + earlier).flatMapTo(mutableSetOf(), ::statesOf)
         val model =
             buildJsonObject {
-                put("build", build)
                 put(
                     "follows",
                     buildJsonArray {
@@ -293,12 +314,7 @@ internal class Wirings(
                     detekt?.str("version")?.let { Tool.DETEKT to it },
                     project.obj("lint")?.str("agp")?.let { Tool.ANDROID_LINT to it },
                 ) +
-                    detekt?.strings("plugins").orEmpty().mapNotNull { plugin ->
-                        Tool.COMPOSE_DETEKT.version(plugin)?.let {
-                            Tool.COMPOSE_DETEKT to
-                                it
-                        }
-                    }
+                    detekt?.strings("plugins").orEmpty().mapNotNull(::composeDetektVersion).map { Tool.COMPOSE_DETEKT to it }
             }.map { (tool, version) -> Triple(tool.key, tool.groups, version) }
         val loaded =
             (
@@ -328,6 +344,9 @@ internal class Wirings(
         ).resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
 
+internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): List<String> =
+    listOf("-I", script.toString(), TASK, "-Dentangler.classpath=$logic", "-Dentangler.out=$out", "-Dentangler.root=$root")
+
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"
 private const val CATALOG = "gradle/libs.versions.toml"
@@ -338,12 +357,11 @@ private val HELD = setOf(SPOTLESS, BUF)
 
 private val FETCHED = Regex("/modules-2/files-2\\.1/([^/]+)/[^/]+/([^/]+)/[0-9a-f]+/[^/]+$")
 private const val ROOT_BUILD = "root"
-private val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
-private val LOGIC = listOf("build.gradle", "build.gradle.kts", "gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")
-private const val PORCELAIN_PREFIX = 3
+private val LOGIC = BUILD_SCRIPTS + listOf("gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")
 private const val NAME_LENGTH = 16
 private const val REPO_HASH_LENGTH = 8
-private const val MODELS_KEPT = 6L
+
+private const val MODEL_CHARACTERS_KEPT = 64L * 1024 * 1024
 private const val VARIANTS_KEPT = 3
 private val VIEW = Duration.ofMinutes(1)
 private val REST = Duration.ofMinutes(30)

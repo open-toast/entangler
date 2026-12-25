@@ -1,5 +1,6 @@
 package com.toasttab.entangler.workspace
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.sha256
@@ -46,6 +47,7 @@ internal class ModuleClasspath(
 
 internal class ModuleModels(
     fresh: Duration,
+    layout: Duration,
     refresher: Executor,
     private val wiring: (Worktree) -> Wiring
 ) {
@@ -60,14 +62,10 @@ internal class ModuleModels(
     ) : Library
 
     private class Model(
-        val stamp: String,
-        val root: Path,
-        val directory: Path,
-        val test: Boolean,
+        val place: Located,
         val android: Boolean,
         val boot: List<Path>,
         val libraries: List<Library>,
-        val outputs: List<String>,
         val compileTarget: String,
         val manifest: ManifestFacts?,
         val lint: LintOptions,
@@ -100,23 +98,17 @@ internal class ModuleModels(
     private class Located(
         val root: Path,
         val directory: Path,
-        val stamp: String,
+        val coverage: Coverage,
         val test: Boolean
-    )
+    ) {
+        val stamp = "$directory:${coverage.stamp}"
+    }
 
-    private class Sources(
+    private data class Sources(
         val worktree: Worktree,
         val module: String,
         val directory: String
-    ) {
-        private val name = "${worktree.root}|$module|$directory"
-
-        override fun equals(other: Any?): Boolean =
-            other is Sources && other.name == name
-
-        override fun hashCode(): Int =
-            name.hashCode()
-    }
+    )
 
     private class Resolved(
         val model: Model?,
@@ -126,27 +118,28 @@ internal class ModuleModels(
     private val resolved = Refreshed<Sources, Resolved>(fresh, refresher, ::look)
     private val coverages = ConcurrentHashMap<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
-    private val declared = ConcurrentHashMap<String, List<Path>>()
-    private val markers = ConcurrentHashMap<String, List<Path>>()
+    private val declared = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
+    private val markers = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
 
     fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? =
         resolved.get(Sources(worktree, module, sources)).classpath
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
         val place = locate(sources.worktree, sources.module, sources.directory)
-        val model = place?.let { known?.model?.takeIf { last -> last.stamp == it.stamp } ?: parse(it, sources.module) }
+        val model = place?.let { known?.model?.takeIf { last -> last.place.stamp == it.stamp } ?: parse(it, sources.module) }
         return Resolved(model, model?.let { assemble(sources.worktree, sources.module, it, known?.classpath) })
     }
 
     private fun locate(worktree: Worktree, module: String, sources: String): Located? {
         val models = wiring(worktree).at(module)?.lint?.models ?: return null
-        return worktree.buildRoots()
-            .flatMap { root -> models.map { root to root.resolve(it) } }
-            .mapNotNull { (root, directory) ->
-                val covered = coverage(directory) ?: return@mapNotNull null
-                covered.test(sources)?.let { Located(root, directory, "$directory:${covered.stamp}", it) }
+
+        fun under(root: Path): List<Located> =
+            models.mapNotNull { location ->
+                val directory = root.resolve(location)
+                coverage(directory)?.let { covered -> covered.test(sources)?.let { Located(root, directory, covered, it) } }
             }
-            .maxByOrNull { if (it.root == worktree.root) Long.MAX_VALUE else it.stamp.substringAfterLast(':').toLong() }
+        return under(worktree.root).firstOrNull()
+            ?: worktree.repo.checkouts().filter { it != worktree.root }.flatMap(::under).maxByOrNull { it.coverage.stamp }
     }
 
     private fun coverage(directory: Path): Coverage? {
@@ -177,10 +170,9 @@ internal class ModuleModels(
                 !it.startsWith("/")
         }
 
-    private fun parse(place: Located, module: String): Model? {
+    private fun parse(place: Located, module: String): Model {
         val directory = place.directory
-        val covered = coverage(directory) ?: return null
-        val variant = covered.variant
+        val variant = place.coverage.variant
         val moduleElement = document(directory.resolve("module.xml"))
         val compileNames = mutableSetOf<String>()
         document(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
@@ -191,10 +183,7 @@ internal class ModuleModels(
         val variantElement = document(directory.resolve("$variant.xml"))
         val android = moduleElement.getAttribute("type") != "JAVA_LIBRARY"
         return Model(
-            stamp = place.stamp,
-            root = place.root,
-            directory = directory,
-            test = place.test,
+            place = place,
             android = android,
             boot = moduleElement.getAttribute("bootClassPath").split(':').filter { it.isNotEmpty() }.map(Path::of),
             libraries =
@@ -210,7 +199,6 @@ internal class ModuleModels(
                     else -> null
                 }
             },
-            outputs = covered.outputs,
             compileTarget = moduleElement.getAttribute("compileTarget"),
             manifest =
             if (android) {
@@ -236,22 +224,18 @@ internal class ModuleModels(
     }
 
     private fun assemble(worktree: Worktree, module: String, model: Model, last: ModuleClasspath?): ModuleClasspath {
-        val offered = model.libraries.map { library -> (library as? Dependency)?.let { offer(worktree, model.root, it.module) } }
-        val ownRoot = if (classOutputs(worktree, worktree.root, module).isNotEmpty()) worktree.root else model.root
-        val base = ownRoot.resolve(module)
-        val own = (classOutputs(worktree, ownRoot, module) + model.outputs.map { base.resolve(it) }.filter { it.exists() }).distinct()
+        val place = model.place
+        val offered = model.libraries.map { library -> (library as? Dependency)?.let { offer(worktree, place.root, it.module) } }
+        val ownRoot = if (classOutputs(worktree, worktree.root, module).isNotEmpty()) worktree.root else place.root
+        val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
+        val own = (classOutputs(worktree, ownRoot, module) + outputs.filter { it.exists() }).distinct()
         val compiled =
             maxOf(
                 compiled("$ownRoot|$module", declaredOutputs(worktree, ownRoot, module)),
-                compiled(
-                    "$ownRoot|$module|${model.directory}",
-                    model.outputs.map {
-                        base.resolve(it)
-                    }
-                )
+                compiled("$ownRoot|$module|${place.directory}", outputs)
             )
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
-        val stamp = "${model.stamp}|$written"
+        val stamp = "${place.stamp}|$written"
         if (last?.stamp == stamp) {
             return last
         }
@@ -262,7 +246,7 @@ internal class ModuleModels(
         entries += own
         return ModuleClasspath(
             module,
-            model.test,
+            place.test,
             model.android,
             model.boot,
             entries.toList(),
@@ -270,7 +254,7 @@ internal class ModuleModels(
             model.compileTarget,
             model.manifest,
             model.lint,
-            model.directory,
+            place.directory,
             stamp,
         )
     }
@@ -296,13 +280,13 @@ internal class ModuleModels(
 
     private fun compiled(key: String, directories: List<Path>): Long {
         val known =
-            markers[key] ?: directories
+            markers.getIfPresent(key) ?: directories
                 .map { it.resolve("META-INF") }
                 .filter { it.isDirectory() }
                 .flatMap { directory -> runCatching { directory.listDirectoryEntries("*.kotlin_module") }.getOrDefault(emptyList()) }
                 .also {
                     if (it.isNotEmpty()) {
-                        markers[key] = it
+                        markers.put(key, it)
                     }
                 }
         return known.maxOfOrNull { it.toFile().lastModified() } ?: 0
@@ -313,7 +297,7 @@ internal class ModuleModels(
 
     private fun declaredOutputs(worktree: Worktree, root: Path, module: String): List<Path> {
         val key = "$root|$module"
-        declared[key]?.let { return it }
+        declared.getIfPresent(key)?.let { return it }
         val project = wiring(worktree).at(module)
         val main =
             project?.lint?.models.orEmpty().firstNotNullOfOrNull { location ->
@@ -321,7 +305,7 @@ internal class ModuleModels(
             }
                 ?: return (project?.classes?.ifEmpty { project.offers.firstOrNull().orEmpty() }).orEmpty().map(root::resolve)
         val base = root.resolve(module)
-        return main.outputs.map { base.resolve(it) }.also { declared[key] = it }
+        return main.outputs.map { base.resolve(it) }.also { declared.put(key, it) }
     }
 
     private fun document(file: Path): Element =

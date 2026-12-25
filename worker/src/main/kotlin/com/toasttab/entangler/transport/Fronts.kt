@@ -40,6 +40,10 @@ internal class Fronts(
 
     val mcpConnections = AtomicInteger()
 
+    @Volatile
+    var httpPort: Int? = null
+        private set
+
     fun listenUnix(socket: Path) {
         Files.deleteIfExists(socket)
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
@@ -79,6 +83,7 @@ internal class Fronts(
             }
         }
         server.start()
+        httpPort = bound
         return bound
     }
 

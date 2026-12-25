@@ -59,7 +59,7 @@ internal class Worker(
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
-    private val models = ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
+    private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val detektLoaders = Loaders(DetektProtocol::class.java, "com.toasttab.entangler.bridge.detekt.DetektBridge")
     private val cache = ResultCache(RESULTS_IN_MEMORY)
@@ -130,7 +130,7 @@ internal class Worker(
         } catch (failure: Exception) {
             log.failure("http listener", failure)
         }
-        log.line("ready pid=${ProcessHandle.current().pid()} port=${home.httpPort()}")
+        log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort ?: "none"}")
         while (true) {
             Thread.ofVirtual().name("updates").start(updates::refresh)
             Thread.sleep(HOUSEKEEPING)
@@ -177,4 +177,5 @@ private val HOUSEKEEPING = Duration.ofSeconds(30)
 private val STATS_EVERY = Duration.ofMinutes(10)
 private val ACTIVE = Duration.ofMinutes(1)
 private val SESSION_KEPT = Duration.ofHours(12)
+private val MODULE_LAYOUT = Duration.ofMinutes(10)
 private val SESSION_OPENERS = setOf("SessionStart", "UserPromptSubmit")

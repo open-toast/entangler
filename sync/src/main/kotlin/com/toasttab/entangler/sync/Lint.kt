@@ -1,7 +1,6 @@
 package com.toasttab.entangler.sync
 
 import org.gradle.api.file.FileSystemLocation
-import org.gradle.api.internal.provider.ProviderInternal
 import org.gradle.api.provider.Provider
 import java.io.File
 
@@ -70,21 +69,13 @@ private fun ProjectReader.directory(task: String, property: String): String =
 
 private fun ProjectReader.agp(task: String): String? =
     try {
-        val loader = (project.tasks.named(task) as ProviderInternal<*>).type!!.classLoader
-        loader.loadClass("com.android.Version").getField("ANDROID_GRADLE_PLUGIN_VERSION").get(null) as String?
+        classes.getValue(task).classLoader.loadClass("com.android.Version").getField("ANDROID_GRADLE_PLUGIN_VERSION").get(null) as String?
     } catch (_: Exception) {
         null
     }
 
-private fun ProjectReader.dsl(): Any? {
-    val android =
-        try {
-            project.extensions.findByName("android")?.read<Any?>("lint")
-        } catch (_: Exception) {
-            null
-        }
-    return android ?: project.extensions.findByName("lint")
-}
+private fun ProjectReader.dsl(): Any? =
+    project.extensions.findByName("android")?.readOrNull<Any>("lint") ?: project.extensions.findByName("lint")
 
 private fun ProjectReader.setting(dsl: Any?, name: String): String? =
     try {

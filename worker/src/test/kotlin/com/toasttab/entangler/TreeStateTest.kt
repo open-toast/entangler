@@ -16,11 +16,7 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 private fun git(root: Path, vararg args: String) {
-    val settings =
-        listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
-    val process = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true).start()
-    val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
-    check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
+    git(root, args.toList())
 }
 
 private fun repository(): Path {

@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -20,7 +21,8 @@ private const val MODEL =
     """{
   "projects": [
     {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures"]}},
-    {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]]},
+    {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
+     "lint": {"models": ["lib/build/model/debug"]}},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]}
   ]
 }"""
@@ -30,9 +32,9 @@ private const val COMPILED = 1_700_000_000_000L
 private class Checkout {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root))
-    val wiring = Wiring(listOf(WiringReader().build(parseObject(MODEL)!!)), emptyList(), { NO_SCRIPT }) { emptyMap() }
+    val wiring = Wiring(listOf(WiringReader().build("", parseObject(MODEL)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
-    val models = ModuleModels(Duration.ZERO, Runnable::run) { wiring }
+    val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run) { wiring }
 
     init {
         model(
@@ -48,8 +50,8 @@ private class Checkout {
         file("plain/build/libs/plain.jar", COMPILED + 1_000)
     }
 
-    fun model(name: String, variant: String) {
-        val model = root.resolve("app/build/model/$name").createDirectories()
+    fun model(name: String, variant: String, module: String = "app") {
+        val model = root.resolve("$module/build/model/$name").createDirectories()
         model.resolve("module.xml").writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
         model.resolve(
             "debug-artifact-dependencies.xml"
@@ -205,6 +207,36 @@ class ModuleModelsTest {
         )
 
         assertThat(checkout.find("src/androidTest")).isNotNull()
+    }
+
+    @Test
+    fun `reads compiler output from the module's custom build location`() {
+        val checkout = Checkout()
+        Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
+        val sources = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
+        checkout.model("debug", """$sources<artifact classOutputs="build/classes" type="MAIN"/>""", "lib")
+        assertThat(checkout.entries()).contains("lib/build/classes")
+
+        checkout.model("debug", """$sources<artifact classOutputs="build/moved" type="MAIN"/>""", "lib")
+        Files.setLastModifiedTime(checkout.root.resolve("lib/build/model/debug/module.xml"), FileTime.fromMillis(COMPILED + 6_000))
+        checkout.file("lib/build/moved/META-INF/lib.kotlin_module", COMPILED + 7_000)
+        val entries = checkout.entries()
+
+        assertThat(entries).contains("lib/build/moved")
+        assertThat(entries).doesNotContain("lib/build/classes")
+    }
+
+    @Test
+    fun `detects recompilation even when the compiler marker has a different name`() {
+        val checkout = Checkout()
+        checkout.find()
+        Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
+        checkout.file("app/build/classes/META-INF/app_debug.kotlin_module", COMPILED + 5_000)
+        val renamed = checkout.find()
+
+        checkout.file("app/build/classes/META-INF/app_debug.kotlin_module", COMPILED + 9_000)
+
+        assertThat(checkout.find().identity).isNotEqualTo(renamed.identity)
     }
 
     @Test

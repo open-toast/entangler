@@ -29,14 +29,11 @@ internal class BranchChanges(
  * of using its untracked cache.
  */
 internal fun readTreeState(root: Path): TreeState? {
-    val status = git(root, listOf("status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z")) ?: return null
-    val records = status.split(NUL)
+    val status = git(root, listOf("status", "--porcelain=v2", "--branch", "--no-renames", "--untracked-files=normal", "-z")) ?: return null
     val present = mutableListOf<String>()
     val directories = mutableListOf<String>()
     var commit: String? = null
-    var index = 0
-    while (index < records.size) {
-        val record = records[index++]
+    for (record in status.split(NUL)) {
         val fieldsBeforePath = record.firstOrNull()?.let(FIELDS_BEFORE_PATH::get)
         if (fieldsBeforePath == null) {
             if (record.startsWith(COMMIT_HEADER)) {
@@ -45,9 +42,6 @@ internal fun readTreeState(root: Path): TreeState? {
             continue
         }
         val path = record.split(' ', limit = fieldsBeforePath + 1).getOrNull(fieldsBeforePath) ?: continue
-        if (record[0] == RENAMED) {
-            index++
-        }
         if (path.endsWith('/')) {
             directories += path
             continue
@@ -63,21 +57,21 @@ internal fun readTreeState(root: Path): TreeState? {
     return TreeState(commit, present)
 }
 
-internal fun operationUnderWay(root: Path): Boolean {
+internal fun gitDirectory(root: Path): Path? {
     val dotGit = root.resolve(".git")
-    val directory =
-        when {
-            Files.isDirectory(dotGit) -> dotGit
+    return when {
+        Files.isDirectory(dotGit) -> dotGit
 
-            Files.isRegularFile(dotGit) ->
-                runCatching {
-                    Files.readAllLines(dotGit)
-                }.getOrDefault(emptyList()).firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let(root::resolve)
+        Files.isRegularFile(dotGit) ->
+            runCatching { Files.readAllLines(dotGit) }.getOrDefault(emptyList())
+                .firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let { root.resolve(it).normalize() }
 
-            else -> null
-        }
-    return directory != null && UNFINISHED.any { Files.exists(directory.resolve(it)) }
+        else -> null
+    }
 }
+
+internal fun operationUnderWay(root: Path): Boolean =
+    gitDirectory(root)?.let { directory -> UNFINISHED.any { Files.exists(directory.resolve(it)) } } == true
 
 internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
@@ -166,10 +160,9 @@ internal val NOTHING = File("/dev/null")
 private val PIPES = Executors.newVirtualThreadPerTaskExecutor()
 private val GIT_LIMIT = Duration.ofSeconds(10)
 
-private const val NUL = '\u0000'
+internal const val NUL = '\u0000'
 private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
-private const val RENAMED = '2'
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "
 private const val GIT_DIRECTORY = "gitdir: "
@@ -178,4 +171,4 @@ private const val REFLOG_LIMIT = 40
 private val COMMIT_ID = Regex("[a-f0-9]{40,64}")
 private val COMMIT_MOVES = listOf("commit", "cherry-pick")
 
-private val FIELDS_BEFORE_PATH = mapOf('1' to 8, RENAMED to 9, 'u' to 10, UNTRACKED to 1)
+private val FIELDS_BEFORE_PATH = mapOf('1' to 8, 'u' to 10, UNTRACKED to 1)

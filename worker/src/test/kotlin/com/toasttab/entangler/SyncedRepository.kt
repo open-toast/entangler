@@ -70,17 +70,13 @@ internal class SyncedRepository {
 
     init {
         listOf(home.logs, home.scratch).forEach { it.createDirectories() }
-        git(main, listOf("init", "--quiet"))
-        standIn(main)
         main.resolve("settings.gradle").writeText("include ':app'\n")
         main.resolve("build.gradle").writeText("// root\n")
         main.resolve("app").createDirectories()
         main.resolve("app/build.gradle").writeText("// app\n")
         main.resolve("gradle").createDirectories()
         main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG)
-        main.resolve(".gitignore").writeText("reported/\nruns\n")
-        git(main, listOf("add", "."))
-        git(main, listOf("commit", "--quiet", "-m", "first"))
+        commitSynced(main)
         report(main, "9.5.1")
     }
 

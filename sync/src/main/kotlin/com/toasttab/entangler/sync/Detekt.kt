@@ -4,6 +4,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.util.PatternFilterable
 
 private const val DETEKT_TASK = "dev.detekt.gradle.Detekt"
 
@@ -18,8 +19,8 @@ internal fun ProjectReader.detektTasks(): List<Entry> =
             "buildUponDefaultConfig" to detekt.read<Provider<Boolean>>("buildUponDefaultConfig").getOrElse(false),
             "jvmTarget" to detekt.read<Provider<String>>("jvmTarget").orNull,
             "sources" to trees(detekt.field("sourceFiles")),
-            "includes" to detekt.read<Set<String>>("includes").toList(),
-            "excludes" to detekt.read<Set<String>>("excludes").toList()
+            "includes" to (detekt as PatternFilterable).includes.toList(),
+            "excludes" to detekt.excludes.toList()
         )
     }.filter { (it["sources"] as List<*>).isNotEmpty() }
 

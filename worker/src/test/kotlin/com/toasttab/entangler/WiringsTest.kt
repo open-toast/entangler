@@ -6,6 +6,7 @@ import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -179,6 +180,90 @@ class WiringsTest {
         synced.main.resolve("gradle/libs.versions.toml").writeText(catalog.replace("1.71.0", "1.76.0"))
 
         assertThat(synced.wirings().of(synced.worktree).unsynced).containsExactly("")
+    }
+
+    @Test
+    fun `staging or committing build logic leaves its fingerprint unchanged`() {
+        val synced = SyncedRepository()
+        synced.main.resolve("build.gradle").writeText("// root, changed\n")
+        synced.wirings().sync(synced.worktree)
+
+        synced.git("add", "build.gradle")
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+        synced.git("commit", "--quiet", "-m", "changed")
+
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+        assertThat(synced.models().size).isEqualTo(1)
+    }
+
+    @Test
+    fun `checks untracked build logic by content regardless of filename and skips nested repos`() {
+        val synced = SyncedRepository()
+        val added = synced.main.resolve("buildSrc/sp ace").createDirectories().resolve("\u00fc.kt")
+        added.writeText("class First\n")
+        git(synced.main.resolve("buildSrc/nested").createDirectories(), listOf("init", "--quiet"))
+        synced.main.resolve("buildSrc/nested/Inside.kt").writeText("class Inside\n")
+        synced.wirings().sync(synced.worktree)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+
+        added.writeText("class Second\n")
+
+        assertThat(synced.wirings().of(synced.worktree).unsynced).containsExactly("")
+    }
+
+    @Test
+    fun `can still fingerprint build logic when an included build is outside the checkout`() {
+        val synced = SyncedRepository()
+        synced.report(
+            synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle", "included": ["/elsewhere/conventions"]}""",
+            APP,
+            emptyMap()
+        )
+        synced.wirings().sync(synced.worktree)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+
+        synced.main.resolve("build.gradle").writeText("// root, changed\n")
+
+        assertThat(synced.wirings().of(synced.worktree).unsynced).containsExactly("")
+    }
+
+    @Test
+    fun `discards a sync if a build script changes mid-sync and retries on the next relevant file`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        val edits = "sleep 0.05\necho '// written while Gradle ran' >> \"\$here/app/build.gradle\"\n"
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits)
+
+        assertThat(wirings.sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(synced.models()).isEmpty()
+
+        standIn(synced.main)
+        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
+        synced.await(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `concurrent requests for relevant files share one sync`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        wirings.of(synced.worktree)
+        val together = CountDownLatch(1)
+        val asking =
+            (1..16).map {
+                Thread.ofPlatform().start {
+                    together.await()
+                    wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
+                }
+            }
+
+        together.countDown()
+        asking.forEach { it.join() }
+        synced.await(1)
+        Thread.sleep(300)
+
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
     @Test
