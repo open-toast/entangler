@@ -22,6 +22,7 @@ internal class LintAnalyzer(
         val target: Target,
         val config: String?,
         val toolClasspath: List<Path>,
+        val toolStamp: String,
         val checks: List<Path>,
         val baseline: Path?,
         val classpath: ModuleClasspath,
@@ -43,7 +44,7 @@ internal class LintAnalyzer(
         val cold: Boolean
     )
 
-    private val loaders = Loaders(LOADER_LIMIT, host.disk)
+    private val loaders = Loaders(LOADER_LIMIT)
     private val breaker = Breaker(BRIDGE_FAILURE_LIMIT, BRIDGE_REST_MILLIS)
     private val lintCache = host.home.cache.resolve("lint").createDirectories()
     private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
@@ -79,10 +80,11 @@ internal class LintAnalyzer(
                 else -> EnginePath.BRIDGE
             }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val toolStamp = disk.stamp(listOf(tool, bridge))
         val lane = if (path == EnginePath.CLI) CLI_LANE else "lint:${classpath.identity}"
-        val inputs = Inputs(target, lint.config, toolClasspath, checks, baseline, classpath, lane)
+        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, checks, baseline, classpath, lane)
         val settings = checks + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
-        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), disk.identity(settings), classpath.identity).joinToString("#")
+        val fingerprint = listOf(path.name, toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
         return Plan.Run(fingerprint, lane, "$id:${classpath.origin}".takeIf { path == EnginePath.BRIDGE }) {
             timed {
                 when (path) {
@@ -220,7 +222,7 @@ internal class LintAnalyzer(
             if (options.warningsAsErrors) {
                 args += "-Werror"
             }
-            val hosted = loaders.get(inputs.toolClasspath, emptyList())
+            val hosted = loaders.get(inputs.toolStamp, inputs.toolClasspath)
             var cold = false
             val exit =
                 withContextLoader(hosted.loader) {

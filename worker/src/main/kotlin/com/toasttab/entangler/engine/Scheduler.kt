@@ -52,6 +52,7 @@ internal class Scheduler(
         analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
     private fun submit(analyzer: Analyzer, target: Target, priority: Int): CompletableFuture<Analysis>? {
+        val asked = System.nanoTime()
         val plan =
             try {
                 analyzer.plan(target)
@@ -59,6 +60,7 @@ internal class Scheduler(
                 onError("${analyzer.id} plan", failure)
                 Plan.Skip("plan", "plan failed: ${failure.message}")
             }
+        metrics.record("plan µs|${analyzer.id}", (System.nanoTime() - asked) / 1_000)
         return when (plan) {
             Plan.NotApplicable -> null
 

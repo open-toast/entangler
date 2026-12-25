@@ -31,7 +31,7 @@ internal class RepoChecks(
         }
     }
 
-    private val loaders = Loaders(LOADER_LIMIT, host.disk)
+    private val loaders = Loaders(LOADER_LIMIT)
     private val lastMicros = ConcurrentHashMap<String, Long>()
     private val lastRuns = Caffeine.newBuilder().maximumSize(RUN_LIMIT).executor(Runnable::run).build<Path, Run>()
 
@@ -66,7 +66,8 @@ internal class RepoChecks(
         val distribution = host.toolchain.built(worktree, DISTRIBUTION) ?: return Run(seen, emptyList(), CompletableFuture.completedFuture(null))
         val started = System.nanoTime()
         try {
-            val loader = loaders.get(emptyList(), host.disk.jars(distribution)).loader
+            val jars = host.disk.jars(distribution)
+            val loader = loaders.get(host.disk.identity(jars), jars).loader
             val holder = loader.loadClass(CHECKS_HOLDER)
             val companion = holder.getField("Companion").get(null)
             val checks = (companion.javaClass.methods.first { it.name.startsWith("getCHECKS") }.invoke(companion) as List<*>).filterNotNull()

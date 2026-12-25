@@ -35,28 +35,16 @@ internal class Hosted(
 }
 
 internal class Loaders(
-    private val limit: Int,
-    private val disk: Disk
+    private val limit: Int
 ) {
     private val loaders = ConcurrentHashMap<String, Hosted>()
     private val requests = AtomicLong()
 
-    fun get(fetched: List<Path>, built: List<Path>): Hosted =
-        get(fetched, built, "")
-
-    fun get(fetched: List<Path>, built: List<Path>, beside: String): Hosted {
+    fun get(name: String, classpath: List<Path>): Hosted {
         val request = requests.incrementAndGet()
         val hosted =
-            loaders.computeIfAbsent("${disk.stamp(fetched)}#${disk.identity(built)}#$beside") {
-                Hosted(
-                    URLClassLoader(
-                        (fetched + built).map {
-                            it.toUri().toURL()
-                        }.toTypedArray(),
-                        ClassLoader.getPlatformClassLoader()
-                    ),
-                    request
-                )
+            loaders.computeIfAbsent(name) {
+                Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()), request)
             }
         hosted.usedAt = request
         if (loaders.size > limit) {

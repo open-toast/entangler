@@ -78,13 +78,14 @@ Classpath identity includes when the module and its dependencies were built. Cha
 - Non-main models add their compiled classes, when present, beside main classes. The synced lint model directories of the module are the ones considered, the usual variant's first.
 - Other modules use the jars their builds made for dependents. If a newer `META-INF/*.kotlin_module` shows compilation since the jar, use class directories instead. The analyzed module's own classes remain directories. This avoids repeated directory listings during new compiler setup.
 - Model choice, jar choice and rebuild stamps are refreshed after replies, at most once a second. Hundreds of file-time reads become slower after a pause, so they stay off the request path. The first check after a build may use the previous session.
+- A fetched analyzer is named by its directory's modification time and size, which change when a jar is added or removed. Planning a check reads that once per analyzer, not once per jar.
 - A Java-only recompile is noticed when its jar is rebuilt. New output directories join the classpath once they exist.
 
 ## Metrics and update checks
 
 | Series | Question it answers |
 |---|---|
-| `hook µs`, `analysis µs`, `wait for a thread µs` | Is delay in hooks, analyzers or scheduling? |
+| `hook µs`, `plan µs`, `analysis µs`, `wait for a thread µs` | Is delay in hooks, planning, analyzers or scheduling? |
 | `requests` | How often do memory, shared runs, disk, execution or skips answer? |
 | `sessions built\|<analyzer>\|<reason>\|<need>` | Why is setup repeated, and is an edit waiting? Reasons: `first use`, `inputs changed`, `closed idle`, `evicted`; need: `waited on`, `ahead of need` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | How often do findings miss the edit reply, and which analyzers remain? |

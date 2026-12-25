@@ -14,26 +14,33 @@ private const val THREADS = 8
 
 class LoadersTest {
     private val directory = Files.createTempDirectory("loaders")
-    private val loaders = Loaders(2, Disk())
+    private val loaders = Loaders(2)
 
     @Test
-    fun `reuses the loader for the same classpath`() {
+    fun `reuses the loader for the same name`() {
         val jars = listOf(jar("a"))
 
-        assertThat(loaders.get(jars, emptyList())).isSameInstanceAs(loaders.get(jars, emptyList()))
+        assertThat(loaders.get("a", jars)).isSameInstanceAs(loaders.get("a", jars))
+    }
+
+    @Test
+    fun `creates a new loader for the same jars under a different name`() {
+        val jars = listOf(jar("a"))
+
+        assertThat(loaders.get("changed", jars)).isNotSameInstanceAs(loaders.get("a", jars))
     }
 
     @Test
     fun `recreates the least recently used loader on demand after eviction at capacity`() {
-        val a = loaders.get(listOf(jar("a")), emptyList())
-        val b = loaders.get(listOf(jar("b")), emptyList())
-        loaders.get(listOf(jar("a")), emptyList())
+        val a = loaders.get("a", listOf(jar("a")))
+        val b = loaders.get("b", listOf(jar("b")))
+        loaders.get("a", listOf(jar("a")))
 
-        val c = loaders.get(listOf(jar("c")), emptyList())
+        val c = loaders.get("c", listOf(jar("c")))
 
         assertThat(loaders.all()).containsExactly(a, c).inOrder()
-        assertThat(loaders.get(listOf(jar("a")), emptyList())).isSameInstanceAs(a)
-        assertThat(loaders.get(listOf(jar("b")), emptyList())).isNotSameInstanceAs(b)
+        assertThat(loaders.get("a", listOf(jar("a")))).isSameInstanceAs(a)
+        assertThat(loaders.get("b", listOf(jar("b")))).isNotSameInstanceAs(b)
     }
 
     @Test
@@ -46,7 +53,7 @@ class LoadersTest {
             List(THREADS) {
                 pool.submit<Any> {
                     together.await()
-                    loaders.get(jars, emptyList())
+                    loaders.get("a", jars)
                 }
             }
         together.countDown()

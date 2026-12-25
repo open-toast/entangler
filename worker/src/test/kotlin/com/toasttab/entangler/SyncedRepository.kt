@@ -87,7 +87,7 @@ internal class SyncedRepository {
     }
 
     fun wirings(): Wirings =
-        Wirings(home, Disk(), Toolchain(home) {}, Runnable::run) {}
+        Wirings(home, Disk(0), Toolchain(home) {}, Runnable::run) {}
 
     fun runs(root: Path): Int =
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0

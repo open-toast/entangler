@@ -18,6 +18,7 @@ internal class DetektAnalyzer(
     private class Inputs(
         val target: Target,
         val toolClasspath: List<Path>,
+        val toolStamp: String,
         val plugins: List<Path>,
         val configs: List<Path>,
         val baseline: Path?,
@@ -69,6 +70,7 @@ internal class DetektAnalyzer(
                 else -> EnginePath.BRIDGE
             }
         val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val toolStamp = disk.stamp(listOf(tool, bridge))
         val setup =
             sha256(
                 listOf(
@@ -80,9 +82,10 @@ internal class DetektAnalyzer(
                     task.jvmTarget
                 ).joinToString("|")
             )
-        val inputs = Inputs(target, toolClasspath, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
+        val inputs =
+            Inputs(target, toolClasspath, toolStamp, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
         val context = if (full && path == EnginePath.BRIDGE) target.contextHash else ""
-        val fingerprint = listOf(path.name, disk.stamp(toolClasspath), setup, disk.identity(listOf(baseline)), context).joinToString("#")
+        val fingerprint = listOf(path.name, toolStamp, setup, disk.identity(listOf(baseline)), context).joinToString("#")
         val lane =
             when {
                 path == EnginePath.CLI -> CLI_LANE
@@ -175,7 +178,7 @@ internal class DetektAnalyzer(
                 "context" to context.filter { it.relPath.endsWith(".kt") }.map { listOf(it.relPath, it.content) },
                 "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
-        val hosted = loaders.get(inputs.toolClasspath, emptyList())
+        val hosted = loaders.get(inputs.toolStamp, inputs.toolClasspath)
         val reply =
             withContextLoader(hosted.loader) { hosted.part<Bridge>("bridge", BRIDGE).apply(request) }
         val findings =
@@ -222,7 +225,7 @@ internal class DetektAnalyzer(
                     args += "-Xfriend-paths=${classpath.friends.joinToString(",")}"
                 }
             }
-            val loader = loaders.get(inputs.toolClasspath, emptyList()).loader
+            val loader = loaders.get(inputs.toolStamp, inputs.toolClasspath).loader
             val output = StringBuilder()
             val result =
                 withContextLoader(loader) {

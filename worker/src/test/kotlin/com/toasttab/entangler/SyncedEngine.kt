@@ -19,7 +19,7 @@ internal fun hostOver(home: Home, worktree: Worktree): Host {
     System.getProperty("entangler.bridges").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.bridges.resolve(it.name), it)
     }
-    val disk = Disk()
+    val disk = Disk(0)
     val toolchain = Toolchain(home) {}
     val wirings = Wirings(home, disk, toolchain, Runnable::run) {}
     wirings.sync(worktree)

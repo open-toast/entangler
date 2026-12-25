@@ -67,7 +67,7 @@ class GuidanceTest {
     private val home = synced.home
     private val go = synced.base.resolve("go")
     private val wirings = synced.wirings()
-    private val disk = Disk()
+    private val disk = Disk(0)
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "10000"))
     private val metrics = Metrics(home.metrics, 1, System::currentTimeMillis) { _, _ -> }
     private val scheduler =

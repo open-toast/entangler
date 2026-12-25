@@ -1,0 +1,70 @@
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeText
+
+class DiskTest {
+    private val directory = Files.createTempDirectory("disk")
+    private val disk = Disk(0)
+
+    @Test
+    fun `returns the missing file stamp for an absent file`() {
+        val missing = directory.resolve("missing.jar")
+
+        assertThat(disk.exists(missing)).isFalse()
+        assertThat(disk.stamp(missing)).isEqualTo(disk.stamp(listOf(null)))
+        assertThat(disk.text(missing)).isNull()
+    }
+
+    @Test
+    fun `rereads a rewritten file and updates its stamp`() {
+        val file = directory.resolve("rules.yml").also { it.writeText("one") }
+        val before = disk.stamp(file)
+        val name = disk.identity(listOf(file))
+        assertThat(disk.text(file)).isEqualTo("one")
+
+        file.writeText("three")
+
+        assertThat(disk.stamp(file)).isNotEqualTo(before)
+        assertThat(disk.identity(listOf(file))).isNotEqualTo(name)
+        assertThat(disk.text(file)).isEqualTo("three")
+    }
+
+    @Test
+    fun `identical files at different paths share an identity but have distinct stamps`() {
+        val here = directory.resolve("here").createDirectories().resolve("rules.jar").also { it.writeText("rules") }
+        val there = directory.resolve("there").createDirectories().resolve("rules.jar").also { it.writeText("rules") }
+
+        assertThat(disk.identity(listOf(here))).isEqualTo(disk.identity(listOf(there)))
+        assertThat(disk.stamp(here)).isNotEqualTo(disk.stamp(there))
+    }
+
+    @Test
+    fun `refreshes the directory listing and stamp when a jar is added or removed`() {
+        val tool = directory.resolve("tool").createDirectories()
+        val first = tool.resolve("b.jar").also { it.writeText("b") }
+        tool.resolve("notes.txt").writeText("not a jar")
+        val one = disk.stamp(tool)
+        assertThat(disk.jars(tool)).containsExactly(first)
+
+        val second = tool.resolve("a.jar").also { it.writeText("a") }
+        val two = disk.stamp(tool)
+
+        assertThat(disk.jars(tool)).containsExactly(second, first).inOrder()
+        assertThat(two).isNotEqualTo(one)
+
+        first.deleteExisting()
+
+        assertThat(disk.jars(tool)).containsExactly(second)
+        assertThat(disk.stamp(tool)).isNotEqualTo(two)
+    }
+
+    @Test
+    fun `returns no jars for a missing directory`() {
+        assertThat(disk.jars(directory.resolve("missing"))).isEmpty()
+    }
+}

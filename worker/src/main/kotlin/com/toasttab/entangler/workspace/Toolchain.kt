@@ -58,7 +58,7 @@ internal class Toolchain(
     fun tool(tool: Tool, version: String): Path? {
         val name = "${tool.key}-$version"
         val directory = home.tools.resolve(name)
-        if (directories.get(directory) { it.isDirectory() }) {
+        if (name !in fetching && directories.get(directory) { it.isDirectory() }) {
             return directory
         }
         if (fetching.add(name)) {

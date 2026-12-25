@@ -120,6 +120,7 @@ The table merges histograms over that window and shows value count, mean, p50, p
 |---|---|
 | `hook µs` by harness and event | Measure the delay the harness sees |
 | `analysis µs` by analyzer, outcome and kept/new session | Separate warm analysis from compiler-session setup |
+| `plan µs` by analyzer | Measure what a check costs before any analyzer runs: reading the analyzer's jars, rules and classpath |
 | `wait for a thread µs` by analyzer and priority | Distinguish scheduling delay from analyzer work |
 | `requests` by analyzer and answer source | Compare memory hits, shared runs, disk hits, actual runs and skip reasons |
 | `sessions built\|<analyzer>\|<reason>\|<need>` | Count compiler sessions built and why: `first use`, `inputs changed` (the module or something on its classpath was rebuilt, or rules or config changed), `closed idle`, `evicted`. `waited on` means an agent's reply needed the result; `ahead of need` means a read started it. |
