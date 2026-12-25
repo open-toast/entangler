@@ -1,6 +1,6 @@
 package com.toasttab.entangler.workspace
 
-import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.list
@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.time.Instant
 import java.util.Base64
 
 internal class Patterns(
@@ -173,7 +174,7 @@ internal class ProjectWiring(
     val dir: String,
     val script: String?,
     val scriptHash: String,
-    val synced: Long,
+    val synced: Instant,
     val included: List<String>,
     val detekt: DetektWiring?,
     val lint: LintWiring?,
@@ -198,7 +199,7 @@ internal class BuildModel(
     entries: List<ProjectWiring>
 ) {
     private val byDir: Map<String, List<ProjectWiring>> = entries.sortedByDescending { it.synced }.groupBy { it.dir }
-    val synced: Long = entries.maxOfOrNull { it.synced } ?: 0
+    val synced: Instant = entries.maxOfOrNull { it.synced } ?: Instant.EPOCH
     val included: List<String> = entries.firstOrNull { it.path == ":" }?.included.orEmpty()
 
     fun at(dir: String): List<ProjectWiring> =
@@ -247,7 +248,7 @@ internal class WiringReader {
             dir = shared(source.str("dir").orEmpty()),
             script = source.str("script"),
             scriptHash = source.str("scriptHash") ?: NO_SCRIPT,
-            synced = source.long("synced") ?: 0,
+            synced = Instant.ofEpochMilli(source.long("synced") ?: 0),
             included = source.strings("included"),
             detekt = source.obj("detekt")?.let(::detekt),
             lint = source.obj("lint")?.let(::lint),
@@ -427,7 +428,7 @@ internal class Wiring(
     private val scriptHash: (String) -> String,
     private val versions: (String) -> Map<String, String>,
 ) {
-    private val holders = Fresh<String, List<ProjectWiring>>(FRESH_MILLIS)
+    private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
 
     val tasks: TaskTable by lazy { TaskTable(models.flatMap { it.latest() }, models.flatMap { it.states.values }) }
 

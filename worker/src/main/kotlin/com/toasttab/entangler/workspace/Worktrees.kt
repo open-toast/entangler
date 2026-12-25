@@ -1,8 +1,9 @@
 package com.toasttab.entangler.workspace
 
-import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -13,7 +14,7 @@ import kotlin.io.path.readText
 internal class Repo(
     val main: Path
 ) {
-    private val listed = Fresh<Path, List<Path>>(CHECKOUTS_MILLIS)
+    private val listed = Fresh<Path, List<Path>>(CHECKOUTS)
 
     fun checkouts(): List<Path> =
         listed.get(main) {
@@ -30,7 +31,7 @@ internal class Worktree(
     val root: Path,
     val repo: Repo
 ) {
-    private val modules = Fresh<String, String>(FRESH_MILLIS)
+    private val modules = Fresh<String, String>(FRESH)
 
     fun buildRoots(): List<Path> =
         listOf(root) + repo.checkouts().filter { it != root }
@@ -50,7 +51,7 @@ internal class Worktree(
 internal class Worktrees {
     private val repos = ConcurrentHashMap<Path, Repo>()
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
-    private val roots = Fresh<Path, Path>(FRESH_MILLIS)
+    private val roots = Fresh<Path, Path>(FRESH)
 
     fun repos(): List<Repo> =
         repos.values.sortedBy { it.main }
@@ -104,7 +105,7 @@ internal class Worktrees {
 private val NOWHERE: Path = Path.of("")
 private val USER_HOME: String = System.getProperty("user.home")
 private const val LINKED = "/.git/worktrees/"
-private const val CHECKOUTS_MILLIS = 60_000L
+private val CHECKOUTS = Duration.ofMinutes(1)
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
 

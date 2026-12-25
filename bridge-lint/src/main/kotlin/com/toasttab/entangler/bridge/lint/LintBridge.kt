@@ -9,29 +9,30 @@ import com.toasttab.entangler.bridge.Places
 import com.toasttab.entangler.bridge.Reply
 import com.toasttab.entangler.bridge.Request
 import java.io.File
+import java.time.Duration
+import java.time.InstantSource
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A bridge to lint's command-line entry point for a single Kotlin file. It caches the compiler environment for the file's
- * classpath between requests. Requests for the same environment run one at a time. Requests for different environments can run
- * concurrently.
+ * A bridge to lint's command-line interface for checking one Kotlin file at a time per compiler environment. It reuses the
+ * environment for each classpath across requests. Requests for different environments can run concurrently.
  *
- * Pass the lint arguments in `args`, a key identifying all compiler environment inputs in `environment`, the maximum number of
- * cached environments in `limit` and an existing empty directory in `empty`. Use the path listed in the lint project for `path`
- * and the file's in-memory text for `content`.
+ * Pass lint's command line in `args`, a key identifying all compiler environment inputs in `environment`, and the number of
+ * environments to retain in `limit`. Supply an existing empty directory in `empty`, the file path as listed in the lint project
+ * in `path`, and the file contents in `content`.
  *
- * The reply contains lint's exit code in `exit`. The `reused` flag indicates whether the environment came from an earlier run.
- * Discard the reply unless `served` is true, since lint may have skipped the in-memory content.
+ * The reply gives lint's exit code in `exit` and indicates whether a previous run built the environment in `reused`. Use the
+ * reply only if `served` confirms that lint analyzed the in-memory content.
  *
- * Set `command` to `trim` to close environments idle for `idleMillis` milliseconds, then close the least recently used ones until
- * at most `keep` remain. Set it to `count` to get the number of live environments.
+ * Set `command` to `trim` to close environments unused for `idle`, then close the least recently used ones until at most `keep`
+ * remain. Set it to `count` to get the number of live environments.
  */
 class LintBridge :
     Bridge,
     AutoCloseable {
     private val seats =
-        Places<Seat>(System::nanoTime) { seat ->
+        Places<Seat>(InstantSource.system()) { seat ->
             seat.environment?.dispose()
             seat.environment = null
         }
@@ -42,7 +43,7 @@ class LintBridge :
 
     override fun apply(request: Request): Reply =
         when (request["command"]) {
-            "trim" -> mapOf("closed" to seats.trim(request["idleMillis"] as Long, request["keep"] as Int))
+            "trim" -> mapOf("closed" to seats.trim(request["idle"] as Duration, request["keep"] as Int))
             "count" -> mapOf("count" to seats.all().count { it.environment != null })
             else -> analyze(request)
         }

@@ -1,5 +1,8 @@
 package com.toasttab.entangler.bridge
 
+import java.time.Duration
+import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -10,7 +13,7 @@ open class Place(
     internal val users = AtomicInteger()
 
     @Volatile
-    internal var usedAt = 0L
+    internal var usedAt: Instant = Instant.EPOCH
 
     @Volatile
     internal var dropped = false
@@ -22,11 +25,11 @@ open class Place(
  * Both acquiring a place and removing it happen inside the map's `compute` call for that key. Once an idle place is removed, no
  * caller can acquire it again.
  *
- * @param now a clock that reports time in nanoseconds
+ * @param clock the clock used to timestamp each use of a place
  * @param dispose releases a place's resources exactly once, after the place has been removed and its last user has left.
  */
 class Places<P : Place>(
-    private val now: () -> Long,
+    private val clock: InstantSource,
     private val dispose: (P) -> Unit
 ) : AutoCloseable {
     private val places = ConcurrentHashMap<String, P>()
@@ -36,13 +39,13 @@ class Places<P : Place>(
         places.compute(key) { _, place ->
             (place ?: create()).also {
                 it.users.incrementAndGet()
-                it.usedAt = now()
+                it.usedAt = clock.instant()
             }
         }!!
 
     /** Ends one use of [place]. If the cache exceeds [limit], disposes of idle places in order of least recent use. */
     fun leave(place: P, limit: Int) {
-        place.usedAt = now()
+        place.usedAt = clock.instant()
         if (place.users.decrementAndGet() == 0 && place.dropped) {
             dispose(place)
         }
@@ -59,13 +62,13 @@ class Places<P : Place>(
     }
 
     /**
-     * Disposes of places that have been idle for more than [idleMillis] milliseconds. If more than [keep] places remain,
-     * disposes of the least recently used idle places first. Returns the number of places disposed of.
+     * Disposes of places that have been idle for more than [idle]. If more than [keep] places remain, disposes of the
+     * least recently used idle places first. Returns the number of places disposed of.
      */
-    fun trim(idleMillis: Long, keep: Int): Int {
-        val time = now()
+    fun trim(idle: Duration, keep: Int): Int {
+        val time = clock.instant()
         val unused = unused()
-        val expired = unused.filter { time - it.usedAt > idleMillis * 1_000_000 }
+        val expired = unused.filter { Duration.between(it.usedAt, time) > idle }
         val excess = places.size - expired.size - keep
         return (expired + (unused - expired.toSet()).take(excess.coerceAtLeast(0))).count { evict(it.place) }
     }
@@ -99,6 +102,6 @@ class Places<P : Place>(
 
     private class Unused<P>(
         val place: P,
-        val usedAt: Long
+        val usedAt: Instant
     )
 }

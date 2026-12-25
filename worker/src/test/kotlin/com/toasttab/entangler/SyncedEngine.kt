@@ -11,6 +11,7 @@ import com.toasttab.entangler.workspace.Worktree
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 
@@ -19,7 +20,7 @@ internal fun hostOver(home: Home, worktree: Worktree): Host {
     System.getProperty("entangler.bridges").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.bridges.resolve(it.name), it)
     }
-    val disk = Disk(0)
+    val disk = Disk(Duration.ZERO)
     val toolchain = Toolchain(home) {}
     val wirings = Wirings(home, disk, toolchain, Runnable::run) {}
     wirings.sync(worktree)
@@ -28,7 +29,7 @@ internal fun hostOver(home: Home, worktree: Worktree): Host {
         Settings(home, emptyMap()),
         toolchain,
         wirings,
-        ModuleModels(0, Runnable::run, wirings::of),
+        ModuleModels(Duration.ZERO, Runnable::run, wirings::of),
         Baselines(home.scratch, disk),
         Shadows(home.scratch, disk),
         disk

@@ -5,6 +5,9 @@ import kotlinx.serialization.json.put
 import org.HdrHistogram.Histogram
 import org.HdrHistogram.Recorder
 import java.nio.ByteBuffer
+import java.time.Duration
+import java.time.Instant
+import java.time.InstantSource
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
@@ -13,7 +16,7 @@ import kotlin.io.path.useLines
 
 internal class Stats(
     private val log: Journal,
-    private val now: () -> Long,
+    private val clock: InstantSource,
     private val onError: (String, Throwable) -> Unit
 ) : AutoCloseable {
     private class Series {
@@ -28,9 +31,13 @@ internal class Stats(
         series.computeIfAbsent(name) { Series() }.recorder.recordValue(value.coerceAtLeast(0))
     }
 
+    fun record(name: String, took: Duration) {
+        record(name, took.toMicros())
+    }
+
     fun flush() {
         flushing.withLock {
-            val at = now()
+            val at = clock.instant().toEpochMilli()
             try {
                 for ((name, entry) in series) {
                     val interval = entry.recorder.getIntervalHistogram(entry.interval).also { entry.interval = it }
@@ -54,16 +61,16 @@ internal class Stats(
         }
     }
 
-    fun report(hours: Long): String {
+    fun report(window: Duration): String {
         val files = log.files()
         if (files.isEmpty()) {
             return "no stats recorded yet\n"
         }
-        val since = now() - hours * HOUR_MILLIS
+        val since = clock.instant() - window
         val merged = sortedMapOf<String, Histogram>()
         for (file in files) {
             file.useLines { lines ->
-                lines.mapNotNull(::parseObject).filter { (it.long("at") ?: 0) > since }.forEach { line ->
+                lines.mapNotNull(::parseObject).filter { Instant.ofEpochMilli(it.long("at") ?: 0) > since }.forEach { line ->
                     merged.getOrPut(line.str("series").orEmpty()) { Histogram(SIGNIFICANT_DIGITS) }.add(decode(line.str("histogram").orEmpty()))
                 }
             }
@@ -109,6 +116,5 @@ internal class Stats(
 }
 
 private const val SIGNIFICANT_DIGITS = 2
-private const val HOUR_MILLIS = 3_600_000L
 private const val MICROS = " µs"
 private const val MILLIS = " ms"

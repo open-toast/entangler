@@ -1,6 +1,6 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.FRESH_MILLIS
+import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.int
 import com.toasttab.entangler.parseObject
@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -57,7 +58,7 @@ internal class BufAnalyzer(
     )
 
     override val id = BUF
-    private val listings = Fresh<Pair<Path, Boolean>, List<Path>>(FRESH_MILLIS)
+    private val listings = Fresh<Pair<Path, Boolean>, List<Path>>(FRESH)
 
     override fun plan(target: Target): Plan {
         val setup =
@@ -233,9 +234,9 @@ internal class BufAnalyzer(
                     errors = runCatching { process.errorStream.readAllBytes().toString(Charsets.UTF_8) }.getOrDefault("")
                 },
             )
-        if (!process.waitFor(LIMIT_SECONDS, TimeUnit.SECONDS)) {
+        if (!process.waitFor(LIMIT.toSeconds(), TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            return Ran(TIMED_OUT, "", "buf did not finish in $LIMIT_SECONDS s")
+            return Ran(TIMED_OUT, "", "buf did not finish in ${LIMIT.toSeconds()} s")
         }
         threads.forEach { it.join() }
         return Ran(process.exitValue(), output, errors)
@@ -258,5 +259,5 @@ private const val BUILD = "build"
 private const val COMPILE = "COMPILE"
 private const val VIOLATIONS = 100
 private const val TIMED_OUT = -1
-private const val LIMIT_SECONDS = 60L
+private val LIMIT = Duration.ofSeconds(60)
 private val COMMENT = Regex("( ?)#.*")

@@ -5,6 +5,7 @@ import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.lintVersion
 import org.w3c.dom.Element
 import java.nio.file.Path
+import java.time.Duration
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -75,8 +76,8 @@ internal class LintAnalyzer(
         return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { timed { analyze(inputs) } }
     }
 
-    override fun trim(idleMillis: Long, keep: Int) {
-        loaders.ask(BRIDGE, mapOf("command" to "trim", "idleMillis" to idleMillis, "keep" to keep))
+    override fun trim(idle: Duration, keep: Int) {
+        loaders.ask(BRIDGE, mapOf("command" to "trim", "idle" to idle, "keep" to keep))
     }
 
     override fun kept(): String =

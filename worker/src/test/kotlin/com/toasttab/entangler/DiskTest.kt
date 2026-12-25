@@ -3,13 +3,14 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 class DiskTest {
     private val directory = Files.createTempDirectory("disk")
-    private val disk = Disk(0)
+    private val disk = Disk(Duration.ZERO)
 
     @Test
     fun `returns the missing file stamp for an absent file`() {

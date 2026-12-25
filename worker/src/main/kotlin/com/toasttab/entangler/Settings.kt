@@ -1,7 +1,7 @@
 package com.toasttab.entangler
 
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
+import java.time.Duration
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -15,17 +15,19 @@ internal class Settings(
     private val home: Home,
     environment: Map<String, String>
 ) {
-    val editWaitMillis: Long = environment["ENTANGLER_EDIT_WAIT_MS"]?.toLongOrNull() ?: 400
-    val stopWaitMillis: Long = environment["ENTANGLER_STOP_WAIT_MS"]?.toLongOrNull() ?: 20_000
+    val editWait: Duration = Duration.ofMillis(environment["ENTANGLER_EDIT_WAIT_MS"]?.toLongOrNull() ?: 400)
+    val stopWait: Duration = Duration.ofMillis(environment["ENTANGLER_STOP_WAIT_MS"]?.toLongOrNull() ?: 20_000)
 
-    val taskWaitMillis: Long = environment["ENTANGLER_TASK_WAIT_MS"]?.toLongOrNull() ?: 15_000
+    val taskWait: Duration = Duration.ofMillis(environment["ENTANGLER_TASK_WAIT_MS"]?.toLongOrNull() ?: 15_000)
 
     /** The maximum number of compiler sessions each type-aware analyzer keeps open, one per module classpath. */
     val sessionLimit: Int = environment["ENTANGLER_SESSIONS"]?.toIntOrNull() ?: 12
 
-    val sessionIdleMillis: Long = TimeUnit.MINUTES.toMillis(environment["ENTANGLER_SESSION_IDLE_MINUTES"]?.toLongOrNull() ?: 30)
+    val sessionIdle: Duration = Duration.ofMinutes(environment["ENTANGLER_SESSION_IDLE_MINUTES"]?.toLongOrNull() ?: 30)
 
-    private val modes = Fresh<Path, Mode>(FRESH_MILLIS)
+    val idleLimit: Duration = Duration.ofMinutes(environment["ENTANGLER_IDLE_MINUTES"]?.toLongOrNull() ?: 120)
+
+    private val modes = Fresh<Path, Mode>(FRESH)
 
     fun mode(): Mode =
         modes.get(home.mode) { file -> Mode.entries.firstOrNull { file.exists() && it.name == file.readText().trim().uppercase() } ?: Mode.ON }

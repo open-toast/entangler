@@ -6,6 +6,7 @@ import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.ResultCache
 import org.junit.jupiter.api.Test
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
 private const val MEMORY_LIMIT = 20
@@ -15,10 +16,10 @@ private val FOUND =
         Outcome.OK,
         listOf(Finding("detekt", "MagicNumber", "This expression contains a magic number.", 7, 12)),
         "one finding",
-        1_234,
+        Duration.ofMillis(1),
         false
     )
-private val CLEAN = Analysis(Outcome.OK, emptyList(), null, 50, false)
+private val CLEAN = Analysis(Outcome.OK, emptyList(), null, Duration.ofMillis(1), false)
 
 class ResultCacheTest {
     @Test
@@ -51,7 +52,7 @@ class ResultCacheTest {
         val cache = ResultCache(10)
         cache.begin(sha256("a")) { CompletableFuture() }
 
-        cache.finish(sha256("a"), Analysis(Outcome.FAILED, emptyList(), "boom", 1, false))
+        cache.finish(sha256("a"), Analysis(Outcome.FAILED, emptyList(), "boom", Duration.ZERO, false))
 
         assertThat(cache.known(sha256("a"))).isNull()
     }

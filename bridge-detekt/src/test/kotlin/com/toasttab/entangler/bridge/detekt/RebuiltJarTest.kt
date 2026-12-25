@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.time.Duration
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
@@ -31,7 +32,7 @@ class RebuiltJarTest {
                 "Api" to "public class Api { public static int two() { return 2; } }",
                 "Added" to "public class Added { public static int three() { return 3; } }",
             )
-            Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 2_000))
+            Files.setLastModifiedTime(jar, FileTime.from(Files.getLastModifiedTime(jar).toInstant() + Duration.ofSeconds(2)))
             val second = bridge.apply(request("second", directory, jar, "package app\n\nfun two(): Int = lib.Api.two() + lib.Added.three()\n"))
             assertThat(second["errors"] as List<*>).isEmpty()
         } finally {

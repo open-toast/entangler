@@ -4,6 +4,7 @@ import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
 import java.nio.file.Path
+import java.time.Duration
 
 internal class DetektAnalyzer(
     override val id: String,
@@ -76,13 +77,13 @@ internal class DetektAnalyzer(
         return Plan.Run(fingerprint, classpath?.let { "detekt:$setup" }, classpath?.let { "$id:${it.origin}" }) { timed { bridge(inputs) } }
     }
 
-    override fun trim(idleMillis: Long, keep: Int) {
+    override fun trim(idle: Duration, keep: Int) {
         loaders.ask(
             BRIDGE,
             mapOf(
                 "command" to "trim",
                 "full" to full,
-                "idleMillis" to idleMillis,
+                "idle" to idle,
                 "keep" to if (full) keep else LIGHT_SETUP_LIMIT
             )
         )

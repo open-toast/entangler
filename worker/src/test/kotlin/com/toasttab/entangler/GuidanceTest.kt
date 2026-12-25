@@ -1,6 +1,5 @@
 package com.toasttab.entangler
 
-import com.github.benmanes.caffeine.cache.Ticker
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Analyzer
@@ -22,8 +21,9 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.InstantSource
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -69,7 +69,7 @@ class GuidanceTest {
     private val go = synced.base.resolve("go")
     private val wirings = synced.wirings()
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "10000"))
-    private val stats = Stats(Journal(home.logs, "stats"), System::currentTimeMillis) { _, _ -> }
+    private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, _ -> }
     private val scheduler =
         Scheduler(
             analyzers = listOf(Marked(wirings)),
@@ -77,7 +77,7 @@ class GuidanceTest {
             buildStamp = "",
             executor = Executors.newVirtualThreadPerTaskExecutor(),
             stats = stats,
-            history = SessionHistory(60_000, System::currentTimeMillis),
+            history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             onError = { _, _ -> },
         )
     private val events = Journal(home.logs, "events")
@@ -86,7 +86,7 @@ class GuidanceTest {
             Worktrees(),
             wirings,
             scheduler,
-            Sessions(TimeUnit.HOURS.toMillis(1), Ticker.systemTicker()),
+            Sessions(Duration.ofHours(1)),
             events,
             settings,
             stats,

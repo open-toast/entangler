@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -47,12 +48,12 @@ internal class Wirings(
     private val log: (String) -> Unit,
 ) {
     private class Attempt(
-        val at: Long,
+        val at: Instant,
         val running: Boolean,
         val failed: Boolean
     )
 
-    private val views = Refreshed<Worktree, Wiring>(VIEW_MILLIS, refresher, ::look)
+    private val views = Refreshed<Worktree, Wiring>(VIEW, refresher, ::look)
     private val loaded = Caffeine.newBuilder().maximumSize(MODELS_KEPT).executor(Runnable::run).build<Path, Pair<String, BuildModel>>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
@@ -75,7 +76,7 @@ internal class Wirings(
     fun describe(worktree: Worktree): List<String> =
         builds(worktree.root).map { build ->
             val model = find(worktree, build).let { (exact, newest) -> exact ?: newest }
-            val state = model?.let { "${it.latest().size} projects, synced ${Instant.ofEpochMilli(it.synced)}" } ?: "not synced"
+            val state = model?.let { "${it.latest().size} projects, synced ${it.synced}" } ?: "not synced"
             val attempt = attempts["${worktree.root}|$build"]
             val note =
                 when {
@@ -140,9 +141,9 @@ internal class Wirings(
 
     private fun request(worktree: Worktree, build: String, reason: String) {
         val key = "${worktree.root}|$build"
-        val now = System.currentTimeMillis()
+        val now = Instant.now()
         val last = attempts[key]
-        if (last != null && (last.running || now - last.at < (if (last.failed) FAILED_REST_MILLIS else REST_MILLIS))) {
+        if (last != null && (last.running || Duration.between(last.at, now) < (if (last.failed) FAILED_REST else REST))) {
             return
         }
         attempts[key] = Attempt(now, running = true, failed = false)
@@ -154,7 +155,7 @@ internal class Wirings(
     private fun run(worktree: Worktree, build: String): String {
         val root = worktree.root
         val key = "$root|$build"
-        val started = System.currentTimeMillis()
+        val started = Instant.now()
         attempts[key] = Attempt(started, running = true, failed = false)
         var failed = true
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
@@ -178,7 +179,7 @@ internal class Wirings(
             }
         attempts[key] = Attempt(started, running = false, failed = failed)
         views.clear()
-        val line = "${build.ifEmpty { "." }}: $result in ${(System.currentTimeMillis() - started) / 1000} s"
+        val line = "${build.ifEmpty { "." }}: $result in ${Duration.between(started, Instant.now()).toSeconds()} s"
         log("sync of $root $line")
         return "$line\n"
     }
@@ -216,7 +217,7 @@ internal class Wirings(
             ).redirectOutput(ProcessBuilder.Redirect.appendTo(output.toFile())).redirectInput(ProcessBuilder.Redirect.from(NOTHING))
         builder.environment().putIfAbsent("JAVA_HOME", System.getProperty("java.home"))
         val process = builder.start()
-        if (!process.waitFor(SYNC_MINUTES, TimeUnit.MINUTES)) {
+        if (!process.waitFor(SYNC_LIMIT.toMinutes(), TimeUnit.MINUTES)) {
             process.destroyForcibly()
             return TIMED_OUT
         }
@@ -225,14 +226,14 @@ internal class Wirings(
 
     private fun ingest(worktree: Worktree, build: String, out: Path): String {
         val root = worktree.root
-        val now = System.currentTimeMillis()
+        val now = Instant.now()
         val reported =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
                 JsonObject(
                     project +
                         mapOf(
                             "scriptHash" to JsonPrimitive(project.str("script")?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT),
-                            "synced" to JsonPrimitive(now)
+                            "synced" to JsonPrimitive(now.toEpochMilli())
                         )
                 )
             }
@@ -276,7 +277,7 @@ internal class Wirings(
         written.writeText(model.toString())
         Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         directory.listDirectoryEntries("*.json").filter {
-            it != file && now - it.toFile().lastModified() > KEPT_MILLIS
+            it != file && Duration.between(Files.getLastModifiedTime(it).toInstant(), now) > KEPT
         }.forEach { it.deleteIfExists() }
         return "${reported.size} projects"
     }
@@ -346,9 +347,9 @@ private const val NAME_LENGTH = 16
 private const val REPO_HASH_LENGTH = 8
 private const val MODELS_KEPT = 6L
 private const val VARIANTS_KEPT = 3
-private const val VIEW_MILLIS = 60_000L
-private const val REST_MILLIS = 1_800_000L
-private const val FAILED_REST_MILLIS = 3_600_000L
-private const val KEPT_MILLIS = 14 * 24 * 3_600_000L
-private const val SYNC_MINUTES = 20L
+private val VIEW = Duration.ofMinutes(1)
+private val REST = Duration.ofMinutes(30)
+private val FAILED_REST = Duration.ofHours(1)
+private val KEPT = Duration.ofDays(14)
+private val SYNC_LIMIT = Duration.ofMinutes(20)
 private const val TIMED_OUT = -1

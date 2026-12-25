@@ -1,8 +1,10 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
+import java.time.Duration
 
 internal data class Finding(
     val analyzer: String,
@@ -25,12 +27,12 @@ internal class Analysis(
     val outcome: Outcome,
     val findings: List<Finding>,
     val note: String?,
-    val micros: Long,
+    val took: Duration,
     val cached: Boolean,
     val cold: Boolean = false
 ) {
     fun asCached(): Analysis =
-        Analysis(outcome, findings, note, micros, true)
+        Analysis(outcome, findings, note, took, true)
 }
 
 internal class Target(
@@ -65,7 +67,7 @@ internal interface Analyzer {
 
     fun plan(target: Target): Plan
 
-    fun trim(idleMillis: Long, keep: Int) {
+    fun trim(idle: Duration, keep: Int) {
     }
 
     /** Returns a description of the resources the analyzer keeps between requests, or null if it keeps none. */
@@ -81,7 +83,7 @@ internal class Verdict(
 )
 
 internal inline fun timed(block: () -> Verdict): Analysis {
-    val start = System.nanoTime()
+    val started = monotonic()
     val verdict = block()
-    return Analysis(verdict.outcome, verdict.findings, verdict.note, (System.nanoTime() - start) / 1_000, false, verdict.cold)
+    return Analysis(verdict.outcome, verdict.findings, verdict.note, monotonic() - started, false, verdict.cold)
 }

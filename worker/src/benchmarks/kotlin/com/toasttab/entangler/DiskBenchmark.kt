@@ -16,7 +16,7 @@ class DiskBenchmark {
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
     private val settings = files.take(SETTINGS_FILES)
-    private val disk = Disk(FRESH_MILLIS)
+    private val disk = Disk(FRESH)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
 
     @TearDown

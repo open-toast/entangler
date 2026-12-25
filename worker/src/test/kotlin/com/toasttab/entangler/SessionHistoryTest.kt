@@ -3,11 +3,13 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.SessionHistory
 import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
 
-private const val IDLE = 30 * 60_000L
+private val IDLE = Duration.ofMinutes(30)
 
 class SessionHistoryTest {
-    private var now = 0L
+    private var now = Instant.EPOCH
     private val history = SessionHistory(IDLE) { now }
 
     @Test
@@ -33,7 +35,7 @@ class SessionHistoryTest {
     @Test
     fun `reports eviction when a session is rebuilt before the idle timeout`() {
         history.note("lint:a", "lint:app", true)
-        now += IDLE - 1
+        now += IDLE - Duration.ofMillis(1)
 
         assertThat(history.note("lint:a", "lint:app", true)).isEqualTo("evicted")
     }
@@ -41,7 +43,7 @@ class SessionHistoryTest {
     @Test
     fun `reports closed idle when a session is rebuilt after the idle timeout`() {
         history.note("lint:a", "lint:app", true)
-        now += 1_000
+        now += Duration.ofSeconds(1)
         history.note("lint:a", "lint:app", false)
         now += IDLE
 

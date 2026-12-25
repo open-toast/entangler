@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -12,14 +13,14 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 
 internal class Disk(
-    freshMillis: Long
+    fresh: Duration
 ) {
     private class Read<V>(
         val stamp: String,
         val value: V
     )
 
-    private val stamps = Fresh<Path, String>(freshMillis)
+    private val stamps = Fresh<Path, String>(fresh)
     private val listings = ConcurrentHashMap<Path, Read<List<Path>>>()
     private val hashes = ConcurrentHashMap<Path, Read<String>>()
     private val texts = ConcurrentHashMap<Path, Read<String>>()

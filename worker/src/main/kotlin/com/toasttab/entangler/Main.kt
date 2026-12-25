@@ -1,6 +1,5 @@
 package com.toasttab.entangler
 
-import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Baselines
@@ -35,7 +34,9 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -58,19 +59,19 @@ fun main(args: Array<String>) {
 internal class Worker(
     private val home: Home
 ) {
-    private val started = System.currentTimeMillis()
+    private val started = Instant.now()
     private val worktrees = Worktrees()
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(home, ::log)
-    private val disk = Disk(FRESH_MILLIS)
+    private val disk = Disk(FRESH)
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, ::log)
-    private val models = ModuleModels(FRESH_MILLIS, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
+    private val models = ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT)
     private val cache = ResultCache(RESULTS_IN_MEMORY)
-    private val stats = Stats(Journal(home.logs, "stats"), System::currentTimeMillis, ::fail)
+    private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), ::fail)
     private val spotless = SpotlessAnalyzer(host)
     private val buf = BufAnalyzer(host)
     private val scheduler =
@@ -87,19 +88,18 @@ internal class Worker(
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
             executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory()),
             stats = stats,
-            history = SessionHistory(settings.sessionIdleMillis, System::currentTimeMillis),
+            history = SessionHistory(settings.sessionIdle, InstantSource.system()),
             onError = ::fail,
         )
     private val events = Journal(home.logs, "events")
-    private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
+    private val sessions = Sessions(SESSION_KEPT)
     private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates =
-        Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
+        Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, InstantSource.system()) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
-    private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
-    private var collected = 0L
-    private var statsWritten = System.currentTimeMillis()
+    private var collected = Duration.ZERO
+    private var statsWritten = Instant.now()
 
     fun serve() {
         listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
@@ -127,26 +127,26 @@ internal class Worker(
         log("ready pid=${ProcessHandle.current().pid()} port=${port()}")
         while (true) {
             Thread.ofVirtual().name("updates").start(updates::refresh)
-            Thread.sleep(HOUSEKEEPING_MILLIS)
-            if (fronts.mcpConnections.get() == 0 && System.currentTimeMillis() - guidance.lastEventMillis > idleLimitMillis) {
+            Thread.sleep(HOUSEKEEPING)
+            if (fronts.mcpConnections.get() == 0 && Duration.between(guidance.lastEvent, Instant.now()) > settings.idleLimit) {
                 log("idle exit")
                 exitProcess(0)
             }
-            scheduler.trim(settings.sessionIdleMillis, settings.sessionLimit)
+            scheduler.trim(settings.sessionIdle, settings.sessionLimit)
             measure()
         }
     }
 
     private fun measure() {
-        val collecting = ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionTime }
-        val time = System.currentTimeMillis()
-        if (time - guidance.lastEventMillis < HOUSEKEEPING_MILLIS) {
+        val collecting = Duration.ofMillis(ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionTime })
+        val time = Instant.now()
+        if (Duration.between(guidance.lastEvent, time) < HOUSEKEEPING) {
             val runtime = Runtime.getRuntime()
             stats.record("heap used MB", (runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE)
-            stats.record("collecting ms per half minute", collecting - collected)
+            stats.record("collecting µs per half minute", collecting - collected)
         }
         collected = collecting
-        if (time - statsWritten >= STATS_MILLIS) {
+        if (Duration.between(statsWritten, time) >= STATS_EVERY) {
             statsWritten = time
             stats.flush()
         }
@@ -160,7 +160,7 @@ internal class Worker(
 
             "stats" -> {
                 stats.flush()
-                stats.report(words.getOrNull(1)?.toLongOrNull() ?: STATS_HOURS)
+                stats.report(words.getOrNull(1)?.toLongOrNull()?.let(Duration::ofHours) ?: STATS_WINDOW)
             }
 
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
@@ -179,7 +179,7 @@ internal class Worker(
 
             "stop" -> {
                 Thread.ofVirtual().start {
-                    Thread.sleep(100)
+                    Thread.sleep(STOP_DELAY)
                     exitProcess(0)
                 }
                 "stopping\n"
@@ -194,14 +194,14 @@ internal class Worker(
     }
 
     private fun hook(event: HookEvent): String {
-        val started = System.nanoTime()
+        val started = monotonic()
         try {
             val reply = guidance.handle(event)
             val difference = if (event.name in SESSION_OPENERS && settings.mode() != Mode.OFF) updates.tell(event.session) else null
             return if (difference == null) reply else Replies.notice(reply, "$difference. $howToUpdate")
         } finally {
-            stats.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
-            stats.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
+            stats.record("hook µs|${event.harness}|${event.name}", monotonic() - started)
+            stats.record("sessions active within a minute", sessions.active(ACTIVE).toLong())
         }
     }
 
@@ -240,8 +240,8 @@ internal class Worker(
         return buildString {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
-                val analysis = future.get(5, TimeUnit.MINUTES)
-                val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.micros / 1000.0)
+                val analysis = future.get(ANALYSIS_LIMIT.toMinutes(), TimeUnit.MINUTES)
+                val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.took.toMicros() / MICROS_PER_MILLI)
                 append("  %-10s %-9s %-9s %s\n".format(analyzer, analysis.outcome, source, analysis.note.orEmpty()))
                 analysis.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }
@@ -251,23 +251,23 @@ internal class Worker(
     private fun timings(path: String, content: String): String {
         val (worktree, relPath) = worktrees.find(Path.of(path))
             ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
-        val start = System.nanoTime()
+        val start = monotonic()
         val analyses = scheduler.submit(Target(worktree, relPath, content))
-        val planned = System.nanoTime()
-        val finished = ConcurrentHashMap<String, Long>()
-        analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = System.nanoTime() } }
+        val planned = monotonic()
+        val finished = ConcurrentHashMap<String, Duration>()
+        analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = monotonic() } }
         return buildJsonObject {
             put("path", relPath)
-            put("planMicros", (planned - start) / 1_000)
+            put("planMicros", (planned - start).toMicros())
             putJsonArray("analyses") {
                 for ((analyzer, future) in analyses) {
-                    val analysis = future.get(5, TimeUnit.MINUTES)
+                    val analysis = future.get(ANALYSIS_LIMIT.toMinutes(), TimeUnit.MINUTES)
                     addJsonObject {
                         put("analyzer", analyzer)
                         put("outcome", analysis.outcome.name)
                         put("cached", analysis.cached)
-                        put("runMicros", analysis.micros)
-                        put("totalMicros", ((finished[analyzer] ?: System.nanoTime()) - start) / 1_000)
+                        put("runMicros", analysis.took.toMicros())
+                        put("totalMicros", ((finished[analyzer] ?: monotonic()) - start).toMicros())
                         put("findings", analysis.findings.size)
                         put("note", analysis.note)
                         putJsonArray("found") { analysis.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
@@ -282,7 +282,10 @@ internal class Worker(
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
         return buildString {
             append(
-                "pid ${ProcessHandle.current().pid()}, up ${(System.currentTimeMillis() - started) / 1000} s, port ${port()}, mode ${settings.mode()}, "
+                "pid ${ProcessHandle.current().pid()}, up ${Duration.between(
+                    started,
+                    Instant.now()
+                ).toSeconds()} s, port ${port()}, mode ${settings.mode()}, "
             )
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it. $howToUpdate\n") }
@@ -312,7 +315,7 @@ internal class Worker(
                     val built = toolchain.built(worktree, artifact)
                     append(
                         "  built $artifact: ${built?.let {
-                            "$it (${Instant.ofEpochMilli(Files.getLastModifiedTime(it).toMillis())})"
+                            "$it (${Files.getLastModifiedTime(it).toInstant()})"
                         } ?: "not built in any worktree"}\n"
                     )
                 }
@@ -383,9 +386,13 @@ private const val STARTS =
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val MEGABYTE = 1024 * 1024
-private const val HOUSEKEEPING_MILLIS = 30_000L
-private const val STATS_MILLIS = 600_000L
-private const val ACTIVE_MILLIS = 60_000L
-private const val STATS_HOURS = 24L
+private const val MICROS_PER_MILLI = 1_000.0
+private val HOUSEKEEPING = Duration.ofSeconds(30)
+private val STATS_EVERY = Duration.ofMinutes(10)
+private val STATS_WINDOW = Duration.ofHours(24)
+private val ACTIVE = Duration.ofMinutes(1)
+private val SESSION_KEPT = Duration.ofHours(12)
+private val ANALYSIS_LIMIT = Duration.ofMinutes(5)
+private val STOP_DELAY = Duration.ofMillis(100)
 private const val SHORT_COMMIT = 7
 private val SESSION_OPENERS = setOf("SessionStart", "UserPromptSubmit")

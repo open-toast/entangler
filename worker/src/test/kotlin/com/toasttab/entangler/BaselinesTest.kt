@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Baselines
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.io.path.readText
@@ -42,7 +43,7 @@ private val FILES = listOf("Foo.kt", "Bar.kt")
 
 class BaselinesTest {
     private val directory = Files.createTempDirectory("baselines")
-    private val baselines = Baselines(directory.resolve("scratch"), Disk(0))
+    private val baselines = Baselines(directory.resolve("scratch"), Disk(Duration.ZERO))
 
     @Test
     fun `detekt copies only ids that name the file byte for byte`() {
@@ -98,7 +99,7 @@ class BaselinesTest {
     @Test
     fun `concurrent requests for the same slices read identical contents`() {
         val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
-        val alone = Baselines(directory.resolve("alone"), Disk(0))
+        val alone = Baselines(directory.resolve("alone"), Disk(Duration.ZERO))
         val expected = List(64) { alone.detekt(baseline, FILES[it % 2]).readText() }
         val threads = Executors.newFixedThreadPool(16)
 

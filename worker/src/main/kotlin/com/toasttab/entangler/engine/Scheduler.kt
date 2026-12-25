@@ -1,11 +1,13 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.Stats
+import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.sha256
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal class Scheduler(
     private val analyzers: List<Analyzer>,
@@ -16,15 +18,15 @@ internal class Scheduler(
     private val history: SessionHistory,
     private val onError: (String, Throwable) -> Unit,
 ) {
-    private val lastCheck = AtomicLong(System.nanoTime())
+    private val lastCheck = AtomicReference(monotonic())
     private val unfinished = AtomicInteger()
 
     val ids: List<String> = analyzers.map { it.id }
 
     fun submit(target: Target, only: Collection<String> = ids): Map<String, CompletableFuture<Analysis>> {
         stats.record("content bytes", target.content.length.toLong())
-        val now = System.nanoTime()
-        stats.record("gap before a check ms", (now - lastCheck.getAndSet(now)) / 1_000_000)
+        val now = monotonic()
+        stats.record("gap before a check µs", now - lastCheck.getAndSet(now))
         stats.record("jobs under way at a check", unfinished.get().toLong())
         return analyzers.filter {
             it.id in only
@@ -34,10 +36,10 @@ internal class Scheduler(
     fun underWay(): Int =
         unfinished.get()
 
-    fun trim(idleMillis: Long, keep: Int) {
+    fun trim(idle: Duration, keep: Int) {
         for (analyzer in analyzers) {
             try {
-                analyzer.trim(idleMillis, keep)
+                analyzer.trim(idle, keep)
             } catch (failure: Exception) {
                 onError("${analyzer.id} trim", failure)
             }
@@ -48,7 +50,7 @@ internal class Scheduler(
         analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
     private fun submit(analyzer: Analyzer, target: Target): CompletableFuture<Analysis>? {
-        val asked = System.nanoTime()
+        val asked = monotonic()
         val plan =
             try {
                 analyzer.plan(target)
@@ -56,14 +58,14 @@ internal class Scheduler(
                 onError("${analyzer.id} plan", failure)
                 Plan.Skip("plan", "plan failed: ${failure.message}")
             }
-        stats.record("plan µs|${analyzer.id}", (System.nanoTime() - asked) / 1_000)
+        stats.record("plan µs|${analyzer.id}", monotonic() - asked)
         return when (plan) {
             Plan.NotApplicable -> null
 
             is Plan.Skip -> answered(
                 analyzer,
                 "skipped, ${plan.code}",
-                CompletableFuture.completedFuture(Analysis(Outcome.SKIPPED, emptyList(), plan.reason, 0, false))
+                CompletableFuture.completedFuture(Analysis(Outcome.SKIPPED, emptyList(), plan.reason, Duration.ZERO, false))
             )
 
             is Plan.Run -> run(analyzer, target, plan)
@@ -78,14 +80,14 @@ internal class Scheduler(
 
     private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
         val flight = CompletableFuture<Analysis>()
-        val queued = System.nanoTime()
+        val queued = monotonic()
         unfinished.incrementAndGet()
         executor.execute {
-            stats.record("wait for a thread µs|${analyzer.id}", (System.nanoTime() - queued) / 1_000)
+            stats.record("wait for a thread µs|${analyzer.id}", monotonic() - queued)
             val analysis = analyze(analyzer, target, plan)
             stats.record(
                 "analysis µs|${analyzer.id}|${analysis.outcome}|${if (analysis.cold) "new session" else "kept session"}",
-                analysis.micros
+                analysis.took
             )
             if (plan.session != null && plan.purpose != null) {
                 history.note(plan.session, plan.purpose, analysis.cold)?.let { why -> stats.record("sessions built|${analyzer.id}|$why", 1) }
@@ -105,7 +107,7 @@ internal class Scheduler(
             plan.body()
         } catch (failure: Throwable) {
             onError("${analyzer.id} on ${target.relPath}", failure)
-            Analysis(Outcome.FAILED, emptyList(), failure.toString().take(300), 0, false)
+            Analysis(Outcome.FAILED, emptyList(), failure.toString().take(300), Duration.ZERO, false)
         }
 
     private fun answered(analyzer: Analyzer, how: String, result: CompletableFuture<Analysis>): CompletableFuture<Analysis> {

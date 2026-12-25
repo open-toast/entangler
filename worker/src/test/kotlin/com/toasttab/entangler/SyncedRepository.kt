@@ -7,6 +7,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -105,7 +106,7 @@ internal class SyncedRepository {
     }
 
     fun wirings(): Wirings =
-        Wirings(home, Disk(0), Toolchain(home) {}, Runnable::run) {}
+        Wirings(home, Disk(Duration.ZERO), Toolchain(home) {}, Runnable::run) {}
 
     fun runs(root: Path): Int =
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0

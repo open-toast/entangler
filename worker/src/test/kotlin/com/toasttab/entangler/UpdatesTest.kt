@@ -4,17 +4,19 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 
 private val INSTALLED = "a".repeat(40)
 private val NEWER = "b".repeat(40)
 private val NEWEST = "c".repeat(40)
-private const val HOUR = 3_600_000L
+private val HOUR = Duration.ofHours(1)
 
 private class Repository(
     var main: String?
 ) {
     var lookups = 0
-    var now = 10 * HOUR
+    var now: Instant = Instant.EPOCH + Duration.ofHours(10)
     val cache: Path = Files.createTempDirectory("updates").resolve("var/update.json")
 
     fun updates(stamp: String?): Updates =
@@ -48,12 +50,12 @@ class UpdatesTest {
         val repository = Repository(NEWER)
         val updates = repository.updates(INSTALLED)
         updates.refresh()
-        repository.now += HOUR - 1
+        repository.now += HOUR - Duration.ofMillis(1)
         updates.refresh()
         assertThat(repository.lookups).isEqualTo(1)
 
         repository.main = NEWEST
-        repository.now += 1
+        repository.now += Duration.ofMillis(1)
         updates.refresh()
 
         assertThat(repository.lookups).isEqualTo(2)

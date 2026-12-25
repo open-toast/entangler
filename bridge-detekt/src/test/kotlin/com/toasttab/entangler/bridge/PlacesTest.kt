@@ -2,12 +2,14 @@ package com.toasttab.entangler.bridge
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 private class Counted(
     key: String
@@ -17,12 +19,12 @@ private class Counted(
 }
 
 class PlacesTest {
-    private val clock = AtomicLong()
+    private var time = Instant.EPOCH
     private val disposed = CopyOnWriteArrayList<String>()
-    private val places = Places<Place>(clock::get) { disposed += it.key }
+    private val places = Places<Place>(InstantSource { time }) { disposed += it.key }
 
     private fun use(key: String, limit: Int): Place {
-        clock.incrementAndGet()
+        time += Duration.ofNanos(1)
         return places.enter(key) { Place(key) }.also { places.leave(it, limit) }
     }
 
@@ -74,13 +76,13 @@ class PlacesTest {
     @Test
     fun `trim disposes expired places first, then the least recently used until within the limit`() {
         use("a", 9)
-        clock.set(3_000_000)
+        time = Instant.EPOCH + Duration.ofMillis(3)
         use("b", 9)
         use("c", 9)
         use("d", 9)
-        clock.set(5_000_000)
+        time = Instant.EPOCH + Duration.ofMillis(5)
 
-        val closed = places.trim(idleMillis = 3, keep = 2)
+        val closed = places.trim(idle = Duration.ofMillis(3), keep = 2)
 
         assertThat(closed).isEqualTo(2)
         assertThat(disposed).containsExactly("a", "b").inOrder()
@@ -102,7 +104,7 @@ class PlacesTest {
         val made = ConcurrentLinkedQueue<Counted>()
         val faults = AtomicInteger()
         val counted =
-            Places<Counted>(System::nanoTime) { place ->
+            Places<Counted>(InstantSource.system()) { place ->
                 if (place.holders.get() != 0 || place.disposals.incrementAndGet() != 1) {
                     faults.incrementAndGet()
                 }

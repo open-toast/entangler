@@ -4,6 +4,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,12 +18,12 @@ import kotlin.io.path.writeText
 internal class Updates(
     stamp: String?,
     private val cache: Path,
-    private val now: () -> Long,
+    private val clock: InstantSource,
     private val lookup: () -> String?
 ) {
     private class Known(
         val latest: String?,
-        val checkedAt: Long
+        val checkedAt: Instant
     )
 
     val installed: String? = stamp?.trim()?.takeIf(COMMIT::matches)
@@ -31,7 +34,7 @@ internal class Updates(
     private val told = ConcurrentHashMap.newKeySet<String>()
 
     fun refresh() {
-        if (installed == null || now() - known.checkedAt < REFRESH_MILLIS || !checking.compareAndSet(false, true)) {
+        if (installed == null || Duration.between(known.checkedAt, clock.instant()) < REFRESH || !checking.compareAndSet(false, true)) {
             return
         }
         try {
@@ -39,7 +42,7 @@ internal class Updates(
             if (latest != known.latest) {
                 told.clear()
             }
-            known = Known(latest, now())
+            known = Known(latest, clock.instant())
             write()
         } finally {
             checking.set(false)
@@ -60,9 +63,9 @@ internal class Updates(
     private fun read(): Known {
         val saved = cache.takeIf { it.exists() }?.let { runCatching { parseObject(it.readText()) }.getOrNull() }
         if (installed == null || saved?.str("installed") != installed) {
-            return Known(null, 0)
+            return Known(null, Instant.EPOCH)
         }
-        return Known(saved.str("latest")?.takeIf(COMMIT::matches), saved.str("checkedAt")?.toLongOrNull() ?: 0)
+        return Known(saved.str("latest")?.takeIf(COMMIT::matches), Instant.ofEpochMilli(saved.str("checkedAt")?.toLongOrNull() ?: 0))
     }
 
     private fun write() {
@@ -72,7 +75,7 @@ internal class Updates(
                 buildJsonObject {
                     put("installed", installed)
                     put("latest", known.latest)
-                    put("checkedAt", known.checkedAt)
+                    put("checkedAt", known.checkedAt.toEpochMilli())
                 }.toString() + "\n"
             )
         } catch (_: IOException) {
@@ -100,7 +103,7 @@ private fun git(checkout: Path, environment: Map<String, String>, vararg argumen
             .redirectInput(ProcessBuilder.Redirect.from(NOTHING))
     builder.environment() += environment
     val process = builder.start()
-    if (!process.waitFor(LOOKUP_SECONDS, TimeUnit.SECONDS)) {
+    if (!process.waitFor(LOOKUP_LIMIT.toSeconds(), TimeUnit.SECONDS)) {
         process.destroyForcibly()
         return null
     }
@@ -109,6 +112,6 @@ private fun git(checkout: Path, environment: Map<String, String>, vararg argumen
 
 private val COMMIT = Regex("[a-f0-9]{40}")
 private val NOTHING = Path.of("/dev/null").toFile()
-private const val REFRESH_MILLIS = 3_600_000L
-private const val LOOKUP_SECONDS = 10L
+private val REFRESH = Duration.ofHours(1)
+private val LOOKUP_LIMIT = Duration.ofSeconds(10)
 private const val SHORT = 7

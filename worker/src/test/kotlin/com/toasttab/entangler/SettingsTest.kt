@@ -3,6 +3,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 
@@ -38,7 +39,7 @@ class SettingsTest {
 
     @Test
     fun `reads a limit from the environment`() {
-        assertThat(Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "25")).editWaitMillis).isEqualTo(25)
-        assertThat(settings.editWaitMillis).isEqualTo(400)
+        assertThat(Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "25")).editWait).isEqualTo(Duration.ofMillis(25))
+        assertThat(settings.editWait).isEqualTo(Duration.ofMillis(400))
     }
 }

@@ -12,6 +12,8 @@ import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
@@ -30,6 +32,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -87,17 +91,17 @@ internal class Guidance(
     private val lastAnalyzed = ConcurrentHashMap<Path, String>()
 
     @Volatile
-    var lastEventMillis: Long = System.currentTimeMillis()
+    var lastEvent: Instant = Instant.now()
         private set
 
     fun handle(event: HookEvent): String {
-        lastEventMillis = System.currentTimeMillis()
+        lastEvent = Instant.now()
         if (settings.mode() == Mode.OFF) {
             return Replies.NONE
         }
         val session = sessions.get(event.session)
         session.turn.withLock {
-            val started = System.nanoTime()
+            val started = monotonic()
             val record = Record()
             val fresh = mutableListOf<Pair<FileState, Finding>>()
             var blocked: String? = null
@@ -110,9 +114,9 @@ internal class Guidance(
                 "PreToolUse" -> {
                     before(session, event)
                     if (event.command != null) {
-                        val deadline = System.nanoTime() + settings.editWaitMillis * 1_000_000
+                        val deadline = monotonic() + settings.editWait
                         fold(session, deadline)
-                        val found = gather(session, ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(0), record)
+                        val found = gather(session, deadline, record)
                         val advised = advise(session, event, concerned, record)
                         advice = advised?.note
                         fresh += found.filterNot { (state, finding) -> (state.relPath to finding) in advised?.told.orEmpty() }
@@ -120,7 +124,7 @@ internal class Guidance(
                 }
 
                 "PostToolUse" -> {
-                    fold(session, 0)
+                    fold(session, monotonic())
                     fresh += after(session, event, record)
                     if (event.command != null) {
                         concerned.forEach { look(session, it) }
@@ -131,8 +135,8 @@ internal class Guidance(
                     if (!session.greeted) {
                         advice = greet(session, concerned)
                     }
-                    fold(session, 0)
-                    fresh += gather(session, 0, record)
+                    fold(session, monotonic())
+                    fresh += gather(session, monotonic(), record)
                 }
 
                 "Stop" -> blocked = stop(session, event, record, fresh)
@@ -205,11 +209,11 @@ internal class Guidance(
             submit(state, disk)
             edited = true
         }
-        return gather(session, if (edited) settings.editWaitMillis else 0, record)
+        return gather(session, monotonic() + (if (edited) settings.editWait else Duration.ZERO), record)
     }
 
     private fun stop(session: Session, event: HookEvent, record: Record, fresh: MutableList<Pair<FileState, Finding>>): String? {
-        val asked = System.nanoTime()
+        val asked = monotonic()
         val looks = session.checkouts.values.map { checkout ->
             checkout to
                 CompletableFuture.supplyAsync({ survey(checkout.worktree, checkout.commit) }, background)
@@ -218,7 +222,7 @@ internal class Guidance(
             checkout.survey = null
             adopt(session, checkout, look.join())
         }
-        stats.record("tree state at stop µs", (System.nanoTime() - asked) / 1_000)
+        stats.record("tree state at stop µs", monotonic() - asked)
         val edited = session.files.values.filter { it.edited }
         for (state in edited) {
             val disk = read(state.worktree.root.resolve(state.relPath))
@@ -228,7 +232,7 @@ internal class Guidance(
                 submit(state, disk)
             }
         }
-        val first = gather(session, settings.stopWaitMillis, record)
+        val first = gather(session, monotonic() + settings.stopWait, record)
         val byState = edited.associateWith(::unresolved)
         val unresolved = byState.flatMap { (state, findings) -> findings.map { state to it } }
         record.unresolved = unresolved.size
@@ -244,8 +248,7 @@ internal class Guidance(
         return render(STOP_HEADER, unresolved.map(::told))
     }
 
-    private fun gather(session: Session, waitMillis: Long, record: Record): List<Pair<FileState, Finding>> {
-        val deadline = System.nanoTime() + waitMillis * 1_000_000
+    private fun gather(session: Session, deadline: Duration, record: Record): List<Pair<FileState, Finding>> {
         val fresh = mutableListOf<Pair<FileState, Finding>>()
         for (state in session.files.values) {
             val current = state.current ?: continue
@@ -288,7 +291,7 @@ internal class Guidance(
         val current = state.current ?: return emptyList()
         return current.analyses.flatMap { (analyzer, future) ->
             val analysis = future.getNow(null)
-            val trusted = trusted(current, analyzer, 0)
+            val trusted = trusted(current, analyzer, monotonic())
             if (analysis == null || analysis.outcome == Outcome.DEGRADED || trusted != true) {
                 emptyList()
             } else {
@@ -302,7 +305,7 @@ internal class Guidance(
         }
     }
 
-    private fun trusted(snapshot: Snapshot, analyzer: String, deadline: Long): Boolean? {
+    private fun trusted(snapshot: Snapshot, analyzer: String, deadline: Duration): Boolean? {
         val read = snapshot.analyses[SPOTLESS]?.let { await(it, deadline) ?: return null }
         if (read?.outcome == Outcome.FAILED) {
             return false
@@ -335,16 +338,11 @@ internal class Guidance(
 
     private fun look(session: Session, checkout: Checkout) {
         val since = checkout.commit
-        val asked = System.nanoTime()
+        val asked = monotonic()
         val look =
             CompletableFuture.supplyAsync(
                 {
-                    survey(checkout.worktree, since).also {
-                        stats.record(
-                            "tree state after a shell command µs",
-                            (System.nanoTime() - asked) / 1_000
-                        )
-                    }
+                    survey(checkout.worktree, since).also { stats.record("tree state after a shell command µs", monotonic() - asked) }
                 },
                 background,
             )
@@ -352,13 +350,13 @@ internal class Guidance(
         look.thenRunAsync({ session.turn.withLock { fold(session, checkout, look) } }, background)
     }
 
-    private fun fold(session: Session, deadline: Long) {
+    private fun fold(session: Session, deadline: Duration) {
         for (checkout in session.checkouts.values) {
             val look = checkout.survey ?: continue
-            val remaining = deadline - System.nanoTime()
+            val remaining = deadline - monotonic()
             val finished =
                 look.isDone ||
-                    (remaining > 0 && runCatching { look.get(remaining, TimeUnit.NANOSECONDS) }.isSuccess)
+                    (remaining.isPositive && runCatching { look.get(remaining.toNanos(), TimeUnit.NANOSECONDS) }.isSuccess)
             if (finished) {
                 fold(session, checkout, look)
             }
@@ -491,7 +489,7 @@ internal class Guidance(
                     Triple(relPath, Snapshot(content, now.hash, wirings.of(worktree), scheduler.submit(now, started)), then)
                 }
             }
-        val deadline = System.nanoTime() + settings.taskWaitMillis * 1_000_000
+        val deadline = monotonic() + settings.taskWait
         val failed = mutableMapOf<String, String>()
         val findings = mutableListOf<Pair<String, Finding>>()
         for ((relPath, now, then) in runs) {
@@ -583,13 +581,13 @@ internal class Guidance(
     private fun read(file: Path): String? =
         runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_FILE_BYTES }?.readText() }.getOrNull()
 
-    private fun await(future: CompletableFuture<out Analysis?>, deadline: Long): Analysis? {
-        val remaining = deadline - System.nanoTime()
-        if (remaining <= 0) {
+    private fun await(future: CompletableFuture<out Analysis?>, deadline: Duration): Analysis? {
+        val remaining = deadline - monotonic()
+        if (!remaining.isPositive) {
             return future.getNow(null)
         }
         return try {
-            future.get(remaining, TimeUnit.NANOSECONDS)
+            future.get(remaining.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
             null
         }
@@ -619,20 +617,20 @@ internal class Guidance(
             put("file", state.relPath)
             put("analyzer", analyzer)
             put("outcome", analysis.outcome.name)
-            put("micros", analysis.micros)
+            put("micros", analysis.took.toMicros())
             put("cached", analysis.cached)
             put("findings", analysis.findings.size)
             put("note", analysis.note)
         }
 
-    private fun entry(event: HookEvent, started: Long, record: Record, fresh: List<Pair<FileState, Finding>>, blocked: Boolean): JsonObject =
+    private fun entry(event: HookEvent, started: Duration, record: Record, fresh: List<Pair<FileState, Finding>>, blocked: Boolean): JsonObject =
         buildJsonObject {
-            put("at", System.currentTimeMillis())
+            put("at", Instant.now().toEpochMilli())
             put("session", event.session)
             put("harness", event.harness)
             put("event", event.name)
             put("tool", event.tool)
-            put("micros", (System.nanoTime() - started) / 1_000)
+            put("micros", (monotonic() - started).toMicros())
             put("pending", record.pending)
             put("withheld", record.withheld)
             put("blocked", blocked)

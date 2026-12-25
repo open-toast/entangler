@@ -3,14 +3,16 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 
-private const val HOUR_MILLIS = 3_600_000L
+private val HOUR = Duration.ofHours(1)
 
 class StatsTest {
     private val directory = Files.createTempDirectory("stats")
     private val errors = CopyOnWriteArrayList<String>()
-    private var now = 1_000 * HOUR_MILLIS
+    private var now = Instant.EPOCH + Duration.ofDays(40)
 
     @Test
     fun `reports the count and distribution of flushed values`() {
@@ -18,7 +20,7 @@ class StatsTest {
             (1..100L).forEach { stats.record("queue length|lint", it) }
             stats.flush()
 
-            val row = stats.report(1).lines().single { it.startsWith("| queue length, lint ") }
+            val row = stats.report(HOUR).lines().single { it.startsWith("| queue length, lint ") }
 
             val cells = row.trim('|').split('|').map { it.trim() }
 
@@ -30,10 +32,10 @@ class StatsTest {
     @Test
     fun `displays microseconds in milliseconds`() {
         stats().use { stats ->
-            stats.record("analysis µs|lint", 36_000)
+            stats.record("analysis µs|lint", Duration.ofMillis(36))
             stats.flush()
 
-            assertThat(stats.report(1)).contains("| analysis ms, lint | 1 | 36.0 |")
+            assertThat(stats.report(HOUR)).contains("| analysis ms, lint | 1 | 36.0 |")
         }
     }
 
@@ -45,7 +47,7 @@ class StatsTest {
             stats.record("hooks", 7)
             stats.flush()
 
-            assertThat(stats.report(1)).contains("| hooks | 2 | 6 |")
+            assertThat(stats.report(HOUR)).contains("| hooks | 2 | 6 |")
         }
     }
 
@@ -54,21 +56,21 @@ class StatsTest {
         stats().use { stats ->
             stats.record("early", 1)
             stats.flush()
-            now += 3 * HOUR_MILLIS
+            now += Duration.ofHours(3)
             stats.record("late", 1)
             stats.flush()
 
-            val recent = stats.report(2)
+            val recent = stats.report(Duration.ofHours(2))
 
             assertThat(recent).contains("| late |")
             assertThat(recent).doesNotContain("| early |")
-            assertThat(stats.report(4)).contains("| early |")
+            assertThat(stats.report(Duration.ofHours(4))).contains("| early |")
         }
     }
 
     @Test
     fun `returns empty stats when nothing has been recorded`() {
-        stats().use { assertThat(it.report(1)).isEqualTo("no stats recorded yet\n") }
+        stats().use { assertThat(it.report(HOUR)).isEqualTo("no stats recorded yet\n") }
     }
 
     private fun stats() =

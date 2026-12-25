@@ -6,6 +6,7 @@ import com.toasttab.entangler.workspace.Toolchain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -42,7 +43,7 @@ class ToolchainTest {
 
         assertThat(toolchain.tool(Tool.DETEKT, VERSION)).isNull()
         await { directory.resolve("first.jar").exists() }
-        Thread.sleep(FRESH_MILLIS + 100)
+        Thread.sleep(FRESH + Duration.ofMillis(100))
         assertThat(toolchain.tool(Tool.DETEKT, VERSION)).isNull()
 
         go.writeText("")

@@ -21,6 +21,6 @@ Requests and replies follow [bridge-protocol](../bridge-protocol/README.md).
 | `reused` | Whether an earlier run built the environment (`Boolean`) |
 | `served` | Whether lint analyzed the in-memory content (`Boolean`). The worker rejects a reply where it is false |
 
-A request with `command=trim`, `idleMillis: Long` and `keep: Int` closes idle environments, then the least recently used beyond `keep`, and replies with `closed: Int`. `command=count` replies with `count: Int`.
+A request with `command=trim`, `idle: Duration` and `keep: Int` closes idle environments, then the least recently used beyond `keep`, and replies with `closed: Int`. `command=count` replies with `count: Int`.
 
 The compiler helpers this bridge shares with detekt are in [bridge-shared](../bridge-shared/README.md).

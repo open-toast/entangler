@@ -29,5 +29,5 @@ The worker reports issues of severity `Error` that are not suppressed, and marks
 
 | Maintenance request | Reply |
 |---|---|
-| `command=trim`, `full`, `idleMillis: Long`, `keep: Int` | `closed: Int`. Closes idle setups, then the least recently used beyond `keep` |
+| `command=trim`, `full`, `idle: Duration`, `keep: Int` | `closed: Int`. Closes idle setups, then the least recently used beyond `keep` |
 | `command=count`, `full` | `count: Int`, the setups kept for that mode |

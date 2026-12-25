@@ -1,7 +1,6 @@
 package com.toasttab.entangler.session
 
 import com.github.benmanes.caffeine.cache.Caffeine
-import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.workspace.TreeState
@@ -9,6 +8,7 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.locks.ReentrantLock
 
@@ -51,7 +51,7 @@ internal class Session {
     val files = mutableMapOf<Path, FileState>()
 
     @Volatile
-    var lastEvent = 0L
+    var lastEvent: Instant = Instant.EPOCH
 
     val reviewed = mutableSetOf<String>()
 
@@ -61,12 +61,9 @@ internal class Session {
 }
 
 internal class Sessions(
-    idleLimitMillis: Long,
-    private val ticker: Ticker
+    idleLimit: Duration
 ) {
-    private val sessions = Caffeine.newBuilder().expireAfterAccess(
-        Duration.ofMillis(idleLimitMillis)
-    ).ticker(ticker).executor(Runnable::run).build<String, Session>()
+    private val sessions = Caffeine.newBuilder().expireAfterAccess(idleLimit).executor(Runnable::run).build<String, Session>()
 
     val size: Int
         get() {
@@ -75,10 +72,10 @@ internal class Sessions(
         }
 
     fun get(id: String): Session =
-        sessions.get(id) { Session() }.also { it.lastEvent = ticker.read() }
+        sessions.get(id) { Session() }.also { it.lastEvent = Instant.now() }
 
-    fun active(millis: Long): Int {
-        val since = ticker.read() - millis * 1_000_000
+    fun active(span: Duration): Int {
+        val since = Instant.now() - span
         return sessions.asMap().values.count { it.lastEvent >= since }
     }
 }

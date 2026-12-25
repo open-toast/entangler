@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -31,7 +32,7 @@ private class Checkout {
     val worktree = Worktree(root, Repo(root))
     val wiring = Wiring(listOf(WiringReader().build(parseObject(MODEL)!!)), emptyList(), { NO_SCRIPT }) { emptyMap() }
     val external: Path = file("external/external.jar", COMPILED)
-    val models = ModuleModels(0, Runnable::run) { wiring }
+    val models = ModuleModels(Duration.ZERO, Runnable::run) { wiring }
 
     init {
         model(

@@ -5,6 +5,7 @@ import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import javax.xml.parsers.DocumentBuilderFactory
@@ -44,7 +45,7 @@ internal class ModuleClasspath(
 }
 
 internal class ModuleModels(
-    freshMillis: Long,
+    fresh: Duration,
     refresher: Executor,
     private val wiring: (Worktree) -> Wiring
 ) {
@@ -122,9 +123,9 @@ internal class ModuleModels(
         val classpath: ModuleClasspath?
     )
 
-    private val resolved = Refreshed<Sources, Resolved>(freshMillis, refresher, ::look)
+    private val resolved = Refreshed<Sources, Resolved>(fresh, refresher, ::look)
     private val coverages = ConcurrentHashMap<Path, Coverage>()
-    private val offers = Fresh<String, Offered>(freshMillis)
+    private val offers = Fresh<String, Offered>(fresh)
     private val declared = ConcurrentHashMap<String, List<Path>>()
     private val markers = ConcurrentHashMap<String, List<Path>>()
 
