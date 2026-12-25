@@ -13,8 +13,6 @@ import kotlin.io.path.name
 internal class SpotlessAnalyzer(
     private val host: Host
 ) : Analyzer {
-    private sealed interface Prepared
-
     private class Step(
         val name: String,
         val id: String,
@@ -33,11 +31,7 @@ internal class SpotlessAnalyzer(
         val loader: String,
         val formats: List<Format>,
         val settings: String
-    ) : Prepared
-
-    private class Unable(
-        val plan: Plan
-    ) : Prepared
+    )
 
     private class Result(
         val content: String,
@@ -46,29 +40,19 @@ internal class SpotlessAnalyzer(
     )
 
     override val id = SPOTLESS
-    private val loaders = Loaders(LOADER_LIMIT)
+    private val loaders = Loaders(SpotlessProtocol::class.java, "com.toasttab.entangler.bridge.spotless.SpotlessBridge")
 
     override fun plan(target: Target): Plan {
-        val setup =
-            when (val prepared = prepare(target)) {
-                is Unable -> return prepared.plan
-                is Setup -> prepared
-            }
+        val setup = prepare(target) { return it }
         return Plan.Run("${setup.loader}#${setup.settings}", null, null) {
-            timed {
-                val results = setup.formats.map { run(setup, it, target, target.content) }
-                val failed = results.firstNotNullOfOrNull { it.failed }
-                if (failed == null) Verdict(Outcome.OK, results.flatMap { it.findings }) else Verdict(Outcome.FAILED, emptyList(), failed)
-            }
+            val results = setup.formats.map { run(setup, it, target, target.content) }
+            val failed = results.firstNotNullOfOrNull { it.failed }
+            if (failed == null) Verdict(Outcome.OK, results.flatMap { it.findings }) else Verdict(Outcome.FAILED, emptyList(), failed)
         }
     }
 
     fun format(target: Target): Formatting {
-        val setup =
-            when (val prepared = prepare(target)) {
-                is Unable -> return (prepared.plan as? Plan.Skip)?.let { Formatting.Unable(it.reason) } ?: Formatting.NotCovered
-                is Setup -> prepared
-            }
+        val setup = prepare(target) { return it.formatting() }
         var content = target.content
         val uncorrected = mutableListOf<Finding>()
         for (format in setup.formats) {
@@ -80,39 +64,35 @@ internal class SpotlessAnalyzer(
         return Formatting.Done(content, uncorrected)
     }
 
-    private fun prepare(target: Target): Prepared {
+    private inline fun prepare(target: Target, otherwise: (Plan) -> Nothing): Setup {
         val worktree = target.worktree
         val disk = host.disk
         val wiring = host.wirings.of(worktree)
-        val (spotless, covering) = wiring.spotless(target.relPath) ?: return Unable(Plan.NotApplicable)
+        val (spotless, covering) = wiring.spotless(target.relPath) ?: otherwise(Plan.NotApplicable)
         covering.firstOrNull { it.unable != null }?.let {
-            return skip("steps", "the last sync could not read the steps of Spotless's ${it.name} format: ${it.unable}")
+            otherwise(Plan.Skip("steps", "the last sync could not read the steps of Spotless's ${it.name} format: ${it.unable}"))
         }
         covering.firstOrNull { it.encoding != UTF_8 }?.let {
-            return skip("encoding", "Spotless reads the files of its ${it.name} format as ${it.encoding}, and files are read as $UTF_8 here")
+            otherwise(
+                Plan.Skip("encoding", "Spotless reads the files of its ${it.name} format as ${it.encoding}, and files are read as $UTF_8 here")
+            )
         }
         val bridge = disk.jars(host.home.bridges).filter { jar -> jar.name == BRIDGE_JAR || BESIDE.any(jar.name::startsWith) }
         if (bridge.none { it.name == BRIDGE_JAR }) {
-            return skip("bridge", "the Spotless bridge is not built")
+            otherwise(Plan.Skip("bridge", "the Spotless bridge is not built"))
         }
-        val lib = spotless.lib.map { fetched(worktree.root, it) ?: return gone(it) }
+        val lib = spotless.lib.map { fetched(worktree.root, it) ?: otherwise(gone(it)) }
         val formats = covering.map { format ->
-            Format(
-                format.name,
-                endingOf(format),
-                format.steps.map {
-                    step(target, it.name, it.state)
-                        ?: return missing(it.state)
-                }
-            )
+            Format(format.name, endingOf(format), format.steps.map { step(target, it.name, it.state) ?: otherwise(missing(it.state)) })
         }
         val steps = formats.flatMap { it.steps }
-        steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { return gone(it) }
+        steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { otherwise(gone(it)) }
         steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(Path.of(file)) }?.let {
-            return skip("rules", "no worktree has built ${it.key}")
+            otherwise(Plan.Skip("rules", "no worktree has built ${it.key}"))
         }
         val local = steps.flatMap { it.local.values }.distinct().map(Path::of)
-        val named = formats.joinToString(",") { format -> "${format.name}:${format.ending.length}:${format.steps.joinToString("+") { it.id }}" }
+        val named =
+            formats.joinToString(",") { format -> "${format.name}:${format.ending.map(Char::code)}:${format.steps.joinToString("+") { it.id }}" }
         return Setup(
             loaded = lib + bridge,
             loader = "${disk.stamp(lib + bridge)}#${disk.identity(local.filter(::isJar))}",
@@ -133,7 +113,7 @@ internal class SpotlessAnalyzer(
 
     private fun run(setup: Setup, format: Format, target: Target, content: String): Result =
         if (format.steps.any { it.name in READ_THE_FILE }) {
-            host.shadows.create(target.relPath, content).use { run(setup, format, target, content, it.file) }
+            host.shadows.copy(target.relPath, content) { run(setup, format, target, content, it) }
         } else {
             run(setup, format, target, content, null)
         }
@@ -142,7 +122,7 @@ internal class SpotlessAnalyzer(
         val request =
             SpotlessRequest(
                 content = content,
-                path = target.real.toString(),
+                path = target.worktree.root.resolve(target.relPath).toString(),
                 root = target.worktree.root.toString(),
                 ending = format.ending,
                 steps =
@@ -151,7 +131,7 @@ internal class SpotlessAnalyzer(
                 },
             )
         val reply =
-            when (val answer = loaders.use(setup.loader, setup.loaded) { it.ask(BRIDGE) { bridge -> bridge.format(request) } }) {
+            when (val answer = loaders.ask(setup.loader, setup.loaded) { it.format(request) }) {
                 is SpotlessUnreadable -> return Result(
                     content,
                     emptyList(),
@@ -183,26 +163,21 @@ internal class SpotlessAnalyzer(
         }
 
     private fun fetched(root: Path, path: String): Path? =
-        (if (path.startsWith('/')) Path.of(path) else root.resolve(path)).takeIf(host.disk::exists)
+        root.resolve(path).takeIf(host.disk::exists)
 
     private fun isJar(file: Path): Boolean =
         file.name.endsWith(JAR)
 
-    private fun skip(code: String, reason: String): Unable =
-        Unable(Plan.Skip(code, reason))
+    private fun gone(jar: String): Plan =
+        Plan.Skip("jars", "${jar.substringAfterLast('/')} that Gradle fetched for Spotless is gone: run bin/entangle sync")
 
-    private fun gone(jar: String): Unable =
-        skip("jars", "${jar.substringAfterLast('/')} that Gradle fetched for Spotless is gone: run bin/entangle sync")
-
-    private fun missing(state: String): Unable =
-        skip("steps", "the synced model does not hold the Spotless step $state: run bin/entangle sync")
+    private fun missing(state: String): Plan =
+        Plan.Skip("steps", "the synced model does not hold the Spotless step $state: run bin/entangle sync")
 }
 
-private val BRIDGE = BridgeClass(SpotlessProtocol::class.java, "com.toasttab.entangler.bridge.spotless.SpotlessBridge")
 private const val BRIDGE_JAR = "bridge-spotless.jar"
 
 private val BESIDE = listOf("kotlin-stdlib-", "slf4j-api-", "slf4j-nop-")
-private const val LOADER_LIMIT = 2
 private const val JAR = ".jar"
 private const val UTF_8 = "UTF-8"
 

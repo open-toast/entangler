@@ -30,7 +30,7 @@ internal class Baselines(
         val tail: ByteArray,
         val spans: Map<String, List<Span>>
     ) {
-        val slices = ConcurrentHashMap<String, Lazy<Path>>()
+        val slices = ConcurrentHashMap<String, Path>()
     }
 
     private val indexes = ConcurrentHashMap<Path, Index>()
@@ -38,8 +38,12 @@ internal class Baselines(
     fun detekt(baseline: Path, fileName: String): Path =
         slice(baseline, fileName, ::indexDetekt)
 
+    /**
+     * Matching the full [relPath] here would miss entries relative to a module instead of the checkout. Leave path
+     * matching to lint.
+     */
     fun lint(baseline: Path, relPath: String): Path =
-        slice(baseline, relPath, ::indexLint)
+        slice(baseline, relPath.substringAfterLast('/'), ::indexLint)
 
     @OptIn(kotlin.io.path.ExperimentalPathApi::class)
     fun clear() {
@@ -52,7 +56,7 @@ internal class Baselines(
             indexes[baseline]?.takeIf { it.stamp == stamp }
                 ?: indexes.compute(baseline) { _, known -> known?.takeIf { it.stamp == stamp } ?: build(stamp, Files.readAllBytes(baseline)) }!!
         val name = if (key in index.spans) key else NO_ENTRIES
-        return (index.slices[name] ?: index.slices.computeIfAbsent(name) { lazy { write(baseline, index, name) } }).value
+        return index.slices[name] ?: index.slices.computeIfAbsent(name) { write(baseline, index, name) }
     }
 
     private fun write(baseline: Path, index: Index, key: String): Path {
@@ -76,50 +80,56 @@ internal class Baselines(
     }
 
     private fun indexDetekt(stamp: String, bytes: ByteArray): Index {
-        val spans = mutableMapOf<String, MutableList<Span>>()
-        var at = bytes.indexOf(ID_OPEN, 0)
-        while (at >= 0) {
-            val end = bytes.indexOf(ID_CLOSE, at)
-            if (end < 0) {
-                break
+        val spans =
+            spans(bytes, { bytes.indexOf(ID_OPEN, it) }, ID_CLOSE) { at, end ->
+                val firstColon = bytes.indexOf(COLON, at)
+                val secondColon = bytes.indexOf(COLON, firstColon + 1)
+                if (firstColon in at..<end &&
+                    secondColon in firstColon..<end
+                ) {
+                    listOf(bytes.decodeToString(firstColon + 1, secondColon))
+                } else {
+                    emptyList()
+                }
             }
-            val firstColon = bytes.indexOf(COLON, at)
-            val secondColon = bytes.indexOf(COLON, firstColon + 1)
-            if (firstColon in at..<end && secondColon in firstColon..<end) {
-                spans.getOrPut(bytes.decodeToString(firstColon + 1, secondColon)) { mutableListOf() } +=
-                    Span(at.toLong(), end + ID_CLOSE.size.toLong())
-            }
-            at = bytes.indexOf(ID_OPEN, end)
-        }
         return Index(stamp, DETEKT_HEAD, DETEKT_TAIL, spans)
     }
 
     private fun indexLint(stamp: String, bytes: ByteArray): Index {
+        val spans =
+            spans(bytes, { issue(bytes, it) }, ISSUE_CLOSE) { at, end ->
+                generateSequence(bytes.indexOf(FILE, at)) {
+                    bytes.indexOf(FILE, it + FILE.size)
+                }.takeWhile { it in at..<end }.mapNotNull { file ->
+                    val close = bytes.indexOf(QUOTE, file + FILE.size)
+                    if (close < 0) null else bytes.decodeToString(file + FILE.size, close).substringAfterLast('/')
+                }.toSet()
+            }
+        val headEnd = issue(bytes, 0).takeIf { it >= 0 } ?: bytes.indexOf(ISSUES_CLOSE, 0).takeIf { it >= 0 } ?: bytes.size
+        return Index(stamp, bytes.copyOf(headEnd), LINT_TAIL, spans)
+    }
+
+    private fun spans(bytes: ByteArray, open: (Int) -> Int, close: ByteArray, keys: (Int, Int) -> Collection<String>): Map<String, List<Span>> {
         val spans = mutableMapOf<String, MutableList<Span>>()
-        val first = bytes.indexOf(ISSUE_OPEN, 0)
-        var at = first
+        var at = open(0)
         while (at >= 0) {
-            val end = bytes.indexOf(ISSUE_CLOSE, at)
+            val end = bytes.indexOf(close, at)
             if (end < 0) {
                 break
             }
-            val keys = mutableSetOf<String>()
-            var file = bytes.indexOf(FILE, at)
-            while (file in at..<end) {
-                val close = bytes.indexOf(QUOTE, file + FILE.size)
-                if (close < 0) {
-                    break
-                }
-                keys += bytes.decodeToString(file + FILE.size, close)
-                file = bytes.indexOf(FILE, close)
-            }
-            for (key in keys) {
-                spans.getOrPut(key) { mutableListOf() } += Span(at.toLong(), end + ISSUE_CLOSE.size.toLong())
-            }
-            at = bytes.indexOf(ISSUE_OPEN, end)
+            val span = Span(at.toLong(), end + close.size.toLong())
+            keys(at, end).forEach { spans.getOrPut(it) { mutableListOf() } += span }
+            at = open(end)
         }
-        val headEnd = if (first >= 0) first else bytes.indexOf(ISSUES_CLOSE, 0).takeIf { it >= 0 } ?: bytes.size
-        return Index(stamp, bytes.copyOf(headEnd), LINT_TAIL, spans)
+        return spans
+    }
+
+    private fun issue(bytes: ByteArray, from: Int): Int {
+        var at = bytes.indexOf(ISSUE_OPEN, from)
+        while (at >= 0 && bytes.getOrNull(at + ISSUE_OPEN.size)?.toInt()?.toChar()?.isWhitespace() != true) {
+            at = bytes.indexOf(ISSUE_OPEN, at + 1)
+        }
+        return at
     }
 }
 
@@ -147,23 +157,12 @@ private fun ByteArray.indexOf(marker: ByteArray, from: Int): Int {
     return -1
 }
 
-private fun ByteArray.indexOf(byte: Byte, from: Int): Int {
-    var at = from
-    while (at < size) {
-        if (this[at] == byte) {
-            return at
-        }
-        at++
-    }
-    return -1
-}
-
 private const val NO_ENTRIES = ""
-private const val COLON = ':'.code.toByte()
-private const val QUOTE = '"'.code.toByte()
+private val COLON = ":".toByteArray()
+private val QUOTE = "\"".toByteArray()
 private val ID_OPEN = "<ID>".toByteArray()
 private val ID_CLOSE = "</ID>".toByteArray()
-private val ISSUE_OPEN = "<issue ".toByteArray()
+private val ISSUE_OPEN = "<issue".toByteArray()
 private val ISSUE_CLOSE = "</issue>".toByteArray()
 private val ISSUES_CLOSE = "</issues>".toByteArray()
 private val FILE = " file=\"".toByteArray()

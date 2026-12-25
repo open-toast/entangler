@@ -28,6 +28,9 @@ internal sealed interface Formatting {
     }
 }
 
+internal fun Plan.formatting(): Formatting =
+    (this as? Plan.Skip)?.let { Formatting.Unable(it.reason) } ?: Formatting.NotCovered
+
 internal const val UNFORMATTED = "format"
 
 internal const val SHOWN_LENGTH = 240

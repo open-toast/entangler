@@ -15,21 +15,16 @@ private const val THREADS = 8
 
 class LoadersTest {
     private val directory = Files.createTempDirectory("loaders")
-    private val loaders = Loaders(2)
+    private val loaders = Loaders(Runnable::class.java, "no bridge is asked for")
 
-    private fun used(name: String): Hosted =
-        loaders.use(name, listOf(jar(name))) { it }
-
-    @Test
-    fun `reuses the loader for the same name`() {
-        assertThat(used("a")).isSameInstanceAs(used("a"))
-    }
+    private fun used(name: String, jars: List<Path> = listOf(jar(name))): Hosted<Runnable> =
+        loaders.borrow(name, jars).also(loaders::release)
 
     @Test
     fun `creates a new loader for the same jars under a different name`() {
         val jars = listOf(jar("a"))
 
-        assertThat(loaders.use("changed", jars) { it }).isNotSameInstanceAs(loaders.use("a", jars) { it })
+        assertThat(used("changed", jars)).isNotSameInstanceAs(used("a", jars))
     }
 
     @Test
@@ -61,6 +56,25 @@ class LoadersTest {
     }
 
     @Test
+    fun `creates the bridge only on the first request for it`() {
+        val lists = Loaders(MutableList::class.java, "java.util.ArrayList")
+        val jars = listOf(jar("a"))
+        lists.release(lists.borrow("a", jars))
+
+        assertThat(lists.askCreated { it.size }).isEmpty()
+        assertThat(lists.ask("a", jars) { it.size }).isEqualTo(0)
+        assertThat(lists.askCreated { it.size }).containsExactly(0)
+    }
+
+    @Test
+    fun `reuses the same bridge for a loader`() {
+        val lists = Loaders(Collection::class.java, "java.util.ArrayList")
+        val jars = listOf(jar("a"))
+
+        assertThat(lists.ask("a", jars) { System.identityHashCode(it) }).isEqualTo(lists.ask("a", jars) { System.identityHashCode(it) })
+    }
+
+    @Test
     fun `concurrent requests share the same loader`() {
         val jars = listOf(jar("a"))
         val pool = Executors.newFixedThreadPool(THREADS)
@@ -70,7 +84,7 @@ class LoadersTest {
             List(THREADS) {
                 pool.submit<Any> {
                     together.await()
-                    loaders.use("a", jars) { it }
+                    used("a", jars)
                 }
             }
         together.countDown()

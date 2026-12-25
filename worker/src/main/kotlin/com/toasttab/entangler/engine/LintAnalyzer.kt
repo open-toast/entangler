@@ -28,7 +28,7 @@ internal class LintAnalyzer(
         val classpath: ModuleClasspath,
     )
 
-    private data class Issue(
+    private class Issue(
         val id: String,
         val severity: String,
         val message: String,
@@ -43,7 +43,7 @@ internal class LintAnalyzer(
         val cold: Boolean
     )
 
-    private val loaders = Loaders(LOADER_LIMIT)
+    private val loaders = Loaders(LintProtocol::class.java, "com.toasttab.entangler.bridge.lint.LintBridge")
     private val lintCache = host.home.cache.resolve("lint").createDirectories()
     private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
 
@@ -75,15 +75,16 @@ internal class LintAnalyzer(
         val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, checks, baseline, classpath)
         val settings = checks + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
         val fingerprint = listOf(toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
-        return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { timed { analyze(inputs) } }
+        return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { analyze(inputs) }
     }
 
-    override fun trim(idle: Duration, keep: Int) {
-        loaders.ask(BRIDGE) { it.trim(idle, keep) }
+    override fun trim(idle: Duration) {
+        loaders.askCreated { it.trim(idle) }
+        host.shadows.trim()
     }
 
     override fun kept(): String =
-        "${loaders.ask(BRIDGE) { it.count() }.sum()} sessions"
+        "${loaders.askCreated { it.count() }.sum()} sessions"
 
     private fun directoryConfigs(target: Target): List<String> =
         generateSequence(target.relPath.substringBeforeLast('/', "")) {
@@ -92,12 +93,8 @@ internal class LintAnalyzer(
 
     private fun analyze(inputs: Inputs): Verdict {
         val report = run(inputs)
-        val failure = report.issues?.firstOrNull { it.id == INTERNAL_ERROR } ?: return verdict(inputs, report)
-        return Verdict(Outcome.FAILED, emptyList(), failure.message.take(300), report.cold)
-    }
-
-    private fun verdict(inputs: Inputs, report: Report): Verdict {
         val issues = report.issues ?: return Verdict(Outcome.FAILED, emptyList(), "lint exit ${report.exit} without a report")
+        issues.firstOrNull { it.id == INTERNAL_ERROR }?.let { return Verdict(Outcome.FAILED, emptyList(), it.message.take(300), report.cold) }
         val findings =
             issues.filter {
                 it.id !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") &&
@@ -108,7 +105,7 @@ internal class LintAnalyzer(
     }
 
     private fun run(inputs: Inputs): Report =
-        host.shadows.kept(inputs.classpath.identity, inputs.target) { shadow ->
+        host.shadows.kept(inputs.classpath.identity, inputs.target.relPath, inputs.target.content) { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
             val root = target.worktree.root
@@ -127,9 +124,8 @@ internal class LintAnalyzer(
                     )
                 }
             val descriptor = shadow.write("lint-project.xml", descriptor(shadow, target, classpath, inputs.checks, manifest))
-            val cache = lintCache
             val args = mutableListOf("--project", descriptor.toString(), "--xml", report.toString())
-            args += listOf("--quiet", "--offline", "--nolines", "--exitcode", "--fullpath", "--cache-dir", cache.toString())
+            args += listOf("--quiet", "--offline", "--nolines", "--exitcode", "--fullpath", "--cache-dir", lintCache.toString())
             if (config != null) {
                 args += listOf("--config", config.toString())
             }
@@ -159,7 +155,7 @@ internal class LintAnalyzer(
                     path = shadow.file.toString(),
                     content = target.content,
                 )
-            val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE) { bridge -> bridge.analyze(request) } }
+            val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
             check(reply.served) { "lint did not analyze the in-memory content" }
             Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused)
         }
@@ -214,8 +210,6 @@ internal class LintAnalyzer(
 }
 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
-private val BRIDGE = BridgeClass(LintProtocol::class.java, "com.toasttab.entangler.bridge.lint.LintBridge")
 private const val INTERNAL_ERROR = "LintError"
 
-private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", INTERNAL_ERROR, "ObsoleteLintCustomCheck")
-private const val LOADER_LIMIT = 2
+private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")

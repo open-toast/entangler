@@ -1,6 +1,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.bridge.protocol.DetektProtocol
 import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.Plan
@@ -21,7 +22,8 @@ class DetektAnalyzerTest {
         val engine = SyncedEngine(ROOT_PROJECT, app(configs))
         engine.host.home.tools.resolve("detekt-2.0.0").createDirectories()
         present.forEach { engine.synced.main.resolve(it).also { file -> file.parent.createDirectories() }.writeText("") }
-        return DetektAnalyzer("detekt", false, engine.host, Loaders(1)).plan(engine.target(SOURCE, "class A\n"))
+        val loaders = Loaders(DetektProtocol::class.java, "no bridge is asked for")
+        return DetektAnalyzer(false, engine.host, loaders).plan(engine.target(SOURCE, "class A\n"))
     }
 
     @Test

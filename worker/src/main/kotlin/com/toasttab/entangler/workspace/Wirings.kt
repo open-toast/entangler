@@ -18,7 +18,6 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -341,7 +340,6 @@ private val FETCHED = Regex("/modules-2/files-2\\.1/([^/]+)/[^/]+/([^/]+)/[0-9a-
 private const val ROOT_BUILD = "root"
 private val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
 private val LOGIC = listOf("build.gradle", "build.gradle.kts", "gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")
-private val NOTHING = File("/dev/null")
 private const val PORCELAIN_PREFIX = 3
 private const val NAME_LENGTH = 16
 private const val REPO_HASH_LENGTH = 8

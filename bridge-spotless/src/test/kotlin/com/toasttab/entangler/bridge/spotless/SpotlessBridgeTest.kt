@@ -132,7 +132,7 @@ class SpotlessBridgeTest {
     fun `reports the line and code for a lint issue a step leaves unfixed`() {
         val reply = ask("fine\nTODO later\n", listOf(step(ReplaceRegexStep.lint("no-todo", "TODO", "finish it"))))
 
-        assertThat(reply.lints).containsExactly(SpotlessLint("no-todo", 2, "TODO", "finish it"))
+        assertThat(reply.lints).containsExactly(SpotlessLint(2, "TODO", "finish it"))
         assertThat(reply.content).isEqualTo("fine\nTODO later\n")
     }
 
@@ -145,8 +145,8 @@ class SpotlessBridgeTest {
         val alone = ask("fine\nflagged\n", listOf(step(Flagging())), root)
         val moved = ask("fine\nflagged\n", listOf(step(Flagging()), heading), root)
 
-        assertThat(alone.lints).containsExactly(SpotlessLint("flagging", 2, "no-flag", "flagged here"))
-        assertThat(moved.lints).containsExactly(SpotlessLint("flagging", 3, "no-flag", "flagged here"))
+        assertThat(alone.lints).containsExactly(SpotlessLint(2, "no-flag", "flagged here"))
+        assertThat(moved.lints).containsExactly(SpotlessLint(3, "no-flag", "flagged here"))
         assertThat(moved.content).isEqualTo("// header\nfine\nflagged\n")
     }
 

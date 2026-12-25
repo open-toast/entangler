@@ -1,16 +1,16 @@
 package com.toasttab.entangler.engine
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
-import java.util.concurrent.ConcurrentHashMap
 
 internal class SessionHistory(
     private val idle: Duration,
     private val clock: InstantSource
 ) {
-    private val used = ConcurrentHashMap<String, Instant>()
-    private val serving = ConcurrentHashMap<String, String>()
+    private val used = Caffeine.newBuilder().maximumSize(REMEMBERED).build<String, Instant>().asMap()
+    private val serving = Caffeine.newBuilder().maximumSize(REMEMBERED).build<String, String>().asMap()
 
     fun note(session: String, purpose: String, built: Boolean): String? {
         val time = clock.instant()
@@ -27,3 +27,5 @@ internal class SessionHistory(
         }
     }
 }
+
+private const val REMEMBERED = 10_000L

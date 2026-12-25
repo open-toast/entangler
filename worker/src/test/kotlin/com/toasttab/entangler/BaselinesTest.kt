@@ -39,6 +39,32 @@ private const val LINT =
 </issues>
 """
 
+private const val MODULE_LINT =
+    """<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.5.1" type="baseline" client="gradle" variant="all" version="9.5.1">
+
+    <issue
+        id="SdCardPath"
+        message="one"
+        errorLine1="    val path = &quot;/sdcard&quot;">
+        <location
+            file="src/main/java/Foo.kt"
+            line="3"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="Other"
+        message="two">
+        <location
+            file="src/main/java/Bar.kt"
+            line="5"
+            column="1"/>
+    </issue>
+
+</issues>
+"""
+
 private val FILES = listOf("Foo.kt", "Bar.kt")
 
 class BaselinesTest {
@@ -94,6 +120,20 @@ class BaselinesTest {
         assertThat(slice).doesNotContain("id=\"Other\"")
         assertThat(slice).contains("<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">")
         assertThat(slice).contains("</issues>")
+    }
+
+    @Test
+    fun `keeps lint issues for all files with the same name in the module's baseline slice`() {
+        val baseline = directory.resolve("lint-baseline.xml").also { it.writeText(MODULE_LINT) }
+
+        val slice = baselines.lint(baseline, "app/src/main/java/Foo.kt").readText()
+
+        assertThat(slice).contains("id=\"SdCardPath\"")
+        assertThat(slice).contains("file=\"src/main/java/Foo.kt\"")
+        assertThat(slice).doesNotContain("id=\"Other\"")
+        assertThat(slice).startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\"")
+        assertThat(slice).endsWith("</issues>\n")
+        assertThat(baselines.lint(baseline, "app/src/main/java/Other.kt").readText()).doesNotContain("<issue\n")
     }
 
     @Test

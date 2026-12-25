@@ -74,15 +74,14 @@ class PlacesTest {
     }
 
     @Test
-    fun `trim disposes expired places first, then the least recently used until within the limit`() {
+    fun `trim disposes places idle longer than the timeout`() {
         use("a", 9)
-        time = Instant.EPOCH + Duration.ofMillis(3)
         use("b", 9)
+        time = Instant.EPOCH + Duration.ofMillis(3)
         use("c", 9)
-        use("d", 9)
         time = Instant.EPOCH + Duration.ofMillis(5)
 
-        val closed = places.trim(idle = Duration.ofMillis(3), keep = 2)
+        val closed = places.trim(Duration.ofMillis(3))
 
         assertThat(closed).isEqualTo(2)
         assertThat(disposed).containsExactly("a", "b").inOrder()

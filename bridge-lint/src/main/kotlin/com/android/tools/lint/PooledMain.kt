@@ -9,14 +9,10 @@ import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.kotlinFile
 import com.toasttab.entangler.bridge.lint.Seat
-import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.analyze
-import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KaDanglingFileModuleImpl
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinProjectStructureProvider
-import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileResolutionMode
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
-import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.uast.UFile
@@ -71,14 +67,9 @@ class PooledMain(
                 return exit
             }
             val request = CREATE_LINT_REQUEST.call(null, client, state) as LintRequest
-            exit = RUN.call(this, client, request, state) as Int
-            if (exit == LintCliFlags.ERRNO_ERRORS && (!client.flags.isSetExitCode || state.mode == LintDriver.DriverMode.ANALYSIS_ONLY)) {
-                exit = LintCliFlags.ERRNO_SUCCESS
-            }
-            return exit
+            return RUN.call(this, client, request, state) as Int
         } catch (failure: Throwable) {
-            seat.environment?.dispose()
-            seat.environment = null
+            seat.dispose()
             throw failure
         } finally {
             seat.environment?.let { Leftovers.clear(it.ideaProject) }
@@ -152,12 +143,10 @@ class PooledMain(
                 return UastFacade.convertElementWithParent(source, UFile::class.java) as? UFile
             }
 
-            @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
+            @OptIn(KaPlatformInterface::class)
             private fun load(): KtFile {
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
-                val module = structure.allModules.filterIsInstance<KaSourceModule>().single()
-                val source = kotlinFile(ideaProject, file.toPath(), content.removePrefix("\uFEFF"))
-                source.explicitModule = KaDanglingFileModuleImpl(listOf(source), module, KaDanglingFileResolutionMode.PREFER_SELF)
+                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content)
                 pin = analyze(source) { this }
                 return source
             }

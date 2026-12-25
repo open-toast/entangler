@@ -17,7 +17,6 @@ internal class Host(
     val baselines: Baselines,
     val shadows: Shadows,
     val disk: Disk,
-    val report: (String) -> Unit,
 ) {
     /**
      * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is

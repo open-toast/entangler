@@ -7,10 +7,10 @@ interface DetektProtocol {
     fun analyze(request: DetektRequest): DetektReply
 
     /**
-     * Closes setups unused for [idle], then closes the least recently used setups until at most [keep] remain. Returns the number closed.
-     * Applies only to setups with type resolution when `full` is true and only to those without it otherwise.
+     * Closes setups unused for [idle] and returns the number closed. Applies only to setups with type resolution when
+     * `full` is true and only to those without it otherwise.
      */
-    fun trim(full: Boolean, idle: Duration, keep: Int): Int
+    fun trim(full: Boolean, idle: Duration): Int
 
     /** Returns the number of open setups with type resolution if `full` is true, or without it otherwise. */
     fun count(full: Boolean): Int

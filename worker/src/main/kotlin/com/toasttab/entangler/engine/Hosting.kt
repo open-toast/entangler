@@ -1,11 +1,13 @@
 package com.toasttab.entangler.engine
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Disk
 import com.toasttab.entangler.sha256
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -16,27 +18,36 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.writeText
 
-internal class BridgeClass<B : Any>(
-    val protocol: Class<B>,
-    val name: String
-)
-
-internal class Hosted(
-    val loader: URLClassLoader,
-    @Volatile var usedAt: Long
-) : AutoCloseable {
+internal class Hosted<B : Any>(
+    private val loader: URLClassLoader,
+    protocol: Class<B>,
+    className: String
+) {
     val users = AtomicInteger()
-    private val bridges = ConcurrentHashMap<String, Any>()
 
-    fun <B : Any, T> ask(bridge: BridgeClass<B>, call: (B) -> T): T =
-        withContextLoader(loader) {
-            call(bridge.protocol.cast(bridges.computeIfAbsent(bridge.name) { loader.loadClass(it).getDeclaredConstructor().newInstance() }))
+    @Volatile
+    var usedAt = 0L
+
+    private val bridge = lazy { protocol.cast(loader.loadClass(className).getDeclaredConstructor().newInstance()) }
+
+    fun <T> ask(call: (B) -> T): T {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = loader
+        try {
+            return call(bridge.value)
+        } finally {
+            thread.contextClassLoader = previous
         }
+    }
 
-    override fun close() {
-        for (bridge in bridges.values.filterIsInstance<AutoCloseable>()) {
+    fun <T : Any> askCreated(call: (B) -> T): T? =
+        if (bridge.isInitialized()) ask(call) else null
+
+    fun close() {
+        if (bridge.isInitialized()) {
             try {
-                bridge.close()
+                (bridge.value as? AutoCloseable)?.close()
             } catch (_: Exception) {
             }
         }
@@ -44,16 +55,17 @@ internal class Hosted(
     }
 }
 
-internal class Loaders(
-    private val limit: Int
+internal class Loaders<B : Any>(
+    private val protocol: Class<B>,
+    private val className: String
 ) {
-    private val loaders = ConcurrentHashMap<String, Hosted>()
+    private val loaders = ConcurrentHashMap<String, Hosted<B>>()
     private val requests = AtomicLong()
 
-    fun borrow(name: String, classpath: List<Path>): Hosted {
+    fun borrow(name: String, classpath: List<Path>): Hosted<B> {
         val request = requests.incrementAndGet()
         return loaders.compute(name) { _, kept ->
-            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ProtocolParent), request))
+            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ProtocolParent), protocol, className))
                 .also {
                     it.users.incrementAndGet()
                     it.usedAt = request
@@ -61,33 +73,33 @@ internal class Loaders(
         }!!
     }
 
-    fun release(hosted: Hosted) {
+    fun release(hosted: Hosted<B>) {
         hosted.users.decrementAndGet()
-        val excess = loaders.size - limit
+        val excess = loaders.size - LOADER_LIMIT
         if (excess <= 0) {
             return
         }
-        val closing = mutableListOf<Hosted>()
+        val closing = mutableListOf<Hosted<B>>()
         loaders.entries.filter { it.value.users.get() == 0 }.sortedBy { it.value.usedAt }.take(excess).forEach { (name, _) ->
             loaders.computeIfPresent(name) { _, kept -> if (kept.users.get() == 0) null.also { closing += kept } else kept }
         }
-        closing.forEach(Hosted::close)
+        closing.forEach { it.close() }
     }
 
-    inline fun <T> use(name: String, classpath: List<Path>, block: (Hosted) -> T): T {
+    fun <T> ask(name: String, classpath: List<Path>, call: (B) -> T): T {
         val hosted = borrow(name, classpath)
         try {
-            return block(hosted)
+            return hosted.ask(call)
         } finally {
             release(hosted)
         }
     }
 
-    fun <B : Any, T : Any> ask(bridge: BridgeClass<B>, call: (B) -> T): List<T> =
+    fun <T : Any> askCreated(call: (B) -> T): List<T> =
         loaders.entries.sortedBy { it.value.usedAt }.mapNotNull { (name, _) ->
             val hosted = loaders.computeIfPresent(name) { _, kept -> kept.also { it.users.incrementAndGet() } } ?: return@mapNotNull null
             try {
-                hosted.ask(bridge, call)
+                hosted.askCreated(call)
             } finally {
                 release(hosted)
             }
@@ -102,134 +114,121 @@ private object ProtocolParent : ClassLoader(getPlatformClassLoader()) {
 }
 
 private const val PROTOCOL_PACKAGE = "com.toasttab.entangler.bridge.protocol."
+private const val LOADER_LIMIT = 2
 
-internal inline fun <T> withContextLoader(loader: ClassLoader, block: () -> T): T {
-    val thread = Thread.currentThread()
-    val previous = thread.contextClassLoader
-    thread.contextClassLoader = loader
-    try {
-        return block()
-    } finally {
-        thread.contextClassLoader = previous
+internal class Shadow(
+    val root: Path,
+    private val disk: Disk
+) {
+    val turn = ReentrantLock(true)
+    private val written = mutableMapOf<String, String>()
+
+    lateinit var file: Path
+        private set
+
+    fun open(relPath: String, content: String) {
+        file = root.resolve(relPath)
+        file.parent.createDirectories()
+        file.writeText(content)
     }
-}
 
-internal interface Shadow : AutoCloseable {
-    val root: Path
-    val file: Path
+    /**
+     * Writes [text] to [relPath] under the tree root and returns the file's path. Skips the write
+     * if the previous call wrote the same text there.
+     */
+    fun write(relPath: String, text: String): Path {
+        val destination = root.resolve(relPath)
+        if (written[relPath] != text) {
+            destination.parent.createDirectories()
+            destination.writeText(text)
+            written[relPath] = text
+        }
+        return destination
+    }
 
-    fun write(relPath: String, text: String): Path
+    /**
+     * Copies [source] to [relPath] under the tree root if it's new or changed and returns the destination path. If the source is
+     * missing, removes the copy and returns null.
+     */
+    fun mirror(source: Path, relPath: String): Path? {
+        val destination = root.resolve(relPath)
+        val stamp = disk.stamp(source)
+        val known = written[relPath]
+        if (!disk.exists(source)) {
+            if (known != null) {
+                destination.deleteIfExists()
+                written.remove(relPath)
+            }
+            return null
+        }
+        if (known != stamp) {
+            destination.parent.createDirectories()
+            Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING)
+            written[relPath] = stamp
+        }
+        return destination
+    }
 
-    fun mirror(source: Path, relPath: String): Path?
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    fun discard() {
+        turn.withLock {
+            written.clear()
+            root.deleteRecursively()
+        }
+    }
 }
 
 internal class Shadows(
     private val base: Path,
-    private val disk: Disk
+    private val disk: Disk,
+    idle: Duration
 ) {
     private val counter = AtomicLong()
-    private val kept = ConcurrentHashMap<String, Kept>()
+    private val kept =
+        Caffeine.newBuilder().expireAfterAccess(idle).executor(Runnable::run)
+            .removalListener<String, Shadow> { _, shadow, _ -> shadow?.discard() }.build<String, Shadow>()
 
-    fun create(relPath: String, content: String): Shadow {
+    /**
+     * Writes [content] to [relPath] in a temporary tree, calls [block] with the file's path and returns its result. Deletes
+     * the tree afterward.
+     */
+    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    fun <T> copy(relPath: String, content: String, block: (Path) -> T): T {
         val root = base.resolve("shadow/${ProcessHandle.current().pid()}-${counter.incrementAndGet()}")
         val file = root.resolve(relPath)
-        file.parent.createDirectories()
-        file.writeText(content)
-        return Throwaway(root, file)
+        try {
+            file.parent.createDirectories()
+            file.writeText(content)
+            return block(file)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
-    fun <T> kept(key: String, target: Target, block: (Shadow) -> T): T {
-        val shadow = kept.computeIfAbsent(key) { Kept(base.resolve("shadow/${ProcessHandle.current().pid()}-${sha256(key).take(16)}"), disk) }
+    /**
+     * Calls [block] with exclusive access to the tree for [key] and returns its result. The tree contains [content] at
+     * [relPath]. Unchanged files aren't rewritten. Only the file under analysis is removed afterward, leaving the rest of the
+     * tree for reuse.
+     */
+    fun <T> kept(key: String, relPath: String, content: String, block: (Shadow) -> T): T {
+        val shadow = kept.get(key) { Shadow(base.resolve("shadow/${ProcessHandle.current().pid()}-${sha256(key).take(16)}"), disk) }
         return shadow.turn.withLock {
-            shadow.open(target)
-            shadow.use(block)
+            shadow.open(relPath, content)
+            try {
+                block(shadow)
+            } finally {
+                shadow.file.deleteIfExists()
+            }
         }
+    }
+
+    /** Deletes cached trees that have been unused for the configured idle period. */
+    fun trim() {
+        kept.cleanUp()
     }
 
     @OptIn(kotlin.io.path.ExperimentalPathApi::class)
     fun clear() {
         base.resolve("shadow").deleteRecursively()
-    }
-
-    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
-    private class Throwaway(
-        override val root: Path,
-        override val file: Path
-    ) : Shadow {
-        override fun write(relPath: String, text: String): Path =
-            root.resolve(relPath).also {
-                it.parent.createDirectories()
-                it.writeText(text)
-            }
-
-        override fun mirror(source: Path, relPath: String): Path? {
-            if (!Files.isRegularFile(source)) {
-                return null
-            }
-            val copy = root.resolve(relPath)
-            copy.parent.createDirectories()
-            return Files.copy(source, copy)
-        }
-
-        override fun close() {
-            root.deleteRecursively()
-        }
-    }
-
-    private class Kept(
-        override val root: Path,
-        private val disk: Disk
-    ) : Shadow {
-        val turn = ReentrantLock(true)
-        private val written = mutableMapOf<String, String>()
-        private val directories = mutableSetOf<Path>()
-
-        override lateinit var file: Path
-            private set
-
-        fun open(target: Target) {
-            file = root.resolve(target.relPath)
-            ensure(file.parent)
-            file.writeText(target.content)
-        }
-
-        override fun write(relPath: String, text: String): Path {
-            val destination = root.resolve(relPath)
-            if (written[relPath] != text) {
-                ensure(destination.parent)
-                destination.writeText(text)
-                written[relPath] = text
-            }
-            return destination
-        }
-
-        override fun mirror(source: Path, relPath: String): Path? {
-            val destination = root.resolve(relPath)
-            val stamp = disk.stamp(source)
-            val known = written[relPath]
-            if (!disk.exists(source)) {
-                if (known != null) {
-                    destination.deleteIfExists()
-                    written.remove(relPath)
-                }
-                return null
-            }
-            if (known != stamp) {
-                ensure(destination.parent)
-                Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING)
-                written[relPath] = stamp
-            }
-            return destination
-        }
-
-        override fun close() {
-            file.deleteIfExists()
-        }
-
-        private fun ensure(directory: Path) {
-            if (directories.add(directory)) {
-                directory.createDirectories()
-            }
-        }
     }
 }

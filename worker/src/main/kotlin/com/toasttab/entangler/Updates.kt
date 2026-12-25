@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.workspace.git
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
@@ -8,7 +9,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -89,32 +89,16 @@ internal class Updates(
 
 internal fun mainCommit(checkout: Path): String? =
     runCatching {
-        val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, emptyMap(), "config", "--get", "core.sshCommand") ?: "ssh"
+        val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, listOf("config", "--get", "core.sshCommand"))?.trim() ?: "ssh"
         val quiet = mapOf(
             "GIT_TERMINAL_PROMPT" to "0",
             "GIT_ASKPASS" to "true",
             "SSH_ASKPASS_REQUIRE" to "never",
             "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
         )
-        git(checkout, quiet, "ls-remote", "origin", "refs/heads/main")?.substringBefore('\t')
+        git(checkout, listOf("ls-remote", "origin", "refs/heads/main"), quiet)?.substringBefore('\t')
     }.getOrNull()
 
-private fun git(checkout: Path, environment: Map<String, String>, vararg arguments: String): String? {
-    val builder =
-        ProcessBuilder(listOf("git", "-C", checkout.toString()) + arguments)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .redirectInput(ProcessBuilder.Redirect.from(NOTHING))
-    builder.environment() += environment
-    val process = builder.start()
-    if (!process.waitFor(LOOKUP_LIMIT.toSeconds(), TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        return null
-    }
-    return process.inputStream.readAllBytes().toString(Charsets.UTF_8).trim().takeIf { process.exitValue() == 0 && it.isNotEmpty() }
-}
-
 private val COMMIT = Regex("[a-f0-9]{40}")
-private val NOTHING = Path.of("/dev/null").toFile()
 private val REFRESH = Duration.ofHours(1)
-private val LOOKUP_LIMIT = Duration.ofSeconds(10)
 private const val SHORT = 7

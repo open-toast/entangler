@@ -12,7 +12,6 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.Verdict
-import com.toasttab.entangler.engine.timed
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
 import com.toasttab.entangler.session.Guidance
@@ -26,7 +25,6 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
-import java.util.concurrent.Executors
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -64,18 +62,16 @@ private class Marked(
             Plan.Skip("classpath", "nothing is built yet")
         } else {
             Plan.Run("marked", null, null) {
-                timed {
-                    Verdict(
-                        if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
-                        target.content.lines().mapIndexedNotNull { index, line ->
-                            when {
-                                "!!" in line -> Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1)
-                                line.endsWith(" ") -> Finding("detekt", UNFORMATTED, "ends in a space", index + 1, 1)
-                                else -> null
-                            }
+                Verdict(
+                    if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
+                    target.content.lines().mapIndexedNotNull { index, line ->
+                        when {
+                            "!!" in line -> Finding("detekt", "Marked", "asserts a value is not null", index + 1, 1)
+                            line.endsWith(" ") -> Finding("detekt", UNFORMATTED, "ends in a space", index + 1, 1)
+                            else -> null
                         }
-                    )
-                }
+                    }
+                )
             }
         }
 }
@@ -92,8 +88,7 @@ class GuidanceTest {
         Scheduler(
             analyzers = listOf(marked),
             cache = ResultCache(100),
-            buildStamp = "",
-            executor = Executors.newVirtualThreadPerTaskExecutor(),
+            warmUpRuns = 0,
             stats = stats,
             history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             onError = { _, _ -> },

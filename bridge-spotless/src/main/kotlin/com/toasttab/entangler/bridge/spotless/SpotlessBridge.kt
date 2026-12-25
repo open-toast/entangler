@@ -43,10 +43,8 @@ class SpotlessBridge :
                 val thawed =
                     try {
                         idle[key]?.poll() ?: thaw(step.bytes, request.root, step.local)
-                    } catch (failure: Exception) {
-                        return SpotlessUnreadable("${step.name}: $failure")
-                    } catch (failure: LinkageError) {
-                        return SpotlessUnreadable("${step.name}: $failure")
+                    } catch (failure: Throwable) {
+                        return SpotlessUnreadable("${step.name}: ${unlessFatal(failure)}")
                     }
                 asked += Asked(step.name, key, thawed, step.file?.let(::File))
             }
@@ -83,7 +81,7 @@ class SpotlessBridge :
             val failure = if (first == null || saw[index] == content) first else again(one.step, content, handed)
             val told = if (first == null) reported(one.step, content, handed) else failure?.let(::lintsOf)
             when {
-                told != null -> told.forEach { lints += SpotlessLint(one.name, it.lineStart, it.shortCode, it.detail.replace('\n', ' ')) }
+                told != null -> told.forEach { lints += SpotlessLint(it.lineStart, it.shortCode, it.detail.replace('\n', ' ')) }
                 failure != null -> failed += SpotlessFailure(one.name, failure.toString().lineSequence().first())
             }
         }
@@ -129,7 +127,9 @@ class SpotlessBridge :
 
     private fun release() {
         for (key in idle.keys.toList()) {
-            idle.remove(key)?.forEach { step ->
+            val steps = idle.remove(key) ?: continue
+            while (true) {
+                val step = steps.poll() ?: break
                 try {
                     (step as? AutoCloseable)?.close()
                 } catch (_: Exception) {

@@ -28,15 +28,10 @@ import dev.detekt.core.tooling.loadConfiguration
 import dev.detekt.core.util.PerformanceMonitor
 import dev.detekt.tooling.api.AnalysisMode
 import dev.detekt.tooling.api.spec.ProcessingSpec
-import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
-import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.components.collectDiagnostics
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
-import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KaDanglingFileModuleImpl
-import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileResolutionMode
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
-import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInPsiFile
 import org.jetbrains.kotlin.psi.KtFile
@@ -69,11 +64,11 @@ class DetektBridge :
         EventThread.retire()
     }
 
-    override fun trim(full: Boolean, idle: Duration, keep: Int): Int =
-        slots(full).trim(idle, keep)
+    override fun trim(full: Boolean, idle: Duration): Int =
+        slots(full).trim(idle)
 
     override fun count(full: Boolean): Int =
-        slots(full).all().size
+        slots(full).all().count { it.holds() }
 
     override fun close() {
         lightSlots.close()
@@ -97,7 +92,7 @@ class DetektBridge :
                 }
             val target = setup.file(request.relPath, request.content)
             val errors = mutableListOf<CompileError>()
-            val issues = if (setup.full) typed(setup, target, errors) else setup.run(target)
+            val issues = if (request.full) typed(setup, target, errors) else setup.run(target)
             val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
             return DetektReply(kept.map(::describe), errors, reused)
         } catch (failure: Throwable) {
@@ -224,15 +219,17 @@ private class Slot(
 
     fun take(): Setup? =
         changing.withLock { setup.also { setup = null } }
+
+    fun holds(): Boolean =
+        changing.withLock { setup != null }
 }
 
 private class Setup(
     request: DetektRequest,
     val plugins: PluginLoader?
 ) : AutoCloseable {
-    val full = request.full
     private val base = Path.of(request.basePath)
-    private val mode = if (full) AnalysisMode.Full else AnalysisMode.Light
+    private val mode = if (request.full) AnalysisMode.Full else AnalysisMode.Light
     private val settings: ProcessingSettings
     private val rules: List<RuleDescriptor>
     private val module: KaSourceModule
@@ -278,11 +275,8 @@ private class Setup(
         }
     }
 
-    @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
     fun file(relPath: String, content: String): KtFile =
-        kotlinFile(module.project, base.resolve(relPath), content).also {
-            it.explicitModule = KaDanglingFileModuleImpl(listOf(it), module, KaDanglingFileResolutionMode.PREFER_SELF)
-        }
+        kotlinFile(module, base.resolve(relPath), content)
 
     /**
      * Call only between requests on a setup that serves one request at a time. Clearing its caches also

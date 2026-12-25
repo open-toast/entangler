@@ -59,7 +59,6 @@ class SpotlessUnreadable(
 ) : SpotlessReply
 
 data class SpotlessLint(
-    val step: String,
     val line: Int,
     val code: String,
     val detail: String,

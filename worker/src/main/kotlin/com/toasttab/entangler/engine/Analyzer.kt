@@ -1,9 +1,7 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.Worktree
-import java.nio.file.Path
 import java.time.Duration
 
 internal data class Finding(
@@ -41,8 +39,6 @@ internal class Target(
     val content: String
 ) {
     val hash: String = sha256(content)
-    val fileName: String = relPath.substringAfterLast('/')
-    val real: Path = worktree.root.resolve(relPath)
 }
 
 internal sealed interface Plan {
@@ -58,7 +54,7 @@ internal sealed interface Plan {
         val fingerprint: String,
         val session: String?,
         val purpose: String?,
-        val body: () -> Analysis
+        val body: () -> Verdict
     ) : Plan
 }
 
@@ -67,7 +63,8 @@ internal interface Analyzer {
 
     fun plan(target: Target): Plan
 
-    fun trim(idle: Duration, keep: Int) {
+    /** Closes resources the analyzer keeps between requests if they've been unused for at least [idle]. */
+    fun trim(idle: Duration) {
     }
 
     /** Returns a description of the resources the analyzer keeps between requests, or null if it keeps none. */
@@ -81,9 +78,3 @@ internal class Verdict(
     val note: String? = null,
     val cold: Boolean = false
 )
-
-internal inline fun timed(block: () -> Verdict): Analysis {
-    val started = monotonic()
-    val verdict = block()
-    return Analysis(verdict.outcome, verdict.findings, verdict.note, monotonic() - started, false, verdict.cold)
-}

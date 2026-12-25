@@ -22,34 +22,27 @@ import java.util.zip.ZipOutputStream
 import kotlin.io.path.extension
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
-import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.relativeTo
 
 internal class BufAnalyzer(
     private val host: Host
 ) : Analyzer {
-    private sealed interface Prepared
-
     private class Entry(
         val name: String,
-        val file: Path?,
-        val text: String?
+        val file: Path
     )
 
     private class Setup(
         val exe: Path,
+        val workspace: String?,
         val entries: List<Entry>,
         val name: String,
         val arguments: List<String>,
         val formats: Boolean,
         val unbuilt: List<String>,
         val fingerprint: String
-    ) : Prepared
-
-    private class Unable(
-        val plan: Plan
-    ) : Prepared
+    )
 
     private class Ran(
         val exit: Int,
@@ -61,20 +54,12 @@ internal class BufAnalyzer(
     private val listings = Fresh<Pair<Path, Boolean>, List<Path>>(FRESH)
 
     override fun plan(target: Target): Plan {
-        val setup =
-            when (val prepared = prepare(target)) {
-                is Unable -> return prepared.plan
-                is Setup -> prepared
-            }
-        return Plan.Run(setup.fingerprint, null, null) { timed { check(setup, target.content) } }
+        val setup = prepare(target) { return it }
+        return Plan.Run(setup.fingerprint, null, null) { check(setup, target.content) }
     }
 
     fun format(target: Target): Formatting {
-        val setup =
-            when (val prepared = prepare(target)) {
-                is Unable -> return (prepared.plan as? Plan.Skip)?.let { Formatting.Unable(it.reason) } ?: Formatting.NotCovered
-                is Setup -> prepared
-            }
+        val setup = prepare(target) { return it.formatting() }
         if (!setup.formats) {
             return Formatting.NotCovered
         }
@@ -115,21 +100,24 @@ internal class BufAnalyzer(
         return run(setup.exe, listOf("format", ARCHIVE), zip(listOf(alone to content.toByteArray())))
     }
 
-    private fun prepare(target: Target): Prepared {
+    private inline fun prepare(target: Target, otherwise: (Plan) -> Nothing): Setup {
         val worktree = target.worktree
         val root = worktree.root
-        val buf = host.wirings.of(worktree).buf(target.relPath) ?: return Unable(Plan.NotApplicable)
-        buf.unable?.let { return skip("sync", "the last sync could not read how the build runs buf: $it") }
+        val buf = host.wirings.of(worktree).buf(target.relPath) ?: otherwise(Plan.NotApplicable)
+        buf.unable?.let { otherwise(Plan.Skip("sync", "the last sync could not read how the build runs buf: $it")) }
         val exe =
-            buf.exe?.let(Path::of)?.takeIf(host.disk::exists) ?: return skip("exe", "the buf that Gradle fetched is gone: run bin/entangle sync")
-        val config = buf.config?.let { if (it.startsWith('/')) Path.of(it) else root.resolve(it) }
-        val holder = buf.holder(target.relPath) ?: return Unable(Plan.NotApplicable)
-        val inside = if (holder.isEmpty()) target.relPath else target.relPath.removePrefix("$holder/")
+            buf.exe?.let(Path::of)?.takeIf(host.disk::exists)
+                ?: otherwise(Plan.Skip("exe", "the buf that Gradle fetched is gone: run bin/entangle sync"))
+        val config = buf.config?.let(root::resolve)
+        val holder = buf.holder(target.relPath) ?: otherwise(Plan.NotApplicable)
+        val inside = target.relPath.removePrefix("$holder/")
         val workspace = buf.workspace
         if (workspace != null && config != null && !buf.config.startsWith('/') && host.disk.identity(listOf(config)) != buf.configHash) {
-            return skip(
-                "config",
-                "${buf.config} changed since the build was synced, and the workspace the build makes holds it: run bin/entangle sync"
+            otherwise(
+                Plan.Skip(
+                    "config",
+                    "${buf.config} changed since the build was synced, and the workspace the build makes holds it: run bin/entangle sync"
+                )
             )
         }
         val unbuilt = mutableListOf<String>()
@@ -137,7 +125,6 @@ internal class BufAnalyzer(
         val name: String
         val arguments: List<String>
         if (workspace != null) {
-            entries += Entry(WORKSPACE, null, workspace)
             for (module in buf.modules) {
                 val place = place(worktree, module.dir)
                 if (place == null) {
@@ -147,13 +134,13 @@ internal class BufAnalyzer(
                     continue
                 }
                 entries +=
-                    files(place, tracked = false).map { Entry("${module.name}/${it.relativeTo(place).invariantSeparatorsPathString}", it, null) }
+                    files(place, tracked = false).map { Entry("${module.name}/${it.relativeTo(place).invariantSeparatorsPathString}", it) }
             }
             name = "${buf.modules.first { it.dir == holder }.name}/$inside"
             arguments = emptyList()
         } else {
-            val place = if (holder.isEmpty()) root else root.resolve(holder)
-            entries += files(place, tracked = true).map { Entry(it.relativeTo(place).invariantSeparatorsPathString, it, null) }
+            val place = root.resolve(holder)
+            entries += files(place, tracked = true).map { Entry(it.relativeTo(place).invariantSeparatorsPathString, it) }
             name = inside
             arguments =
                 if (buf.workspaceFile || config == null) {
@@ -161,7 +148,8 @@ internal class BufAnalyzer(
                 } else {
                     listOf(
                         "--config",
-                        host.disk.text(config)?.let(::withoutComments) ?: return skip("config", "${buf.config} is gone: run bin/entangle sync")
+                        host.disk.text(config)?.let(::withoutComments)
+                            ?: otherwise(Plan.Skip("config", "${buf.config} is gone: run bin/entangle sync"))
                     )
                 }
         }
@@ -174,9 +162,9 @@ internal class BufAnalyzer(
                 buf.formats.toString(),
                 unbuilt.joinToString(","),
                 sha256(others.joinToString("\n") { it.name }),
-                host.disk.identity(others.mapNotNull { it.file }),
+                host.disk.identity(others.map { it.file }),
             ).joinToString("#")
-        return Setup(exe, others, name, arguments, buf.formats, unbuilt, fingerprint)
+        return Setup(exe, workspace, others, name, arguments, buf.formats, unbuilt, fingerprint)
     }
 
     private fun place(worktree: Worktree, relPath: String): Path? =
@@ -197,7 +185,10 @@ internal class BufAnalyzer(
         }
 
     private fun archive(setup: Setup, content: String): ByteArray =
-        zip(setup.entries.map { it.name to (it.text?.toByteArray() ?: it.file!!.readBytes()) } + (setup.name to content.toByteArray()))
+        zip(
+            listOfNotNull(setup.workspace?.let { WORKSPACE to it.toByteArray() }) + setup.entries.map { it.name to it.file.readBytes() } +
+                (setup.name to content.toByteArray())
+        )
 
     private fun zip(entries: List<Pair<String, ByteArray>>): ByteArray {
         val bytes = ByteArrayOutputStream()
@@ -247,9 +238,6 @@ internal class BufAnalyzer(
 
     private fun said(ran: Ran): String =
         ran.errors.lineSequence().firstOrNull { it.isNotBlank() }?.take(SHOWN_LENGTH) ?: "exit ${ran.exit}"
-
-    private fun skip(code: String, reason: String): Unable =
-        Unable(Plan.Skip(code, reason))
 }
 
 private const val ARCHIVE = "-#format=zip"

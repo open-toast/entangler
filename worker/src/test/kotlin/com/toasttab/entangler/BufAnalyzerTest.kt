@@ -2,13 +2,13 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.BufAnalyzer
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.SpotlessAnalyzer
+import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -19,7 +19,7 @@ private val PROJECTS = listOf("service", "local", "schema")
 private val repository: ProtobufRepository by lazy { protobufRepository }
 private val analyzer: BufAnalyzer by lazy { BufAnalyzer(repository.host) }
 
-private fun analysis(relPath: String, content: String, checkout: Worktree = repository.worktree): Analysis =
+private fun analysis(relPath: String, content: String, checkout: Worktree = repository.worktree): Verdict =
     assertInstanceOf(Plan.Run::class.java, analyzer.plan(repository.target(relPath, content, checkout))).body()
 
 private fun findings(relPath: String, content: String): List<Finding> =

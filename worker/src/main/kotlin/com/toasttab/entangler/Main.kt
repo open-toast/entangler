@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.toasttab.entangler.bridge.protocol.DetektProtocol
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Commands
 import com.toasttab.entangler.cli.Format
@@ -26,12 +27,12 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
-import java.util.concurrent.Executors
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -56,11 +57,11 @@ internal class Worker(
     private val toolchain = Toolchain(home, log::line)
     private val disk = Disk(FRESH)
     private val baselines = Baselines(home.scratch, disk)
-    private val shadows = Shadows(home.scratch, disk)
+    private val shadows = Shadows(home.scratch, disk, settings.sessionIdle)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
     private val models = ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
-    private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk, log::line)
-    private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT)
+    private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk)
+    private val detektLoaders = Loaders(DetektProtocol::class.java, "com.toasttab.entangler.bridge.detekt.DetektBridge")
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
     private val spotless = SpotlessAnalyzer(host)
@@ -70,14 +71,13 @@ internal class Worker(
             analyzers =
             listOf(
                 LintAnalyzer(host),
-                DetektAnalyzer("detekt-tr", true, host, detektLoaders),
-                DetektAnalyzer("detekt", false, host, detektLoaders),
+                DetektAnalyzer(true, host, detektLoaders),
+                DetektAnalyzer(false, host, detektLoaders),
                 buf,
                 spotless,
             ),
             cache = cache,
-            buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
-            executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory()),
+            warmUpRuns = settings.warmUpRuns,
             stats = stats,
             history = SessionHistory(settings.sessionIdle, InstantSource.system()),
             onError = log::failure,
@@ -104,9 +104,12 @@ internal class Worker(
     private var collected = Duration.ZERO
     private var statsWritten = Instant.now()
 
+    /** Keep a strong reference to the lock while the worker runs. Otherwise garbage collection can close its channel and release the lock. */
+    private var lock: FileLock? = null
+
     fun serve() {
         listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
-        val lock = FileChannel.open(home.lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
+        lock = FileChannel.open(home.lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
         if (lock == null) {
             exitProcess(0)
         }
@@ -135,7 +138,7 @@ internal class Worker(
                 log.line("idle exit")
                 exitProcess(0)
             }
-            scheduler.trim(settings.sessionIdle, settings.sessionLimit)
+            scheduler.trim(settings.sessionIdle)
             measure()
         }
     }
@@ -168,7 +171,6 @@ internal class Worker(
     }
 }
 
-private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val MEGABYTE = 1024 * 1024
 private val HOUSEKEEPING = Duration.ofSeconds(30)
