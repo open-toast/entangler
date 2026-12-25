@@ -21,7 +21,7 @@ private const val BUILD =
     {
       "path": ":", "dir": "", "script": "build.gradle", "scriptHash": "root",
       "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar"], "tasks": [
-        {"name": "detekt", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+        {"name": "detekt", "typed": false, "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "build-logic", "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/build/**"]}], "includes": ["**/*.kt", "**/*.kts"]}
       ]},
       "ktlint": {"version": "1.8.0", "rules": ["rules/build/libs/ktlint-rules.jar"], "targets": [{"path": "", "includes": ["build-logic/**/*.kt"]}],
@@ -32,14 +32,17 @@ private const val BUILD =
     {
       "path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "one", "synced": 2,
       "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar", "io.nlopez.compose.rules:detekt:0.7.0"], "tasks": [
-        {"name": "detekt", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+        {"name": "detekt", "typed": false, "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/test/kotlin"}], "includes": ["**/*.kt"]},
+        {"name": "detektTestFixturesSourceSet", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+         "sources": [{"path": "app/src/testFixtures/kotlin"}]},
         {"name": "detektDebug", "typed": true, "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}]},
         {"name": "detektRelease", "typed": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
       ]},
       "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "models": ["app/build/model/debug"]},
-      "ktlint": {"version": "1.8.0", "rules": [], "targets": [{"path": "app", "includes": ["src/**/*.kt"]}, {"path": "app", "includes": ["*.gradle.kts"]}]},
+      "ktlint": {"version": "1.8.0", "rules": ["/gradle/cache/published-rules-1.jar"], "overrides": {"max_line_length": "120", "ktlint_code_style": null},
+                 "targets": [{"path": "app", "includes": ["src/**/*.kt"]}, {"path": "app", "includes": ["*.gradle.kts"]}]},
       "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["ktlint"]},
       "umbrellas": {"check": ["detekt", "ktlint", "lint"]}
     },
@@ -91,6 +94,32 @@ class WiringTest {
     }
 
     @Test
+    fun `ignores detekt tasks the plugin registers but the build never runs`() {
+        val wiring = Synced().wiring
+
+        assertNull(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false))
+        assertNull(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true))
+    }
+
+    @Test
+    fun `includes all untyped detekt tasks when check runs none`() {
+        val unchecked = WiringReader().build(parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
+        val wiring = Wiring(listOf(unchecked), emptyList(), { "one" }) { emptyMap() }
+
+        assertEquals("detektTestFixturesSourceSet", wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name)
+        assertEquals("detekt", wiring.detekt(SOURCE, false)!!.second.name)
+    }
+
+    @Test
+    fun `includes any typed detekt task run by check regardless of configuration`() {
+        val checked = BUILD.replace("\"name\": \"detektRelease\", \"typed\": true, ", "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, ")
+        val wiring = Wiring(listOf(WiringReader().build(parseObject(checked)!!)), emptyList(), { "one" }) { emptyMap() }
+
+        assertEquals("detektRelease", wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name)
+        assertEquals("detektDebug", wiring.detekt(SOURCE, true)!!.second.name)
+    }
+
+    @Test
     fun `ktlint covers formatter targets except excluded files`() {
         val wiring = Synced().wiring
 
@@ -99,6 +128,18 @@ class WiringTest {
         assertNull(wiring.ktlint("app/scripts/tool.kts"))
         assertEquals(listOf("rules/build/libs/ktlint-rules.jar"), wiring.ktlint("build-logic/rules/src/main/kotlin/Rule.kt")!!.rules)
         assertNull(wiring.ktlint("build-logic/rules/build/generated/Made.kt"))
+    }
+
+    @Test
+    fun `stores ktlint property overrides and their key`() {
+        val wiring = Synced().wiring
+        val app = wiring.ktlint(SOURCE)!!
+        val root = wiring.ktlint("build-logic/rules/src/main/kotlin/Rule.kt")!!
+
+        assertEquals(mapOf("max_line_length" to "120", "ktlint_code_style" to null), app.overrides)
+        assertEquals(16, app.overridesKey.length)
+        assertEquals(emptyMap(), root.overrides)
+        assertEquals("", root.overridesKey)
     }
 
     @Test
@@ -170,7 +211,7 @@ class WiringTest {
     }
 
     @Test
-    fun `lists tools and rule jars referenced by projects`() {
+    fun `lists tools and rule jars built in the repository`() {
         val wiring = Synced().wiring
 
         assertEquals(setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.KTLINT to "1.8.0", Tool.ANDROID_LINT to "32.5.1"), wiring.tools())

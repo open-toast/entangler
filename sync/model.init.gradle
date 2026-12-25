@@ -1,8 +1,8 @@
 /*
  * Registers one task in every project of the build this is applied to. The task writes how the project's build wires its static
  * analysis, as JSON, into the directory named by -Dentangler.out. Paths inside the checkout named by -Dentangler.root are relative
- * to it. The model holds what the configured tasks, extensions and configurations already say: nothing is resolved, compiled or
- * run. docs/sync.md describes the model.
+ * to it. The model holds what the configured tasks, extensions and configurations already say: nothing is compiled or run, and the
+ * only dependencies resolved are published ktlint rule sets. docs/sync.md describes the model.
  */
 gradle.lifecycle.beforeProject { project ->
     project.tasks.register('entanglerModel') { task ->
@@ -57,6 +57,27 @@ gradle.lifecycle.beforeProject { project ->
                     else { ["${dependency.group}:${dependency.name}:${dependency.version}".toString()] }
                 }
             }
+            def published = { Collection coordinates ->
+                if (coordinates.isEmpty()) { return [] }
+                try {
+                    def holder = project.configurations.detachedConfiguration(*coordinates.collect { project.dependencies.create(it) })
+                    holder.canBeConsumed = false
+                    holder.exclude(group: 'com.pinterest.ktlint')
+                    holder.exclude(group: 'org.jetbrains.kotlin')
+                    holder.attributes {
+                        it.attribute(org.gradle.api.attributes.Category.CATEGORY_ATTRIBUTE, project.objects.named(org.gradle.api.attributes.Category, org.gradle.api.attributes.Category.LIBRARY))
+                        it.attribute(org.gradle.api.attributes.Bundling.BUNDLING_ATTRIBUTE, project.objects.named(org.gradle.api.attributes.Bundling, org.gradle.api.attributes.Bundling.EXTERNAL))
+                        it.attribute(
+                            org.gradle.api.attributes.java.TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                            project.objects.named(org.gradle.api.attributes.java.TargetJvmEnvironment, org.gradle.api.attributes.java.TargetJvmEnvironment.STANDARD_JVM),
+                        )
+                    }
+                    holder.resolve().collect(rel)
+                } catch (failure) {
+                    if (project.gradle.startParameter.offline) { throw failure }
+                    coordinates.toList()
+                }
+            }
             def types = project.tasks.names.collectEntries { [(it): project.tasks.named(it).type.name] }
             def get = { String name -> project.tasks.named(name).get() }
             def local = { String reference ->
@@ -66,17 +87,20 @@ gradle.lifecycle.beforeProject { project ->
             }
             def needs = { owner ->
                 def wanted = []
+                def opaque = false
                 def flat
                 flat = { Object value ->
                     if (value instanceof CharSequence) { wanted << value.toString() }
                     else if (value instanceof org.gradle.api.Task) { wanted << value.path }
                     else if (value instanceof org.gradle.api.tasks.TaskProvider) { wanted << value.name }
                     else if (value instanceof org.gradle.api.tasks.TaskCollection) { wanted.addAll(value.names) }
-                    else if (value instanceof org.gradle.api.provider.Provider) { try { flat(value.get()) } catch (ignored) { } }
+                    else if (value instanceof org.gradle.api.provider.Provider) { try { flat(value.get()) } catch (ignored) { opaque = true } }
                     else if (value instanceof Iterable) { value.each { flat(it) } }
+                    else { opaque = true }
                 }
                 owner.dependsOn.each { flat(it) }
-                wanted.collect(local).findAll { it != null }.unique()
+                def named = wanted.collect(local)
+                [names: named.findAll { it != null }.unique(), opaque: opaque || named.any { it == null }]
             }
             def analysis = [:]
 
@@ -105,7 +129,7 @@ gradle.lifecycle.beforeProject { project ->
             }
             def lint = null
             if (!lintTypes.isEmpty()) {
-                def usual = lintTypes['lint']?.endsWith('.AndroidLintGlobalTask') ? needs(get('lint')).collect { it.replaceFirst('^lint', '') }.findAll { it } : []
+                def usual = lintTypes['lint']?.endsWith('.AndroidLintGlobalTask') ? needs(get('lint')).names.collect { it.replaceFirst('^lint', '') }.findAll { it } : []
                 def first = { String name -> usual.any { name.toLowerCase().contains(it.toLowerCase()) } ? 0 : 1 }
                 def models = []
                 lintTypes.each { name, type ->
@@ -137,6 +161,7 @@ gradle.lifecycle.beforeProject { project ->
                 types.findAll { it.value == 'com.diffplug.gradle.spotless.SpotlessTaskImpl' }.keySet().each { name -> try { get(name) } catch (ignored) { } }
                 def version = null
                 def coordinates = [] as Set
+                def overrides = [:]
                 def read
                 read = { Object value, int depth ->
                     if (value == null || depth > 6) { return }
@@ -147,6 +172,7 @@ gradle.lifecycle.beforeProject { project ->
                                 declaredField.accessible = true
                                 def held = declaredField.get(value)
                                 if (declaredField.name == 'version' && held instanceof CharSequence) { version = version ?: held.toString() }
+                                else if (declaredField.name == 'editorConfigOverride' && held instanceof Map) { held.each { name, set -> overrides[name.toString()] = set?.toString() } }
                                 else if (held instanceof Collection && held.every { it instanceof CharSequence }) { coordinates.addAll(held.collect { it.toString() }.findAll { it ==~ /[\w.-]+:[\w.-]+:[\w.-]+/ }) }
                                 else if (held != null && held.class.name.startsWith('com.diffplug')) { read(held, depth + 1) }
                             } catch (ignored) { }
@@ -174,7 +200,8 @@ gradle.lifecycle.beforeProject { project ->
                     formatTasks.findAll { types.containsKey(it) }.each { analysis[it] = 'ktlint' }
                     ktlint = [
                         version: version,
-                        rules: declared(probe) + coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') },
+                        rules: declared(probe) + published(coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') }.sort()),
+                        overrides: overrides,
                         editorConfig: new File(project.rootDir, '.editorconfig').with { it.exists() ? rel(it) : null },
                         targets: targets.unique(),
                         excluded: excluded.unique(),
@@ -193,7 +220,8 @@ gradle.lifecycle.beforeProject { project ->
                 if (analysis.containsKey(name) || name == 'entanglerModel' || heavy.any { type.startsWith(it) }) { return }
                 try {
                     def realized = get(name)
-                    edges[name] = [needs: needs(realized), acts: !realized.actions.isEmpty()]
+                    def needed = needs(realized)
+                    edges[name] = [needs: needed.names, opaque: needed.opaque, acts: !realized.actions.isEmpty()]
                 } catch (ignored) { }
             }
             def reach
@@ -205,9 +233,14 @@ gradle.lifecycle.beforeProject { project ->
             def only
             only = { String name, Set seen ->
                 if (analysis.containsKey(name)) { return true }
-                if (!seen.add(name) || !edges.containsKey(name) || edges[name].acts || edges[name].needs.isEmpty()) { return false }
+                if (!seen.add(name) || !edges.containsKey(name) || edges[name].acts || edges[name].opaque || edges[name].needs.isEmpty()) { return false }
                 edges[name].needs.every { only(it, seen) }
             }
+            def checked = [] as Set
+            def check
+            check = { String name -> if (checked.add(name)) { edges[name]?.needs?.each { check(it) } } }
+            check('check')
+            detektTasks.each { it.checked = checked.contains(it.name) }
             def tasks = analysis.collectEntries { [(it.key): [it.value]] }
             def umbrellas = [:]
             edges.keySet().each { name ->

@@ -7,6 +7,7 @@ import com.toasttab.entangler.list
 import com.toasttab.entangler.lists
 import com.toasttab.entangler.long
 import com.toasttab.entangler.obj
+import com.toasttab.entangler.sha256
 import com.toasttab.entangler.str
 import com.toasttab.entangler.strings
 import kotlinx.serialization.json.JsonArray
@@ -61,6 +62,7 @@ internal class Tree(val path: String, val patterns: Patterns) {
 internal class DetektTask(
     val name: String,
     val typed: Boolean,
+    val checked: Boolean,
     val configs: List<String>,
     val baseline: String?,
     val buildUponDefaultConfig: Boolean,
@@ -76,8 +78,9 @@ internal class DetektTask(
 }
 
 internal class DetektWiring(val version: String?, val plugins: List<String>, tasks: List<DetektTask>) {
-    val plain: List<DetektTask> = tasks.filter { !it.typed }.sortedBy { it.name }
-    val typed: List<DetektTask> = tasks.filter { it.typed }.sortedBy { it.name }.let { all -> all.filter { task -> plain.none(task::configuredLike) }.ifEmpty { all } }
+    private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
+    val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
+    val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
 
     fun task(relPath: String, typed: Boolean): DetektTask? =
         (if (typed) this.typed else plain).firstOrNull { it.covers(relPath) }
@@ -89,10 +92,13 @@ internal class KtlintWiring(
     val version: String,
     val rules: List<String>,
     val editorConfig: String?,
+    val overrides: Map<String, String?>,
     private val targets: List<Tree>,
     private val excluded: List<Tree>,
     val others: List<Tree>,
 ) {
+    val overridesKey: String = if (overrides.isEmpty()) "" else sha256(overrides.toSortedMap().toString()).take(KEY_LENGTH)
+
     fun covers(relPath: String): Boolean =
         targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
 }
@@ -169,6 +175,7 @@ internal class WiringReader {
                     DetektTask(
                         name = shared(task.str("name").orEmpty()),
                         typed = task.bool("typed"),
+                        checked = task.bool("checked"),
                         configs = shared(task.strings("configs")),
                         baseline = task.str("baseline")?.let(::shared),
                         buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
@@ -194,6 +201,7 @@ internal class WiringReader {
             version = shared(source.str("version").orEmpty()),
             rules = shared(source.strings("rules")),
             editorConfig = source.str("editorConfig")?.let(::shared),
+            overrides = source.obj("overrides")?.entries?.associate { (name, value) -> shared(name) to (value as? JsonPrimitive)?.contentOrNull?.let(::shared) }.orEmpty(),
             targets = trees(source, "targets"),
             excluded = trees(source, "excluded"),
             others = trees(source, "others"),
@@ -320,7 +328,7 @@ internal class Wiring(
 
     fun artifacts(): Set<String> =
         models.flatMap { it.latest() }.flatMapTo(sortedSetOf()) { project ->
-            (project.detekt?.plugins.orEmpty() + project.lint?.checks.orEmpty() + project.ktlint?.rules.orEmpty()).filter { it.endsWith(".jar") }
+            (project.detekt?.plugins.orEmpty() + project.lint?.checks.orEmpty() + project.ktlint?.rules.orEmpty()).filter { it.endsWith(".jar") && !it.startsWith('/') }
         }
 
     private fun holding(relPath: String): List<ProjectWiring> =
@@ -341,6 +349,7 @@ internal class Wiring(
 }
 
 internal const val NO_SCRIPT = "none"
+private const val KEY_LENGTH = 16
 private val ANALYZERS = listOf("ktlint", "detekt", "detekt-tr", "lint")
 private const val COMMON_PER_ANALYZER = 4
 

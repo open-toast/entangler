@@ -25,10 +25,17 @@ internal class Host(
      */
     inline fun classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
         val worktree = target.worktree
-        val module = wirings.of(worktree).owner(target.relPath)?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
+        val owner = wirings.of(worktree).owner(target.relPath)
+        val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
         val inside = target.relPath.removePrefix("$module/")
         val sources = if (inside.startsWith("src/")) inside.split('/').take(2).joinToString("/") else inside.substringBefore('/')
-        return models.find(worktree, module, sources) ?: otherwise(Plan.Skip("classpath", "no worktree has built a lint model that covers $module/$sources"))
+        val missing =
+            if (owner.lint == null) {
+                "$module does not run Android lint, whose model is where a classpath comes from"
+            } else {
+                "no worktree has built a lint model that covers $module/$sources"
+            }
+        return models.find(worktree, module, sources) ?: otherwise(Plan.Skip("classpath", missing))
     }
 }
 

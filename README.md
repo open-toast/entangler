@@ -168,7 +168,7 @@ flowchart TB
 
 | Check | Runs here as | Worktree inputs |
 |---|---|---|
-| Spotless (ktlint) | ktlint's format and lint engine | `.editorconfig`, custom rules |
+| Spotless (ktlint) | ktlint's format and lint engine | `.editorconfig`, the properties the build overrides, custom and published rule sets |
 | detekt | In-memory syntax analysis | Configs, baseline, custom and compose rules |
 | detekt with type resolution | Analysis with kept compiler state | The above and the module classpath |
 | Android lint | One-file command-line analysis with kept compiler state | Lint configs, baseline, custom checks and model options |

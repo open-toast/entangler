@@ -5,7 +5,7 @@ A sync asks Gradle how a checkout's builds wire their static analysis: which tas
 ## What a sync does
 
 1. Runs `./gradlew -p <build> -I sync/model.init.gradle entanglerModel` in the checkout, at low priority and offline first. A run without `--offline` follows a failure.
-2. The init script registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It resolves and compiles nothing of its own. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
+2. The init script registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It compiles nothing, and the only dependencies it resolves are published ktlint rule sets, which Gradle fetches from the build's own repositories. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
 3. The worker stores the reports as one model in `var/sync/<repository>/<build>/<logic>.json`.
 
 A checkout has one build for each tracked settings script. A nested build with its own wrapper runs on another Gradle and is left alone.
@@ -14,11 +14,20 @@ A checkout has one build for each tracked settings script. A nested build with i
 
 | Per project | Read from |
 |---|---|
-| detekt version, plugins and tasks: typed or not, configs, baseline, JVM target, source directories and patterns | Each `dev.detekt.gradle.Detekt` task, the `detekt` extension and the `detektPlugins` configuration |
+| detekt version, plugins and tasks: typed or not, whether `check` runs it, configs, baseline, JVM target, source directories and patterns | Each `dev.detekt.gradle.Detekt` task, the `detekt` extension and the `detektPlugins` configuration |
 | Lint: Android Gradle plugin version, config, baseline, custom checks and lint model directories | The Android lint tasks, the `lint` DSL and the `lintChecks` configuration |
-| ktlint version, rule jars, targets, and what other Spotless formats read | The Spotless formats and what the build adds to Spotless's configurations |
+| ktlint version, rule jars, the `.editorconfig` properties the build overrides, targets, and what other Spotless formats read | The Spotless formats, their ktlint step and what the build adds to Spotless's configurations |
 | Jars built for dependents, and main class directories | The `apiElements` configurations and the `main` source set |
 | Tasks that only run analyzers, and umbrella tasks that run them among other work | The declared dependencies of lifecycle tasks |
+
+## Which detekt tasks count
+
+The detekt plugin registers a task for every source set and variant, and a build runs few of them.
+
+| Kind | Tasks that analyze a file |
+|---|---|
+| Without type resolution | Those the project's `check` runs. All of them when it runs none |
+| With type resolution | Those `check` runs, and those configured differently from every task without type resolution, which is how a build sets up one that it runs by name |
 
 ## Which model a worktree uses
 
@@ -40,8 +49,10 @@ On a large project's root build (about 1,000 projects) a sync takes 20 s with Gr
 
 ## Limits
 
-- A typed detekt task set up exactly as the project's plain task is taken to be the detekt plugin's default for a variant the build does not analyze, when the project sets up other typed tasks differently.
-- A detekt plugin, ktlint rule set or lint check named by Maven coordinate is not fetched, except the compose rules. The analyzer is skipped for such a project and says why.
+- A build that runs the detekt plugin's default typed tasks by name, without `check` depending on them and without a configuration of their own, gets no typed analysis.
+- Type resolution takes its classpath from an Android lint model. A module that does not run Android lint has none, and typed detekt is skipped there.
+- A detekt plugin or lint check named by Maven coordinate is not fetched, except the compose rules. The analyzer is skipped for such a project and says why.
+- A published ktlint rule set is read from where Gradle fetched it. If Gradle's cache drops the jar, ktlint is skipped and says so until the next sync.
 - Lint runs wherever the Android Gradle plugin registers its tasks, whether or not the repository's CI runs them.
 - The repo checks are largeapp's and are found by path, not synced.
 - A change to build logic made only in a settings script is not noticed until another sync.

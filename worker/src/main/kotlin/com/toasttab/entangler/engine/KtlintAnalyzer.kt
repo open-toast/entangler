@@ -7,7 +7,7 @@ import java.util.function.Function
 internal class KtlintAnalyzer(private val host: Host) : Analyzer {
     private sealed interface Prepared
 
-    private class Setup(val fetched: List<Path>, val built: List<Path>, val editorConfig: Path, val settings: String) : Prepared
+    private class Setup(val fetched: List<Path>, val built: List<Path>, val editorConfig: Path, val overrides: Map<String, String?>, val settings: String) : Prepared
 
     private class Unable(val plan: Plan) : Prepared
 
@@ -44,17 +44,21 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
         val tool = host.toolchain.tool(Tool.KTLINT, wiring.version(Tool.KTLINT, ktlint.version)) ?: return Unable(Plan.Skip("tool", "ktlint is not fetched yet"))
         val rules =
             ktlint.rules.map { rule ->
-                if (!rule.endsWith(".jar")) {
-                    return Unable(Plan.Skip("rules", "ktlint rule set $rule is not one this tool fetches"))
+                when {
+                    !rule.endsWith(".jar") -> return Unable(Plan.Skip("rules", "Gradle could not fetch the ktlint rule set $rule at the last sync"))
+                    rule.startsWith('/') ->
+                        Path.of(rule).takeIf(disk::exists)
+                            ?: return Unable(Plan.Skip("rules", "the ktlint rule set ${rule.substringAfterLast('/')} that Gradle fetched is gone: run bin/entangle sync"))
+                    else -> host.toolchain.built(worktree, rule) ?: return Unable(Plan.Skip("rules", "no worktree has built $rule"))
                 }
-                host.toolchain.built(worktree, rule) ?: return Unable(Plan.Skip("rules", "no worktree has built $rule"))
             }
         val bridge = host.home.bridges.resolve("bridge-ktlint.jar")
         if (!disk.exists(bridge)) {
             return Unable(Plan.Skip("bridge", "the ktlint bridge is not built"))
         }
         val editorConfig = worktree.root.resolve(ktlint.editorConfig ?: EDITOR_CONFIG)
-        return Setup(disk.jars(tool) + listOf(bridge), rules, editorConfig, disk.identity(listOf(editorConfig)))
+        val settings = disk.identity(listOf(editorConfig)) + if (ktlint.overridesKey.isEmpty()) "" else "#${ktlint.overridesKey}"
+        return Setup(disk.jars(tool) + listOf(bridge), rules, editorConfig, ktlint.overrides, settings)
     }
 
     private fun ask(setup: Setup, target: Target, format: Boolean): Map<String, Any?> {
@@ -65,6 +69,7 @@ internal class KtlintAnalyzer(private val host: Host) : Analyzer {
                 "content" to target.content,
                 "path" to target.real.toString(),
                 "editorConfig" to setup.editorConfig.toString(),
+                "overrides" to setup.overrides,
                 "settings" to setup.settings,
                 "format" to format,
             )

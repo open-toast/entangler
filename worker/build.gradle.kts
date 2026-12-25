@@ -14,6 +14,10 @@ val bridges by configurations.creating {
     isTransitive = false
 }
 
+val syncPlugins by configurations.creating {
+    isCanBeConsumed = false
+}
+
 sourceSets {
     create("benchmarks")
 }
@@ -61,7 +65,12 @@ dependencies {
 
     runtimeOnly(libs.slf4j.nop)
 
+    testImplementation(gradleTestKit())
     testImplementation(libs.kotlin.test)
+
+    syncPlugins(libs.detekt.gradlePlugin)
+    syncPlugins(libs.kotlin.gradlePlugin)
+    syncPlugins(libs.spotless.gradlePlugin)
 
     "benchmarksImplementation"(libs.kotlinx.benchmark.runtime)
 
@@ -71,8 +80,29 @@ dependencies {
 }
 
 tasks.test {
+    val syncScript = rootProject.layout.projectDirectory.file("sync/model.init.gradle")
+    val pluginJars: FileCollection = syncPlugins
+    val bridgeJars: FileCollection = bridges
+    val tools = rootProject.layout.projectDirectory.dir("var/tools")
+    val ktlint = libs.versions.ktlint.get()
+    dependsOn(":tools:fetch")
+    inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
+    inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
+    inputs.dir(tools.dir("ktlint-$ktlint")).withPropertyName("ktlintTool").withPathSensitivity(PathSensitivity.RELATIVE)
     useJUnitPlatform()
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgs("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED")
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(
+                "-Dentangler.syncScript=${syncScript.asFile}",
+                "-Dentangler.syncPlugins=${pluginJars.asPath}",
+                "-Dentangler.bridges=${bridgeJars.asPath}",
+                "-Dentangler.tools=${tools.asFile}",
+                "-Dentangler.ktlint=$ktlint",
+            )
+        }
+    )
 }
 
 /** A value source for the checkout's current commit, or an empty string if Git or its metadata is missing. */
