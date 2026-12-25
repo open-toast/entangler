@@ -3,7 +3,6 @@ package com.toasttab.entangler.engine
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
-import java.io.File
 import java.nio.file.Path
 
 internal class DetektAnalyzer(
@@ -24,8 +23,6 @@ internal class DetektAnalyzer(
         val jvmTarget: String?,
         val setup: String,
     )
-
-    private val breaker = Breaker(BRIDGE_FAILURE_LIMIT, BRIDGE_REST_MILLIS)
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
@@ -59,14 +56,8 @@ internal class DetektAnalyzer(
             return Plan.Skip("config", "${worktree.root} has none of the configs of ${task.name}")
         }
         val baseline = task.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
-        val bridge = host.home.bridges.resolve("bridge-detekt.jar").takeIf(disk::exists)
-        val path =
-            when {
-                bridge == null || !breaker.allows() -> EnginePath.CLI
-                target.verify -> EnginePath.VERIFY
-                else -> EnginePath.BRIDGE
-            }
-        val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val bridge = host.home.bridges.resolve("bridge-detekt.jar")
+        val toolClasspath = disk.jars(tool) + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge))
         val setup =
             sha256(
@@ -81,22 +72,8 @@ internal class DetektAnalyzer(
             )
         val inputs =
             Inputs(target, toolClasspath, toolStamp, plugins, configs, baseline, task.buildUponDefaultConfig, classpath, task.jvmTarget, setup)
-        val fingerprint = listOf(path.name, toolStamp, setup, disk.identity(listOf(baseline))).joinToString("#")
-        val lane =
-            when {
-                path == EnginePath.CLI -> CLI_LANE
-                full -> "detekt:$setup"
-                else -> null
-            }
-        return Plan.Run(fingerprint, lane, classpath?.takeIf { path == EnginePath.BRIDGE }?.let { "$id:${it.origin}" }) {
-            timed {
-                when (path) {
-                    EnginePath.CLI -> cli(inputs)
-                    EnginePath.BRIDGE -> bridgeOrCli(inputs)
-                    EnginePath.VERIFY -> verify(inputs)
-                }
-            }
-        }
+        val fingerprint = listOf(toolStamp, setup, disk.identity(listOf(baseline))).joinToString("#")
+        return Plan.Run(fingerprint, classpath?.let { "detekt:$setup" }, classpath?.let { "$id:${it.origin}" }) { timed { bridge(inputs) } }
     }
 
     override fun trim(idleMillis: Long, keep: Int) {
@@ -113,48 +90,6 @@ internal class DetektAnalyzer(
 
     override fun kept(): String =
         "${loaders.ask(BRIDGE, mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
-
-    private fun bridgeOrCli(inputs: Inputs): Verdict =
-        try {
-            bridge(inputs).also { breaker.succeeded() }
-        } catch (failure: Throwable) {
-            host.report("detekt bridge failed on ${inputs.target.relPath}, using the command-line runner: ${describe(failure)}")
-            breaker.failed()
-            cli(inputs)
-        }
-
-    private fun verify(inputs: Inputs): Verdict {
-        val reference = cli(inputs)
-        val difference =
-            try {
-                val fast = bridge(inputs)
-                when {
-                    fast.outcome != reference.outcome ->
-                        "outcome ${fast.outcome} (${fast.note}), reference ${reference.outcome} (${reference.note})"
-
-                    fast.findings != reference.findings ->
-                        "only bridge ${fast.findings - reference.findings.toSet()}, " +
-                            "only reference ${reference.findings - fast.findings.toSet()}"
-
-                    else -> null
-                }
-            } catch (failure: Throwable) {
-                "bridge failed: ${describe(failure)}"
-            }
-        if (difference != null) {
-            host.report("detekt verify mismatch on ${inputs.target.relPath} ($id): $difference")
-        }
-        return Verdict(
-            reference.outcome,
-            reference.findings,
-            listOfNotNull(
-                reference.note,
-                difference?.let {
-                    "MISMATCH $it"
-                } ?: "verified"
-            ).joinToString("; ")
-        )
-    }
 
     private fun bridge(inputs: Inputs): Verdict {
         val target = inputs.target
@@ -195,79 +130,8 @@ internal class DetektAnalyzer(
             cold
         )
     }
-
-    private fun cli(inputs: Inputs): Verdict =
-        host.shadows.create(inputs.target).use { shadow ->
-            val target = inputs.target
-            val classpath = inputs.classpath
-            val args = mutableListOf("--input", shadow.file.toString(), "--base-path", shadow.root.toString())
-            inputs.configs.forEach { args += listOf("--config", it.toString()) }
-            if (inputs.buildUponDefaultConfig) {
-                args += "--build-upon-default-config"
-            }
-            if (inputs.plugins.isNotEmpty()) {
-                args += listOf("--plugins", inputs.plugins.joinToString(File.pathSeparator))
-            }
-            if (inputs.baseline != null) {
-                args += listOf("--baseline", host.baselines.detekt(inputs.baseline, target.fileName).toString())
-            }
-            if (classpath != null) {
-                args += listOf("--analysis-mode", "full")
-                if (inputs.jvmTarget != null) {
-                    args += listOf("--jvm-target", inputs.jvmTarget)
-                }
-                args += listOf("--classpath", (classpath.boot + classpath.entries).joinToString(File.pathSeparator))
-                if (classpath.friends.isNotEmpty()) {
-                    args += "-Xfriend-paths=${classpath.friends.joinToString(",")}"
-                }
-            }
-            loaders.use(inputs.toolStamp, inputs.toolClasspath) { stock(it.loader, args) }
-        }
-
-    private fun stock(loader: ClassLoader, args: List<String>): Verdict {
-        val output = StringBuilder()
-        val result =
-            withContextLoader(loader) {
-                val runner = loader.loadClass("dev.detekt.cli.CliRunner")
-                val run = runner.getMethod("run", Array<String>::class.java, Appendable::class.java, Appendable::class.java)
-                run.invoke(runner.getDeclaredConstructor().newInstance(), args.toTypedArray(), output, output)
-            }
-        val container =
-            result?.call("getContainer")
-                ?: return Verdict(
-                    Outcome.FAILED,
-                    emptyList(),
-                    "${(result?.call("getError") as? Throwable)?.let(::describe)} ${output.take(300)}"
-                )
-        val findings =
-            (container.call("getIssues") as List<*>).filterNotNull().mapNotNull { issue ->
-                val suppressed = (issue.call("getSuppressReasons") as List<*>).isNotEmpty()
-                if (suppressed || issue.call("getSeverity").toString() != "Error") {
-                    return@mapNotNull null
-                }
-                val source = issue.call("getLocation")!!.call("getSource")!!
-                Finding(
-                    id,
-                    issue.call("getRuleInstance")!!.call("getId").toString(),
-                    issue.call("getMessage").toString(),
-                    source.call("getLine") as Int,
-                    source.call("getColumn") as Int
-                )
-            }.sortedWith(FINDING_ORDER)
-        val compilerErrors = COMPILER_ERRORS.find(output)?.groupValues?.get(1)?.toInt() ?: 0
-        return if (compilerErrors > 0) Verdict(Outcome.DEGRADED, findings, "$compilerErrors compiler errors") else Verdict(Outcome.OK, findings)
-    }
-
-    private fun describe(failure: Throwable): String {
-        val cause = generateSequence(failure) { it.cause }.last()
-        return "$cause at ${cause.stackTrace.take(4).joinToString(" < ")}"
-    }
 }
 
-private val COMPILER_ERRORS = Regex("""There were (\d+) compiler errors""")
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 private const val BRIDGE = "com.toasttab.entangler.bridge.detekt.DetektBridge"
-private const val CLI_LANE = "detekt-cli"
-private const val BRIDGE_FAILURE_LIMIT = 3
-private const val BRIDGE_REST_MILLIS = 300_000L
 private const val LIGHT_SETUP_LIMIT = 4

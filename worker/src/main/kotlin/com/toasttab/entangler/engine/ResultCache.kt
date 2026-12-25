@@ -28,7 +28,7 @@ internal class ResultCache(
     @Volatile
     private var closed = false
 
-    private val writer = store?.let { Thread.ofPlatform().name("result-store").daemon(true).start { write(it) } }
+    private val writer = store?.let { Thread.ofVirtual().name("result-store").start { write(it) } }
 
     fun known(key: String): CompletableFuture<Analysis>? =
         memory.getIfPresent(key)

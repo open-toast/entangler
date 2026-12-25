@@ -38,6 +38,3 @@ internal class Host(
         return models.find(worktree, module, sources) ?: otherwise(Plan.Skip("classpath", missing))
     }
 }
-
-internal fun Any.call(name: String): Any? =
-    javaClass.getMethod(name).invoke(this)

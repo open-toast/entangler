@@ -16,7 +16,7 @@ Give them a worktree with no uncommitted changes and no commits of its own on to
 - the session-start guidance names the Gradle tasks to skip and the `check` and `format` commands,
 - content with conflict markers produces no findings, and a shell edit produces findings at a later event,
 - a Gradle command for an analyzer task gets the branch's findings once and "no problems" after the fix, and is never refused or rewritten,
-- `check` takes several files, `format` fixes the unformatted scratch file, and `verify` agrees with stock detekt and lint on the file with findings and on the fixed one,
+- `check` takes several files and finds the detekt and lint problems planted in the scratch file and none in the fixed one, and `format` fixes the unformatted one,
 - a stop with nothing outstanding goes through, and the event log has the verdicts on the Gradle tasks.
 
 `agent_session.py` passes when hook events were recorded, the file ends with no findings and the agent never asked Gradle for an analyzer task. `scratch.py` holds the project's scratch location and the rules and tasks the scripts expect.

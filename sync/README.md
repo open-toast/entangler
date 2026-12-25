@@ -79,7 +79,7 @@ A worktree uses the model whose identity matches its build logic, or the newest 
 | Trigger | What is synced |
 |---|---|
 | `bin/entangle sync [<path>]` | Every build in that checkout, right away |
-| A changed file, or a file given to `check`, `verify` or `format` | In the background, the build that holds the file, when the model does not match its build logic or the project's build script, or has no entry for the module |
+| A changed file, or a file given to `check` or `format` | In the background, the build that holds the file, when the model does not match its build logic or the project's build script, or has no entry for the module |
 
 Background syncs run one at a time, and at most once every 30 minutes for a build in a checkout. After a failure the next attempt waits an hour. Starting a session, reading a file, naming a checkout in a command and asking for status never start a sync.
 

@@ -34,8 +34,6 @@ UNFORMATTED = CLEAN.replace("fun now(): Long = instantSource.millis()", "fun now
 CONFLICTED = PROBLEMS.replace("    fun now", "<<<<<<< HEAD\n    fun now").replace("}\n", "=======\n    fun now(): Long = 0\n>>>>>>> other\n}\n")
 CHECK_TASKS = ("spotlessCheck", "detekt")
 FORMAT_TASK = "spotlessApply"
-# The analyzers that have a bridge and a stock entry point to compare it with.
-COMPARED = ("lint", "detekt-tr", "detekt")
 
 
 def ask(request):
@@ -57,7 +55,7 @@ def named(text):
 
 
 def printed(output):
-    """What `check` or `verify` printed for one file: each analyzer's line, and the rules listed under it, both by analyzer."""
+    """What `check` printed for one file: each analyzer's line, and the rules listed under it, both by analyzer."""
     lines, rules = {}, {}
     for line in output.splitlines()[1:]:
         if line.startswith("    "):

@@ -2,8 +2,8 @@
 
 usage: bench/threads.py [--seconds 5] [--keep <file>]
 Run it during a steady stage of a load benchmark. Sampling slows the worker while it runs, so read the shares, not the rates.
-Prints cores in use per kind of thread, then where the analysis threads were: compiled Java code, the JVM itself, or a system
-call, with the native callers of the most common system calls.
+Prints cores in use per kind of thread, then where the virtual threads' carriers were: compiled Java code, the JVM itself, or a
+system call, with the native callers of the most common system calls. Analyses and hook handlers all run on virtual threads.
 """
 import argparse
 import collections
@@ -30,7 +30,7 @@ WAITING = (
     "poll",
 )
 KINDS = [
-    ("analysis pool", r"analysis-"),
+    ("virtual threads", r"ForkJoinPool-\d+-worker"),
     ("GC pauses", r"GC Thread"),
     ("GC concurrent marking", r"G1 (Main Marker|Conc)"),
     ("GC refinement and service", r"G1 (Refine|Service)"),
@@ -89,7 +89,7 @@ for thread in threads:
         if own <= 0 or symbol.startswith(WAITING):
             continue
         running[label] += own
-        if label != "analysis pool":
+        if label != "virtual threads":
             continue
         if library == "libsystem_kernel.dylib":
             where["system call " + symbol] += own
@@ -105,11 +105,11 @@ print("|---|---|")
 for label, count in running.most_common():
     print("| %s | %.2f |" % (label, count / each))
 print("| all | %.2f |" % (sum(running.values()) / each))
-print("\n| Analysis threads were in | Share |")
+print("\n| Virtual threads were in | Share |")
 print("|---|---|")
 for label, count in where.most_common(12):
-    print("| %s | %.1f%% |" % (label, 100.0 * count / running["analysis pool"]))
+    print("| %s | %.1f%% |" % (label, 100.0 * count / running["virtual threads"]))
 print()
 for symbol, paths in sorted(callers.items(), key=lambda item: -sum(item[1].values()))[:5]:
     for path, count in paths.most_common(2):
-        print("%s, %.1f%%: %s" % (symbol, 100.0 * count / running["analysis pool"], path))
+        print("%s, %.1f%%: %s" % (symbol, 100.0 * count / running["virtual threads"], path))

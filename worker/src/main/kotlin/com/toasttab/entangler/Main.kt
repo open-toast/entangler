@@ -10,7 +10,6 @@ import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
-import com.toasttab.entangler.engine.Pool
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.ResultStore
 import com.toasttab.entangler.engine.Scheduler
@@ -40,6 +39,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -73,7 +73,6 @@ internal class Worker(
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT)
     private val cache = ResultCache(openStore(), RESULTS_IN_MEMORY, ::fail)
     private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
-    private val pool = Pool("analysis", settings.threads, ::fail)
     private val spotless = SpotlessAnalyzer(host)
     private val buf = BufAnalyzer(host)
     private val scheduler =
@@ -88,7 +87,7 @@ internal class Worker(
             ),
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
-            pool = pool,
+            executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory()),
             metrics = metrics,
             history = SessionHistory(settings.sessionIdleMillis, System::currentTimeMillis),
             onError = ::fail,
@@ -159,9 +158,7 @@ internal class Worker(
 
             "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
 
-            "check" -> words.drop(1).joinToString("") { check(Path.of(it), verify = false) }
-
-            "verify" -> words.drop(1).joinToString("") { check(Path.of(it), verify = true) }
+            "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
 
             "format" -> words.drop(1).joinToString("") { format(Path.of(it)) }
 
@@ -176,14 +173,14 @@ internal class Worker(
             "uninstall" -> uninstall()
 
             "stop" -> {
-                Thread.ofPlatform().start {
+                Thread.ofVirtual().start {
                     Thread.sleep(100)
                     exitProcess(0)
                 }
                 "stopping\n"
             }
 
-            else -> "commands: status report metrics check format verify sync mode install reinstall uninstall stop\n"
+            else -> "commands: status report metrics check format sync mode install reinstall uninstall stop\n"
         }
 
     private fun mode(requested: String?): String {
@@ -230,11 +227,11 @@ internal class Worker(
         return if (changed) "$relPath: formatted\n" else "$relPath: already formatted\n"
     }
 
-    private fun check(file: Path, verify: Boolean): String {
+    private fun check(file: Path): String {
         val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
-        val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify))
+        val analyses = scheduler.submit(Target(worktree, relPath, content))
         return buildString {
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
@@ -286,7 +283,7 @@ internal class Worker(
             updates.difference()?.let { append("$it. $howToUpdate\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
-            append("${settings.threads} threads (${pool.idle()} idle, ${pool.backlog()} jobs waiting)\n")
+            append("${scheduler.underWay()} jobs under way\n")
             append("kept: ${scheduler.kept().joinToString(", ")}, ${results()}\n")
             append(
                 "heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, "

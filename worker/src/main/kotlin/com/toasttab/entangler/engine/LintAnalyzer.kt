@@ -23,7 +23,6 @@ internal class LintAnalyzer(
         val checks: List<Path>,
         val baseline: Path?,
         val classpath: ModuleClasspath,
-        val lane: String,
     )
 
     private data class Issue(
@@ -42,14 +41,13 @@ internal class LintAnalyzer(
     )
 
     private val loaders = Loaders(LOADER_LIMIT)
-    private val breaker = Breaker(BRIDGE_FAILURE_LIMIT, BRIDGE_REST_MILLIS)
     private val lintCache = host.home.cache.resolve("lint").createDirectories()
     private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
         val disk = host.disk
-        if (SOURCES.none(target.relPath::endsWith)) {
+        if (!target.relPath.endsWith(".kt")) {
             return Plan.NotApplicable
         }
         val wiring = host.wirings.of(worktree)
@@ -68,29 +66,13 @@ internal class LintAnalyzer(
         val classpath = host.classpath(target) { return it }
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
-        val bridge = host.home.bridges.resolve("bridge-lint.jar").takeIf(disk::exists)
-        val pooling = bridge != null && target.relPath.endsWith(".kt") && breaker.allows()
-        val path =
-            when {
-                !pooling -> EnginePath.CLI
-                target.verify -> EnginePath.VERIFY
-                else -> EnginePath.BRIDGE
-            }
-        val toolClasspath = disk.jars(tool) + listOfNotNull(bridge)
+        val bridge = host.home.bridges.resolve("bridge-lint.jar")
+        val toolClasspath = disk.jars(tool) + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge))
-        val lane = if (path == EnginePath.CLI) CLI_LANE else "lint:${classpath.identity}"
-        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, checks, baseline, classpath, lane)
+        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, checks, baseline, classpath)
         val settings = checks + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
-        val fingerprint = listOf(path.name, toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
-        return Plan.Run(fingerprint, lane, "$id:${classpath.origin}".takeIf { path == EnginePath.BRIDGE }) {
-            timed {
-                when (path) {
-                    EnginePath.CLI -> verdict(inputs, run(inputs, pooled = false))
-                    EnginePath.BRIDGE -> bridgeOrCli(inputs)
-                    EnginePath.VERIFY -> verify(inputs)
-                }
-            }
-        }
+        val fingerprint = listOf(toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
+        return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { timed { analyze(inputs) } }
     }
 
     override fun trim(idleMillis: Long, keep: Int) {
@@ -105,57 +87,10 @@ internal class LintAnalyzer(
             it.substringBeforeLast('/', "")
         }.takeWhile { it.isNotEmpty() }.map { "$it/lint.xml" }.toList()
 
-    private fun bridgeOrCli(inputs: Inputs): Verdict {
-        val fast =
-            try {
-                run(inputs, pooled = true)
-            } catch (failure: Throwable) {
-                host.report("lint bridge failed on ${inputs.target.relPath}, using the command-line entry point: ${describe(failure)}")
-                breaker.failed()
-                return verdict(inputs, run(inputs, pooled = false))
-            }
-        val internal = fast.issues?.filter { it.id == INTERNAL_ERROR }
-        if (internal != null && internal.isEmpty()) {
-            breaker.succeeded()
-            return verdict(inputs, fast)
-        }
-        val reference = run(inputs, pooled = false)
-        if (reference.issues?.filter { it.id == INTERNAL_ERROR } != internal) {
-            val message = internal?.firstOrNull()?.message?.take(300)
-            host.report("lint bridge hit an internal error on ${inputs.target.relPath} that the command-line entry point did not: $message")
-            breaker.failed()
-        }
-        return verdict(inputs, reference)
-    }
-
-    private fun verify(inputs: Inputs): Verdict {
-        val reference = run(inputs, pooled = false)
-        val difference =
-            try {
-                val fast = run(inputs, pooled = true)
-                val expected = reference.issues.orEmpty()
-                val actual = fast.issues.orEmpty()
-                when {
-                    fast.exit != reference.exit -> "exit ${fast.exit}, reference ${reference.exit}"
-                    (fast.issues == null) != (reference.issues == null) -> "report ${fast.issues != null}, reference ${reference.issues != null}"
-                    actual != expected -> "only bridge ${actual - expected.toSet()}, only reference ${expected - actual.toSet()}"
-                    else -> null
-                }
-            } catch (failure: Throwable) {
-                "bridge failed: ${describe(failure)}"
-            }
-        if (difference != null) {
-            host.report("lint verify mismatch on ${inputs.target.relPath}: $difference")
-        }
-        val verdict = verdict(inputs, reference)
-        return Verdict(
-            verdict.outcome,
-            verdict.findings,
-            listOfNotNull(
-                verdict.note,
-                difference?.let { "MISMATCH ${it.take(600)}" } ?: "verified"
-            ).joinToString("; ")
-        )
+    private fun analyze(inputs: Inputs): Verdict {
+        val report = run(inputs)
+        val failure = report.issues?.firstOrNull { it.id == INTERNAL_ERROR } ?: return verdict(inputs, report)
+        return Verdict(Outcome.FAILED, emptyList(), failure.message.take(300), report.cold)
     }
 
     private fun verdict(inputs: Inputs, report: Report): Verdict {
@@ -169,11 +104,8 @@ internal class LintAnalyzer(
         return Verdict(Outcome.OK, findings, cold = report.cold)
     }
 
-    /**
-     * Run the bridge only in the lane the plan named. Jobs in that lane share the same tree and compiler environment.
-     */
-    private fun run(inputs: Inputs, pooled: Boolean): Report =
-        (if (pooled) host.shadows.kept(inputs.lane, inputs.target) else host.shadows.create(inputs.target)).use { shadow ->
+    private fun run(inputs: Inputs): Report =
+        host.shadows.kept(inputs.classpath.identity, inputs.target) { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
             val root = target.worktree.root
@@ -214,36 +146,20 @@ internal class LintAnalyzer(
             if (options.warningsAsErrors) {
                 args += "-Werror"
             }
-            var cold = false
-            val exit =
-                loaders.use(inputs.toolStamp, inputs.toolClasspath) { hosted ->
-                    withContextLoader(hosted.loader) {
-                        if (pooled) {
-                            val request =
-                                mapOf(
-                                    "args" to args,
-                                    "environment" to classpath.identity,
-                                    "limit" to host.settings.sessionLimit,
-                                    "empty" to emptyDirectory.toString(),
-                                    "path" to shadow.file.toString(),
-                                    "content" to target.content,
-                                )
-                            val reply = hosted.ask(BRIDGE, request)
-                            check(reply["served"] == true) { "lint did not analyze the in-memory content" }
-                            cold = reply["reused"] == false
-                            reply["exit"] as Int
-                        } else {
-                            val main = hosted.loader.loadClass("com.android.tools.lint.Main")
-                            main.getMethod(
-                                "run",
-                                Array<String>::class.java
-                            ).invoke(main.getDeclaredConstructor().newInstance(), args.toTypedArray()) as Int
-                        }
-                    }
-                }
+            val request =
+                mapOf(
+                    "args" to args,
+                    "environment" to classpath.identity,
+                    "limit" to host.settings.sessionLimit,
+                    "empty" to emptyDirectory.toString(),
+                    "path" to shadow.file.toString(),
+                    "content" to target.content,
+                )
+            val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE, request) }
+            check(reply["served"] == true) { "lint did not analyze the in-memory content" }
             val issues = if (report.exists()) issues(report, shadow) else null
             report.deleteIfExists()
-            Report(exit, issues, cold)
+            Report(reply["exit"] as Int, issues, reply["reused"] == false)
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {
@@ -291,22 +207,13 @@ internal class LintAnalyzer(
             append("</module>\n</project>\n")
         }
 
-    private fun describe(failure: Throwable): String {
-        val cause = generateSequence(failure) { it.cause }.last()
-        return "$cause at ${cause.stackTrace.take(6).joinToString(" < ")}"
-    }
-
     private fun escape(text: String): String =
         text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
 }
 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val BRIDGE = "com.toasttab.entangler.bridge.lint.LintBridge"
-private const val CLI_LANE = "lint-cli"
 private const val INTERNAL_ERROR = "LintError"
-private val SOURCES = listOf(".kt", ".java")
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", INTERNAL_ERROR, "ObsoleteLintCustomCheck")
-private const val BRIDGE_FAILURE_LIMIT = 3
-private const val BRIDGE_REST_MILLIS = 300_000L
 private const val LOADER_LIMIT = 2

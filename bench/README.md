@@ -166,7 +166,7 @@ Six hours of worker metrics, 220,000 checks and up to ten concurrent sessions, b
 
 Profile terms: PSI is the parsed tree; UAST is lint's language-independent tree; FIR is Kotlin's front-end representation; K2 is its resolving front end.
 
-Outside analyzers, a check cost about 30 µs: pool handoff for four jobs 7 µs, hook parsing 4 µs, content hashing 6 µs, classpath stamping 10 µs and a result-store miss 1.4 µs (`./gradlew :worker:benchmark`). Worker locks together cost about 8 µs of waiting per check at ten sessions.
+Outside analyzers, a check cost about 20 µs: hook parsing 4 µs, content hashing 6 µs, classpath stamping 10 µs and a result-store miss 1.4 µs (`./gradlew :worker:benchmark`). Worker locks together cost about 8 µs of waiting per check at ten sessions.
 
 ### Where analysis time went
 
@@ -489,11 +489,11 @@ Most scripts send content to the worker over its socket and leave files alone. `
 | `client.py` | Shared socket requests, analyzer discovery and process measurements |
 | `cycle.py <worktree>` | Steady analysis and per-analyzer timing; rotating through the module list builds new compiler sessions |
 | `hooks.py <worktree> [--harness claude\|codex]` | Wall time of each hook of a session as the harness sends it, and the time inside the worker, with pauses between events |
-| `analyzers.py <file>...` | Time inside each analyzer by repository and kind of file: the first check, after a pause and back to back |
+| `analyzers.py <file>...` | Time inside each analyzer by repository and kind of file: the first check, and after a pause |
 | `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
 | `idle.py <file>` | What a check costs after the worker has been idle |
 | `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
-| `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>;<threads>"...` | `load.py` under different JVM settings and pool sizes |
+| `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>"...` | `load.py` under different JVM settings |
 | `threads.py` | Cores in use per kind of thread, from a native sample |
 | `rules.py <worktree>` | What each lint detector, detekt rule and ktlint rule costs per check, from a profile taken while sessions check files |
 | `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
@@ -505,7 +505,7 @@ Most scripts send content to the worker over its socket and leave files alone. `
 | `jfr_samples.py` | Shared parser for `jfr_tree.py`, `jfr_owners.py` and `locks.py` |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |
 | `Cores.java`, `Ramp.java`, `pulse.py` | The machine alone: per-thread speed with N threads busy, and speed after idle |
-| `./gradlew :worker:benchmark` | JMH: pool handoff, result store, baseline slices, file facts, version catalog, hook parsing |
+| `./gradlew :worker:benchmark` | JMH: result store, baseline slices, file facts, version catalog, hook parsing |
 
 ## Environment
 

@@ -29,8 +29,6 @@ internal class Settings(
 
     val metricDays: Long = environment["ENTANGLER_METRIC_DAYS"]?.toLongOrNull() ?: 400
 
-    val threads: Int = environment["ENTANGLER_THREADS"]?.toIntOrNull() ?: (Runtime.getRuntime().availableProcessors() * 4 / 3).coerceIn(2, 32)
-
     private val modes = Fresh<Path, Mode>(FRESH_MILLIS)
 
     fun mode(): Mode =

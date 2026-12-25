@@ -8,7 +8,7 @@ import com.intellij.util.ui.EDT
  */
 internal object EventThread {
     fun retire() {
-        Thread.ofPlatform().name("retired-event-thread").start {
+        Thread.ofVirtual().name("retired-event-thread").start {
             try {
                 EDT.updateEdt()
             } catch (failure: LinkageError) {

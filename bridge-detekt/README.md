@@ -2,8 +2,8 @@
 
 Runs detekt on a Kotlin file held in memory, and keeps the rules, plugin class loaders and compiler setup between runs. Running the rules, suppression, path filters and baseline matching are all detekt's own code.
 
-- A syntax-only setup can serve several requests at once. A type-resolution setup serves one at a time, and the worker's scheduler makes sure of that.
-- A type-resolution run also returns the compiler's errors. That is how the worker knows not to trust lint on content that does not compile.
+- A syntax-only setup can serve several requests at once. Requests for a type-resolution setup take turns, and one that fails closes the setup, so the next builds it again.
+- A type-resolution run also returns the file's syntax error or its compiler errors, and runs no rules on a file that has any. That is how the worker knows not to trust lint on content that does not compile.
 - `SEALED_INHERITOR_IN_DIFFERENT_MODULE` is ignored, because the file is analyzed beside its own compiled module.
 
 ## Protocol
@@ -22,7 +22,7 @@ Requests and replies follow [bridge-protocol](../bridge-protocol/README.md).
 | Reply keys | Values |
 |---|---|
 | `issues` | Rows of strings: rule, message, line, column, severity, suppressed |
-| `errors` | Rows of strings: line, column, compiler message |
+| `errors` | Rows of strings: line, column and message of the syntax error or of each compiler error |
 | `reused` | Whether an earlier request built this setup (`Boolean`) |
 
 The worker reports issues of severity `Error` that are not suppressed, and marks the result degraded when there are compiler errors. The baseline is applied on every request. Sibling source files cannot be passed in.
@@ -31,7 +31,3 @@ The worker reports issues of severity `Error` that are not suppressed, and marks
 |---|---|
 | `command=trim`, `full`, `idleMillis: Long`, `keep: Int` | `closed: Int`. Closes idle setups, then the least recently used beyond `keep` |
 | `command=count`, `full` | `count: Int`, the setups kept for that mode |
-
-## Checking against stock detekt
-
-`bin/entangle verify <file>` runs the same request through stock detekt and prints both answers. The [regression scripts](../regression/README.md) do that for a file with findings and for the same file once it is fixed.

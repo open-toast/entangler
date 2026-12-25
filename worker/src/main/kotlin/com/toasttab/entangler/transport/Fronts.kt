@@ -36,7 +36,7 @@ internal class Fronts(
     private val check: (String, String) -> String,
     private val onError: (String, Throwable) -> Unit,
 ) {
-    private val pool = Executors.newCachedThreadPool { Thread.ofPlatform().name("front").daemon(true).unstarted(it) }
+    private val handlers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("front-", 1).factory())
 
     val mcpConnections = AtomicInteger()
 
@@ -44,10 +44,10 @@ internal class Fronts(
         Files.deleteIfExists(socket)
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
         server.bind(UnixDomainSocketAddress.of(socket))
-        Thread.ofPlatform().name("unix-accept").daemon(true).start {
+        Thread.ofVirtual().name("unix-accept").start {
             while (true) {
                 val channel = server.accept()
-                pool.execute {
+                handlers.execute {
                     try {
                         channel.use { serve(BufferedInputStream(Channels.newInputStream(it)), Channels.newOutputStream(it)) }
                     } catch (failure: Exception) {
@@ -61,7 +61,7 @@ internal class Fronts(
     fun listenHttp(port: Int): Int {
         val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64)
         val bound = server.address.port
-        server.executor = pool
+        server.executor = handlers
         server.createContext("/hook/") { exchange ->
             try {
                 val parts = exchange.requestURI.path.split('/')

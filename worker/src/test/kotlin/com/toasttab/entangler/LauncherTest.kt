@@ -87,15 +87,14 @@ class LauncherTest {
     }
 
     @Test
-    fun `passes absolute paths to check, format and verify`() {
+    fun `passes absolute paths to check and format`() {
         listen()
 
-        listOf("check", "format", "verify").forEach { assertThat(run("", it, "a/B.kt", "/abs/C.kt").output).isEqualTo(SAID) }
+        listOf("check", "format").forEach { assertThat(run("", it, "a/B.kt", "/abs/C.kt").output).isEqualTo(SAID) }
 
         assertThat(commands).containsExactly(
             listOf("check", "$elsewhere/a/B.kt", "/abs/C.kt"),
             listOf("format", "$elsewhere/a/B.kt", "/abs/C.kt"),
-            listOf("verify", "$elsewhere/a/B.kt", "/abs/C.kt"),
         ).inOrder()
     }
 

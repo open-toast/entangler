@@ -11,7 +11,6 @@ commands change into <worktree>, and writes the scratch file there as those comm
 - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
 - once the branch introduces nothing, the agent is told the tasks were not needed;
 - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
-- verify finds each bridge saying of the scratch file what the analyzer's stock entry point says;
 - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
 Runs only against a worktree of a large Android project that has no changes of its own. No model is called.
@@ -55,9 +54,6 @@ def main():
             file.write(content)
         hook("PostToolUse", command)
 
-    def compared(lines):
-        return all("verified" in lines.get(analyzer, "") for analyzer in scratch.COMPARED)
-
     neighbor = next(os.path.join(os.path.dirname(path), name) for name in sorted(os.listdir(os.path.dirname(path))) if name.endswith(".kt"))
     look = "cd %s && git status --short" % worktree
     tasks = " ".join("%s:%s" % (scratch.MODULE, task) for task in scratch.CHECK_TASKS)
@@ -92,9 +88,6 @@ def main():
         checks.expect(both, "the check command prints the same of it", lines)
         output = scratch.launcher("check", path, neighbor)
         checks.expect(all(name in output.splitlines() for name in (scratch.RELATIVE, os.path.relpath(neighbor, worktree))), "and takes more than one file", output)
-        lines, rules = scratch.printed(scratch.launcher("verify", path))
-        both = scratch.DETEKT_RULE in rules.get("detekt", []) and scratch.LINT_RULE in rules.get("lint", [])
-        checks.expect(both and compared(lines), "the verify command finds the bridges saying of it what the stock entry points say", lines)
 
         kind, answer = hook("PreToolUse", gradle)
         checks.expect(kind == "told" and all(task in answer for task in scratch.CHECK_TASKS), "a command that asks Gradle for %s is told what their analyzers find" % ", ".join(scratch.CHECK_TASKS), (kind, answer))
@@ -107,8 +100,6 @@ def main():
         checks.expect(scratch.named(answer) == ["check"], "and how to check a file", answer)
         lines, rules = scratch.printed(scratch.launcher("check", path))
         checks.expect(lines and all(" OK " in line for line in lines.values()) and not any(rules.values()), "the check command prints no problem in it", lines)
-        lines, rules = scratch.printed(scratch.launcher("verify", path))
-        checks.expect(compared(lines) and not any(rules.values()), "and the verify command finds the bridges and the stock entry points agreeing on that", lines)
 
         shell(scratch.UNFORMATTED)
         told = ""

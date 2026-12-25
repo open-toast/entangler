@@ -36,20 +36,11 @@ internal class Analysis(
 internal class Target(
     val worktree: Worktree,
     val relPath: String,
-    val content: String,
-    val verify: Boolean = false
+    val content: String
 ) {
     val hash: String = sha256(content)
     val fileName: String = relPath.substringAfterLast('/')
     val real: Path = worktree.root.resolve(relPath)
-}
-
-internal enum class EnginePath {
-    BRIDGE,
-
-    CLI,
-
-    VERIFY,
 }
 
 internal sealed interface Plan {
@@ -63,7 +54,7 @@ internal sealed interface Plan {
 
     class Run(
         val fingerprint: String,
-        val lane: String?,
+        val session: String?,
         val purpose: String?,
         val body: () -> Analysis
     ) : Plan

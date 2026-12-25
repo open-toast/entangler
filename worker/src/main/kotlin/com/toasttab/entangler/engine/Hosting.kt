@@ -12,6 +12,8 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
@@ -118,9 +120,6 @@ internal class Shadows(
     private val counter = AtomicLong()
     private val kept = ConcurrentHashMap<String, Kept>()
 
-    fun create(target: Target): Shadow =
-        create(target.relPath, target.content)
-
     fun create(relPath: String, content: String): Shadow {
         val root = base.resolve("shadow/${ProcessHandle.current().pid()}-${counter.incrementAndGet()}")
         val file = root.resolve(relPath)
@@ -129,13 +128,12 @@ internal class Shadows(
         return Throwaway(root, file)
     }
 
-    /**
-     * Only one job at a time may hold the tree for [lane]. Opening it again replaces the target that closing it will delete.
-     */
-    fun kept(lane: String, target: Target): Shadow {
-        val shadow = kept.computeIfAbsent(lane) { Kept(base.resolve("shadow/${ProcessHandle.current().pid()}-${sha256(lane).take(16)}"), disk) }
-        shadow.open(target)
-        return shadow
+    fun <T> kept(key: String, target: Target, block: (Shadow) -> T): T {
+        val shadow = kept.computeIfAbsent(key) { Kept(base.resolve("shadow/${ProcessHandle.current().pid()}-${sha256(key).take(16)}"), disk) }
+        return shadow.turn.withLock {
+            shadow.open(target)
+            shadow.use(block)
+        }
     }
 
     @OptIn(kotlin.io.path.ExperimentalPathApi::class)
@@ -172,6 +170,7 @@ internal class Shadows(
         override val root: Path,
         private val disk: Disk
     ) : Shadow {
+        val turn = ReentrantLock(true)
         private val written = mutableMapOf<String, String>()
         private val directories = mutableSetOf<Path>()
 

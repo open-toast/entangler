@@ -10,10 +10,9 @@
 | `reinstall` | Rewrites the installed hooks to match this build |
 | `build` | Builds the worker, the bridges and the sync plugin, and fetches the analyzer jars. Does not start the worker |
 | `start`, `stop` | Starts the worker if it is not running, or stops it and waits for it to exit |
-| `status` | Uptime, thread pools, cached results, compiler sessions, synced builds, analyzer versions and the build outputs it found. Warns when the worker's JDK differs from the one the repository builds with |
+| `status` | Uptime, jobs under way, cached results, compiler sessions, synced builds, analyzer versions and the build outputs it found. Warns when the worker's JDK differs from the one the repository builds with |
 | `check <file>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
-| `verify <file>...` | Runs detekt and lint through the bridges and through their stock entry points, then prints the stock answer and `verified` or the difference |
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
@@ -48,7 +47,6 @@ Environment variables, read when the worker starts.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ENTANGLER_THREADS` | Four thirds of the processor count, between 2 and 32 | Analyses that can run at the same time |
 | `ENTANGLER_SESSIONS` | 12 | Compiler sessions cached per type-aware analyzer |
 | `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | How long an unused compiler session is kept |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long the reply after an edit waits for analysis |

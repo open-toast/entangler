@@ -107,7 +107,7 @@ case "${1:-}" in
         esac
         ask "CMD sync$tab$target"
         ;;
-    check | format | verify)
+    check | format)
         command=$1
         shift
         files=""

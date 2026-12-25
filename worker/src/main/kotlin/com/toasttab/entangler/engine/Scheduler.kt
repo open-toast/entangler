@@ -3,18 +3,21 @@ package com.toasttab.entangler.engine
 import com.toasttab.entangler.Metrics
 import com.toasttab.entangler.sha256
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 internal class Scheduler(
     private val analyzers: List<Analyzer>,
     private val cache: ResultCache,
     private val buildStamp: String,
-    private val pool: Pool,
+    private val executor: Executor,
     private val metrics: Metrics,
     private val history: SessionHistory,
     private val onError: (String, Throwable) -> Unit,
 ) {
     private val lastCheck = AtomicLong(System.nanoTime())
+    private val unfinished = AtomicInteger()
 
     val ids: List<String> = analyzers.map { it.id }
 
@@ -22,11 +25,14 @@ internal class Scheduler(
         metrics.record("content bytes", target.content.length.toLong())
         val now = System.nanoTime()
         metrics.record("gap before a check ms", (now - lastCheck.getAndSet(now)) / 1_000_000)
-        metrics.record("jobs waiting at a check", pool.backlog().toLong())
+        metrics.record("jobs under way at a check", unfinished.get().toLong())
         return analyzers.filter {
             it.id in only
         }.mapNotNull { analyzer -> submit(analyzer, target)?.let { analyzer.id to it } }.toMap()
     }
+
+    fun underWay(): Int =
+        unfinished.get()
 
     fun trim(idleMillis: Long, keep: Int) {
         for (analyzer in analyzers) {
@@ -68,36 +74,38 @@ internal class Scheduler(
         val key = sha256("$buildStamp|${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")
         cache.known(key)?.let { return answered(analyzer, if (it.isDone) "from memory" else "shared a run", it) }
         cache.stored(key)?.let { return answered(analyzer, "from disk", CompletableFuture.completedFuture(it)) }
-        return answered(analyzer, "ran", cache.begin(key) { fly(analyzer, key, plan) })
+        return answered(analyzer, "ran", cache.begin(key) { fly(analyzer, target, key, plan) })
     }
 
-    private fun fly(analyzer: Analyzer, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
+    private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
         val flight = CompletableFuture<Analysis>()
         val queued = System.nanoTime()
-        pool.submit(plan.lane) {
+        unfinished.incrementAndGet()
+        executor.execute {
             metrics.record("wait for a thread µs|${analyzer.id}", (System.nanoTime() - queued) / 1_000)
-            val analysis = analyze(analyzer, plan)
+            val analysis = analyze(analyzer, target, plan)
             metrics.record(
                 "analysis µs|${analyzer.id}|${analysis.outcome}|${if (analysis.cold) "new session" else "kept session"}",
                 analysis.micros
             )
-            if (plan.lane != null && plan.purpose != null) {
-                history.note(plan.lane, plan.purpose, analysis.cold)?.let { why -> metrics.record("sessions built|${analyzer.id}|$why", 1) }
+            if (plan.session != null && plan.purpose != null) {
+                history.note(plan.session, plan.purpose, analysis.cold)?.let { why -> metrics.record("sessions built|${analyzer.id}|$why", 1) }
             }
             try {
                 cache.finish(key, analysis)
             } finally {
+                unfinished.decrementAndGet()
                 flight.complete(analysis)
             }
         }
         return flight
     }
 
-    private fun analyze(analyzer: Analyzer, plan: Plan.Run): Analysis =
+    private fun analyze(analyzer: Analyzer, target: Target, plan: Plan.Run): Analysis =
         try {
             plan.body()
         } catch (failure: Throwable) {
-            onError(analyzer.id, failure)
+            onError("${analyzer.id} on ${target.relPath}", failure)
             Analysis(Outcome.FAILED, emptyList(), failure.toString().take(300), 0, false)
         }
 

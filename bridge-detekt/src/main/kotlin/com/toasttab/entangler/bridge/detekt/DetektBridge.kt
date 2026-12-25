@@ -1,5 +1,8 @@
 package com.toasttab.entangler.bridge.detekt
 
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiErrorElement
+import com.intellij.psi.util.PsiTreeUtil
 import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
@@ -45,7 +48,7 @@ import kotlin.concurrent.withLock
 
 /**
  * A bridge to detekt that analyzes in-memory files and reuses compiler sessions across requests. A setup without type resolution can
- * handle concurrent requests. With type resolution, the caller must send only one request at a time per setup.
+ * handle concurrent requests. With type resolution, each setup handles one request at a time.
  *
  * Each request identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
  * compiler session. Later requests add only their files. Detekt runs the rules, applies suppressions and path filters, and matches
@@ -55,8 +58,9 @@ import kotlin.concurrent.withLock
  * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifies the contents of those jars), `classpath`, `friends`,
  * `jvmTarget` (omit to use detekt's own target), `relPath`, `content` and `baseline`.
  *
- * The reply contains `issues` (rule, message, line, column, severity and suppressed), `errors` (line, column and message for each
- * compiler error in the file) and `reused` (whether an earlier request built the setup).
+ * The reply contains `issues` (rule, message, line, column, severity and suppressed), `errors` (line, column and message for the file's
+ * syntax error or each of its compiler errors) and `reused` (whether an earlier request built the setup). With type resolution, the
+ * bridge reports no issues if the file has errors.
  *
  * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idleMillis`. If more than `keep`
  * remain, the bridge closes the least recently used ones first. Set `command` to `count` to get the number of live setups of that kind.
@@ -90,7 +94,8 @@ class DetektBridge :
     private fun analyze(request: Request): Reply {
         val slots = slots(request)
         val slot = slots.enter(request.text("setup")) { Slot(request.text("setup")) }
-        var full: Setup? = null
+        val turn = slot.turn.takeIf { request["full"] == true }
+        turn?.lock()
         try {
             var reused = true
             val setup =
@@ -99,31 +104,45 @@ class DetektBridge :
                     create(request)
                 }
             val target = setup.file(request.text("relPath"), request.text("content"))
-            full = setup.takeIf { it.full }
             val errors = mutableListOf<List<String>>()
             val issues = if (setup.full) typed(setup, target, errors) else setup.run(target)
             val kept = request["baseline"]?.let { BaselineResultMapping().filterByBaseline(Path.of(it.toString()), issues) } ?: issues
             return mapOf("issues" to kept.map(::describe), "errors" to errors, "reused" to reused)
         } catch (failure: Throwable) {
-            slots.drop(slot)
+            if (turn == null) {
+                slots.drop(slot)
+            } else {
+                dispose(slot)
+            }
             throw failure
         } finally {
-            full?.forget()
+            turn?.unlock()
             slots.leave(slot, (request["limit"] as? Int) ?: DEFAULT_LIMIT)
         }
     }
 
-    private fun typed(setup: Setup, target: KtFile, errors: MutableList<List<String>>): List<Issue> =
-        analyze(target) {
-            target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
-                it.severity == KaSeverity.ERROR &&
-                    it.factoryName !in ONE_FILE_ERRORS
-            }.forEach { diagnostic ->
-                val start = getLineAndColumnRangeInPsiFile(diagnostic.psi.containingFile, diagnostic.psi.textRange).start
-                errors += listOf(start.line.toString(), start.column.toString(), diagnostic.defaultMessage)
-            }
-            setup.run(target)
+    private fun typed(setup: Setup, target: KtFile, errors: MutableList<List<String>>): List<Issue> {
+        PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
+            errors += error(it, it.errorDescription)
+            return emptyList()
         }
+        try {
+            return analyze(target) {
+                target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
+                    it.severity == KaSeverity.ERROR &&
+                        it.factoryName !in ONE_FILE_ERRORS
+                }.forEach { errors += error(it.psi, it.defaultMessage) }
+                if (errors.isEmpty()) setup.run(target) else emptyList()
+            }
+        } finally {
+            setup.forget()
+        }
+    }
+
+    private fun error(element: PsiElement, message: String): List<String> {
+        val start = getLineAndColumnRangeInPsiFile(element.containingFile, element.textRange).start
+        return listOf(start.line.toString(), start.column.toString(), message)
+    }
 
     private fun create(request: Request): Setup {
         val plugins = plugins(request)
@@ -204,6 +223,7 @@ private class PluginLoader(
 private class Slot(
     key: String
 ) : Place(key) {
+    val turn = ReentrantLock(true)
     private val changing = ReentrantLock()
     private var setup: Setup? = null
 

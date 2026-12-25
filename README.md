@@ -96,12 +96,11 @@ flowchart TB
         HTTP["Loopback HTTP"]
         SOCK["Unix socket"]
         GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
-        SCHED["Scheduler<br/>cached results, identical requests share one run"]
-        POOL["Pool<br/>one job at a time per compiler session"]
+        SCHED["Scheduler<br/>cached results, identical requests share one run,<br/>a virtual thread per run"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
             SP["Spotless bridge<br/>the build's own steps and libraries"]
-            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions"]
-            LI["lint bridge<br/>cached compiler sessions"]
+            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions,<br/>one run in each at a time"]
+            LI["lint bridge<br/>cached compiler sessions,<br/>one run in each at a time"]
             BU["buf<br/>the build's executable,<br/>one process per run"]
         end
         WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
@@ -127,11 +126,10 @@ flowchart TB
     GUIDE --> LOG
     SCHED --> LOG
     SCHED --> CACHE
-    SCHED --> POOL
-    POOL --> SP
-    POOL --> DT
-    POOL --> LI
-    POOL --> BU
+    SCHED --> SP
+    SCHED --> DT
+    SCHED --> LI
+    SCHED --> BU
     SP --> WS
     DT --> WS
     LI --> WS

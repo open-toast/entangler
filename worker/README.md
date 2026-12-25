@@ -2,6 +2,8 @@
 
 One JVM per machine, shared by every agent session and every checkout. `Main.kt` wires together the parts below. Commands and settings are in [bin](../bin/README.md); how the Gradle build is read is in [sync](../sync/README.md).
 
+Every task the worker starts runs on its own virtual thread: a connection, an analysis, a sync, the result store's writes. Where something cannot be shared, such as a compiler session, a lock makes its users take turns, and a thread that is waiting holds no processor.
+
 ## Transport: `transport`
 
 | Entry | Used by |
@@ -63,9 +65,8 @@ A command that asks for one anyway still runs unchanged. The reply adds what the
 
 | Part | What it does |
 |---|---|
-| `Scheduler` | Plans each analyzer that covers the file, in the order `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`. Identical requests share one run |
-| `Pool` | A fixed-size Java executor that runs jobs oldest first, never two of one lane at once |
-| Lanes | A lane is state that only one job may use at a time: each detekt type-resolution setup and each lint environment is one. Syntax-only detekt and Spotless have none, and buf starts a process per run. The stock entry points, used after a bridge fails, run one at a time per analyzer |
+| `Scheduler` | Plans each analyzer that covers the file, in the order `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`, and starts a thread for each run. Identical requests share one run |
+| Turns | A cached compiler session serves one run at a time, in the order the runs asked. detekt's bridge locks each type-resolution setup. Lint's bridge locks each environment, and the worker locks the tree of files it keeps for that environment. Syntax-only detekt and Spotless run side by side, and buf starts a process per run |
 
 A result is keyed by a hash of the worker build, the analyzer, its planned inputs (jars, rules, configuration, baseline and classpath), the file's relative path and its content, so worktrees with the same inputs share results. Caffeine keeps 4,000 results in memory in front of a SQLite store of at most 200,000 rows. Writes are batched on their own thread, reads borrow a connection, and failed results are not stored.
 
@@ -73,7 +74,7 @@ A result is keyed by a hash of the worker build, the analyzer, its planned input
 
 `Loaders` gives each tool classpath its own URL class loader with the platform loader as its parent. The two detekt modes share one. An analysis holds its loader while it runs. Each analyzer keeps the two classpaths it used last, and older loaders are closed once nothing holds them.
 
-A bridge is a class inside the tool's loader that the worker calls through [bridge-protocol](../bridge-protocol/README.md): [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. If the detekt or lint bridge fails, the analyzer falls back to the tool's stock entry point, and `verify` runs both and compares them.
+A bridge is a class inside the tool's loader that the worker calls through [bridge-protocol](../bridge-protocol/README.md): [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails is logged, and that analyzer says nothing about the file.
 
 | Cached compiler state | Keyed by |
 |---|---|
@@ -122,7 +123,7 @@ Paths are relative to the installation.
 | `var/cache/results.sqlite` | Stored results, encoded with protokt. Unused rows expire after `ENTANGLER_RESULT_DAYS` |
 | `var/cache/lint/` | Lint's own cache |
 | `var/metrics/metrics.sqlite` | Metrics |
-| `var/log/worker.log` | Starts, errors, bridge fallbacks, syncs and fetches |
+| `var/log/worker.log` | Starts, errors, syncs and fetches |
 | `var/log/worker.out` | Output of the JVM and the analyzers |
 | `var/log/sync.log`, `var/log/fetch.log` | Gradle's output from syncs and analyzer fetches |
 | `var/log/events.jsonl`, `var/log/events.1.jsonl` | The event log and the one before it. It rotates at 64 MB |
@@ -154,13 +155,13 @@ That merges the last six hours and prints count, mean, p50, p90, p99 and maximum
 | Series | What it measures |
 |---|---|
 | `hook µs` by harness and event | Time inside the worker for a hook, without transport or process starts |
-| `analysis µs` by analyzer, outcome and whether the compiler session was cached | Analyzer run time, including building a compiler session |
+| `analysis µs` by analyzer, outcome and whether the compiler session was cached | Analyzer run time, including building a compiler session and waiting its turn for one |
 | `plan µs` by analyzer | Working out an analyzer's inputs before it runs |
-| `wait for a thread µs` by analyzer | Time queued |
+| `wait for a thread µs` by analyzer | Time from the request until the run's thread started |
 | `requests` by analyzer and source | Whether an answer came from memory, a shared run, disk or a new run, or was skipped |
 | `sessions built` by analyzer and reason | Why a compiler session was built: `first use`, `inputs changed`, `closed idle` or `evicted` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the reply after an edit |
-| `gap before a check ms`, `jobs waiting at a check` | How idle or how backed up the worker was |
+| `gap before a check ms`, `jobs under way at a check` | How idle or how busy the worker was |
 | `sessions active within a minute`, `content bytes` | Load |
 | `tree state after a shell command µs`, `tree state at stop µs` | Git scanning |
 | `findings told` by analyzer | Findings reported per event |
@@ -193,7 +194,7 @@ sqlite3 -readonly var/metrics/metrics.sqlite \
 | Git operations | During an unfinished merge, rebase, cherry-pick or revert, shell changes are not picked up and Gradle tasks get no note |
 | Classpaths | Sibling source files that have not been compiled are not passed to the analyzers, so a file that uses one gets degraded type-aware results |
 | Rebuilds | A recompilation that changes only Java is noticed when the module's jar is rebuilt |
-| Lint | A detector that reads the module directory sees a one-file project. Java files go through lint's stock entry point |
+| Lint | A detector that reads the module directory sees a one-file project. Java files are not covered |
 | Not covered | Lint on XML resources, compilation and tests |
 
 [Sync](../sync/README.md#limits) has its own limits, and the [performance record](../bench/README.md#what-is-left) lists what is still slow.

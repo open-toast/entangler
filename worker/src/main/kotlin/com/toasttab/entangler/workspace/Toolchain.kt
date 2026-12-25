@@ -63,7 +63,7 @@ internal class Toolchain(
         }
         if (fetching.add(name)) {
             log("fetching ${tool.key} $version")
-            Thread.ofPlatform().daemon(true).start {
+            Thread.ofVirtual().start {
                 val command = listOf(home.root.resolve("gradlew").toString(), "-q", ":tools:fetch", "-P${tool.key}.version=$version")
                 val exit =
                     runCatching {

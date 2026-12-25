@@ -7,7 +7,6 @@ import com.toasttab.entangler.engine.Analyzer
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
-import com.toasttab.entangler.engine.Pool
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
@@ -24,6 +23,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -76,7 +76,7 @@ class GuidanceTest {
             analyzers = listOf(Marked(wirings)),
             cache = ResultCache(null, 100) { _, _ -> },
             buildStamp = "",
-            pool = Pool("analysis", 2) { _, _ -> },
+            executor = Executors.newVirtualThreadPerTaskExecutor(),
             metrics = metrics,
             history = SessionHistory(60_000, System::currentTimeMillis),
             onError = { _, _ -> },
