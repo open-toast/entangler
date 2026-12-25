@@ -1,5 +1,7 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.bridge.protocol.DetektProtocol
+import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
@@ -78,61 +80,47 @@ internal class DetektAnalyzer(
     }
 
     override fun trim(idle: Duration, keep: Int) {
-        loaders.ask(
-            BRIDGE,
-            mapOf(
-                "command" to "trim",
-                "full" to full,
-                "idle" to idle,
-                "keep" to if (full) keep else LIGHT_SETUP_LIMIT
-            )
-        )
+        loaders.ask(BRIDGE) { it.trim(full, idle, if (full) keep else LIGHT_SETUP_LIMIT) }
     }
 
     override fun kept(): String =
-        "${loaders.ask(BRIDGE, mapOf("command" to "count", "full" to full)).sumOf { it["count"] as Int }} sessions"
+        "${loaders.ask(BRIDGE) { it.count(full) }.sum()} sessions"
 
     private fun bridge(inputs: Inputs): Verdict {
         val target = inputs.target
         val classpath = inputs.classpath
         val request =
-            mapOf(
-                "setup" to inputs.setup,
-                "limit" to if (full) host.settings.sessionLimit else LIGHT_SETUP_LIMIT,
-                "full" to full,
-                "basePath" to target.worktree.root.toString(),
-                "configs" to inputs.configs.map { it.toString() },
-                "buildUponDefaultConfig" to inputs.buildUponDefaultConfig,
-                "plugins" to inputs.plugins.map { it.toString() },
-                "pluginsName" to host.disk.identity(inputs.plugins),
-                "classpath" to classpath?.let { (it.boot + it.entries).map(Path::toString) }.orEmpty(),
-                "friends" to classpath?.friends.orEmpty().map { it.toString() },
-                "jvmTarget" to inputs.jvmTarget,
-                "relPath" to target.relPath,
-                "content" to target.content,
-                "baseline" to inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
+            DetektRequest(
+                setup = inputs.setup,
+                limit = if (full) host.settings.sessionLimit else LIGHT_SETUP_LIMIT,
+                full = full,
+                basePath = target.worktree.root.toString(),
+                relPath = target.relPath,
+                content = target.content,
+                configs = inputs.configs.map { it.toString() },
+                buildUponDefaultConfig = inputs.buildUponDefaultConfig,
+                plugins = inputs.plugins.map { it.toString() },
+                pluginsName = host.disk.identity(inputs.plugins),
+                classpath = classpath?.let { (it.boot + it.entries).map(Path::toString) }.orEmpty(),
+                friends = classpath?.friends.orEmpty().map { it.toString() },
+                jvmTarget = inputs.jvmTarget,
+                baseline = inputs.baseline?.let { host.baselines.detekt(it, target.fileName).toString() },
             )
-        val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE, request) }
+        val reply = loaders.use(inputs.toolStamp, inputs.toolClasspath) { it.ask(BRIDGE) { bridge -> bridge.analyze(request) } }
         val findings =
-            (reply["issues"] as List<*>).map { it as List<*> }
-                .filter { it[4] == "Error" && it[5] == "false" }
-                .map { Finding(id, it[0] as String, it[1] as String, (it[2] as String).toInt(), (it[3] as String).toInt()) }
+            reply.issues.filter { it.severity == "Error" && !it.suppressed }
+                .map { Finding(id, it.rule, it.message, it.line, it.column) }
                 .sortedWith(FINDING_ORDER)
-        val errors = (reply["errors"] as List<*>).map { it as List<*> }
-        val cold = reply["reused"] == false
-        if (errors.isEmpty()) {
-            return Verdict(Outcome.OK, findings, cold = cold)
-        }
-        val first = errors.first()
+        val first = reply.errors.firstOrNull() ?: return Verdict(Outcome.OK, findings, cold = !reply.reused)
         return Verdict(
             Outcome.DEGRADED,
             findings,
-            "${errors.size} compiler errors, first at ${first[0]}:${first[1]} ${first[2].toString().take(160)}",
-            cold
+            "${reply.errors.size} compiler errors, first at ${first.line}:${first.column} ${first.message.take(160)}",
+            !reply.reused
         )
     }
 }
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
-private const val BRIDGE = "com.toasttab.entangler.bridge.detekt.DetektBridge"
+private val BRIDGE = BridgeClass(DetektProtocol::class.java, "com.toasttab.entangler.bridge.detekt.DetektBridge")
 private const val LIGHT_SETUP_LIMIT = 4

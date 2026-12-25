@@ -1,9 +1,6 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.Disk
-import com.toasttab.entangler.bridge.Bridge
-import com.toasttab.entangler.bridge.Reply
-import com.toasttab.entangler.bridge.Request
 import com.toasttab.entangler.sha256
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -19,17 +16,21 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.writeText
 
+internal class BridgeClass<B : Any>(
+    val protocol: Class<B>,
+    val name: String
+)
+
 internal class Hosted(
     val loader: URLClassLoader,
     @Volatile var usedAt: Long
 ) : AutoCloseable {
     val users = AtomicInteger()
-    private val bridges = ConcurrentHashMap<String, Bridge>()
+    private val bridges = ConcurrentHashMap<String, Any>()
 
-    @Suppress("UNCHECKED_CAST")
-    fun ask(className: String, request: Request): Reply =
+    fun <B : Any, T> ask(bridge: BridgeClass<B>, call: (B) -> T): T =
         withContextLoader(loader) {
-            bridges.computeIfAbsent(className) { loader.loadClass(it).getDeclaredConstructor().newInstance() as Bridge }.apply(request)
+            call(bridge.protocol.cast(bridges.computeIfAbsent(bridge.name) { loader.loadClass(it).getDeclaredConstructor().newInstance() }))
         }
 
     override fun close() {
@@ -52,7 +53,7 @@ internal class Loaders(
     fun borrow(name: String, classpath: List<Path>): Hosted {
         val request = requests.incrementAndGet()
         return loaders.compute(name) { _, kept ->
-            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()), request))
+            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ProtocolParent), request))
                 .also {
                     it.users.incrementAndGet()
                     it.usedAt = request
@@ -82,16 +83,25 @@ internal class Loaders(
         }
     }
 
-    fun ask(className: String, request: Request): List<Reply> =
+    fun <B : Any, T : Any> ask(bridge: BridgeClass<B>, call: (B) -> T): List<T> =
         loaders.entries.sortedBy { it.value.usedAt }.mapNotNull { (name, _) ->
             val hosted = loaders.computeIfPresent(name) { _, kept -> kept.also { it.users.incrementAndGet() } } ?: return@mapNotNull null
             try {
-                hosted.ask(className, request)
+                hosted.ask(bridge, call)
             } finally {
                 release(hosted)
             }
         }
 }
+
+private object ProtocolParent : ClassLoader(getPlatformClassLoader()) {
+    private val worker = ProtocolParent::class.java.classLoader
+
+    override fun loadClass(name: String, resolve: Boolean): Class<*> =
+        if (name.startsWith(PROTOCOL_PACKAGE)) worker.loadClass(name) else super.loadClass(name, resolve)
+}
+
+private const val PROTOCOL_PACKAGE = "com.toasttab.entangler.bridge.protocol."
 
 internal inline fun <T> withContextLoader(loader: ClassLoader, block: () -> T): T {
     val thread = Thread.currentThread()

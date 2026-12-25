@@ -3,15 +3,17 @@ package com.toasttab.entangler.bridge.detekt
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.util.PsiTreeUtil
-import com.toasttab.entangler.bridge.Bridge
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
 import com.toasttab.entangler.bridge.RebuiltJars
-import com.toasttab.entangler.bridge.Reply
-import com.toasttab.entangler.bridge.Request
 import com.toasttab.entangler.bridge.kotlinFile
+import com.toasttab.entangler.bridge.protocol.CompileError
+import com.toasttab.entangler.bridge.protocol.DetektIssue
+import com.toasttab.entangler.bridge.protocol.DetektProtocol
+import com.toasttab.entangler.bridge.protocol.DetektReply
+import com.toasttab.entangler.bridge.protocol.DetektRequest
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer
@@ -49,26 +51,15 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A bridge to detekt that analyzes in-memory files and reuses compiler sessions across requests. A setup without type resolution can
- * handle concurrent requests. With type resolution, each setup handles one request at a time.
+ * A bridge to detekt that analyzes in-memory files and reuses compiler sessions across requests. A setup without type resolution
+ * can handle concurrent requests. With type resolution, each setup handles one request at a time.
  *
  * Each request identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
  * compiler session. Later requests add only their files. Detekt runs the rules, applies suppressions and path filters, and matches
  * findings against the baseline.
- *
- * Request keys include `setup`, `limit` (how many setups of this kind to keep), `full`, `basePath`, `configs`,
- * `buildUponDefaultConfig`, `plugins` (rule jars), `pluginsName` (identifies the contents of those jars), `classpath`, `friends`,
- * `jvmTarget` (omit to use detekt's own target), `relPath`, `content` and `baseline`.
- *
- * The reply contains `issues` (rule, message, line, column, severity and suppressed), `errors` (line, column and message for the file's
- * syntax error or each of its compiler errors) and `reused` (whether an earlier request built the setup). With type resolution, the
- * bridge reports no issues if the file has errors.
- *
- * Set `command` to `trim` to close setups of the kind selected by `full` that have been idle for `idle`. If more than `keep` remain,
- * the bridge closes the least recently used ones first. Set `command` to `count` to get the number of live setups of that kind.
  */
 class DetektBridge :
-    Bridge,
+    DetektProtocol,
     AutoCloseable {
     private val lightSlots = Places(InstantSource.system(), ::dispose)
     private val fullSlots = Places(InstantSource.system(), ::dispose)
@@ -78,25 +69,24 @@ class DetektBridge :
         EventThread.retire()
     }
 
-    override fun apply(request: Request): Reply =
-        when (request["command"]) {
-            "trim" -> mapOf("closed" to slots(request).trim(request["idle"] as Duration, request["keep"] as Int))
-            "count" -> mapOf("count" to slots(request).all().size)
-            else -> analyze(request)
-        }
+    override fun trim(full: Boolean, idle: Duration, keep: Int): Int =
+        slots(full).trim(idle, keep)
+
+    override fun count(full: Boolean): Int =
+        slots(full).all().size
 
     override fun close() {
         lightSlots.close()
         fullSlots.close()
     }
 
-    private fun slots(request: Request): Places<Slot> =
-        if (request["full"] == true) fullSlots else lightSlots
+    private fun slots(full: Boolean): Places<Slot> =
+        if (full) fullSlots else lightSlots
 
-    private fun analyze(request: Request): Reply {
-        val slots = slots(request)
-        val slot = slots.enter(request.text("setup")) { Slot(request.text("setup")) }
-        val turn = slot.turn.takeIf { request["full"] == true }
+    override fun analyze(request: DetektRequest): DetektReply {
+        val slots = slots(request.full)
+        val slot = slots.enter(request.setup) { Slot(request.setup) }
+        val turn = slot.turn.takeIf { request.full }
         turn?.lock()
         try {
             var reused = true
@@ -105,11 +95,11 @@ class DetektBridge :
                     reused = false
                     create(request)
                 }
-            val target = setup.file(request.text("relPath"), request.text("content"))
-            val errors = mutableListOf<List<String>>()
+            val target = setup.file(request.relPath, request.content)
+            val errors = mutableListOf<CompileError>()
             val issues = if (setup.full) typed(setup, target, errors) else setup.run(target)
-            val kept = request["baseline"]?.let { BaselineResultMapping().filterByBaseline(Path.of(it.toString()), issues) } ?: issues
-            return mapOf("issues" to kept.map(::describe), "errors" to errors, "reused" to reused)
+            val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
+            return DetektReply(kept.map(::describe), errors, reused)
         } catch (failure: Throwable) {
             if (turn == null) {
                 slots.drop(slot)
@@ -119,11 +109,11 @@ class DetektBridge :
             throw failure
         } finally {
             turn?.unlock()
-            slots.leave(slot, (request["limit"] as? Int) ?: DEFAULT_LIMIT)
+            slots.leave(slot, request.limit)
         }
     }
 
-    private fun typed(setup: Setup, target: KtFile, errors: MutableList<List<String>>): List<Issue> {
+    private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>): List<Issue> {
         PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
             errors += error(it, it.errorDescription)
             return emptyList()
@@ -141,15 +131,15 @@ class DetektBridge :
         }
     }
 
-    private fun error(element: PsiElement, message: String): List<String> {
+    private fun error(element: PsiElement, message: String): CompileError {
         val start = getLineAndColumnRangeInPsiFile(element.containingFile, element.textRange).start
-        return listOf(start.line.toString(), start.column.toString(), message)
+        return CompileError(start.line, start.column, message)
     }
 
-    private fun create(request: Request): Setup {
+    private fun create(request: DetektRequest): Setup {
         val plugins = plugins(request)
         try {
-            RebuiltJars.forget(request.texts("classpath"))
+            RebuiltJars.forget(request.classpath)
             return Setup(request, plugins)
         } catch (failure: Throwable) {
             forget(plugins)
@@ -157,12 +147,12 @@ class DetektBridge :
         }
     }
 
-    private fun plugins(request: Request): PluginLoader? {
-        val jars = request.texts("plugins")
+    private fun plugins(request: DetektRequest): PluginLoader? {
+        val jars = request.plugins
         if (jars.isEmpty()) {
             return null
         }
-        return pluginLoaders.compute(request.text("pluginsName")) { name, loader ->
+        return pluginLoaders.compute(request.pluginsName) { name, loader ->
             (
                 loader ?: PluginLoader(
                     name,
@@ -200,14 +190,14 @@ class DetektBridge :
         }
     }
 
-    private fun describe(issue: Issue): List<String> =
-        listOf(
+    private fun describe(issue: Issue): DetektIssue =
+        DetektIssue(
             issue.ruleInstance.id,
             issue.message,
-            issue.location.source.line.toString(),
-            issue.location.source.column.toString(),
+            issue.location.source.line,
+            issue.location.source.column,
             issue.severity.name,
-            issue.suppressReasons.isNotEmpty().toString(),
+            issue.suppressReasons.isNotEmpty(),
         )
 }
 
@@ -237,18 +227,18 @@ private class Slot(
 }
 
 private class Setup(
-    request: Request,
+    request: DetektRequest,
     val plugins: PluginLoader?
 ) : AutoCloseable {
-    val full = request["full"] == true
-    private val base = Path.of(request.text("basePath"))
+    val full = request.full
+    private val base = Path.of(request.basePath)
     private val mode = if (full) AnalysisMode.Full else AnalysisMode.Light
     private val settings: ProcessingSettings
     private val rules: List<RuleDescriptor>
     private val module: KaSourceModule
 
     init {
-        val friends = request.texts("friends")
+        val friends = request.friends
         val ruleLoader = plugins?.loader
         val spec =
             ProcessingSpec {
@@ -261,8 +251,8 @@ private class Setup(
                     analysisMode = mode
                 }
                 config {
-                    useDefaultConfig = request["buildUponDefaultConfig"] == true
-                    configPaths = request.texts("configs").map(Path::of)
+                    useDefaultConfig = request.buildUponDefaultConfig
+                    configPaths = request.configs.map(Path::of)
                 }
                 extensions {
                     if (ruleLoader != null) {
@@ -270,8 +260,8 @@ private class Setup(
                     }
                 }
                 compiler {
-                    (request["jvmTarget"] as? String)?.let { jvmTarget = it }
-                    classpath = request.texts("classpath").map(Path::of)
+                    request.jvmTarget?.let { jvmTarget = it }
+                    classpath = request.classpath.map(Path::of)
                     freeCompilerArgs = if (friends.isEmpty()) emptyList() else listOf("-Xfriend-paths=${friends.joinToString(",")}")
                 }
             }
@@ -310,12 +300,6 @@ private class Setup(
     }
 }
 
-private fun Request.text(key: String): String =
-    this[key] as String
-
-private fun Request.texts(key: String): List<String> =
-    (this[key] as? List<*>).orEmpty().map { it as String }
-
 private val WORKAROUND_CONFIGURATION =
     Class.forName("dev.detekt.core.tooling.ProcessingSpecSettingsBridgeKt")
         .getDeclaredMethod("workaroundConfiguration", ProcessingSpec::class.java, Config::class.java)
@@ -323,8 +307,6 @@ private val WORKAROUND_CONFIGURATION =
 
 private val ENVIRONMENT =
     ProcessingSettings::class.java.getDeclaredField("environmentAware").apply { isAccessible = true }
-
-private const val DEFAULT_LIMIT = 4
 
 /** Analyzing one file against its module's compiled classes can make a sealed class and its subclass appear to belong to different modules. */
 private val ONE_FILE_ERRORS = setOf("SEALED_INHERITOR_IN_DIFFERENT_MODULE")

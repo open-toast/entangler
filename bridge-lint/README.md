@@ -6,21 +6,6 @@ Runs lint's own command-line flow on one Kotlin file and keeps its compiler envi
 
 ## Protocol
 
-Requests and replies follow [bridge-protocol](../bridge-protocol/README.md).
-
-| Request keys | Values |
-|---|---|
-| `args` | Lint's arguments (`List<String>`) |
-| `environment`, `limit` | Compiler environment ID (`String`) and how many to keep (`Int`) |
-| `empty` | Path to an existing empty directory (`String`) |
-| `path`, `content` | The file's path as the lint project lists it, and its source (`String`) |
-
-| Reply keys | Values |
-|---|---|
-| `exit` | Lint's exit code (`Int`) |
-| `reused` | Whether an earlier run built the environment (`Boolean`) |
-| `served` | Whether lint analyzed the in-memory content (`Boolean`). The worker rejects a reply where it is false |
-
-A request with `command=trim`, `idle: Duration` and `keep: Int` closes idle environments, then the least recently used beyond `keep`, and replies with `closed: Int`. `command=count` replies with `count: Int`.
+The bridge implements `LintProtocol` from [bridge-protocol](../bridge-protocol/README.md), which documents the request and the reply. The worker rejects a reply that says lint did not analyze the content it was given.
 
 The compiler helpers this bridge shares with detekt are in [bridge-shared](../bridge-shared/README.md).

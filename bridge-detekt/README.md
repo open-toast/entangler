@@ -8,26 +8,6 @@ Runs detekt on a Kotlin file held in memory, and keeps the rules, plugin class l
 
 ## Protocol
 
-Requests and replies follow [bridge-protocol](../bridge-protocol/README.md).
-
-| Request keys | Values |
-|---|---|
-| `setup`, `limit`, `full` | Setup ID (`String`), how many setups to keep (`Int`), type resolution (`Boolean`) |
-| `basePath`, `relPath`, `content` | Checkout path, the file's relative path and its source (`String`) |
-| `configs`, `buildUponDefaultConfig` | Config paths (`List<String>`) and whether they build on detekt's defaults (`Boolean`) |
-| `plugins`, `pluginsName` | Rule jar paths (`List<String>`) and a hash of their content (`String`) |
-| `classpath`, `friends`, `jvmTarget` | Dependency and friend paths (`List<String>`), JVM target (`String`, nullable) |
-| `baseline` | Baseline path (`String`, nullable) |
-
-| Reply keys | Values |
-|---|---|
-| `issues` | Rows of strings: rule, message, line, column, severity, suppressed |
-| `errors` | Rows of strings: line, column and message of the syntax error or of each compiler error |
-| `reused` | Whether an earlier request built this setup (`Boolean`) |
+The bridge implements `DetektProtocol` from [bridge-protocol](../bridge-protocol/README.md), which documents the request and the reply.
 
 The worker reports issues of severity `Error` that are not suppressed, and marks the result degraded when there are compiler errors. The baseline is applied on every request. Sibling source files cannot be passed in.
-
-| Maintenance request | Reply |
-|---|---|
-| `command=trim`, `full`, `idle: Duration`, `keep: Int` | `closed: Int`. Closes idle setups, then the least recently used beyond `keep` |
-| `command=count`, `full` | `count: Int`, the setups kept for that mode |

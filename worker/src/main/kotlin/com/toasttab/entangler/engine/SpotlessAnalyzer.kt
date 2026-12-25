@@ -1,5 +1,9 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.bridge.protocol.SpotlessFormatted
+import com.toasttab.entangler.bridge.protocol.SpotlessProtocol
+import com.toasttab.entangler.bridge.protocol.SpotlessRequest
+import com.toasttab.entangler.bridge.protocol.SpotlessUnreadable
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.SpotlessFormat
 import com.toasttab.entangler.workspace.StepState
@@ -136,34 +140,32 @@ internal class SpotlessAnalyzer(
 
     private fun run(setup: Setup, format: Format, target: Target, content: String, copy: Path?): Result {
         val request =
-            mapOf(
-                "content" to content,
-                "path" to target.real.toString(),
-                "root" to target.worktree.root.toString(),
-                "ending" to format.ending,
-                "steps" to
-                    format.steps.map {
-                        mapOf(
-                            "name" to it.name,
-                            "id" to it.id,
-                            "bytes" to it.state.bytes,
-                            "local" to it.local,
-                            "file" to copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString(),
-                        )
-                    },
+            SpotlessRequest(
+                content = content,
+                path = target.real.toString(),
+                root = target.worktree.root.toString(),
+                ending = format.ending,
+                steps =
+                format.steps.map {
+                    SpotlessRequest.Step(it.name, it.id, it.state.bytes, it.local, copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString())
+                },
             )
-        val reply = loaders.use(setup.loader, setup.loaded) { it.ask(BRIDGE, request) }
-        (reply["unable"] as String?)?.let { return Result(content, emptyList(), "Spotless's ${format.name} format could not be read: $it") }
-        (reply["failed"] as List<*>).firstOrNull()?.let { it as List<*> }?.let {
-            return Result(content, emptyList(), "Spotless's ${it[0]} step could not work on the file: ${(it[1] as String).take(SHOWN_LENGTH)}")
-        }
-        val formatted = reply["content"] as String
-        val lints =
-            (reply["lints"] as List<*>).map { it as List<*> }.map {
-                Finding(id, it[2] as String, it[3] as String, (it[1] as String).toInt().coerceAtLeast(0), 0)
+        val reply =
+            when (val answer = loaders.use(setup.loader, setup.loaded) { it.ask(BRIDGE) { bridge -> bridge.format(request) } }) {
+                is SpotlessUnreadable -> return Result(
+                    content,
+                    emptyList(),
+                    "Spotless's ${format.name} format could not be read: ${answer.reason}"
+                )
+
+                is SpotlessFormatted -> answer
             }
-        val steps = (reply["changed"] as List<*>).joinToString(", ")
-        return Result(formatted, lints + listOfNotNull(unformatted(content, formatted, steps)), null)
+        reply.failed.firstOrNull()?.let {
+            return Result(content, emptyList(), "Spotless's ${it.step} step could not work on the file: ${it.reason.take(SHOWN_LENGTH)}")
+        }
+        val lints = reply.lints.map { Finding(id, it.code, it.detail, it.line.coerceAtLeast(0), 0) }
+        val steps = reply.changed.joinToString(", ")
+        return Result(reply.content, lints + listOfNotNull(unformatted(content, reply.content, steps)), null)
     }
 
     private fun unformatted(content: String, formatted: String, steps: String): Finding? =
@@ -196,7 +198,7 @@ internal class SpotlessAnalyzer(
         skip("steps", "the synced model does not hold the Spotless step $state: run bin/entangle sync")
 }
 
-private const val BRIDGE = "com.toasttab.entangler.bridge.spotless.SpotlessBridge"
+private val BRIDGE = BridgeClass(SpotlessProtocol::class.java, "com.toasttab.entangler.bridge.spotless.SpotlessBridge")
 private const val BRIDGE_JAR = "bridge-spotless.jar"
 
 private val BESIDE = listOf("kotlin-stdlib-", "slf4j-api-", "slf4j-nop-")

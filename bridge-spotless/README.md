@@ -12,27 +12,6 @@ Step instances are pooled by step, checkout and the files the step refers to the
 
 ## Protocol
 
-Requests and replies follow [bridge-protocol](../bridge-protocol/README.md).
-
-| Request keys | Values |
-|---|---|
-| `content`, `path`, `root` | The new content, the file's real path and the checkout path (`String`) |
-| `ending` | The line ending to return (`String`) |
-| `steps` | The steps in order, each a map as below |
-
-| Step keys | Values |
-|---|---|
-| `name`, `id` | Step name and a hash of its serialized state (`String`) |
-| `bytes` | The serialized step (`ByteArray`) |
-| `local` | Paths relative to the checkout, mapped to the absolute paths to use (`Map<String, String>`) |
-| `file` | For a step that reads the disk: the path of a copy of the content, used instead of `path` |
-
-| Reply keys | Values |
-|---|---|
-| `content` | The final content (`String`) |
-| `changed` | Names of the steps that rewrote it (`List<String>`) |
-| `lints` | Rows of strings: step, line, code, detail |
-| `failed` | Rows of strings: step, reason |
-| `unable` | Sent alone: why a step could not be read back (`String`) |
+The bridge implements `SpotlessProtocol` from [bridge-protocol](../bridge-protocol/README.md), which documents the request and the reply.
 
 Two steps need the disk. Spotless's buf step ignores the content it is given and reads the path, so the worker gives it a copy. Spotless's ktlint step needs the real file to exist. It also stops at the first lint it cannot fix and drops its own fixes, while the other steps still apply theirs.

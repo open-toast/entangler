@@ -72,9 +72,9 @@ A result is keyed by a hash of the worker build, the analyzer, its planned input
 
 ### Class loaders and bridges
 
-`Loaders` gives each tool classpath its own URL class loader with the platform loader as its parent. The two detekt modes share one. An analysis holds its loader while it runs. Each analyzer keeps the two classpaths it used last, and older loaders are closed once nothing holds them.
+`Loaders` gives each tool classpath its own URL class loader. Its parent has the JDK's classes and those of [bridge-protocol](../bridge-protocol/README.md), so a tool sees nothing else of the worker. The two detekt modes share one. An analysis holds its loader while it runs. Each analyzer keeps the two classpaths it used last, and older loaders are closed once nothing holds them.
 
-A bridge is a class inside the tool's loader that the worker calls through [bridge-protocol](../bridge-protocol/README.md): [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails says nothing about the file. The failure goes to `worker.log` with the file's path and to the event log with the event it belonged to, neither with the file's content, and `bin/entangle report` lists the failures.
+A bridge is a class inside the tool's loader that implements its analyzer's interface from bridge-protocol: [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails says nothing about the file. The failure goes to `worker.log` with the file's path and to the event log with the event it belonged to, neither with the file's content, and `bin/entangle report` lists the failures.
 
 | Cached compiler state | Keyed by |
 |---|---|

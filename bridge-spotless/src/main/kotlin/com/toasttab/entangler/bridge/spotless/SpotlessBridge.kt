@@ -4,9 +4,13 @@ import com.diffplug.spotless.FormatterStep
 import com.diffplug.spotless.LineEnding
 import com.diffplug.spotless.Lint
 import com.diffplug.spotless.SpotlessCache
-import com.toasttab.entangler.bridge.Bridge
-import com.toasttab.entangler.bridge.Reply
-import com.toasttab.entangler.bridge.Request
+import com.toasttab.entangler.bridge.protocol.SpotlessFailure
+import com.toasttab.entangler.bridge.protocol.SpotlessFormatted
+import com.toasttab.entangler.bridge.protocol.SpotlessLint
+import com.toasttab.entangler.bridge.protocol.SpotlessProtocol
+import com.toasttab.entangler.bridge.protocol.SpotlessReply
+import com.toasttab.entangler.bridge.protocol.SpotlessRequest
+import com.toasttab.entangler.bridge.protocol.SpotlessUnreadable
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -18,19 +22,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /**
  * A formatter that runs the steps of one Spotless format in the order configured by the build. It uses the build's version of
  * Spotless and deserializes the steps saved during sync. Calls may overlap.
- *
- * Each request supplies `content`, the file's real `path`, the checkout `root`, the output line ending (`ending`) and the
- * ordered `steps`. Each step includes its `name`, `id`, serialized `bytes` from sync and a `local` map from checkout-relative
- * paths to replacement files. For steps that read from disk instead of using the supplied content, `file` points to a copy of
- * the content to read in place of `path`.
- *
- * The reply includes the formatted `content`, the names of steps that changed it (`changed`), uncorrected findings (`lints`) and
- * steps that could not process the content (`failed`). Each lint gives the step, line in the formatted content, code and detail.
- * Each failure gives the step and reason. If a step cannot be deserialized, the reply contains only `unable`, which explains
- * why.
  */
 class SpotlessBridge :
-    Bridge,
+    SpotlessProtocol,
     AutoCloseable {
     private class Asked(
         val name: String,
@@ -41,31 +35,28 @@ class SpotlessBridge :
 
     private val idle = ConcurrentHashMap<String, ConcurrentLinkedQueue<FormatterStep>>()
 
-    override fun apply(request: Request): Reply {
-        val root = request["root"] as String
+    override fun format(request: SpotlessRequest): SpotlessReply {
         val asked = mutableListOf<Asked>()
         try {
-            for (described in request["steps"] as List<*>) {
-                val step = described as Map<*, *>
-                val local = (step["local"] as Map<*, *>).entries.associate { (inside, place) -> inside as String to place as String }
-                val key = "${step["id"]}|$root|$local"
+            for (step in request.steps) {
+                val key = "${step.id}|${request.root}|${step.local}"
                 val thawed =
                     try {
-                        idle[key]?.poll() ?: thaw(step["bytes"] as ByteArray, root, local)
+                        idle[key]?.poll() ?: thaw(step.bytes, request.root, step.local)
                     } catch (failure: Exception) {
-                        return mapOf("unable" to "${step["name"]}: $failure")
+                        return SpotlessUnreadable("${step.name}: $failure")
                     } catch (failure: LinkageError) {
-                        return mapOf("unable" to "${step["name"]}: $failure")
+                        return SpotlessUnreadable("${step.name}: $failure")
                     }
-                asked += Asked(step["name"] as String, key, thawed, (step["file"] as String?)?.let(::File))
+                asked += Asked(step.name, key, thawed, step.file?.let(::File))
             }
-            return run(asked, request["content"] as String, File(request["path"] as String), request["ending"] as String)
+            return run(asked, request.content, File(request.path), request.ending)
         } finally {
             asked.forEach(::keep)
         }
     }
 
-    private fun run(asked: List<Asked>, original: String, file: File, ending: String): Reply {
+    private fun run(asked: List<Asked>, original: String, file: File, ending: String): SpotlessReply {
         var content = LineEnding.toUnix(original)
         val saw = mutableListOf<String>()
         val thrown = mutableListOf<Throwable?>()
@@ -84,24 +75,19 @@ class SpotlessBridge :
                     unlessFatal(failure)
                 }
         }
-        val lints = mutableListOf<List<String>>()
-        val failed = mutableListOf<List<String>>()
+        val lints = mutableListOf<SpotlessLint>()
+        val failed = mutableListOf<SpotlessFailure>()
         asked.forEachIndexed { index, one ->
             val first = thrown[index]
             val handed = one.file ?: file
             val failure = if (first == null || saw[index] == content) first else again(one.step, content, handed)
             val told = if (first == null) reported(one.step, content, handed) else failure?.let(::lintsOf)
             when {
-                told != null -> told.forEach { lints += listOf(one.name, it.lineStart.toString(), it.shortCode, it.detail.replace('\n', ' ')) }
-                failure != null -> failed += listOf(one.name, failure.toString().lineSequence().first())
+                told != null -> told.forEach { lints += SpotlessLint(one.name, it.lineStart, it.shortCode, it.detail.replace('\n', ' ')) }
+                failure != null -> failed += SpotlessFailure(one.name, failure.toString().lineSequence().first())
             }
         }
-        return mapOf(
-            "content" to if (ending == UNIX) content else content.replace(UNIX, ending),
-            "changed" to changed,
-            "lints" to lints,
-            "failed" to failed,
-        )
+        return SpotlessFormatted(if (ending == UNIX) content else content.replace(UNIX, ending), changed, lints, failed)
     }
 
     private fun again(step: FormatterStep, content: String, file: File): Throwable? =

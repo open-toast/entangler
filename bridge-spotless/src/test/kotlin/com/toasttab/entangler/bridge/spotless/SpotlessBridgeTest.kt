@@ -6,7 +6,12 @@ import com.diffplug.spotless.generic.EndWithNewlineStep
 import com.diffplug.spotless.generic.ReplaceRegexStep
 import com.diffplug.spotless.generic.TrimTrailingWhitespaceStep
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.bridge.Reply
+import com.toasttab.entangler.bridge.protocol.SpotlessFailure
+import com.toasttab.entangler.bridge.protocol.SpotlessFormatted
+import com.toasttab.entangler.bridge.protocol.SpotlessLint
+import com.toasttab.entangler.bridge.protocol.SpotlessReply
+import com.toasttab.entangler.bridge.protocol.SpotlessRequest
+import com.toasttab.entangler.bridge.protocol.SpotlessUnreadable
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -79,53 +84,56 @@ private class Naming : FormatterStep {
     }
 }
 
-private fun step(made: FormatterStep, local: Map<String, String> = emptyMap(), file: String? = null): Map<String, Any?> {
+private fun step(made: FormatterStep, local: Map<String, String> = emptyMap(), file: String? = null): SpotlessRequest.Step {
     val bytes = ByteArrayOutputStream()
     ObjectOutputStream(bytes).use { it.writeObject(made) }
-    return mapOf("name" to made.name, "id" to made.name, "bytes" to bytes.toByteArray(), "local" to local, "file" to file)
+    return SpotlessRequest.Step(made.name, made.name, bytes.toByteArray(), local, file)
 }
 
-private fun ask(content: String, steps: List<Map<String, Any?>>, root: Path = Path.of("/checkout"), ending: String = "\n"): Reply =
-    SpotlessBridge().apply(
-        mapOf("content" to content, "path" to "$root/src/A.kt", "root" to root.toString(), "ending" to ending, "steps" to steps)
-    )
+private fun reply(content: String, steps: List<SpotlessRequest.Step>, root: Path, ending: String): SpotlessReply =
+    SpotlessBridge().format(SpotlessRequest(content, "$root/src/A.kt", root.toString(), ending, steps))
 
-private fun Reply.list(key: String): List<*> =
-    this[key] as List<*>
+private fun ask(
+    content: String,
+    steps: List<SpotlessRequest.Step>,
+    root: Path = Path.of("/checkout"),
+    ending: String = "\n"
+): SpotlessFormatted =
+    reply(content, steps, root, ending) as SpotlessFormatted
 
 class SpotlessBridgeTest {
     @Test
     fun `runs each step on the previous step's output and lists the steps that changed it`() {
         val reply = ask("one  \ntwo", listOf(step(TrimTrailingWhitespaceStep.create()), step(EndWithNewlineStep.create())))
 
-        assertThat(reply["content"]).isEqualTo("one\ntwo\n")
-        assertThat(reply.list("changed")).containsExactly("trimTrailingWhitespace", "endWithNewline").inOrder()
-        assertThat(reply.list("lints")).isEmpty()
-        assertThat(reply.list("failed")).isEmpty()
+        assertThat(reply.content).isEqualTo("one\ntwo\n")
+        assertThat(reply.changed).containsExactly("trimTrailingWhitespace", "endWithNewline").inOrder()
+        assertThat(reply.lints).isEmpty()
+        assertThat(reply.failed).isEmpty()
     }
 
     @Test
     fun `returns the original content when no step changes it`() {
         val reply = ask("one\n", listOf(step(TrimTrailingWhitespaceStep.create()), step(EndWithNewlineStep.create())))
 
-        assertThat(reply["content"]).isEqualTo("one\n")
-        assertThat(reply.list("changed")).isEmpty()
+        assertThat(reply.content).isEqualTo("one\n")
+        assertThat(reply.changed).isEmpty()
     }
 
     @Test
     fun `returns content with the format's line endings`() {
         val reply = ask("one\r\ntwo  \r\n", listOf(step(TrimTrailingWhitespaceStep.create())), ending = "\r\n")
 
-        assertThat(reply["content"]).isEqualTo("one\r\ntwo\r\n")
-        assertThat(ask("one\r\ntwo\r\n", listOf(step(TrimTrailingWhitespaceStep.create())))["content"]).isEqualTo("one\ntwo\n")
+        assertThat(reply.content).isEqualTo("one\r\ntwo\r\n")
+        assertThat(ask("one\r\ntwo\r\n", listOf(step(TrimTrailingWhitespaceStep.create()))).content).isEqualTo("one\ntwo\n")
     }
 
     @Test
     fun `reports the line and code for a lint issue a step leaves unfixed`() {
         val reply = ask("fine\nTODO later\n", listOf(step(ReplaceRegexStep.lint("no-todo", "TODO", "finish it"))))
 
-        assertThat(reply.list("lints")).containsExactly(listOf("no-todo", "2", "TODO", "finish it"))
-        assertThat(reply["content"]).isEqualTo("fine\nTODO later\n")
+        assertThat(reply.lints).containsExactly(SpotlessLint("no-todo", 2, "TODO", "finish it"))
+        assertThat(reply.content).isEqualTo("fine\nTODO later\n")
     }
 
     @Test
@@ -137,17 +145,17 @@ class SpotlessBridgeTest {
         val alone = ask("fine\nflagged\n", listOf(step(Flagging())), root)
         val moved = ask("fine\nflagged\n", listOf(step(Flagging()), heading), root)
 
-        assertThat(alone.list("lints")).containsExactly(listOf("flagging", "2", "no-flag", "flagged here"))
-        assertThat(moved.list("lints")).containsExactly(listOf("flagging", "3", "no-flag", "flagged here"))
-        assertThat(moved["content"]).isEqualTo("// header\nfine\nflagged\n")
+        assertThat(alone.lints).containsExactly(SpotlessLint("flagging", 2, "no-flag", "flagged here"))
+        assertThat(moved.lints).containsExactly(SpotlessLint("flagging", 3, "no-flag", "flagged here"))
+        assertThat(moved.content).isEqualTo("// header\nfine\nflagged\n")
     }
 
     @Test
     fun `reports a step failure for any other exception`() {
         val reply = ask("fine\n", listOf(step(Throwing()), step(EndWithNewlineStep.create())))
 
-        assertThat(reply.list("failed")).containsExactly(listOf("throwing", "java.lang.IllegalStateException: not source yet"))
-        assertThat(reply.list("lints")).isEmpty()
+        assertThat(reply.failed).containsExactly(SpotlessFailure("throwing", "java.lang.IllegalStateException: not source yet"))
+        assertThat(reply.lints).isEmpty()
     }
 
     @Test
@@ -159,18 +167,17 @@ class SpotlessBridgeTest {
 
         val redirected = ask("fine\n", listOf(step(heading, mapOf("header.txt" to elsewhere.toString()))), root)
 
-        assertThat(ask("fine\n", listOf(step(heading)), root)["content"]).isEqualTo("// in the checkout\nfine\n")
-        assertThat(redirected["content"]).isEqualTo("// elsewhere\nfine\n")
+        assertThat(ask("fine\n", listOf(step(heading)), root).content).isEqualTo("// in the checkout\nfine\n")
+        assertThat(redirected.content).isEqualTo("// elsewhere\nfine\n")
     }
 
     @Test
     fun `returns only the failure when a step cannot be read`() {
-        val unread = mapOf("name" to "ktlint", "id" to "ktlint", "bytes" to ByteArray(4), "local" to emptyMap<String, String>())
+        val unread = SpotlessRequest.Step("ktlint", "ktlint", ByteArray(4), emptyMap(), null)
 
-        val reply = ask("fine\n", listOf(unread))
+        val reply = reply("fine\n", listOf(unread), Path.of("/checkout"), "\n")
 
-        assertThat(reply.keys).containsExactly("unable")
-        assertThat((reply["unable"] as String)).startsWith("ktlint: ")
+        assertThat((reply as SpotlessUnreadable).reason).startsWith("ktlint: ")
     }
 
     @Test
@@ -180,7 +187,7 @@ class SpotlessBridgeTest {
 
         val reply = ask("the content\n", listOf(step(Reading(), file = copy.toString()), step(Naming())))
 
-        assertThat(reply["content"]).isEqualTo("/checkout/src/A.kt\nwhat the copy holds\n")
-        assertThat(reply.list("changed")).containsExactly("reading", "naming").inOrder()
+        assertThat(reply.content).isEqualTo("/checkout/src/A.kt\nwhat the copy holds\n")
+        assertThat(reply.changed).containsExactly("reading", "naming").inOrder()
     }
 }
