@@ -23,7 +23,10 @@ class WorktreesTest {
     }
 
     private fun named(command: String): List<Path> =
-        worktrees.named(command).map { it.root }
+        concerned(command, null)
+
+    private fun concerned(command: String, directory: Path?): List<Path> =
+        worktrees.concerned(command, directory).map { it.root }
 
     @Test
     fun `assigns a file to its nearest enclosing checkout`() {
@@ -111,5 +114,19 @@ class WorktreesTest {
     @Test
     fun `returns no checkouts for a command without checkout paths`() {
         assertThat(named("git status && ./gradlew detekt && cat app/src/A.kt > /dev/null")).isEmpty()
+    }
+
+    @Test
+    fun `uses the cd destination or current directory when a command names no checkout`() {
+        assertThat(concerned("git status && ./gradlew detekt", linked.resolve("app"))).containsExactly(linked)
+        assertThat(concerned("cd app && ./gradlew detekt", linked)).containsExactly(linked)
+        assertThat(concerned("git fetch; cd '../../repo/app' && ./gradlew detekt", linked)).containsExactly(main)
+    }
+
+    @Test
+    fun `matches no checkout when cd leaves all checkouts`() {
+        assertThat(concerned("cd $base/elsewhere && ./gradlew detekt", linked)).isEmpty()
+        assertThat(concerned("cd .. && gradle build", linked)).isEmpty()
+        assertThat(concerned("cd ~/no-such-checkout-${System.nanoTime()} && ./gradlew detekt", linked)).isEmpty()
     }
 }

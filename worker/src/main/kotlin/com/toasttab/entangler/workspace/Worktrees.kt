@@ -75,9 +75,14 @@ internal class Worktrees {
     fun at(directory: Path): Worktree? =
         roots.get(directory.toAbsolutePath().normalize(), ::checkout).takeIf { it != NOWHERE }?.let(::worktree)
 
-    fun named(text: String): List<Worktree> {
-        val expanded = text.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
-        return PATHS.findAll(expanded).mapNotNull { path -> runCatching { at(Path.of(path.value)) }.getOrNull() }.distinct().toList()
+    fun concerned(command: String, directory: Path?): List<Worktree> {
+        val expanded = command.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
+        val named = PATHS.findAll(expanded).mapNotNull { path -> runCatching { at(Path.of(path.value)) }.getOrNull() }.distinct().toList()
+        if (named.isNotEmpty() || directory == null) {
+            return named
+        }
+        val into = CHANGE.find(expanded)?.groupValues?.get(1)
+        return listOfNotNull(runCatching { at(if (into == null) directory else directory.resolve(into)) }.getOrNull())
     }
 
     private fun checkout(start: Path): Path {
@@ -108,3 +113,5 @@ private val USER_HOME: String = System.getProperty("user.home")
 private const val LINKED = "/.git/worktrees/"
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
+
+private val CHANGE = Regex("""(?:^|[;&|(])\s*cd\s+["']?([^\s'"`;&|()<>]+)""")
