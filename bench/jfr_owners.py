@@ -4,7 +4,7 @@ A sample goes to the first frame below the root frame whose class matches the fi
 tried against the next owner regex, and one that matches none goes to "(none)".
 
 usage: bench/profile.sh samples <name> | python3 jfr_owners.py <thread regex> <root frame regex> <owner regex>... [--without REGEX] [--rows N]
-For example, lint's detectors by cost: jfr_owners.py 'analysis-.*' 'LintBridge.apply' '\\.lint\\.checks\\.' 'AnnotationHandler'
+For example, lint's detectors by cost: jfr_owners.py 'analysis-.*' 'LintBridge.analyze' '\\.lint\\.checks\\.' 'AnnotationHandler'
 """
 import argparse
 import collections

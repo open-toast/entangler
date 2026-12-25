@@ -12,10 +12,8 @@ import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
-internal val json = Json { ignoreUnknownKeys = true }
-
 internal fun parseObject(text: String): JsonObject? =
-    runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+    runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
 
 internal fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull

@@ -1,11 +1,15 @@
 """What each analyzer costs on each kind of file: the time inside the analyzer for content it has not seen.
 
-usage: bench/analyzers.py <file>... [--paused 6] [--pause-ms 2000]
+usage: bench/analyzers.py <file>... [--label NAME] [--warm-up 30] [--paused 6] [--pause-ms 2000]
 
-Each file is checked with a new trailing comment each time: once as its first check, then with a pause before each check, as an
-agent has. The files are only read. A file's analyzers are the ones its build wires for it, so files of
-several kinds and repositories can be given at once, and the table has a row for each analyzer of each kind of file in each
-repository. Restart the worker first for the first check to be the one that builds an analyzer's session.
+Every check sends a file with a new trailing comment. Each file is checked once, which is its first check. Then each is checked
+--warm-up times back to back, which is not reported: it leaves the worker as one that has been in use for a while, with the
+analyzers' code compiled by the JIT. Then each is checked with a pause before each check, as an agent has, and those are the
+response times. The files are only read. A file's analyzers are the ones its build wires for it, so files of several kinds and
+repositories can be given at once, and the table has a row for each analyzer of each kind of file in each repository. A row
+names its repository by its directory, or by --label when that is given. Restart the worker first for the first check to be the
+one that builds an analyzer's session, and let its own warm-up finish (status shows no jobs under way) before the paused checks
+are meant to stand for a worker that was just started.
 """
 import argparse
 import os
@@ -26,6 +30,8 @@ def repository(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("files", nargs="+")
+    parser.add_argument("--label", default=None)
+    parser.add_argument("--warm-up", type=int, default=30)
     parser.add_argument("--paused", type=int, default=6)
     parser.add_argument("--pause-ms", type=int, default=2000)
     arguments = parser.parse_args()
@@ -33,12 +39,15 @@ def main():
     first, paused, kinds = {}, {}, {}
     unexpected = 0
     number = 0
-    for path in (os.path.realpath(file) for file in arguments.files):
-        original = open(path).read()
-        kind = (repository(path), os.path.splitext(path)[1])
+    paths = [os.path.realpath(file) for file in arguments.files]
+    for path in paths:
+        kind = (arguments.label or repository(path), os.path.splitext(path)[1])
         kinds[kind] = kinds.get(kind, 0) + 1
-        mark = "#" if path.endswith(".toml") else "//"
-        for into, count, pause in ((first, 1, 0), (paused, arguments.paused, arguments.pause_ms / 1000)):
+    for into, count, pause in ((first, 1, 0), ({}, arguments.warm_up, 0), (paused, arguments.paused, arguments.pause_ms / 1000)):
+        for path in paths:
+            original = open(path).read()
+            kind = (arguments.label or repository(path), os.path.splitext(path)[1])
+            mark = "#" if path.endswith(".toml") else "//"
             for _ in range(count):
                 time.sleep(pause)
                 number += 1
@@ -50,7 +59,7 @@ def main():
                             print("unexpected:", path, analysis, file=sys.stderr)
                         continue
                     into.setdefault(kind + (analysis["analyzer"],), []).append(analysis["runMicros"] / 1000)
-    print("| Repository, kind of file | Analyzer | First check | Response time (p50 / p90) |")
+    print("| Project, kind of file | Analyzer | First check | Response time (p50 / p90) |")
     print("|---|---|---|---|")
     for kind, files in kinds.items():
         for analyzer in client.ANALYZERS:

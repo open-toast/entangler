@@ -1,9 +1,11 @@
 package com.toasttab.entangler
 
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
@@ -69,20 +71,10 @@ internal class Disk(
 private const val MISSING = "-"
 
 internal fun sha256(text: String): String =
-    sha256(text.toByteArray())
-
-internal fun sha256(bytes: ByteArray): String =
-    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
 private fun sha256(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    val buffer = ByteArray(1 shl 16)
-    Files.newInputStream(file).use { input ->
-        var read = input.read(buffer)
-        while (read >= 0) {
-            digest.update(buffer, 0, read)
-            read = input.read(buffer)
-        }
-    }
+    DigestInputStream(Files.newInputStream(file), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
     return HexFormat.of().formatHex(digest.digest())
 }

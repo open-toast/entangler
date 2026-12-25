@@ -26,7 +26,7 @@ import client
 
 parser = argparse.ArgumentParser()
 parser.add_argument("worktree")
-parser.add_argument("--files", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "files.txt"))
+parser.add_argument("--files", default=client.FILES)
 parser.add_argument("--sessions", default="1,2,4,6,8,10")
 parser.add_argument("--seconds", type=float, default=20)
 parser.add_argument("--think-ms", type=float, default=0)
@@ -34,7 +34,7 @@ parser.add_argument("--warm-seconds", type=float, default=40)
 parser.add_argument("--alone-seconds", type=float, default=3)
 arguments = parser.parse_args()
 
-paths = [os.path.join(arguments.worktree, line.strip()) for line in open(arguments.files) if line.strip() and not line.startswith("#")]
+paths = client.listed(arguments.files, arguments.worktree)
 contents = {path: open(path).read() for path in paths}
 client.start()
 pid = client.worker_pid()

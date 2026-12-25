@@ -18,10 +18,6 @@ internal class Fresh<K : Any, V>(
 
     fun get(key: K, read: (K) -> V): V =
         answers.get(key) { Answer(read(it)) }.value
-
-    fun clear() {
-        answers.invalidateAll()
-    }
 }
 
 internal class Refreshed<K : Any, V : Any>(

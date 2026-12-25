@@ -417,6 +417,10 @@ Oldest first within each group. Each row's numbers come from the build of that e
 | Shared `Places` pool on `ConcurrentHashMap` | Replace locks guarding one map and duplicate eviction code | Same speed: 188.9 to 193.4 checks/s, p50 38 to 37 ms. Session acquisition and removal are atomic per key. | `e02949d` |
 | Record compiler-session builds and edit-reply completeness | Synthetic traffic cannot establish how often agents wait for setup or late analyses | The metrics now say why a session was built and whether analysis finished within the reply after an edit. No effect on speed. | `f8b9e5f` |
 | Discover source sets from lint models | Models name covered source directories and test flags | Test fixtures: lint and detekt with type resolution 0 to 115 OK of 120; Android tests: lint 0 to 86 OK, detekt with type resolution 0 to 18 OK. No effect on speed. | `059adf4` |
+| A virtual thread for every task, and locks in place of lanes | One model for the worker's concurrency: a job that waits for a busy compiler session holds no thread, and nothing sizes a pool | One run each, the pool with lanes against this: response after a pause 83.8 / 228.1 against 79.4 / 224.3 ms for detekt with type resolution and 109.8 / 283.1 against 103.5 / 268.1 ms for lint; four sessions back to back 104 against 118 checks/s and ten 182 against 174; eight files of one module at once 362 against 356 ms. Same speed. | `84a3e44` |
+| No stock entry points | The seven fallbacks in 34 hours of real use were all on content that did not compile, where type-aware results are withheld anyway | detekt with type resolution reports the syntax error or the compiler errors and runs no rules: 5 to 12 ms for a file with a syntax error. Lint no longer covers Java files. | `84a3e44` |
+| Results in memory only | In real use the SQLite store answered 302 of about 331,000 lookups, 301 of them in one hour of benchmarking | A restarted worker analyzes again. Not measured. | `57e34bf` |
+| Stats in a JSON-lines log | Stats were the last use of SQLite, and a text file can be sent as it is | Recording still only touches memory. The distribution went from 25 MB to 7.8 MB. | `63b7f9b` |
 
 The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found equal latency: 52/75/85 and 52/77/88 ms versus 54/76/84 and 50/76/84 ms. What had looked like a regression from 36 to 53 ms was the state of the machine.
 
@@ -489,15 +493,14 @@ Most scripts send content to the worker over its socket and leave files alone. `
 | `hooks.py <worktree> [--harness claude\|codex]` | Wall time of each hook of a session as the harness sends it, and the time inside the worker, with pauses between events |
 | `analyzers.py <file>...` | Time inside each analyzer by repository and kind of file: the first check, and after a pause |
 | `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
+| `burst.py <worktree> <probe file> <module file>...` | One event that checks several files of a module at once: the event's time, each analyzer's time, and what a check elsewhere costs meanwhile |
 | `idle.py <file>` | What a check costs after the worker has been idle |
 | `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
 | `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>"...` | `load.py` under different JVM settings |
 | `threads.py` | Cores in use per kind of thread, from a native sample |
 | `rules.py <worktree>` | What each lint detector, detekt rule and ktlint rule costs per check, from a profile taken while sessions check files |
 | `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED, with the reasons |
-| `slices.py <worktree> <entangler>/var/tmp/baseline <checked-file-list>` | Whether the baseline slices on disk equal the full baselines' entries, byte for byte |
 | `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
-| `tasks.py <transcript directory>...` | How often agents ask Gradle for the tasks a synced model lists, by harness and task, from local Claude Code and Codex transcripts |
 | `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
 | `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
 | `jfr_samples.py` | Shared parser for `jfr_tree.py`, `jfr_owners.py` and `locks.py` |

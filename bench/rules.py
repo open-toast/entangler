@@ -12,21 +12,22 @@ import os
 import re
 import subprocess
 
+import client
 import jfr_owners
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Analyzer, the frame its run starts at, owner regexes in order, and a frame whose samples belong to another analyzer.
 ANALYZERS = [
-    ("lint", r"LintBridge\.apply", [r"[a-z]Detector(\$|$)", r"AnnotationHandler", r"\.lint\.(checks|translation)\."], None),
+    ("lint", r"LintBridge\.analyze", [r"[a-z]Detector(\$|$)", r"AnnotationHandler", r"\.lint\.(checks|translation)\."], None),
     ("detekt-tr", r"DetektBridge\.typed", [r"\.rules\.", r"KaDiagnosticProvider"], None),
     ("detekt", r"DetektBridge\.analyze", [r"\.rules\."], r"DetektBridge\.typed"),
-    ("spotless", r"SpotlessBridge\.apply", [r"[a-z]Rule(Wrapper)?(\$|$)"], None),
+    ("spotless", r"SpotlessBridge\.format", [r"[a-z]Rule(Wrapper)?(\$|$)"], None),
 ]
 LABELS = {jfr_owners.NONE: "(the analyzer itself)", "KaDiagnosticProviderKt": "(compiler diagnostics, for the compile check)", "AnnotationHandler": "(annotation checks)"}
 
 parser = argparse.ArgumentParser()
 parser.add_argument("worktree")
-parser.add_argument("--files", default=os.path.join(HERE, "files.txt"))
+parser.add_argument("--files", default=client.FILES)
 parser.add_argument("--sessions", type=int, default=10)
 parser.add_argument("--seconds", type=float, default=30)
 parser.add_argument("--warm-seconds", type=float, default=15)

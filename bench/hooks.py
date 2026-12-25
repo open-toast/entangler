@@ -8,14 +8,15 @@ endpoint for the rest. For Codex it is the launcher in a login shell for the ses
 Each event has a pause before it, as an agent has, except the one after an edit, which follows the edit at once.
 
 The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes of
-its own. The first round is left out. The second table is the same events with nothing for the worker to do, which is what the
-transport alone costs.
+its own. The first round is left out. The second table is the same events, with the same pauses, in a directory that is no
+checkout, so the worker has nothing to do: what the transport alone costs.
 """
 import argparse
 import json
 import os
 import statistics
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
@@ -161,18 +162,20 @@ def main():
     parser.add_argument("--harness", choices=("claude", "codex"), default="claude")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--think-ms", type=int, default=2000)
-    parser.add_argument("--files", default=os.path.join(client.HOME, "bench", "files.txt"))
+    parser.add_argument("--files", default=client.FILES)
     arguments = parser.parse_args()
     worktree = os.path.realpath(arguments.worktree)
-    files = [line.strip() for line in open(arguments.files) if line.strip() and not line.startswith("#")]
+    files = client.listed(arguments.files, worktree)
     client.start()
+    if "mode ON" not in client.status():
+        sys.exit("the worker's mode is off, so it would answer nothing: run `bin/entangle mode on` first")
     harness = Claude() if arguments.harness == "claude" else Codex()
     try:
         for title, quiet, cwd in (("Hook", False, worktree), ("Hook with nothing to do", True, "/")):
             runs = []
             for number in range(arguments.rounds + 1):
-                path = "/nowhere/A.kt" if quiet else os.path.join(worktree, files[number % len(files)])
-                runs.append(session(harness, cwd, path, 0.05 if quiet else arguments.think_ms / 1000, quiet))
+                path = "/nowhere/A.kt" if quiet else files[number % len(files)]
+                runs.append(session(harness, cwd, path, arguments.think_ms / 1000, quiet))
             time.sleep(1)
             spent = inside({name for name, _ in runs[1:]})
             rows, worker = {}, {}

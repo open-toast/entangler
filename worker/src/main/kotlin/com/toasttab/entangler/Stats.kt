@@ -10,8 +10,6 @@ import java.time.Instant
 import java.time.InstantSource
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.io.path.useLines
 
 internal class Stats(
@@ -19,16 +17,10 @@ internal class Stats(
     private val clock: InstantSource,
     private val onError: (String, Throwable) -> Unit
 ) : AutoCloseable {
-    private class Series {
-        val recorder = Recorder(SIGNIFICANT_DIGITS)
-        var interval: Histogram? = null
-    }
-
-    private val series = ConcurrentHashMap<String, Series>()
-    private val flushing = ReentrantLock()
+    private val series = ConcurrentHashMap<String, Recorder>()
 
     fun record(name: String, value: Long) {
-        series.computeIfAbsent(name) { Series() }.recorder.recordValue(value.coerceAtLeast(0))
+        series.computeIfAbsent(name) { Recorder(SIGNIFICANT_DIGITS) }.recordValue(value.coerceAtLeast(0))
     }
 
     fun record(name: String, took: Duration) {
@@ -36,28 +28,26 @@ internal class Stats(
     }
 
     fun flush() {
-        flushing.withLock {
-            val at = clock.instant().toEpochMilli()
-            try {
-                for ((name, entry) in series) {
-                    val interval = entry.recorder.getIntervalHistogram(entry.interval).also { entry.interval = it }
-                    if (interval.totalCount == 0L) {
-                        continue
-                    }
-                    log.append(
-                        buildJsonObject {
-                            put("at", at)
-                            put("series", name)
-                            put("count", interval.totalCount)
-                            put("mean", interval.mean)
-                            put("highest", interval.maxValue)
-                            put("histogram", encode(interval))
-                        }
-                    )
+        val at = clock.instant().toEpochMilli()
+        try {
+            for ((name, recorder) in series) {
+                val interval = recorder.intervalHistogram
+                if (interval.totalCount == 0L) {
+                    continue
                 }
-            } catch (failure: Exception) {
-                onError("stats", failure)
+                log.append(
+                    buildJsonObject {
+                        put("at", at)
+                        put("series", name)
+                        put("count", interval.totalCount)
+                        put("mean", interval.mean)
+                        put("highest", interval.maxValue)
+                        put("histogram", encode(interval))
+                    }
+                )
             }
+        } catch (failure: Exception) {
+            onError("stats", failure)
         }
     }
 
@@ -78,23 +68,14 @@ internal class Stats(
         return buildString {
             append("| Series | Values | Mean | p50 | p90 | p99 | Highest |\n|---|---|---|---|---|---|---|\n")
             for ((name, histogram) in merged) {
-                val scale = if (MICROS in name) 1_000.0 else 1.0
                 val shown = listOf(histogram.mean, histogram.at(50.0), histogram.at(90.0), histogram.at(99.0), histogram.maxValue.toDouble())
-                append("| ${name.replace(MICROS, MILLIS).replace("|", ", ")} | ${histogram.totalCount} | ")
-                append(
-                    shown.joinToString(" | ") {
-                        if (histogram.maxValue <=
-                            1
-                        ) {
-                            ""
-                        } else if (scale == 1.0) {
-                            "%.0f".format(it)
-                        } else {
-                            "%.1f".format(it / scale)
-                        }
+                val cells =
+                    when {
+                        histogram.maxValue <= 1 -> shown.map { "" }
+                        MICROS in name -> shown.map { "%.1f".format(it / MICROS_PER_MILLI) }
+                        else -> shown.map { "%.0f".format(it) }
                     }
-                )
-                append(" |\n")
+                append("| ${name.replace(MICROS, MILLIS).replace("|", ", ")} | ${histogram.totalCount} | ${cells.joinToString(" | ")} |\n")
             }
         }
     }
@@ -109,7 +90,7 @@ internal class Stats(
     }
 
     private fun decode(text: String): Histogram =
-        Histogram.decodeFromCompressedByteBuffer(ByteBuffer.wrap(Base64.getDecoder().decode(text)), 0).also { it.isAutoResize = true }
+        Histogram.decodeFromCompressedByteBuffer(ByteBuffer.wrap(Base64.getDecoder().decode(text)), 0)
 
     private fun Histogram.at(percentile: Double): Double =
         getValueAtPercentile(percentile).toDouble()
@@ -118,3 +99,4 @@ internal class Stats(
 private const val SIGNIFICANT_DIGITS = 2
 private const val MICROS = " µs"
 private const val MILLIS = " ms"
+private const val MICROS_PER_MILLI = 1_000.0

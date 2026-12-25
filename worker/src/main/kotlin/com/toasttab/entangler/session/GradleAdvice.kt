@@ -1,0 +1,153 @@
+package com.toasttab.entangler.session
+
+import com.toasttab.entangler.Settings
+import com.toasttab.entangler.Stats
+import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.harness.HookEvent
+import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.workspace.SPOTLESS
+import com.toasttab.entangler.workspace.TaskTable
+import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktree
+import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.isSource
+import com.toasttab.entangler.workspace.operationUnderWay
+import com.toasttab.entangler.workspace.readBranchChanges
+import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readSource
+import com.toasttab.entangler.workspace.readTreeState
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+internal class Advice(
+    val note: String?,
+    val told: List<Told>,
+    val record: JsonObject
+)
+
+internal class GradleAdvice(
+    private val worktrees: Worktrees,
+    private val wirings: Wirings,
+    private val scheduler: Scheduler,
+    private val settings: Settings,
+    private val stats: Stats,
+    private val wording: Wording,
+) {
+    private class Review(
+        val why: String,
+        val files: Int,
+        val findings: List<Told>?,
+        val older: Int,
+        val answered: List<String>
+    )
+
+    fun advise(session: Session, event: HookEvent): Advice? {
+        val command = event.command.orEmpty()
+        val asked = gradleTasks(command).ifEmpty { return null }
+        val worktree = event.cwd?.let { worktrees.ranIn(command, it) } ?: return null
+        val table = wirings.of(worktree).tasks
+        val covered = asked.distinct().filter { it in table.covered }.associateWith(table.covered::getValue).ifEmpty { return null }
+        val review = review(worktree, table, covered)
+        val findings = review.findings
+        val verdict =
+            when {
+                findings == null -> "not checked, ${review.why}"
+                findings.isNotEmpty() -> "problems found"
+                review.older > 0 -> "only problems the branch did not introduce"
+                else -> "nothing found"
+            }
+        val record =
+            buildJsonObject {
+                put("asked", covered.keys.joinToString(" "))
+                put("verdict", verdict)
+                put("about", review.answered.joinToString(" "))
+                put("files", review.files)
+                put("findings", findings?.size ?: 0)
+            }
+        stats.record("gradle tasks|${verdict.substringBefore(',')}", 1)
+        if (findings == null || (findings.isEmpty() && review.older > 0)) {
+            return Advice(null, emptyList(), record)
+        }
+        if (findings.isEmpty()) {
+            return Advice(wording.notNeeded(review.answered, review.files), emptyList(), record)
+        }
+        val untold = findings.filter { session.reviewed.add("${it.relPath}|${it.finding}") }
+        return Advice(wording.found(review.answered, untold).takeIf { untold.isNotEmpty() }, untold, record)
+    }
+
+    private fun review(worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>): Review {
+        val root = worktree.root
+        if (operationUnderWay(root)) {
+            return unchecked("a merge or rebase is unfinished", 0)
+        }
+        val tree = readTreeState(root) ?: return unchecked("git could not report on the checkout", 0)
+        val changes = readBranchChanges(root, tree) ?: return unchecked("the branch has no base to compare with", 0)
+        val sources = changes.files.filter { isSource(it) && worktrees.find(root.resolve(it)) != null }
+        val unable =
+            covered.mapValues { (_, analyzers) ->
+                val alsoRead = table.alsoReads(analyzers, changes.files)
+                val limit = if (analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
+                when {
+                    alsoRead != null -> "the branch changes $alsoRead"
+                    sources.size > limit -> "the branch changes ${sources.size} source files"
+                    else -> null
+                }
+            }
+        val able = covered.filterKeys { unable[it] == null }
+        if (able.isEmpty()) {
+            return unchecked(unable.values.firstNotNullOf { it }, sources.size)
+        }
+        val asked = able.values.flatten().distinct()
+        val started = asked + SPOTLESS + listOfNotNull("detekt-tr".takeIf { "lint" in asked })
+        val before = readCommitted(root, changes.base, sources)
+        val wiring = wirings.of(worktree)
+        val runs =
+            sources.mapNotNull { relPath ->
+                readSource(root.resolve(relPath))?.let { content ->
+                    val then = before[relPath]?.let { Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started)) }
+                    Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started)), then)
+                }
+            }
+        val deadline = monotonic() + settings.taskWait
+        val failed = mutableMapOf<String, String>()
+        val findings = mutableListOf<Told>()
+        val older = mutableMapOf<String, Int>()
+        for ((relPath, now, then) in runs) {
+            for (analyzer in asked.filter { it in now.analyses && it !in failed }) {
+                when (val reading = now.introduced(analyzer, then, deadline)) {
+                    Reading.Pending -> failed[analyzer] = "$analyzer did not finish in time"
+
+                    is Reading.Unreliable -> failed[analyzer] = "$analyzer could not check $relPath"
+
+                    is Reading.Findings -> {
+                        findings += reading.list.map { Told(relPath, root.resolve(relPath), it) }
+                        older.merge(analyzer, now.analyses.getValue(analyzer).join().findings.size - reading.list.size, Int::plus)
+                    }
+                }
+            }
+        }
+        val answered = able.filterValues { it.none(failed::containsKey) }
+        if (answered.isEmpty()) {
+            return unchecked(failed.values.first(), sources.size)
+        }
+        val answering = answered.values.flatten()
+        return Review(
+            "",
+            sources.size,
+            findings.filter {
+                it.finding.analyzer in answering
+            },
+            answering.sumOf { older[it] ?: 0 },
+            answered.keys.toList()
+        )
+    }
+
+    private fun unchecked(why: String, files: Int): Review =
+        Review(why, files, null, 0, emptyList())
+}
+
+private const val MAX_REVIEWED = 400
+private const val MAX_REVIEWED_COMPILING = 40
+private val COMPILING = setOf("detekt-tr", "lint")

@@ -1,6 +1,5 @@
 package com.toasttab.entangler
 
-import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -29,15 +28,19 @@ internal class Settings(
 
     val idleLimit: Duration = Duration.ofMinutes(environment["ENTANGLER_IDLE_MINUTES"]?.toLongOrNull() ?: 120)
 
-    private val modes = Fresh<Path, Mode>(FRESH)
+    @Volatile
+    private var current: Mode = home.mode.takeIf { it.exists() }?.readText()?.let(::named) ?: Mode.ON
 
     fun mode(): Mode =
-        modes.get(home.mode) { file -> Mode.entries.firstOrNull { file.exists() && it.name == file.readText().trim().uppercase() } ?: Mode.ON }
+        current
 
     fun mode(requested: String): Mode? {
-        val mode = Mode.entries.firstOrNull { it.name == requested.uppercase() } ?: return null
+        val mode = named(requested) ?: return null
         home.mode.writeText("${mode.name.lowercase()}\n")
-        modes.clear()
+        current = mode
         return mode
     }
+
+    private fun named(text: String): Mode? =
+        Mode.entries.firstOrNull { it.name == text.trim().uppercase() }
 }

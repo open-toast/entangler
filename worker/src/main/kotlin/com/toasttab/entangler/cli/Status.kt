@@ -14,7 +14,6 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
@@ -30,12 +29,10 @@ internal class Status(
     private val wirings: Wirings,
     private val toolchain: Toolchain,
 ) {
-    private val started = Instant.now()
-
     fun render(): String {
         val runtime = Runtime.getRuntime()
         val pools = ManagementFactory.getMemoryPoolMXBeans().associate { it.name to it.usage.used / MEGABYTE }
-        val up = Duration.between(started, Instant.now()).toSeconds()
+        val up = Duration.ofMillis(ManagementFactory.getRuntimeMXBean().uptime).toSeconds()
         return buildString {
             val port = fronts.httpPort ?: "${home.httpPort()} could not be listened on"
             append("pid ${ProcessHandle.current().pid()}, up $up s, port $port, mode ${settings.mode()}, ")

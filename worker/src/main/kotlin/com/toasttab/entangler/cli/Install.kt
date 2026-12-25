@@ -5,6 +5,7 @@ import com.toasttab.entangler.list
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.str
+import com.toasttab.entangler.transport.CLAUDE_HOOK
 import com.toasttab.entangler.transport.MCP_TOOL
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -37,7 +38,7 @@ internal class Install(
             prettyPrint = true
             prettyPrintIndent = "  "
         }
-    private val url = "http://127.0.0.1:$port/hook/claude"
+    private val url = "http://127.0.0.1:$port$CLAUDE_HOOK"
     private val link = userHome.resolve(".entangler")
 
     fun link(): String? {
@@ -179,7 +180,7 @@ internal class Install(
 
     private fun ours(handler: JsonElement): Boolean {
         val fields = handler as? JsonObject ?: return false
-        return fields.str("url")?.contains("/hook/claude") == true || fields.str("command")?.startsWith("$LAUNCHER hook ") == true ||
+        return fields.str("url")?.contains(CLAUDE_HOOK) == true || fields.str("command")?.startsWith("$LAUNCHER hook ") == true ||
             fields.str("server") == "entangler"
     }
 

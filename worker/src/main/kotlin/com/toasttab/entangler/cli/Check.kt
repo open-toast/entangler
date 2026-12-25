@@ -43,12 +43,9 @@ internal class Check(
             ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
         val start = monotonic()
         val analyses = scheduler.submit(Target(worktree, relPath, content))
-        val planned = monotonic()
         val finished = ConcurrentHashMap<String, Duration>()
         analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = monotonic() } }
         return buildJsonObject {
-            put("path", relPath)
-            put("planMicros", (planned - start).toMicros())
             putJsonArray("analyses") {
                 for ((analyzer, future) in analyses) {
                     val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
@@ -58,7 +55,6 @@ internal class Check(
                         put("cached", analysis.cached)
                         put("runMicros", analysis.took.toMicros())
                         put("totalMicros", ((finished[analyzer] ?: monotonic()) - start).toMicros())
-                        put("findings", analysis.findings.size)
                         put("note", analysis.note)
                         putJsonArray("found") { analysis.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
                     }

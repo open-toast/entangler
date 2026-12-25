@@ -5,7 +5,6 @@ import re
 import socket
 import subprocess
 import sys
-import time
 
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
@@ -122,6 +121,3 @@ class Checks:
         print("%s" % ("all held" if not self.failed else "%d did not hold" % self.failed))
         sys.exit(1 if self.failed else 0)
 
-
-def wait(seconds):
-    time.sleep(seconds)

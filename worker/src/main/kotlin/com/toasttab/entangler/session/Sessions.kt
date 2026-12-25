@@ -6,6 +6,7 @@ import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.SPOTLESS
+import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
@@ -71,12 +72,6 @@ internal class FileState(
 
     val delivered = mutableSetOf<String>()
 }
-
-internal class Survey(
-    val commit: String?,
-    val changed: Map<String, String?>,
-    val modified: Map<String, FileTime>
-)
 
 internal class Checkout(
     val worktree: Worktree

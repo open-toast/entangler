@@ -8,6 +8,8 @@ import subprocess
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
 LAUNCHER = os.path.join(HOME, "bin", "entangle")
+FILES = os.path.join(HOME, "bench", "files.txt")
+MODULES = os.path.join(HOME, "bench", "modules.txt")
 ANALYZERS = ("spotless", "buf", "detekt", "detekt-tr", "lint")
 
 
@@ -17,10 +19,6 @@ def ask(request):
         connection.sendall(request)
         with connection.makefile("rb") as reply:
             return reply.read().decode()
-
-
-def command(*words):
-    return ask(("CMD " + " ".join(words) + "\n").encode())
 
 
 def check(path, content):
@@ -40,7 +38,12 @@ def start():
 
 
 def status():
-    return command("status")
+    return ask(b"CMD status\n")
+
+
+def listed(listing, worktree):
+    """The files a list names, one a line relative to the worktree, as paths."""
+    return [os.path.join(worktree, line.strip()) for line in open(listing) if line.strip()]
 
 
 def worker_pid():

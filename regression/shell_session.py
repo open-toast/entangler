@@ -68,7 +68,7 @@ def main():
         shell(scratch.CONFLICTED)
         told = ""
         for _ in range(4):
-            scratch.wait(1)
+            time.sleep(1)
             told += hook("PreToolUse", look)[1]
             told += hook("PostToolUse", look)[1]
         analyzed = [analysis for event in scratch.events_of(session) for analysis in event.get("analyses", []) if analysis.get("analyzer") == "spotless"]
@@ -78,7 +78,7 @@ def main():
         told = ""
         deadline = time.time() + 60
         while time.time() < deadline and not (scratch.DETEKT_RULE in told and scratch.LINT_RULE in told):
-            scratch.wait(1)
+            time.sleep(1)
             told += hook("PreToolUse", look)[1]
             told += hook("PostToolUse", look)[1]
         checks.expect(scratch.RELATIVE in told, "a later shell command is told about the file a shell command wrote", told)
@@ -105,7 +105,7 @@ def main():
         told = ""
         deadline = time.time() + 30
         while time.time() < deadline and " spotless format: " not in told:
-            scratch.wait(1)
+            time.sleep(1)
             told += hook("PreToolUse", look)[1]
             told += hook("PostToolUse", look)[1]
         checks.expect("To format: %s format %s" % (scratch.LAUNCHER, path) in told, "a later shell command is told that Spotless would rewrite an unformatted file, with the command that formats it", told)
