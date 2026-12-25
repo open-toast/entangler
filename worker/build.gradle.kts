@@ -10,6 +10,12 @@ val bridges =
         isTransitive = false
     }
 
+val syncLogic =
+    configurations.create("syncLogic") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+
 val syncPlugins =
     configurations.create("syncPlugins") {
         isCanBeConsumed = false
@@ -29,6 +35,8 @@ dependencies {
 
     testImplementation(gradleTestKit())
 
+    syncLogic(project(":sync"))
+
     syncPlugins(libs.buf.gradlePlugin)
     syncPlugins(libs.detekt.gradlePlugin)
     syncPlugins(libs.kotlin.gradlePlugin)
@@ -47,6 +55,7 @@ dependencies {
 
 tasks.test {
     val syncScript = layout.settingsDirectory.file("sync/model.init.gradle")
+    val logicJar: FileCollection = syncLogic
     val pluginJars: FileCollection = syncPlugins
     val bridgeJars: FileCollection = bridges
     val ktlintJars: FileCollection = ktlintFixture
@@ -54,6 +63,7 @@ tasks.test {
     val bufExe: FileCollection = configurations.getByName("bufTool")
     val buf = libs.versions.buf.asProvider().get()
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(logicJar).withPropertyName("syncLogic").withNormalizer(ClasspathNormalizer::class)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
     inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
     inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
@@ -64,6 +74,7 @@ tasks.test {
         CommandLineArgumentProvider {
             listOf(
                 "-Dentangler.syncScript=${syncScript.asFile}",
+                "-Dentangler.syncLogic=${logicJar.singleFile}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
                 "-Dentangler.bridges=${bridgeJars.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",
@@ -97,5 +108,8 @@ tasks.register<Sync>("dist") {
     }
     into("bridges") {
         from(bridges)
+    }
+    into("sync") {
+        from(syncLogic)
     }
 }

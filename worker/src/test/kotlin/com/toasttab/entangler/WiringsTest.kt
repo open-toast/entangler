@@ -76,18 +76,21 @@ class WiringsTest {
     }
 
     @Test
-    fun `serves a stale model from another sync script version until the next sync`() {
-        val synced = SyncedRepository()
-        synced.home.syncScript.parent.createDirectories()
-        synced.home.syncScript.writeText("// reports one thing\n")
-        synced.wirings().sync(synced.worktree)
-        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+    fun `uses a stale model until the next sync when the sync script or logic changes`() {
+        for (part in listOf(Home::syncScript, Home::syncLogic)) {
+            val synced = SyncedRepository()
+            val file = part(synced.home)
+            file.parent.createDirectories()
+            file.writeText("reports one thing")
+            synced.wirings().sync(synced.worktree)
+            assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
-        synced.home.syncScript.writeText("// reports another\n")
-        val wirings = synced.wirings()
+            file.writeText("reports another")
+            val wirings = synced.wirings()
 
-        assertThat(synced.agp(wirings)).isEqualTo("9.5.1")
-        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+            assertThat(synced.agp(wirings)).isEqualTo("9.5.1")
+            assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+        }
     }
 
     @Test

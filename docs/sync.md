@@ -5,7 +5,7 @@ A sync asks Gradle how a checkout's builds wire their static analysis: which tas
 ## What a sync does
 
 1. Runs `./gradlew -p <build> -I sync/model.init.gradle entanglerModel` in the checkout, at low priority and offline first. A run without `--offline` follows a failure.
-2. The init script registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It compiles nothing, and the only dependencies it resolves are those of the Spotless steps, which Spotless resolves as it does for its own tasks, and the executable and configuration of the buf plugin. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
+2. The init script applies a plugin that registers one task in every project. The task writes what the configured tasks, extensions and configurations already hold. It compiles nothing, and the only dependencies it resolves are those of the Spotless steps, which Spotless resolves as it does for its own tasks, and the executable and configuration of the buf plugin. As with any Gradle command in that checkout, configuration compiles an included build that is out of date.
 3. The worker stores the reports as one model in `var/sync/<repository>/<build>/<logic>.json`.
 
 A checkout has one build for each tracked settings script. A nested build with its own wrapper runs on another Gradle and is left alone.
@@ -57,7 +57,7 @@ The detekt plugin registers a task for every source set and variant, and a build
 ## Which model a worktree uses
 
 - `<logic>` names the build logic: root build scripts, `gradle.properties`, script plugins under `gradle/`, `buildSrc` and the builds the build includes, as tracked plus uncommitted changes. A worktree with the same build logic uses the same model, whichever worktree it was synced in.
-- `<logic>` also names the sync script, so an update of entangler that changes what a sync reports is followed by a sync of each build.
+- `<logic>` also names the sync script and the jar of its plugin, so an update of entangler that changes what a sync reports is followed by a sync of each build.
 - Settings scripts and version catalogs are left out because they change daily. A new module is synced when a session first changes a file in it. A detekt or lint version follows the worktree's catalog: at the sync the worker records which catalog key pinned the version, found through a library of the tool's Maven group.
 - A Spotless step is stored as built, so the catalog keys that pinned the jars Spotless loaded are part of `<logic>` with the versions they pin. A worktree that pins another ktlint or Spotless gets a model of its own. The key that pinned the buf executable counts the same way.
 - Inside a model each project is kept per content of its build script, three at most, and a worktree uses the one that matches its file.
@@ -73,6 +73,17 @@ The detekt plugin registers a task for every source set and variant, and a build
 Nothing else starts a sync: not `status`, the start of a session, a shell command or reading a file. A session can look around a checkout, the main one included, without Gradle running there. A failed sync is not retried for an hour, and `var/log/sync.log` has what Gradle printed.
 
 On a large project's root build (about 1,000 projects) a sync takes 20 s with Gradle's configuration cache warm for the worktree and about 100 s the first time. A model is 9 MB, and one unused for 14 days is removed.
+
+## The sync's code
+
+`sync/model.init.gradle` only applies the plugin in `build/dist/sync/sync.jar`, whose path the worker passes. The plugin is Kotlin compiled from `sync/` against the Gradle API, for JVM 17 and the Kotlin library Gradle carries. Nothing is published. A build's own plugins are loaded by class loaders the sync cannot see, so it reads their tasks and extensions by name.
+
+| Tests | What they run |
+|---|---|
+| `sync/src/test` | Each reader in the test's JVM, on projects with stand-ins shaped like the detekt, Android lint, buf and Spotless plugins. `check` fails when they run under 95% of the lines |
+| `SyncScriptTest` and the analyzer tests in `worker/src/test` | Gradle, through the init script, on builds with the detekt, Spotless, buf, protobuf and Kotlin plugins, once answered from the configuration cache with isolated projects |
+
+The plugin was checked on Gradle 8.14.6, 9.8.1 and 9.9.4.
 
 ## Limits
 

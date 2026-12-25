@@ -1,0 +1,77 @@
+package com.toasttab.entangler.sync
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.io.File
+
+class TreesTest {
+    private val checkout = Checkout()
+    private val project = checkout.project
+    private val reader = checkout.reader()
+
+    private fun paths(held: Any?): List<Any?> =
+        reader.trees(held).map { it["path"] }
+
+    @Test
+    fun `reads a file tree's directory and include and exclude patterns`() {
+        val tree = project.fileTree("src") { it.include("**/*.kt").exclude("**/generated/**") }
+
+        assertThat(reader.trees(tree)).containsExactly(
+            mapOf(
+                "path" to "src",
+                "includes" to listOf("**/*.kt"),
+                "excludes" to listOf("**/generated/**")
+            )
+        )
+        assertThat(reader.trees(project.fileTree("src"))).containsExactly(mapOf("path" to "src"))
+    }
+
+    @Test
+    fun `lists each directory in a source directory set`() {
+        val sources = project.objects.sourceDirectorySet("main", "main")
+        sources.srcDirs("src/main/kotlin", "src/main/java")
+
+        assertThat(paths(sources)).containsExactly("src/main/kotlin", "src/main/java")
+    }
+
+    @Test
+    fun `reads the original inputs of a file collection`() {
+        val built = project.files("a.txt", File(checkout.root, "b.txt"), checkout.root.toPath().resolve("c.txt"), listOf("d.txt", "e.txt"))
+        built.from(project.layout.projectDirectory.file("f.txt"), project.provider { "g.txt" }, project.fileTree("h"))
+
+        assertThat(paths(built)).containsExactly("a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "h").inOrder()
+    }
+
+    @Test
+    fun `reads joined collections separately to preserve each tree's patterns`() {
+        val joined = project.fileTree("src") { it.include("*.kt") } + project.files("notes.txt")
+
+        assertThat(
+            reader.trees(joined)
+        ).containsExactly(mapOf("path" to "src", "includes" to listOf("*.kt")), mapOf("path" to "notes.txt")).inOrder()
+    }
+
+    @Test
+    fun `falls back to files when a collection hides its inputs`() {
+        checkout.file("kept/a.txt")
+        checkout.file("kept/b.md")
+        val filtered = project.files("kept/a.txt", "kept/b.md").filter { it.name.endsWith(".txt") }
+
+        assertThat(paths(filtered)).containsExactly("kept/a.txt")
+    }
+
+    @Test
+    fun `skips empty or failing providers and inputs that don't name a file`() {
+        val held = listOf(project.provider<String> { null }, project.provider<String> { error("not known yet") }, 42, null)
+
+        assertThat(reader.trees(held)).isEmpty()
+    }
+
+    @Test
+    fun `deduplicates directories and uses absolute paths for files outside the checkout`() {
+        val outside = File(checkout.root.parentFile, "elsewhere.txt")
+
+        assertThat(paths(listOf("src", project.file("src"), outside))).containsExactly("src", outside.canonicalPath).inOrder()
+        assertThat(paths(checkout.root)).containsExactly("")
+    }
+}

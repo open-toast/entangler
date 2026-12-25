@@ -77,8 +77,8 @@ The worker exits after its idle interval when no MCP connections remain. The fir
 
 | Location, relative to entangler | Contents and lifetime |
 |---|---|
-| `sync/model.init.gradle` | The Gradle init script a sync runs |
-| `build/dist/` | Built worker and bridge jars |
+| `sync/model.init.gradle` | The Gradle init script a sync runs, which applies the plugin in `build/dist/sync/sync.jar` |
+| `build/dist/` | Built worker, bridge and sync jars |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
 | `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
 | `var/mode` | The guidance mode; `on` if absent |

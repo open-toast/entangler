@@ -1,0 +1,157 @@
+package com.toasttab.entangler.sync
+
+import com.android.build.gradle.internal.lint.AndroidLintAnalysisTask
+import com.android.build.gradle.internal.lint.AndroidLintCopyReportTask
+import com.android.build.gradle.internal.lint.AndroidLintGlobalTask
+import com.android.build.gradle.internal.lint.AndroidLintTask
+import com.android.build.gradle.internal.lint.AndroidLintTextOutputTask
+import com.android.build.gradle.internal.lint.LintModelWriterTask
+import com.google.common.truth.Truth.assertThat
+import org.gradle.api.Project
+import org.junit.jupiter.api.Test
+
+internal class Android(
+    val lint: LintSettings
+)
+
+internal class LintSettings(
+    val lintConfig: Any?,
+    val baseline: Any?
+)
+
+private fun androidLint(project: Project) {
+    val tasks = project.tasks
+    for (variant in listOf("Release", "Debug")) {
+        tasks.register("lint$variant", AndroidLintTask::class.java)
+        tasks.register("lintReport$variant", AndroidLintTask::class.java)
+        tasks.register("lintAnalyze$variant", AndroidLintAnalysisTask::class.java) {
+            it.lintModelDirectory.set(project.layout.buildDirectory.dir("intermediates/lint_model/$variant"))
+        }
+        tasks.register("generate${variant}LintModel", LintModelWriterTask::class.java) {
+            it.outputDirectory.set(project.layout.buildDirectory.dir("intermediates/lint_model/$variant"))
+        }
+        tasks.register("lintFix$variant", AndroidLintTask::class.java)
+        tasks.register("updateLintBaseline$variant", AndroidLintTask::class.java)
+        tasks.register("lintVital$variant", AndroidLintTask::class.java)
+        tasks.register("copy${variant}LintReports", AndroidLintCopyReportTask::class.java)
+    }
+    tasks.register("generateBrokenLintModel", LintModelWriterTask::class.java)
+    tasks.register("lintTextDebug", AndroidLintTextOutputTask::class.java)
+    tasks.register("lint", AndroidLintGlobalTask::class.java) { it.dependsOn("lintRelease") }
+}
+
+class LintTest {
+    private val checkout = Checkout()
+    private val project = checkout.project
+
+    @Test
+    fun `reports lint version, settings, checks and model paths with the default variant first`() {
+        androidLint(project)
+        project.extensions.add("android", Android(LintSettings(project.file("lint.xml"), project.file("lint-baseline.xml"))))
+        project.configurations.create("lintChecks")
+        project.dependencies.add("lintChecks", project.files("build-logic/lint-checks/build/libs/lint-checks.jar"))
+
+        assertThat(checkout.reported()["lint"]).isEqualTo(
+            mapOf(
+                "agp" to "9.5.1",
+                "version" to null,
+                "checks" to listOf("build-logic/lint-checks/build/libs/lint-checks.jar"),
+                "config" to "lint.xml",
+                "baseline" to "lint-baseline.xml",
+                "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug")
+            )
+        )
+    }
+
+    @Test
+    fun `distinguishes lint checks from fixes, vital tasks and tasks that only move reports`() {
+        androidLint(project)
+
+        assertThat(checkout.reported().at("tasks").filterValues { it == listOf("lint") }.keys).containsExactly(
+            "lint",
+            "lintDebug",
+            "lintRelease",
+            "lintReportDebug",
+            "lintReportRelease",
+            "lintAnalyzeDebug",
+            "lintAnalyzeRelease",
+            "lintTextDebug"
+        )
+    }
+
+    @Test
+    fun `reads non-Android settings from the lint extension and reports none if both extensions are absent`() {
+        androidLint(project)
+        project.extensions.add("lint", LintSettings(null, project.file("baseline.xml")))
+        val other = checkout.child("other")
+        androidLint(other)
+        other.extensions.add("android", "no lint settings here")
+
+        val jvm = checkout.reported().at("lint")
+        val bare = checkout.reported(other).at("lint")
+
+        assertThat(jvm["config"]).isNull()
+        assertThat(jvm["baseline"]).isEqualTo("baseline.xml")
+        assertThat(bare["config"]).isNull()
+        assertThat(bare["baseline"]).isNull()
+        assertThat(bare["checks"]).isEqualTo(emptyList<String>())
+    }
+
+    @Test
+    fun `ignores lint settings that aren't files`() {
+        androidLint(project)
+        project.extensions.add("android", Android(LintSettings("lint.xml", project.file("lint-baseline.xml"))))
+
+        val lint = checkout.reported().at("lint")
+
+        assertThat(lint["config"]).isNull()
+        assertThat(lint["baseline"]).isEqualTo("lint-baseline.xml")
+    }
+
+    @Test
+    fun `sorts models by task name when lint targets one variant and there's no default variant`() {
+        project.tasks.register("lint", AndroidLintTask::class.java)
+        for (variant in listOf("Release", "Debug")) {
+            project.tasks.register("generate${variant}LintModel", LintModelWriterTask::class.java) {
+                it.outputDirectory.set(project.layout.buildDirectory.dir("lint/$variant"))
+            }
+        }
+
+        assertThat(checkout.reported().at("lint")["models"]).isEqualTo(listOf("build/lint/Debug", "build/lint/Release"))
+    }
+
+    @Test
+    fun `omits lint when the Android Gradle plugin registers no lint task`() {
+        assertThat(checkout.reported()["lint"]).isNull()
+    }
+
+    @Test
+    fun `lists the default variant's jars first for dependent projects`() {
+        androidLint(project)
+        for ((variant, artifacts) in mapOf(
+            "release" to listOf("android-classes-jar", "r-class-jar"),
+            "debug" to listOf("android-classes-jar")
+        )) {
+            project.configurations.create("${variant}ApiElements") { elements ->
+                elements.isCanBeResolved = false
+                artifacts.forEach { type ->
+                    elements.outgoing.artifact(project.file("build/$variant/$type.jar")) { it.type = type }
+                }
+                elements.outgoing.artifact(project.file("build/$variant/classes")) { it.type = "android-classes-directory" }
+            }
+        }
+        project.configurations.create("debugTestFixturesApiElements") { elements ->
+            elements.isCanBeResolved = false
+            elements.outgoing.capability("fixture:fixture-test-fixtures:1")
+            elements.outgoing.artifact(project.file("build/fixtures.jar")) { it.type = "android-classes-jar" }
+        }
+        project.configurations.create("resolvedApiElements") { it.outgoing.artifact(project.file("build/resolved.jar")) }
+
+        assertThat(checkout.reported()["offers"]).isEqualTo(
+            listOf(
+                listOf("build/release/android-classes-jar.jar", "build/release/r-class-jar.jar"),
+                listOf("build/debug/android-classes-jar.jar")
+            )
+        )
+    }
+}

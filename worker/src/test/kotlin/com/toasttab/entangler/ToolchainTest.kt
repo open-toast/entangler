@@ -42,6 +42,7 @@ class ToolchainTest {
 
         assertThat(toolchain.tool(Tool.DETEKT, VERSION)).isNull()
         await { directory.resolve("first.jar").exists() }
+        Thread.sleep(FRESH_MILLIS + 100)
         assertThat(toolchain.tool(Tool.DETEKT, VERSION)).isNull()
 
         go.writeText("")

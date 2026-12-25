@@ -154,7 +154,7 @@ internal class Wirings(
         val pinned =
             follows.filter { it.tool in HELD }.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
                 .distinct().sorted().joinToString("\n")
-        return sha256("$tracked\n$changed\n${disk.identity(listOf(home.syncScript))}\n$pinned").take(NAME_LENGTH)
+        return sha256("$tracked\n$changed\n${disk.identity(listOf(home.syncScript, home.syncLogic))}\n$pinned").take(NAME_LENGTH)
     }
 
     private fun request(worktree: Worktree, build: String, reason: String) {
@@ -220,6 +220,7 @@ internal class Wirings(
                 "-I",
                 home.syncScript.toString(),
                 TASK,
+                "-Dentangler.classpath=${home.syncLogic}",
                 "-Dentangler.out=$out",
                 "-Dentangler.root=$root"
             ) +

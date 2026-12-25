@@ -78,6 +78,22 @@ class SyncScriptTest {
     }
 
     @Test
+    fun `sync reports the same files when Gradle reuses the configuration cache with isolated projects`() {
+        val build = FormattedBuild(RULES)
+        val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
+
+        val first = build.sync(*flags).build()
+        val reported = build.reportedFiles()
+        build.reported.toFile().deleteRecursively()
+        val second = build.sync(*flags).build()
+
+        assertThat(first.output).contains(CONFIGURED)
+        assertThat(second.output).doesNotContain(CONFIGURED)
+        assertThat(reported.keys).containsAtLeast("%.json", "%other.json")
+        assertThat(build.reportedFiles()).isEqualTo(reported)
+    }
+
+    @Test
     fun `distinguishes the detekt task run by check from tasks registered for each source set`() {
         val detekt = synced.detekt!!
 

@@ -19,6 +19,7 @@ internal class Home(
     val scratch: Path = root.resolve("var/tmp")
     val sync: Path = root.resolve("var/sync")
     val syncScript: Path = root.resolve("sync/model.init.gradle")
+    val syncLogic: Path = root.resolve("build/dist/sync/sync.jar")
     val bridges: Path = root.resolve("build/dist/bridges")
     val launcher: Path = root.resolve("bin/entangle")
     val mcpLauncher: Path = root.resolve("bin/entangle-mcp")

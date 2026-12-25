@@ -22,6 +22,8 @@ internal val KTLINT: String = System.getProperty("entangler.ktlint")
 
 internal const val RULES = "com.example:rules:1.0"
 
+internal const val CONFIGURED = "configured the fixture"
+
 internal fun publish(
     repository: Path,
     group: String,
@@ -104,6 +106,8 @@ internal class FormattedBuild(
                 dependencies.add(project.dependencies.create(files('hooked/rules.jar')))
             }
 
+            println '$CONFIGURED'
+
             tasks.register('analyze') { dependsOn 'detekt', 'spotlessCheck' }
             tasks.register('everything') { dependsOn 'detekt', ':other:prepare' }
             """.trimIndent()
@@ -130,20 +134,12 @@ internal class FormattedBuild(
     }
 
     fun sync(vararg more: String): GradleRunner =
-        GradleRunner.create()
-            .withProjectDir(root.toFile())
-            .withPluginClasspath(System.getProperty("entangler.syncPlugins").split(File.pathSeparator).map(::File))
-            .withArguments(
-                listOf(
-                    "-I",
-                    System.getProperty("entangler.syncScript"),
-                    "entanglerModel",
-                    "-Dentangler.out=$reported",
-                    "-Dentangler.root=$root",
-                    "-q"
-                ) +
-                    more
-            )
+        syncOf(root, reported, *more)
+
+    fun reportedFiles(): Map<String, String> =
+        Files.walk(reported).use { files ->
+            files.filter(Files::isRegularFile).toList().associate { reported.relativize(it).toString() to it.readText() }
+        }
 
     fun rootProject(): ProjectWiring =
         WiringReader().project("", parseObject(reported.resolve("%.json").readText())!!)
