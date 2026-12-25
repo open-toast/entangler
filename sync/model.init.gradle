@@ -196,11 +196,10 @@ gradle.lifecycle.beforeProject { project ->
                     excluded.addAll(trees(field(format, 'targetExclude')))
                 }
                 if (version != null) {
-                    def probe = project.configurations.findByName('spotlessEntanglerProbe') ?: project.configurations.create('spotlessEntanglerProbe')
                     formatTasks.findAll { types.containsKey(it) }.each { analysis[it] = 'ktlint' }
                     ktlint = [
                         version: version,
-                        rules: declared(probe) + published(coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') }.sort()),
+                        rules: published(coordinates.findAll { !it.startsWith('com.pinterest.ktlint:') }.sort()),
                         overrides: overrides,
                         editorConfig: new File(project.rootDir, '.editorconfig').with { it.exists() ? rel(it) : null },
                         targets: targets.unique(),

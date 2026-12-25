@@ -59,6 +59,10 @@ private fun build(ruleSet: String): Path {
             }
         }
 
+        configurations.matching { it.name.startsWith('spotless') }.configureEach {
+            dependencies.add(project.dependencies.create(files('hooked/rules.jar')))
+        }
+
         tasks.register('analyze') { dependsOn 'detekt', 'spotlessCheck' }
         tasks.register('everything') { dependsOn 'detekt', ':other:prepare' }
         """.trimIndent()
@@ -110,6 +114,11 @@ class SyncScriptTest {
     @Test
     fun `reports only the published rule set jar Gradle fetched, excluding ktlint and Kotlin dependencies`() {
         assertEquals(listOf("repo/com/example/rules/1.0/rules-1.0.jar"), synced.ktlint!!.rules)
+    }
+
+    @Test
+    fun `ignores jars in configurations named for Spotless because Spotless resolves no rule sets there`() {
+        assertFalse(synced.ktlint!!.rules.any { "hooked" in it }, synced.ktlint!!.rules.toString())
     }
 
     @Test

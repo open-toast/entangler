@@ -16,7 +16,7 @@ A checkout has one build for each tracked settings script. A nested build with i
 |---|---|
 | detekt version, plugins and tasks: typed or not, whether `check` runs it, configs, baseline, JVM target, source directories and patterns | Each `dev.detekt.gradle.Detekt` task, the `detekt` extension and the `detektPlugins` configuration |
 | Lint: Android Gradle plugin version, config, baseline, custom checks and lint model directories | The Android lint tasks, the `lint` DSL and the `lintChecks` configuration |
-| ktlint version, rule jars, the `.editorconfig` properties the build overrides, targets, and what other Spotless formats read | The Spotless formats, their ktlint step and what the build adds to Spotless's configurations |
+| ktlint version, the rule sets the build names, the `.editorconfig` properties it overrides, targets, and what other Spotless formats read | The Spotless formats and their ktlint step |
 | Jars built for dependents, and main class directories | The `apiElements` configurations and the `main` source set |
 | Tasks that only run analyzers, and umbrella tasks that run them among other work | The declared dependencies of lifecycle tasks |
 
@@ -54,6 +54,7 @@ On a large project's root build (about 1,000 projects) a sync takes 20 s with Gr
 - Type resolution takes its classpath from an Android lint model. A module that does not run Android lint has none, and typed detekt is skipped there.
 - A detekt plugin or lint check named by Maven coordinate is not fetched, except the compose rules. The analyzer is skipped for such a project and says why.
 - A published ktlint rule set is read from where Gradle fetched it. If Gradle's cache drops the jar, ktlint is skipped and says so until the next sync.
+- A ktlint rule set counts when the build names it with `customRuleSets`. A jar a build adds to configurations named `spotless*` does not: Spotless has resolved through detached configurations since 8.5.0, so such a jar no longer reaches ktlint in Gradle either.
 - Lint runs wherever the Android Gradle plugin registers its tasks, whether or not the repository's CI runs them.
 - The repo checks are largeapp's and are found by path, not synced.
 - A change to build logic made only in a settings script is not noticed until another sync.
