@@ -1,16 +1,15 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Pool
 import com.toasttab.entangler.engine.SPECULATIVE
 import com.toasttab.entangler.engine.URGENT
+import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private const val WAIT_SECONDS = 20L
 
@@ -38,8 +37,8 @@ class PoolTest {
             }
         }
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(0, overlaps.get())
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(overlaps.get()).isEqualTo(0)
     }
 
     @Test
@@ -57,7 +56,7 @@ class PoolTest {
             }
         }
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
     }
 
     @Test
@@ -76,8 +75,8 @@ class PoolTest {
         }
         gate.countDown()
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(listOf("urgent", "first", "second"), order)
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(order).containsExactly("urgent", "first", "second").inOrder()
     }
 
     @Test
@@ -100,8 +99,8 @@ class PoolTest {
         pool.promote(second, URGENT)
         gate.countDown()
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(listOf("second", "first"), order)
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(order).containsExactly("second", "first").inOrder()
     }
 
     @Test
@@ -118,9 +117,9 @@ class PoolTest {
 
         pool.submit(URGENT, null) { behind.countDown() }
 
-        assertTrue(behind.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertThat(behind.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
         gate.countDown()
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
     }
 
     @Test
@@ -139,8 +138,8 @@ class PoolTest {
         }
         gate.countDown()
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(listOf("urgent", "speculative"), order)
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(order).containsExactly("urgent", "speculative").inOrder()
     }
 
     @Test
@@ -161,8 +160,8 @@ class PoolTest {
         pool.promote(jobs[2], URGENT)
         gate.countDown()
 
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(listOf("third", "first", "second"), order)
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(order).containsExactly("third", "first", "second").inOrder()
     }
 
     @Test
@@ -176,14 +175,14 @@ class PoolTest {
             gate.await(WAIT_SECONDS, TimeUnit.SECONDS)
             done.countDown()
         }
-        assertTrue(started.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        assertThat(started.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
 
         repeat(2) { pool.submit(URGENT, "lane") { done.countDown() } }
         pool.submit(URGENT, null) { done.countDown() }
 
-        assertEquals(3, pool.backlog())
+        assertThat(pool.backlog()).isEqualTo(3)
         gate.countDown()
-        assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        assertEquals(0, pool.backlog())
+        assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
+        assertThat(pool.backlog()).isEqualTo(0)
     }
 }

@@ -77,7 +77,10 @@ dependencies {
     runtimeOnly(libs.slf4j.nop)
 
     testImplementation(gradleTestKit())
-    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.truth)
+
+    testRuntimeOnly(libs.junit.platformLauncher)
 
     syncPlugins(libs.detekt.gradlePlugin)
     syncPlugins(libs.kotlin.gradlePlugin)

@@ -1,12 +1,12 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.Worktrees
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 class WorktreesTest {
     private val base: Path = Files.createTempDirectory("worktrees").toRealPath()
@@ -28,17 +28,17 @@ class WorktreesTest {
 
     @Test
     fun `matches checkouts whose roots appear in the command`() {
-        assertEquals(listOf(linked), named("cd $linked && python3 fix.py"))
-        assertEquals(listOf(main, linked), named("diff $main/a.kt '$linked/a.kt'"))
+        assertThat(named("cd $linked && python3 fix.py")).containsExactly(linked)
+        assertThat(named("diff $main/a.kt '$linked/a.kt'")).containsExactly(main, linked).inOrder()
     }
 
     @Test
     fun `ignores longer paths that only share a prefix with a checkout root`() {
-        assertEquals(emptyList(), named("ls $main-old ${linked}2/src"))
+        assertThat(named("ls $main-old ${linked}2/src")).isEmpty()
     }
 
     @Test
     fun `matches no checkouts when the command mentions no root`() {
-        assertEquals(emptyList(), named("git status && ./gradlew detekt"))
+        assertThat(named("git status && ./gradlew detekt")).isEmpty()
     }
 }

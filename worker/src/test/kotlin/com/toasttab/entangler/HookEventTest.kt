@@ -1,11 +1,10 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.HookEvent
+import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.nio.file.Path
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 private fun event(harness: String, payload: String): HookEvent =
     HookEvent.parse(harness, parseObject(payload)!!)
@@ -20,8 +19,8 @@ class HookEventTest {
                 """{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/r/B.kt","old_string":"x","new_string":"y"}}"""
             )
 
-        assertEquals("cd /repo && ls", shell.command)
-        assertNull(edit.command)
+        assertThat(shell.command).isEqualTo("cd /repo && ls")
+        assertThat(edit.command).isNull()
     }
 
     @Test
@@ -32,8 +31,8 @@ class HookEventTest {
                 """{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/repo","tool_name":"Edit","tool_input":{"file_path":"a/B.kt","old_string":"x","new_string":"y"}}"""
             )
 
-        assertEquals(listOf(Path.of("/repo/a/B.kt")), edit.editedFiles())
-        assertEquals("y x", edit.proposedContent("x x"))
+        assertThat(edit.editedFiles()).containsExactly(Path.of("/repo/a/B.kt"))
+        assertThat(edit.proposedContent("x x")).isEqualTo("y x")
     }
 
     @Test
@@ -44,7 +43,7 @@ class HookEventTest {
                 """{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/r/B.kt","old_string":"x","new_string":"y","replace_all":true}}"""
             )
 
-        assertEquals("y y", edit.proposedContent("x x"))
+        assertThat(edit.proposedContent("x x")).isEqualTo("y y")
     }
 
     @Test
@@ -55,7 +54,7 @@ class HookEventTest {
                 """{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/r/B.kt","old_string":"z","new_string":"y"}}"""
             )
 
-        assertNull(edit.proposedContent("x x"))
+        assertThat(edit.proposedContent("x x")).isNull()
     }
 
     @Test
@@ -63,7 +62,7 @@ class HookEventTest {
         val write =
             event("claude", """{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/r/B.kt","content":"new"}}""")
 
-        assertEquals("new", write.proposedContent(null))
+        assertThat(write.proposedContent(null)).isEqualTo("new")
     }
 
     @Test
@@ -72,7 +71,7 @@ class HookEventTest {
         val multi =
             event("claude", """{"hook_event_name":"PreToolUse","tool_name":"MultiEdit","tool_input":{"file_path":"/r/B.kt","edits":$edits}}""")
 
-        assertEquals("c", multi.proposedContent("a"))
+        assertThat(multi.proposedContent("a")).isEqualTo("c")
     }
 
     @Test
@@ -86,16 +85,16 @@ class HookEventTest {
                 """{"event":"PostToolUse","session_id":"s","cwd":"/repo","tool_name":"apply_patch","tool_input":{"command":"$patch"}}"""
             )
 
-        assertEquals("PostToolUse", codex.name)
-        assertEquals(listOf(Path.of("/repo/a/B.kt"), Path.of("/repo/c/D.kt")), codex.editedFiles())
+        assertThat(codex.name).isEqualTo("PostToolUse")
+        assertThat(codex.editedFiles()).containsExactly(Path.of("/repo/a/B.kt"), Path.of("/repo/c/D.kt")).inOrder()
     }
 
     @Test
     fun `reads one json object without waiting for the stream to end`() {
         val stream = ByteArrayInputStream("""  {"a":"}\"{","b":{"c":1}}{"next":true}""".toByteArray())
 
-        assertEquals("""{"a":"}\"{","b":{"c":1}}""", readJsonObject(stream))
-        assertEquals("""{"next":true}""", readJsonObject(stream))
-        assertNull(readJsonObject(stream))
+        assertThat(readJsonObject(stream)).isEqualTo("""{"a":"}\"{","b":{"c":1}}""")
+        assertThat(readJsonObject(stream)).isEqualTo("""{"next":true}""")
+        assertThat(readJsonObject(stream)).isNull()
     }
 }

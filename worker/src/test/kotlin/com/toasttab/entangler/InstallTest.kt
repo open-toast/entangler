@@ -1,15 +1,13 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Install
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 
 private const val EXISTING =
     """{"permissions":{"allow":["Bash(ls)"]},"hooks":{"PostToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"/other/tool"}]}]}}"""
@@ -27,11 +25,11 @@ class InstallTest {
         install.claude(root)
 
         val written = settings.readText()
-        assertContains(written, "/other/tool")
-        assertContains(written, "Bash(ls)")
-        assertContains(written, "http://127.0.0.1:47912/hook/claude/token")
-        assertContains(written, "bin/entangle hook claude")
-        assertContains(written, "Edit|Write|MultiEdit|Bash")
+        assertThat(written).contains("/other/tool")
+        assertThat(written).contains("Bash(ls)")
+        assertThat(written).contains("http://127.0.0.1:47912/hook/claude/token")
+        assertThat(written).contains("bin/entangle hook claude")
+        assertThat(written).contains("Edit|Write|MultiEdit|Bash")
     }
 
     @Test
@@ -39,8 +37,8 @@ class InstallTest {
         install.claude(root)
         install.claude(root)
 
-        assertEquals(3, Regex("/hook/claude/token").findAll(settings.readText()).count())
-        assertEquals(2, Regex("bin/entangle hook claude").findAll(settings.readText()).count())
+        assertThat(Regex("/hook/claude/token").findAll(settings.readText()).count()).isEqualTo(3)
+        assertThat(Regex("bin/entangle hook claude").findAll(settings.readText()).count()).isEqualTo(2)
     }
 
     @Test
@@ -50,8 +48,8 @@ class InstallTest {
 
         install.claude(root)
 
-        assertFalse("bin/entangler hook" in settings.readText())
-        assertEquals(2, Regex("bin/entangle hook claude").findAll(settings.readText()).count())
+        assertThat(settings.readText()).doesNotContain("bin/entangler hook")
+        assertThat(Regex("bin/entangle hook claude").findAll(settings.readText()).count()).isEqualTo(2)
     }
 
     @Test
@@ -62,7 +60,7 @@ class InstallTest {
 
         install.remove(root, listOf(root))
 
-        assertEquals(parseObject(EXISTING), parseObject(settings.readText()))
+        assertThat(parseObject(settings.readText())).isEqualTo(parseObject(EXISTING))
     }
 
     @Test
@@ -72,8 +70,8 @@ class InstallTest {
 
         install.refresh(root, listOf(root))
 
-        assertContains(settings.readText(), "http://127.0.0.1:47912/hook/claude/token")
-        assertFalse(root.resolve(".codex").exists())
+        assertThat(settings.readText()).contains("http://127.0.0.1:47912/hook/claude/token")
+        assertThat(root.resolve(".codex").exists()).isFalse()
     }
 
     @Test
@@ -81,25 +79,25 @@ class InstallTest {
         settings.parent.createDirectories()
         settings.writeText(EXISTING)
 
-        assertEquals("", install.refresh(root, listOf(root)))
+        assertThat(install.refresh(root, listOf(root))).isEqualTo("")
 
-        assertEquals(EXISTING, settings.readText())
+        assertThat(settings.readText()).isEqualTo(EXISTING)
     }
 
     @Test
     fun `claude install says no action is needed for new hooks and stays silent for unchanged hooks`() {
-        assertContains(install.claude(root), "no further setup")
-        assertFalse("no further setup" in install.claude(root))
+        assertThat(install.claude(root)).contains("no further setup")
+        assertThat(install.claude(root)).doesNotContain("no further setup")
     }
 
     @Test
     fun `codex install prompts for trust only when hooks are new or changed`() {
         val hooks = root.resolve(".codex/hooks.json")
 
-        assertContains(install.codex(root, listOf(root)), "trust these hooks")
-        assertFalse("trust these hooks" in install.codex(root, listOf(root)))
+        assertThat(install.codex(root, listOf(root))).contains("trust these hooks")
+        assertThat(install.codex(root, listOf(root))).doesNotContain("trust these hooks")
         hooks.writeText(hooks.readText().replace("bin/entangle hook", "bin/entangler hook"))
-        assertContains(install.codex(root, listOf(root)), "trust these hooks")
+        assertThat(install.codex(root, listOf(root))).contains("trust these hooks")
     }
 
     @Test
@@ -110,11 +108,11 @@ class InstallTest {
 
         install.codex(root, listOf(root, worktree))
 
-        assertContains(root.resolve(".codex/hooks.json").readText(), "\"mcp_tool\"")
-        assertContains(root.resolve(".codex/hooks.json").readText(), "bin/entangle hook codex")
-        assertContains(worktree.resolve(".codex/config.toml").readText(), "[mcp_servers.entangler]")
+        assertThat(root.resolve(".codex/hooks.json").readText()).contains("\"mcp_tool\"")
+        assertThat(root.resolve(".codex/hooks.json").readText()).contains("bin/entangle hook codex")
+        assertThat(worktree.resolve(".codex/config.toml").readText()).contains("[mcp_servers.entangler]")
         install.remove(root, listOf(root, worktree))
-        assertEquals("model = \"x\"\n", worktree.resolve(".codex/config.toml").readText())
-        assertFalse("mcp_tool" in root.resolve(".codex/hooks.json").readText())
+        assertThat(worktree.resolve(".codex/config.toml").readText()).isEqualTo("model = \"x\"\n")
+        assertThat(root.resolve(".codex/hooks.json").readText()).doesNotContain("mcp_tool")
     }
 }

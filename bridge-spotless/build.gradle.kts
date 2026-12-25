@@ -5,9 +5,11 @@ plugins {
 dependencies {
     compileOnly(libs.spotless.lib)
 
-    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit.jupiter)
     testImplementation(libs.spotless.lib)
+    testImplementation(libs.truth)
 
+    testRuntimeOnly(libs.junit.platformLauncher)
     testRuntimeOnly(libs.slf4j.nop)
 }
 

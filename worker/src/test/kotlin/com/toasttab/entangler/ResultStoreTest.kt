@@ -1,20 +1,16 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.ResultStore
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
 
 private const val DAY_MILLIS = 86_400_000L
 private const val MEMORY_LIMIT = 20
@@ -38,17 +34,17 @@ class ResultStoreTest {
         ResultStore.open(directory, DAY_MILLIS, 10, System::currentTimeMillis).use { store ->
             store.write(listOf(sha256("a") to FOUND, sha256("b") to CLEAN), emptyList())
 
-            val found = assertNotNull(store.read(sha256("a")))
-            val clean = assertNotNull(store.read(sha256("b")))
+            val found = store.read(sha256("a"))!!
+            val clean = store.read(sha256("b"))!!
 
-            assertEquals(Outcome.OK, found.outcome)
-            assertEquals(FOUND.findings, found.findings)
-            assertEquals("one finding", found.note)
-            assertEquals(1_234, found.micros)
-            assertTrue(found.cached)
-            assertTrue(clean.findings.isEmpty())
-            assertNull(clean.note)
-            assertNull(store.read(sha256("c")))
+            assertThat(found.outcome).isEqualTo(Outcome.OK)
+            assertThat(found.findings).isEqualTo(FOUND.findings)
+            assertThat(found.note).isEqualTo("one finding")
+            assertThat(found.micros).isEqualTo(1_234)
+            assertThat(found.cached).isTrue()
+            assertThat(clean.findings).isEmpty()
+            assertThat(clean.note).isNull()
+            assertThat(store.read(sha256("c"))).isNull()
         }
     }
 
@@ -63,9 +59,9 @@ class ResultStoreTest {
 
             store.purge()
 
-            assertNull(store.read(sha256("old")))
-            assertNotNull(store.read(sha256("read")))
-            assertNotNull(store.read(sha256("new")))
+            assertThat(store.read(sha256("old"))).isNull()
+            assertThat(store.read(sha256("read"))).isNotNull()
+            assertThat(store.read(sha256("new"))).isNotNull()
         }
     }
 
@@ -81,10 +77,10 @@ class ResultStoreTest {
 
             store.purge()
 
-            assertNotNull(store.read(sha256("a")))
-            assertNull(store.read(sha256("b")))
-            assertNotNull(store.read(sha256("c")))
-            assertEquals(2, store.rows())
+            assertThat(store.read(sha256("a"))).isNotNull()
+            assertThat(store.read(sha256("b"))).isNull()
+            assertThat(store.read(sha256("c"))).isNotNull()
+            assertThat(store.rows()).isEqualTo(2)
         }
     }
 
@@ -93,7 +89,7 @@ class ResultStoreTest {
         directory.resolve("results.sqlite").writeText("not a database ".repeat(400))
 
         ResultStore.open(directory, DAY_MILLIS, 10, System::currentTimeMillis).use { store ->
-            assertEquals(0, store.rows())
+            assertThat(store.rows()).isEqualTo(0)
         }
     }
 
@@ -102,11 +98,11 @@ class ResultStoreTest {
         cache().use { it.finish(sha256("a"), FOUND) }
 
         cache().use { cache ->
-            assertEquals(FOUND.findings, cache.stored(sha256("a"))?.findings)
-            assertEquals(FOUND.findings, cache.known(sha256("a"))?.join()?.findings)
-            assertNull(cache.stored(sha256("b")))
+            assertThat(cache.stored(sha256("a"))?.findings).isEqualTo(FOUND.findings)
+            assertThat(cache.known(sha256("a"))?.join()?.findings).isEqualTo(FOUND.findings)
+            assertThat(cache.stored(sha256("b"))).isNull()
         }
-        assertEquals(emptyList(), errors)
+        assertThat(errors).isEmpty()
     }
 
     @Test
@@ -117,9 +113,9 @@ class ResultStoreTest {
             val first = cache.begin(sha256("a")) { running }
             val second = cache.begin(sha256("a")) { CompletableFuture() }
 
-            assertSame(running, first)
-            assertSame(running, second)
-            assertSame(running, cache.known(sha256("a")))
+            assertThat(first).isSameInstanceAs(running)
+            assertThat(second).isSameInstanceAs(running)
+            assertThat(cache.known(sha256("a"))).isSameInstanceAs(running)
         }
     }
 
@@ -130,9 +126,9 @@ class ResultStoreTest {
 
             cache.finish(sha256("a"), FOUND)
 
-            val found = assertNotNull(cache.known(sha256("a"))).join()
-            assertTrue(found.cached)
-            assertEquals(FOUND.findings, found.findings)
+            val found = cache.known(sha256("a"))!!.join()
+            assertThat(found.cached).isTrue()
+            assertThat(found.findings).isEqualTo(FOUND.findings)
         }
     }
 
@@ -143,7 +139,7 @@ class ResultStoreTest {
 
             cache.finish(sha256("a"), Analysis(Outcome.FAILED, emptyList(), "boom", 1, false))
 
-            assertNull(cache.known(sha256("a")))
+            assertThat(cache.known(sha256("a"))).isNull()
         }
     }
 
@@ -155,7 +151,7 @@ class ResultStoreTest {
 
             val kept = keys.count { cache.known(it) != null }
 
-            assertTrue(kept in 1..MEMORY_LIMIT, "kept $kept")
+            assertThat(1..MEMORY_LIMIT).contains(kept)
         }
     }
 

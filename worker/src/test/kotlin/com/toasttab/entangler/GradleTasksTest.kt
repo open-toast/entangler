@@ -1,8 +1,8 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.session.gradleTasks
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import org.junit.jupiter.api.Test
 
 class GradleTasksTest {
     @Test
@@ -11,36 +11,36 @@ class GradleTasksTest {
             "./gradlew :sample:utils:spotlessApply :sample:utils:testDebugUnitTest " +
                 "--tests 'com.example.sample.ledger.*' --no-watch-fs -q"
 
-        assertEquals(listOf("spotlessApply", "testDebugUnitTest"), gradleTasks(command))
+        assertThat(gradleTasks(command)).containsExactly("spotlessApply", "testDebugUnitTest").inOrder()
     }
 
     @Test
     fun `skips option values and excluded tasks`() {
         val command = "cd /repo && ./gradlew -p build-tools spotlessApply check -x detekt 2>&1 | tail -5"
 
-        assertEquals(listOf("spotlessApply", "check"), gradleTasks(command))
+        assertThat(gradleTasks(command)).containsExactly("spotlessApply", "check").inOrder()
     }
 
     @Test
     fun `collects tasks from every invocation in a command`() {
-        assertEquals(listOf("detekt", "lint"), gradleTasks("gradle detekt; ./gradlew --no-daemon lint && echo done"))
+        assertThat(gradleTasks("gradle detekt; ./gradlew --no-daemon lint && echo done")).containsExactly("detekt", "lint").inOrder()
     }
 
     @Test
     fun `detects Gradle after an environment assignment, wrapper or opening parenthesis`() {
-        assertEquals(listOf("detekt"), gradleTasks("GRADLE_OPTS=-Xmx2g timeout 600 ./gradlew detekt"))
-        assertEquals(listOf("lint"), gradleTasks("(cd /repo && /repo/gradlew lint)"))
+        assertThat(gradleTasks("GRADLE_OPTS=-Xmx2g timeout 600 ./gradlew detekt")).containsExactly("detekt")
+        assertThat(gradleTasks("(cd /repo && /repo/gradlew lint)")).containsExactly("lint")
     }
 
     @Test
     fun `ignores Gradle inside quoted strings and heredocs`() {
-        assertEquals(emptyList(), gradleTasks("""claude -p "then run: ./gradlew :app:spotlessCheck :app:detekt ." --model x"""))
-        assertEquals(emptyList(), gradleTasks("git commit -m 'run ./gradlew detekt first'; echo ./gradlew lint"))
-        assertEquals(listOf("check"), gradleTasks("cat > notes.md <<'EOF' && ./gradlew check\nrun\n./gradlew detekt\nEOF\n"))
+        assertThat(gradleTasks("""claude -p "then run: ./gradlew :app:spotlessCheck :app:detekt ." --model x""")).isEmpty()
+        assertThat(gradleTasks("git commit -m 'run ./gradlew detekt first'; echo ./gradlew lint")).isEmpty()
+        assertThat(gradleTasks("cat > notes.md <<'EOF' && ./gradlew check\nrun\n./gradlew detekt\nEOF\n")).containsExactly("check")
     }
 
     @Test
     fun `finds no tasks in a command that only mentions Gradle files`() {
-        assertEquals(emptyList(), gradleTasks("cat build.gradle && ls gradle/ && git add settings.gradle.kts && cd gradle && pwd"))
+        assertThat(gradleTasks("cat build.gradle && ls gradle/ && git add settings.gradle.kts && cd gradle && pwd")).isEmpty()
     }
 }

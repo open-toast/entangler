@@ -19,7 +19,10 @@ dependencies {
     compileOnly(files(detektRuntime))
 
     testImplementation(files(detektRuntime))
-    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.truth)
+
+    testRuntimeOnly(libs.junit.platformLauncher)
 }
 
 tasks.test {

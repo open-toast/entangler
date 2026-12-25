@@ -1,14 +1,10 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.ProjectWiring
 import com.toasttab.entangler.workspace.SpotlessFormat
+import org.junit.jupiter.api.Test
 import java.util.Base64
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 private val synced: ProjectWiring by lazy { formatted.build.rootProject() }
 
@@ -20,28 +16,25 @@ class SyncScriptTest {
     fun `reports each Spotless format's steps, inputs, encoding and line endings`() {
         val spotless = synced.spotless!!
 
-        assertEquals(listOf("kotlin", "notes"), spotless.formats.map { it.name })
-        assertEquals(
-            listOf(listOf("ktlint"), listOf("trimTrailingWhitespace", "endWithNewline")),
-            spotless.formats.map { format ->
-                format.steps.map { it.name }
-            }
-        )
-        assertEquals(listOf("GIT_ATTRIBUTES_FAST_ALLSAME" to "UTF-8"), spotless.formats.map { it.ending to it.encoding }.distinct())
-        assertEquals(listOf(null, null), spotless.formats.map { it.unable })
-        assertTrue(format("kotlin").covers("src/main/kotlin/A.kt"))
-        assertFalse(format("kotlin").covers("other/src/main/kotlin/B.kt"))
-        assertTrue(format("notes").covers("notes/a.txt"))
-        assertTrue(spotless.lib.any { it.substringAfterLast('/').startsWith("spotless-lib-") }, spotless.lib.toString())
+        assertThat(spotless.formats.map { it.name }).containsExactly("kotlin", "notes").inOrder()
+        assertThat(spotless.formats.map { format -> format.steps.map { it.name } })
+            .containsExactly(listOf("ktlint"), listOf("trimTrailingWhitespace", "endWithNewline"))
+            .inOrder()
+        assertThat(spotless.formats.map { it.ending to it.encoding }.distinct()).containsExactly("GIT_ATTRIBUTES_FAST_ALLSAME" to "UTF-8")
+        assertThat(spotless.formats.map { it.unable }).containsExactly(null, null).inOrder()
+        assertThat(format("kotlin").covers("src/main/kotlin/A.kt")).isTrue()
+        assertThat(format("kotlin").covers("other/src/main/kotlin/B.kt")).isFalse()
+        assertThat(format("notes").covers("notes/a.txt")).isTrue()
+        assertThat(spotless.lib.filter { it.substringAfterLast('/').startsWith("spotless-lib-") }).isNotEmpty()
     }
 
     @Test
     fun `reads a format after requesting its task triggers Spotless setup`() {
         val lists = formatted.build.otherProject().spotless!!.formats.single()
 
-        assertEquals(listOf("endWithNewline"), lists.steps.map { it.name })
-        assertTrue(lists.covers("other/names.list"))
-        assertFalse(lists.covers("names.list"))
+        assertThat(lists.steps.map { it.name }).containsExactly("endWithNewline")
+        assertThat(lists.covers("other/names.list")).isTrue()
+        assertThat(lists.covers("names.list")).isFalse()
     }
 
     @Test
@@ -49,18 +42,18 @@ class SyncScriptTest {
         val state = formatted.build.state(format("kotlin").steps.single().state)
         val written = String(Base64.getDecoder().decode(state.str("bytes")), Charsets.ISO_8859_1)
 
-        assertEquals(listOf(".editorconfig", "built/com/example/rules/1.0/rules-1.0.jar"), state.strings("local"))
-        assertTrue(state.strings("fetched").all { it.startsWith("$ktlintRepository/") }, state.strings("fetched").toString())
-        assertTrue(state.strings("fetched").any { it.endsWith("/ktlint-cli-$KTLINT.jar") }, state.strings("fetched").toString())
-        assertFalse(formatted.build.root.toString() in written)
-        assertTrue("/@entangler-checkout@/.editorconfig" in written)
+        assertThat(state.strings("local")).containsExactly(".editorconfig", "built/com/example/rules/1.0/rules-1.0.jar").inOrder()
+        assertThat(state.strings("fetched").filterNot { it.startsWith("$ktlintRepository/") }).isEmpty()
+        assertThat(state.strings("fetched").map { it.substringAfterLast('/') }).contains("ktlint-cli-$KTLINT.jar")
+        assertThat(written).doesNotContain(formatted.build.root.toString())
+        assertThat(written).contains("/@entangler-checkout@/.editorconfig")
     }
 
     @Test
     fun `ignores jars in configurations named for Spotless because Spotless resolves no step files there`() {
         val state = formatted.build.state(format("kotlin").steps.single().state)
 
-        assertFalse((state.strings("local") + state.strings("fetched")).any { "hooked" in it }, state.toString())
+        assertThat((state.strings("local") + state.strings("fetched")).filter { "hooked" in it }).isEmpty()
     }
 
     @Test
@@ -72,29 +65,29 @@ class SyncScriptTest {
         val formats = unread.spotless!!.formats
         val offline = build.sync("--offline").buildAndFail()
 
-        assertNotNull(formats.single { it.name == "kotlin" }.unable)
-        assertNull(formats.single { it.name == "notes" }.unable)
-        assertEquals(setOf("spotless"), unread.tasks["spotlessNotesCheck"])
-        assertFalse("spotlessKotlinCheck" in unread.tasks)
-        assertTrue("spotlessCheck" in unread.umbrellas, unread.umbrellas.toString())
-        assertTrue("com.example:missing:1.0" in offline.output, offline.output)
+        assertThat(formats.single { it.name == "kotlin" }.unable).isNotNull()
+        assertThat(formats.single { it.name == "notes" }.unable).isNull()
+        assertThat(unread.tasks["spotlessNotesCheck"]).containsExactly("spotless")
+        assertThat(unread.tasks).doesNotContainKey("spotlessKotlinCheck")
+        assertThat(unread.umbrellas).contains("spotlessCheck")
+        assertThat(offline.output).contains("com.example:missing:1.0")
     }
 
     @Test
     fun `distinguishes the detekt task run by check from tasks registered for each source set`() {
         val detekt = synced.detekt!!
 
-        assertEquals(listOf("detekt"), detekt.plain.map { it.name })
-        assertEquals(emptyList(), detekt.typed.map { it.name })
-        assertEquals(setOf("detekt-tr"), synced.tasks["detektMain"])
+        assertThat(detekt.plain.map { it.name }).containsExactly("detekt")
+        assertThat(detekt.typed.map { it.name }).isEmpty()
+        assertThat(synced.tasks["detektMain"]).containsExactly("detekt-tr")
     }
 
     @Test
     fun `distinguishes analyzer-only tasks from tasks that do other work`() {
-        assertEquals(setOf("detekt"), synced.tasks["detekt"])
-        assertEquals(setOf("spotless"), synced.tasks["spotlessCheck"])
-        assertEquals(setOf("detekt", "spotless"), synced.tasks["analyze"])
-        assertFalse("check" in synced.tasks)
-        assertTrue(setOf("check", "build", "everything").all { it in synced.umbrellas }, synced.umbrellas.toString())
+        assertThat(synced.tasks["detekt"]).containsExactly("detekt")
+        assertThat(synced.tasks["spotlessCheck"]).containsExactly("spotless")
+        assertThat(synced.tasks["analyze"]).containsExactly("detekt", "spotless")
+        assertThat(synced.tasks).doesNotContainKey("check")
+        assertThat(synced.umbrellas).containsAtLeast("check", "build", "everything")
     }
 }

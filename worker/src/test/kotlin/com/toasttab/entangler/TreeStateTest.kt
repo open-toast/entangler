@@ -1,5 +1,6 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
@@ -7,17 +8,13 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readMainCheckout
 import com.toasttab.entangler.workspace.readTreeState
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 private fun git(root: Path, vararg args: String) {
     val settings =
@@ -48,8 +45,8 @@ class TreeStateTest {
     fun `an unchanged tree keeps its fingerprint and lists no changes`() {
         val root = repository()
         val first = readTreeState(root)!!
-        assertEquals(emptyList(), first.present)
-        assertEquals(first.fingerprint, fingerprint(root))
+        assertThat(first.present).isEmpty()
+        assertThat(fingerprint(root)).isEqualTo(first.fingerprint)
     }
 
     @Test
@@ -59,7 +56,7 @@ class TreeStateTest {
         root.resolve("src/New File.kt").writeText("class New\n")
         root.resolve("src/Gone.kt").deleteExisting()
         git(root, "mv", "src/Old Name.kt", "src/New Name.kt")
-        assertEquals(setOf("src/Kept.kt", "src/New File.kt", "src/New Name.kt"), readTreeState(root)!!.present.toSet())
+        assertThat(readTreeState(root)!!.present.toSet()).containsExactly("src/Kept.kt", "src/New File.kt", "src/New Name.kt")
     }
 
     @Test
@@ -71,9 +68,9 @@ class TreeStateTest {
         root.resolve("new module/src/deep/Second.kt").writeText("class Second\n")
         root.resolve("new module/build/Generated.kt").writeText("class Generated\n")
         val before = readTreeState(root)!!
-        assertEquals(setOf("new module/src/First.kt", "new module/src/deep/Second.kt"), before.present.toSet())
+        assertThat(before.present.toSet()).containsExactly("new module/src/First.kt", "new module/src/deep/Second.kt")
         root.resolve("new module/src/deep/Second.kt").writeText("class Second { }\n")
-        assertNotEquals(before.fingerprint, fingerprint(root))
+        assertThat(fingerprint(root)).isNotEqualTo(before.fingerprint)
     }
 
     @Test
@@ -93,7 +90,7 @@ class TreeStateTest {
         seen += fingerprint(root)
         git(root, "commit", "--quiet", "-m", "second")
         seen += fingerprint(root)
-        assertEquals(seen.size, seen.toSet().size)
+        assertThat(seen.toSet().size).isEqualTo(seen.size)
     }
 
     @Test
@@ -101,7 +98,7 @@ class TreeStateTest {
         val root = repository()
         root.resolve("src/Kept.kt").writeText("class Changed\n")
         val committed = readCommitted(root, "HEAD", listOf("src/Missing.kt", "src/Kept.kt", "src", "src/Old Name.kt", "src/Also Missing.kt"))
-        assertEquals(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"), committed)
+        assertThat(committed).containsExactlyEntriesIn(mapOf("src/Kept.kt" to "class Kept\n", "src/Old Name.kt" to "class Renamed\n"))
     }
 
     @Test
@@ -117,13 +114,11 @@ class TreeStateTest {
 
         val commits = readCommitsSince(root, start)
 
-        assertEquals(listOf(listOf("src/Kept.kt"), listOf("src/Added.kt")), commits.map { it.files })
-        assertEquals(readHead(root), commits.last().id)
-        assertEquals(readHead(root), readTreeState(root)!!.commit)
-        assertEquals(
-            mapOf("src/Kept.kt" to "class Kept\n"),
-            readCommitted(root, "${commits.first().id}^", listOf("src/Kept.kt", "src/Added.kt"))
-        )
+        assertThat(commits.map { it.files }).containsExactly(listOf("src/Kept.kt"), listOf("src/Added.kt")).inOrder()
+        assertThat(commits.last().id).isEqualTo(readHead(root))
+        assertThat(readTreeState(root)!!.commit).isEqualTo(readHead(root))
+        assertThat(readCommitted(root, "${commits.first().id}^", listOf("src/Kept.kt", "src/Added.kt")))
+            .containsExactlyEntriesIn(mapOf("src/Kept.kt" to "class Kept\n"))
     }
 
     @Test
@@ -137,8 +132,8 @@ class TreeStateTest {
         git(root, "checkout", "--quiet", "-")
         git(root, "merge", "--quiet", "--ff-only", "other")
 
-        assertEquals(emptyList(), readCommitsSince(root, start).flatMap { it.files })
-        assertEquals(emptyList(), readCommitsSince(root, other))
+        assertThat(readCommitsSince(root, start).flatMap { it.files }).isEmpty()
+        assertThat(readCommitsSince(root, other)).isEmpty()
     }
 
     @Test
@@ -151,14 +146,14 @@ class TreeStateTest {
         git(main, "commit", "--quiet", "-am", "on other")
         root.resolve("src/Kept.kt").writeText("class Kept { val here = 1 }\n")
         git(root, "commit", "--quiet", "-am", "here")
-        assertFalse(operationUnderWay(root))
+        assertThat(operationUnderWay(root)).isFalse()
 
-        assertTrue(runCatching { git(root, "merge", "--quiet", "other") }.isFailure)
+        assertThrows<IllegalStateException> { git(root, "merge", "--quiet", "other") }
 
-        assertTrue(operationUnderWay(root))
-        assertFalse(operationUnderWay(main))
+        assertThat(operationUnderWay(root)).isTrue()
+        assertThat(operationUnderWay(main)).isFalse()
         git(root, "merge", "--abort")
-        assertFalse(operationUnderWay(root))
+        assertThat(operationUnderWay(root)).isFalse()
     }
 
     @Test
@@ -167,9 +162,9 @@ class TreeStateTest {
         val linked = Files.createTempDirectory("linked").resolve("worktree")
         git(main, "worktree", "add", "--quiet", "-b", "here", linked.toString())
 
-        assertEquals(main, readMainCheckout(main.resolve("src")))
-        assertEquals(main, readMainCheckout(linked.resolve("src")))
-        assertNull(readMainCheckout(Files.createTempDirectory("outside")))
+        assertThat(readMainCheckout(main.resolve("src"))).isEqualTo(main)
+        assertThat(readMainCheckout(linked.resolve("src"))).isEqualTo(main)
+        assertThat(readMainCheckout(Files.createTempDirectory("outside"))).isNull()
     }
 
     @Test
@@ -184,19 +179,19 @@ class TreeStateTest {
 
         val changes = readBranchChanges(root, readTreeState(root)!!)!!
 
-        assertEquals(setOf("src/Kept.kt", "src/New.kt"), changes.files.toSet())
-        assertEquals(mapOf("src/Kept.kt" to "class Kept\n"), readCommitted(root, changes.base, changes.files))
+        assertThat(changes.files.toSet()).containsExactly("src/Kept.kt", "src/New.kt")
+        assertThat(readCommitted(root, changes.base, changes.files)).containsExactlyEntriesIn(mapOf("src/Kept.kt" to "class Kept\n"))
     }
 
     @Test
     fun `returns no branch changes when origin has no default branch`() {
         val root = repository()
 
-        assertNull(readBranchChanges(root, readTreeState(root)!!))
+        assertThat(readBranchChanges(root, readTreeState(root)!!)).isNull()
     }
 
     @Test
     fun `a directory outside a repository has no tree state`() {
-        assertNull(readTreeState(Files.createTempDirectory("not-a-repository")))
+        assertThat(readTreeState(Files.createTempDirectory("not-a-repository"))).isNull()
     }
 }

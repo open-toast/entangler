@@ -1,17 +1,17 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.workspace.Worktree
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 private val LONG_LINE = "val text = \"${"a".repeat(60)}\"\n"
 private const val CONFLICTED = "<<<<<<< ours\nval one = 1\n=======\nval one = 2\n>>>>>>> theirs\n"
@@ -23,10 +23,12 @@ private fun plan(relPath: String, content: String, checkout: Worktree = formatte
     analyzer.plan(formatted.target(checkout, relPath, content))
 
 private fun findings(relPath: String, content: String, checkout: Worktree = formatted.worktree): List<Finding> =
-    assertIs<Plan.Run>(plan(relPath, content, checkout)).body().also { assertEquals(Outcome.OK, it.outcome, it.note) }.findings
+    assertInstanceOf(Plan.Run::class.java, plan(relPath, content, checkout)).body().also {
+        assertWithMessage(it.note).that(it.outcome).isEqualTo(Outcome.OK)
+    }.findings
 
 private fun formatted(relPath: String, content: String): Formatting.Done =
-    assertIs<Formatting.Done>(analyzer.format(formatted.target(formatted.worktree, relPath, content)))
+    assertInstanceOf(Formatting.Done::class.java, analyzer.format(formatted.target(formatted.worktree, relPath, content)))
 
 private fun reported(lib: String, format: String, state: String): Plan {
     val rootProject = """{"path": ":", "dir": "", "spotless": {"lib": ["$lib"], "formats": [$format]}}"""
@@ -34,33 +36,29 @@ private fun reported(lib: String, format: String, state: String): Plan {
     return SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
 }
 
+private fun skipReason(lib: String, format: String, state: String): String =
+    assertInstanceOf(Plan.Skip::class.java, reported(lib, format, state)).reason
+
 private fun format(more: String): String =
     """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], $more}"""
 
 class SpotlessAnalyzerTest {
     @Test
     fun `reports the first difference for files Spotless would change and nothing for formatted files`() {
-        assertEquals(emptyList(), findings("src/main/kotlin/Tidy.kt", "val one = 1\nval two = 2\n"))
-        assertEquals(
-            listOf(
-                Finding(
-                    "spotless",
-                    "format",
-                    "Spotless's ktlint would rewrite this file, starting at this line, which would read: val two = 2",
-                    2,
-                    0
-                )
-            ),
-            findings("src/main/kotlin/Spaced.kt", "val one = 1\nval  two = 2\n")
-        )
+        val rewrite = "Spotless's ktlint would rewrite this file, starting at this line, which would read: val two = 2"
+
+        val tidy = findings("src/main/kotlin/Tidy.kt", "val one = 1\nval two = 2\n")
+        val spaced = findings("src/main/kotlin/Spaced.kt", "val one = 1\nval  two = 2\n")
+
+        assertThat(tidy).isEmpty()
+        assertThat(spaced).containsExactly(Finding("spotless", "format", rewrite, 2, 0))
     }
 
     @Test
     fun `reports unfixable violations by rule name using the build's property override`() {
-        assertEquals(
-            listOf(Finding("spotless", "standard:max-line-length", "Exceeded max line length (40)", 1, 0)),
-            findings("src/main/kotlin/Long.kt", LONG_LINE)
-        )
+        val tooLong = Finding("spotless", "standard:max-line-length", "Exceeded max line length (40)", 1, 0)
+
+        assertThat(findings("src/main/kotlin/Long.kt", LONG_LINE)).containsExactly(tooLong)
     }
 
     @Test
@@ -68,30 +66,29 @@ class SpotlessAnalyzerTest {
         val corrected = formatted("src/main/kotlin/Spaced.kt", "val  one = 1\n")
         val reported = formatted("src/main/kotlin/SpacedAndLong.kt", "val  one = 1\n$LONG_LINE")
 
-        assertEquals("val one = 1\n", corrected.content)
-        assertEquals(emptyList(), corrected.uncorrected)
-        assertEquals("val  one = 1\n$LONG_LINE", reported.content)
-        assertEquals(listOf("standard:max-line-length: Exceeded max line length (40)", "  ${LONG_LINE.trim()}"), reported.uncorrectedLines())
+        assertThat(corrected.content).isEqualTo("val one = 1\n")
+        assertThat(corrected.uncorrected).isEmpty()
+        assertThat(reported.content).isEqualTo("val  one = 1\n$LONG_LINE")
+        assertThat(reported.uncorrectedLines())
+            .containsExactly("standard:max-line-length: Exceeded max line length (40)", "  ${LONG_LINE.trim()}")
+            .inOrder()
     }
 
     @Test
     fun `also trims trailing whitespace and adds a final newline`() {
-        val finding = findings("notes/a.txt", "one  \ntwo").single()
+        val rewrite = "Spotless's trimTrailingWhitespace, endWithNewline would rewrite this file, starting at this line, which would read: one"
 
-        assertEquals(
-            "Spotless's trimTrailingWhitespace, endWithNewline would rewrite this file, starting at this line, which would read: one",
-            finding.message
-        )
-        assertEquals("one\ntwo\n", formatted("notes/a.txt", "one  \ntwo").content)
+        assertThat(findings("notes/a.txt", "one  \ntwo").map { it.message }).containsExactly(rewrite)
+        assertThat(formatted("notes/a.txt", "one  \ntwo").content).isEqualTo("one\ntwo\n")
     }
 
     @Test
     fun `fails analysis when a step cannot process the content`() {
-        val analysis = assertIs<Plan.Run>(plan("src/main/kotlin/Conflicted.kt", CONFLICTED)).body()
+        val analysis = assertInstanceOf(Plan.Run::class.java, plan("src/main/kotlin/Conflicted.kt", CONFLICTED)).body()
 
-        assertEquals(Outcome.FAILED, analysis.outcome)
-        assertEquals(emptyList(), analysis.findings)
-        assertTrue(analysis.note!!.startsWith("Spotless's ktlint step could not work on the file: "), analysis.note)
+        assertThat(analysis.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(analysis.findings).isEmpty()
+        assertThat(analysis.note).startsWith("Spotless's ktlint step could not work on the file: ")
     }
 
     @Test
@@ -99,13 +96,13 @@ class SpotlessAnalyzerTest {
         val linked = formatted.linked()
         linked.root.resolve(".editorconfig").writeText("root = true\n")
 
-        assertEquals(emptyList(), findings("src/main/kotlin/Wrong.kt", "class Other\n"))
-        assertEquals(listOf("standard:filename"), findings("src/main/kotlin/Wrong.kt", "class Other\n", linked).map { it.rule })
+        assertThat(findings("src/main/kotlin/Wrong.kt", "class Other\n")).isEmpty()
+        assertThat(findings("src/main/kotlin/Wrong.kt", "class Other\n", linked).map { it.rule }).containsExactly("standard:filename")
     }
 
     @Test
     fun `skips files no Spotless format targets`() {
-        assertIs<Plan.NotApplicable>(plan("docs/Sample.kt", "val one = 1\n"))
+        assertThat(plan("docs/Sample.kt", "val one = 1\n")).isEqualTo(Plan.NotApplicable)
     }
 
     @Test
@@ -113,22 +110,19 @@ class SpotlessAnalyzerTest {
         val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
         val there = Files.createTempFile("spotless-lib", ".jar").toString()
 
-        val step = assertIs<Plan.Skip>(reported(there, steps, """{"bytes": "", "local": [], "fetched": ["/gone/ktlint-cli-1.8.0.jar"]}"""))
-        val lib = assertIs<Plan.Skip>(reported(LIB, steps, """{"bytes": "", "local": [], "fetched": []}"""))
+        val step = skipReason(there, steps, """{"bytes": "", "local": [], "fetched": ["/gone/ktlint-cli-1.8.0.jar"]}""")
+        val lib = skipReason(LIB, steps, """{"bytes": "", "local": [], "fetched": []}""")
 
-        assertEquals("ktlint-cli-1.8.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync", step.reason)
-        assertEquals("spotless-lib-4.12.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync", lib.reason)
+        assertThat(step).isEqualTo("ktlint-cli-1.8.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync")
+        assertThat(lib).isEqualTo("spotless-lib-4.12.0.jar that Gradle fetched for Spotless is gone: run bin/entangle sync")
     }
 
     @Test
     fun `skips Spotless and names the format sync couldn't read`() {
-        val unread = format(""""steps": [], "unable": "no repository holds com.example:rules:1.0"""")
+        val unable = "no repository holds com.example:rules:1.0"
 
-        val skipped = assertIs<Plan.Skip>(reported(LIB, unread, """{"bytes": "", "local": [], "fetched": []}"""))
+        val reason = skipReason(LIB, format(""""steps": [], "unable": "$unable""""), """{"bytes": "", "local": [], "fetched": []}""")
 
-        assertEquals(
-            "the last sync could not read the steps of Spotless's kotlin format: no repository holds com.example:rules:1.0",
-            skipped.reason
-        )
+        assertThat(reason).isEqualTo("the last sync could not read the steps of Spotless's kotlin format: $unable")
     }
 }

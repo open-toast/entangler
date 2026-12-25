@@ -1,11 +1,9 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 
 private const val HOUR_MILLIS = 3_600_000L
 private const val KEEP_DAYS = 2L
@@ -23,9 +21,11 @@ class MetricsTest {
 
             val row = metrics.report(1).lines().single { it.startsWith("| queue length, lint ") }
 
-            assertEquals(listOf("queue length, lint", "100", "51", "50", "90", "99", "100"), row.trim('|').split('|').map { it.trim() })
+            val cells = row.trim('|').split('|').map { it.trim() }
+
+            assertThat(cells).containsExactly("queue length, lint", "100", "51", "50", "90", "99", "100").inOrder()
         }
-        assertEquals(emptyList(), errors)
+        assertThat(errors).isEmpty()
     }
 
     @Test
@@ -34,7 +34,7 @@ class MetricsTest {
             metrics.record("analysis µs|lint", 36_000)
             metrics.flush()
 
-            assertContains(metrics.report(1), "| analysis ms, lint | 1 | 36.0 |")
+            assertThat(metrics.report(1)).contains("| analysis ms, lint | 1 | 36.0 |")
         }
     }
 
@@ -46,7 +46,7 @@ class MetricsTest {
             metrics.record("hooks", 7)
             metrics.flush()
 
-            assertContains(metrics.report(1), "| hooks | 2 | 6 |")
+            assertThat(metrics.report(1)).contains("| hooks | 2 | 6 |")
         }
     }
 
@@ -61,9 +61,9 @@ class MetricsTest {
 
             val recent = metrics.report(2)
 
-            assertContains(recent, "| late |")
-            assertFalse("| early |" in recent)
-            assertContains(metrics.report(4), "| early |")
+            assertThat(recent).contains("| late |")
+            assertThat(recent).doesNotContain("| early |")
+            assertThat(metrics.report(4)).contains("| early |")
         }
     }
 
@@ -76,13 +76,13 @@ class MetricsTest {
             metrics.record("new", 1)
             metrics.flush()
 
-            assertFalse("| old |" in metrics.report(10_000))
+            assertThat(metrics.report(10_000)).doesNotContain("| old |")
         }
     }
 
     @Test
     fun `returns no metrics when nothing was recorded`() {
-        metrics().use { assertEquals("no metrics recorded yet\n", it.report(1)) }
+        metrics().use { assertThat(it.report(1)).isEqualTo("no metrics recorded yet\n") }
     }
 
     private fun metrics() =

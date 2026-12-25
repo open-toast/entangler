@@ -1,16 +1,13 @@
 package com.toasttab.entangler.bridge
 
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotSame
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
 
 private class Counted(
     key: String
@@ -34,8 +31,8 @@ class PlacesTest {
         val first = use("a", 2)
         use("b", 2)
 
-        assertSame(first, use("a", 2))
-        assertEquals(emptyList(), disposed)
+        assertThat(use("a", 2)).isSameInstanceAs(first)
+        assertThat(disposed).isEmpty()
     }
 
     @Test
@@ -45,7 +42,7 @@ class PlacesTest {
         use("a", 2)
         use("c", 2)
 
-        assertEquals(listOf("b"), disposed)
+        assertThat(disposed).containsExactly("b")
     }
 
     @Test
@@ -53,9 +50,9 @@ class PlacesTest {
         val held = places.enter("a") { Place("a") }
         use("b", 0)
 
-        assertEquals(listOf("b"), disposed)
+        assertThat(disposed).containsExactly("b")
         places.leave(held, 0)
-        assertEquals(listOf("b", "a"), disposed)
+        assertThat(disposed).containsExactly("b", "a").inOrder()
     }
 
     @Test
@@ -66,12 +63,12 @@ class PlacesTest {
 
         val next = places.enter("a") { Place("a") }
         places.leave(first, 2)
-        assertEquals(emptyList(), disposed)
+        assertThat(disposed).isEmpty()
         places.leave(second, 2)
 
-        assertSame(first, second)
-        assertNotSame(first, next)
-        assertEquals(listOf("a"), disposed)
+        assertThat(second).isSameInstanceAs(first)
+        assertThat(next).isNotSameInstanceAs(first)
+        assertThat(disposed).containsExactly("a")
     }
 
     @Test
@@ -85,8 +82,8 @@ class PlacesTest {
 
         val closed = places.trim(idleMillis = 3, keep = 2)
 
-        assertEquals(2, closed)
-        assertEquals(listOf("a", "b"), disposed)
+        assertThat(closed).isEqualTo(2)
+        assertThat(disposed).containsExactly("a", "b").inOrder()
     }
 
     @Test
@@ -96,8 +93,8 @@ class PlacesTest {
 
         places.close()
 
-        assertEquals(setOf("a", "b"), disposed.toSet())
-        assertTrue(places.all().isEmpty())
+        assertThat(disposed.toSet()).containsExactly("a", "b")
+        assertThat(places.all()).isEmpty()
     }
 
     @Test
@@ -130,8 +127,8 @@ class PlacesTest {
         ).forEach { it.get() }
         threads.shutdown()
 
-        assertEquals(0, faults.get())
-        assertTrue(counted.all().size <= 3)
-        assertEquals(made.size - counted.all().size, made.count { it.disposals.get() == 1 })
+        assertThat(faults.get()).isEqualTo(0)
+        assertThat(counted.all().size).isAtMost(3)
+        assertThat(made.count { it.disposals.get() == 1 }).isEqualTo(made.size - counted.all().size)
     }
 }

@@ -1,12 +1,12 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.catalogReferences
 import com.toasttab.entangler.workspace.catalogVersions
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 private fun catalog(text: String): Path =
     Files.createTempFile("catalog", ".toml").also {
@@ -37,7 +37,14 @@ class CatalogTest {
                 )
             )
 
-        assertEquals(mapOf("detekt" to "2.0.0-alpha.8", "android-lint" to "32.5.1", "guava" to "33.3.0-jre", "kotlin" to "2.5.0"), versions)
+        assertThat(versions).containsExactlyEntriesIn(
+            mapOf(
+                "detekt" to "2.0.0-alpha.8",
+                "android-lint" to "32.5.1",
+                "guava" to "33.3.0-jre",
+                "kotlin" to "2.5.0"
+            )
+        )
     }
 
     @Test
@@ -63,14 +70,17 @@ class CatalogTest {
                 )
             )
 
-        assertEquals(
-            mapOf("com.pinterest.ktlint" to setOf("ktlint"), "androidx.test" to setOf("monitor"), "dev.detekt" to setOf("detekt")),
-            references
+        assertThat(references).containsExactlyEntriesIn(
+            mapOf(
+                "com.pinterest.ktlint" to setOf("ktlint"),
+                "androidx.test" to setOf("monitor"),
+                "dev.detekt" to setOf("detekt")
+            )
         )
     }
 
     @Test
     fun `returns no versions when the catalog has no versions table`() {
-        assertEquals(emptyMap(), catalogVersions(catalog("[libraries]\nplain = \"com.example:plain:1.0\"\n")))
+        assertThat(catalogVersions(catalog("[libraries]\nplain = \"com.example:plain:1.0\"\n"))).isEmpty()
     }
 }

@@ -1,10 +1,9 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 private val INSTALLED = "a".repeat(40)
 private val NEWER = "b".repeat(40)
@@ -32,7 +31,7 @@ class UpdatesTest {
 
         updates.refresh()
 
-        assertNull(updates.difference())
+        assertThat(updates.difference()).isNull()
     }
 
     @Test
@@ -41,7 +40,7 @@ class UpdatesTest {
 
         updates.refresh()
 
-        assertEquals("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)", updates.difference())
+        assertThat(updates.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
     }
 
     @Test
@@ -51,14 +50,14 @@ class UpdatesTest {
         updates.refresh()
         repository.now += HOUR - 1
         updates.refresh()
-        assertEquals(1, repository.lookups)
+        assertThat(repository.lookups).isEqualTo(1)
 
         repository.main = NEWEST
         repository.now += 1
         updates.refresh()
 
-        assertEquals(2, repository.lookups)
-        assertEquals("entangler on main (ccccccc) differs from this installation (aaaaaaa)", updates.difference())
+        assertThat(repository.lookups).isEqualTo(2)
+        assertThat(updates.difference()).isEqualTo("entangler on main (ccccccc) differs from this installation (aaaaaaa)")
     }
 
     @Test
@@ -72,8 +71,8 @@ class UpdatesTest {
         updates.refresh()
         updates.refresh()
 
-        assertEquals(2, repository.lookups)
-        assertEquals("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)", updates.difference())
+        assertThat(repository.lookups).isEqualTo(2)
+        assertThat(updates.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
     }
 
     @Test
@@ -84,8 +83,8 @@ class UpdatesTest {
         val restarted = repository.updates(INSTALLED)
         restarted.refresh()
 
-        assertEquals(1, repository.lookups)
-        assertEquals("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)", restarted.difference())
+        assertThat(repository.lookups).isEqualTo(1)
+        assertThat(restarted.difference()).isEqualTo("entangler on main (bbbbbbb) differs from this installation (aaaaaaa)")
     }
 
     @Test
@@ -95,11 +94,11 @@ class UpdatesTest {
         repository.main = null
 
         val upgraded = repository.updates(NEWER)
-        assertNull(upgraded.difference())
+        assertThat(upgraded.difference()).isNull()
         upgraded.refresh()
 
-        assertEquals(2, repository.lookups)
-        assertNull(upgraded.difference())
+        assertThat(repository.lookups).isEqualTo(2)
+        assertThat(upgraded.difference()).isNull()
     }
 
     @Test
@@ -109,10 +108,10 @@ class UpdatesTest {
         for (stamp in listOf(null, "", "HEAD")) {
             val updates = repository.updates(stamp)
             updates.refresh()
-            assertNull(updates.difference())
+            assertThat(updates.difference()).isNull()
         }
 
-        assertEquals(0, repository.lookups)
+        assertThat(repository.lookups).isEqualTo(0)
     }
 
     @Test
@@ -121,7 +120,7 @@ class UpdatesTest {
 
         updates.refresh()
 
-        assertNull(updates.difference())
+        assertThat(updates.difference()).isNull()
     }
 
     @Test
@@ -130,14 +129,14 @@ class UpdatesTest {
         val updates = repository.updates(INSTALLED)
         updates.refresh()
 
-        assertEquals(updates.difference(), updates.tell("one"))
-        assertNull(updates.tell("one"))
-        assertEquals(updates.difference(), updates.tell("two"))
+        assertThat(updates.tell("one")).isEqualTo(updates.difference())
+        assertThat(updates.tell("one")).isNull()
+        assertThat(updates.tell("two")).isEqualTo(updates.difference())
 
         repository.main = NEWEST
         repository.now += HOUR
         updates.refresh()
 
-        assertEquals("entangler on main (ccccccc) differs from this installation (aaaaaaa)", updates.tell("one"))
+        assertThat(updates.tell("one")).isEqualTo("entangler on main (ccccccc) differs from this installation (aaaaaaa)")
     }
 }

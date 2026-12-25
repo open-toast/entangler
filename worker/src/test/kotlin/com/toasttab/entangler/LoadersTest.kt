@@ -1,17 +1,14 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Loaders
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotSame
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
 
 private const val THREADS = 8
 
@@ -23,7 +20,7 @@ class LoadersTest {
     fun `reuses the loader for the same classpath`() {
         val jars = listOf(jar("a"))
 
-        assertSame(loaders.get(jars, emptyList()), loaders.get(jars, emptyList()))
+        assertThat(loaders.get(jars, emptyList())).isSameInstanceAs(loaders.get(jars, emptyList()))
     }
 
     @Test
@@ -34,9 +31,9 @@ class LoadersTest {
 
         val c = loaders.get(listOf(jar("c")), emptyList())
 
-        assertEquals(listOf(a, c), loaders.all())
-        assertSame(a, loaders.get(listOf(jar("a")), emptyList()))
-        assertNotSame(b, loaders.get(listOf(jar("b")), emptyList()))
+        assertThat(loaders.all()).containsExactly(a, c).inOrder()
+        assertThat(loaders.get(listOf(jar("a")), emptyList())).isSameInstanceAs(a)
+        assertThat(loaders.get(listOf(jar("b")), emptyList())).isNotSameInstanceAs(b)
     }
 
     @Test
@@ -54,9 +51,9 @@ class LoadersTest {
             }
         together.countDown()
 
-        assertEquals(1, found.map { it.get(10, TimeUnit.SECONDS) }.toSet().size)
+        assertThat(found.map { it.get(10, TimeUnit.SECONDS) }.toSet().size).isEqualTo(1)
         pool.shutdown()
-        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
     }
 
     private fun jar(name: String): Path =

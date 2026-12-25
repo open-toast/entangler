@@ -1,15 +1,12 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.antRegex
 import com.toasttab.entangler.workspace.lintVersion
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import org.junit.jupiter.api.Test
 
 private const val BUILD =
     """{
@@ -71,25 +68,25 @@ private class Synced(
 class WiringTest {
     @Test
     fun `matches ant patterns the same way Gradle does`() {
-        assertTrue(antRegex("src/**/*.kt").matches("src/main/kotlin/A.kt"))
-        assertTrue(antRegex("src/**/*.kt").matches("src/A.kt"))
-        assertFalse(antRegex("src/**/*.kt").matches("other/src/A.kt"))
-        assertTrue(antRegex("*.gradle.kts").matches("build.gradle.kts"))
-        assertFalse(antRegex("*.gradle.kts").matches("nested/build.gradle.kts"))
-        assertTrue(antRegex("**/build/**").matches("a/build/generated/A.kt"))
-        assertTrue(antRegex("build/").matches("build/generated/A.kt"))
-        assertFalse(antRegex("**/*.kt").matches("a/A.kts"))
+        assertThat(antRegex("src/**/*.kt").matches("src/main/kotlin/A.kt")).isTrue()
+        assertThat(antRegex("src/**/*.kt").matches("src/A.kt")).isTrue()
+        assertThat(antRegex("src/**/*.kt").matches("other/src/A.kt")).isFalse()
+        assertThat(antRegex("*.gradle.kts").matches("build.gradle.kts")).isTrue()
+        assertThat(antRegex("*.gradle.kts").matches("nested/build.gradle.kts")).isFalse()
+        assertThat(antRegex("**/build/**").matches("a/build/generated/A.kt")).isTrue()
+        assertThat(antRegex("build/").matches("build/generated/A.kt")).isTrue()
+        assertThat(antRegex("**/*.kt").matches("a/A.kts")).isFalse()
     }
 
     @Test
     fun `uses the nearest project's detekt task that includes the file`() {
         val wiring = Synced().wiring
 
-        assertEquals(":app", wiring.detekt("app/src/main/kotlin/A.kt", false)!!.first.path)
-        assertEquals(":", wiring.detekt("build-logic/rules/src/main/kotlin/Rule.kt", false)!!.first.path)
-        assertNull(wiring.detekt("build-logic/rules/build/generated/Made.kt", false))
-        assertNull(wiring.detekt("app/src/main/kotlin/A.java", false))
-        assertNull(wiring.detekt("docs/Sample.kt", false))
+        assertThat(wiring.detekt("app/src/main/kotlin/A.kt", false)!!.first.path).isEqualTo(":app")
+        assertThat(wiring.detekt("build-logic/rules/src/main/kotlin/Rule.kt", false)!!.first.path).isEqualTo(":")
+        assertThat(wiring.detekt("build-logic/rules/build/generated/Made.kt", false)).isNull()
+        assertThat(wiring.detekt("app/src/main/kotlin/A.java", false)).isNull()
+        assertThat(wiring.detekt("docs/Sample.kt", false)).isNull()
     }
 
     @Test
@@ -98,18 +95,18 @@ class WiringTest {
 
         val (_, task) = wiring.detekt("app/src/main/kotlin/A.kt", true)!!
 
-        assertEquals("detektDebug", task.name)
-        assertEquals(listOf("config/typed.yml"), task.configs)
-        assertNull(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true))
-        assertNull(wiring.detekt("app/src/test/kotlin/ATest.kt", true))
+        assertThat(task.name).isEqualTo("detektDebug")
+        assertThat(task.configs).containsExactly("config/typed.yml")
+        assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)).isNull()
+        assertThat(wiring.detekt("app/src/test/kotlin/ATest.kt", true)).isNull()
     }
 
     @Test
     fun `ignores detekt tasks the plugin registers but the build never runs`() {
         val wiring = Synced().wiring
 
-        assertNull(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false))
-        assertNull(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true))
+        assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)).isNull()
+        assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)).isNull()
     }
 
     @Test
@@ -117,8 +114,8 @@ class WiringTest {
         val unchecked = WiringReader().build(parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
         val wiring = Wiring(listOf(unchecked), emptyList(), { "one" }) { emptyMap() }
 
-        assertEquals("detektTestFixturesSourceSet", wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name)
-        assertEquals("detekt", wiring.detekt(SOURCE, false)!!.second.name)
+        assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
+        assertThat(wiring.detekt(SOURCE, false)!!.second.name).isEqualTo("detekt")
     }
 
     @Test
@@ -129,20 +126,20 @@ class WiringTest {
         )
         val wiring = Wiring(listOf(WiringReader().build(parseObject(checked)!!)), emptyList(), { "one" }) { emptyMap() }
 
-        assertEquals("detektRelease", wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name)
-        assertEquals("detektDebug", wiring.detekt(SOURCE, true)!!.second.name)
+        assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
+        assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")
     }
 
     @Test
     fun `uses only matching formats in the nearest project that don't exclude the file`() {
         val wiring = Synced().wiring
 
-        assertEquals(listOf("kotlin"), wiring.spotless(SOURCE)!!.second.map { it.name })
-        assertEquals(listOf("kotlinGradle"), wiring.spotless("app/build.gradle.kts")!!.second.map { it.name })
-        assertNull(wiring.spotless("app/scripts/tool.kts"))
-        assertEquals(listOf("kotlin"), wiring.spotless("build-logic/rules/src/main/kotlin/Rule.kt")!!.second.map { it.name })
-        assertNull(wiring.spotless("build-logic/rules/build/generated/Made.kt"))
-        assertEquals("no repository holds it", wiring.spotless("gradle/libs.versions.toml")!!.second.single().unable)
+        assertThat(wiring.spotless(SOURCE)!!.second.map { it.name }).containsExactly("kotlin")
+        assertThat(wiring.spotless("app/build.gradle.kts")!!.second.map { it.name }).containsExactly("kotlinGradle")
+        assertThat(wiring.spotless("app/scripts/tool.kts")).isNull()
+        assertThat(wiring.spotless("build-logic/rules/src/main/kotlin/Rule.kt")!!.second.map { it.name }).containsExactly("kotlin")
+        assertThat(wiring.spotless("build-logic/rules/build/generated/Made.kt")).isNull()
+        assertThat(wiring.spotless("gradle/libs.versions.toml")!!.second.single().unable).isEqualTo("no repository holds it")
     }
 
     @Test
@@ -151,13 +148,13 @@ class WiringTest {
         val (spotless, formats) = wiring.spotless("app/build.gradle.kts")!!
         val state = wiring.state(formats.single().steps.first().state)!!
 
-        assertEquals(listOf("/gradle/cache/spotless-lib-4.12.0.jar"), spotless.lib)
-        assertEquals(listOf("ktlint" to "held", "licenseHeader" to "other"), formats.single().steps.map { it.name to it.state })
-        assertEquals("WINDOWS" to "UTF-8", formats.single().ending to formats.single().encoding)
-        assertEquals(listOf<Byte>(0, 1, 2), state.bytes.toList())
-        assertEquals(listOf(".editorconfig", "rules/build/libs/ktlint-rules.jar"), state.local)
-        assertEquals(listOf("/gradle/cache/ktlint-cli-1.8.0.jar"), state.fetched)
-        assertNull(wiring.state("other"))
+        assertThat(spotless.lib).containsExactly("/gradle/cache/spotless-lib-4.12.0.jar")
+        assertThat(formats.single().steps.map { it.name to it.state }).containsExactly("ktlint" to "held", "licenseHeader" to "other").inOrder()
+        assertThat(formats.single().ending to formats.single().encoding).isEqualTo("WINDOWS" to "UTF-8")
+        assertThat(state.bytes).isEqualTo(byteArrayOf(0, 1, 2))
+        assertThat(state.local).containsExactly(".editorconfig", "rules/build/libs/ktlint-rules.jar").inOrder()
+        assertThat(state.fetched).containsExactly("/gradle/cache/ktlint-cli-1.8.0.jar")
+        assertThat(wiring.state("other")).isNull()
     }
 
     @Test
@@ -165,90 +162,85 @@ class WiringTest {
         val first = Synced(appScript = "one")
         val second = Synced(appScript = "two")
 
-        assertEquals("9.5.1", first.wiring.at("app")!!.lint!!.agp)
-        assertEquals("9.6.0", second.wiring.at("app")!!.lint!!.agp)
-        assertEquals(emptyList(), first.wiring.outdated(SOURCE, "app") + second.wiring.outdated(SOURCE, "app"))
+        assertThat(first.wiring.at("app")!!.lint!!.agp).isEqualTo("9.5.1")
+        assertThat(second.wiring.at("app")!!.lint!!.agp).isEqualTo("9.6.0")
+        assertThat(first.wiring.outdated(SOURCE, "app") + second.wiring.outdated(SOURCE, "app")).isEmpty()
     }
 
     @Test
     fun `uses the last model and marks a never-synced build script outdated`() {
         val edited = Synced(appScript = "edited").wiring
 
-        assertEquals("9.5.1", edited.at("app")!!.lint!!.agp)
-        assertEquals(listOf("" to "app/build.gradle changed since it was synced"), edited.outdated(SOURCE, "app"))
+        assertThat(edited.at("app")!!.lint!!.agp).isEqualTo("9.5.1")
+        assertThat(edited.outdated(SOURCE, "app")).containsExactly("" to "app/build.gradle changed since it was synced")
     }
 
     @Test
     fun `marks files under a build script with no synced project outdated`() {
         val wiring = Synced().wiring
 
-        assertEquals(":app", wiring.owner(SOURCE)!!.path)
-        assertEquals(":", wiring.owner("added/src/main/kotlin/New.kt")!!.path)
-        assertEquals(listOf("" to "added is not synced"), wiring.outdated("added/src/main/kotlin/New.kt", "added"))
+        assertThat(wiring.owner(SOURCE)!!.path).isEqualTo(":app")
+        assertThat(wiring.owner("added/src/main/kotlin/New.kt")!!.path).isEqualTo(":")
+        assertThat(wiring.outdated("added/src/main/kotlin/New.kt", "added")).containsExactly("" to "added is not synced")
     }
 
     @Test
     fun `marks a build outdated for its files if no model matches the worktree's build logic`() {
         val wiring = Synced(unsynced = listOf("", "tools")).wiring
 
-        assertEquals(listOf("" to "its build logic has no synced model"), wiring.outdated(SOURCE, "app"))
-        assertEquals(listOf("", "tools"), wiring.outdated("tools/src/main/kotlin/Tool.kt", null).map { it.first })
-        assertEquals(emptyList(), Synced(unsynced = listOf("tools")).wiring.outdated(SOURCE, "app"))
+        assertThat(wiring.outdated(SOURCE, "app")).containsExactly("" to "its build logic has no synced model")
+        assertThat(wiring.outdated("tools/src/main/kotlin/Tool.kt", null).map { it.first }).containsExactly("", "tools").inOrder()
+        assertThat(Synced(unsynced = listOf("tools")).wiring.outdated(SOURCE, "app")).isEmpty()
     }
 
     @Test
     fun `lists tasks that only repeat analyzer work`() {
         val tasks = Synced().wiring.tasks
 
-        assertEquals(setOf("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck"), tasks.covered.keys)
-        assertEquals(setOf("detekt-tr"), tasks.covered["detektDebug"])
-        assertEquals(listOf("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug"), tasks.common())
+        assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck")
+        assertThat(tasks.covered["detektDebug"]).containsExactly("detekt-tr")
+        assertThat(tasks.common()).containsExactly("spotlessCheck", "detekt", "detektDebug", "lint", "lintDebug").inOrder()
     }
 
     @Test
     fun `tracks rule configs, baselines, rule sources and files covered by unread formats as task inputs`() {
         val tasks = Synced().wiring.tasks
 
-        assertEquals("config/detekt.yml", tasks.alsoReads(setOf("detekt"), listOf("docs/a.md", "config/detekt.yml")))
-        assertEquals("config/typed-baseline.xml", tasks.alsoReads(setOf("detekt-tr"), listOf("config/typed-baseline.xml")))
-        assertNull(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml")))
-        assertEquals("rules/src/main/kotlin/Rule.kt", tasks.alsoReads(setOf("spotless"), listOf("rules/src/main/kotlin/Rule.kt")))
-        assertEquals("gradle/libs.versions.toml", tasks.alsoReads(setOf("spotless"), listOf("gradle/libs.versions.toml")))
-        assertEquals("app/src/main/res/layout/a.xml", tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml")))
-        assertNull(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt")))
+        assertThat(tasks.alsoReads(setOf("detekt"), listOf("docs/a.md", "config/detekt.yml"))).isEqualTo("config/detekt.yml")
+        assertThat(tasks.alsoReads(setOf("detekt-tr"), listOf("config/typed-baseline.xml"))).isEqualTo("config/typed-baseline.xml")
+        assertThat(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml"))).isNull()
+        assertThat(tasks.alsoReads(setOf("spotless"), listOf("rules/src/main/kotlin/Rule.kt"))).isEqualTo("rules/src/main/kotlin/Rule.kt")
+        assertThat(tasks.alsoReads(setOf("spotless"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml"))).isEqualTo("app/src/main/res/layout/a.xml")
+        assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt"))).isNull()
     }
 
     @Test
     fun `tracks the catalog key that pinned the tool version at sync`() {
         val bumped = Synced(catalog = mapOf("detekt" to "3.0.0", "compose-detekt" to "0.8.0")).wiring
 
-        assertEquals("3.0.0", bumped.version(Tool.DETEKT, "2.0.0"))
-        assertEquals("1.7.0", bumped.version(Tool.DETEKT, "1.7.0"))
-        assertEquals("0.7.0", bumped.version(Tool.COMPOSE_DETEKT, "0.7.0"))
-        assertEquals("2.0.0", Synced().wiring.version(Tool.DETEKT, "2.0.0"))
+        assertThat(bumped.version(Tool.DETEKT, "2.0.0")).isEqualTo("3.0.0")
+        assertThat(bumped.version(Tool.DETEKT, "1.7.0")).isEqualTo("1.7.0")
+        assertThat(bumped.version(Tool.COMPOSE_DETEKT, "0.7.0")).isEqualTo("0.7.0")
+        assertThat(Synced().wiring.version(Tool.DETEKT, "2.0.0")).isEqualTo("2.0.0")
     }
 
     @Test
     fun `lists tools and rule jars built in the repository`() {
         val wiring = Synced().wiring
 
-        assertEquals(
-            setOf(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.ANDROID_LINT to "32.5.1"),
-            wiring.tools()
-        )
-        assertEquals(
-            setOf("rules/build/libs/ktlint-rules.jar", "rules/build/libs/lint-checks.jar", "rules/build/libs/rules.jar"),
-            wiring.artifacts()
-        )
+        assertThat(wiring.tools()).containsExactly(Tool.DETEKT to "2.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.ANDROID_LINT to "32.5.1")
+        assertThat(wiring.artifacts())
+            .containsExactly("rules/build/libs/ktlint-rules.jar", "rules/build/libs/lint-checks.jar", "rules/build/libs/rules.jar")
     }
 
     @Test
     fun `derives lint's version by adding 23 to the Android Gradle plugin's major version`() {
-        assertEquals("32.5.1", lintVersion("9.5.1"))
-        assertEquals("32.6.0-alpha01", lintVersion("9.6.0-alpha01"))
-        assertNull(lintVersion("unknown"))
-        assertEquals("0.7.0", Tool.COMPOSE_DETEKT.version("io.nlopez.compose.rules:detekt:0.7.0"))
-        assertNull(Tool.COMPOSE_DETEKT.version("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0"))
-        assertNull(Tool.DETEKT.version("dev.detekt:detekt-cli:2.0.0"))
+        assertThat(lintVersion("9.5.1")).isEqualTo("32.5.1")
+        assertThat(lintVersion("9.6.0-alpha01")).isEqualTo("32.6.0-alpha01")
+        assertThat(lintVersion("unknown")).isNull()
+        assertThat(Tool.COMPOSE_DETEKT.version("io.nlopez.compose.rules:detekt:0.7.0")).isEqualTo("0.7.0")
+        assertThat(Tool.COMPOSE_DETEKT.version("dev.detekt:detekt-rules-ktlint-wrapper:2.0.0")).isNull()
+        assertThat(Tool.DETEKT.version("dev.detekt:detekt-cli:2.0.0")).isNull()
     }
 }

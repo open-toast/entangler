@@ -1,9 +1,8 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.SessionHistory
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import org.junit.jupiter.api.Test
 
 private const val IDLE = 30 * 60_000L
 
@@ -15,20 +14,20 @@ class SessionHistoryTest {
     fun `reusing a session returns no reason`() {
         history.note("lint:a", "lint:app", true)
 
-        assertNull(history.note("lint:a", "lint:app", false))
+        assertThat(history.note("lint:a", "lint:app", false)).isNull()
     }
 
     @Test
     fun `reports first use for the first session for a purpose`() {
-        assertEquals("first use", history.note("lint:a", "lint:app", true))
-        assertEquals("first use", history.note("lint:b", "lint:other", true))
+        assertThat(history.note("lint:a", "lint:app", true)).isEqualTo("first use")
+        assertThat(history.note("lint:b", "lint:other", true)).isEqualTo("first use")
     }
 
     @Test
     fun `a new session for the same purpose reports changed inputs`() {
         history.note("lint:a", "lint:app", true)
 
-        assertEquals("inputs changed", history.note("lint:b", "lint:app", true))
+        assertThat(history.note("lint:b", "lint:app", true)).isEqualTo("inputs changed")
     }
 
     @Test
@@ -36,7 +35,7 @@ class SessionHistoryTest {
         history.note("lint:a", "lint:app", true)
         now += IDLE - 1
 
-        assertEquals("evicted", history.note("lint:a", "lint:app", true))
+        assertThat(history.note("lint:a", "lint:app", true)).isEqualTo("evicted")
     }
 
     @Test
@@ -46,6 +45,6 @@ class SessionHistoryTest {
         history.note("lint:a", "lint:app", false)
         now += IDLE
 
-        assertEquals("closed idle", history.note("lint:a", "lint:app", true))
+        assertThat(history.note("lint:a", "lint:app", true)).isEqualTo("closed idle")
     }
 }

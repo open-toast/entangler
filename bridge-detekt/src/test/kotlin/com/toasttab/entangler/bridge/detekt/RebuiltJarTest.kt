@@ -1,5 +1,7 @@
 package com.toasttab.entangler.bridge.detekt
 
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -10,8 +12,6 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 class RebuiltJarTest {
     @Test
@@ -22,7 +22,7 @@ class RebuiltJarTest {
         try {
             write(jar, directory.resolve("first"), "Api" to "public class Api { public static int one() { return 1; } }")
             val first = bridge.apply(request("first", directory, jar, "package app\n\nfun one(): Int = lib.Api.one()\n"))
-            assertEquals(emptyList<Any>(), first["errors"])
+            assertThat(first["errors"] as List<*>).isEmpty()
 
             write(
                 jar,
@@ -32,7 +32,7 @@ class RebuiltJarTest {
             )
             Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 2_000))
             val second = bridge.apply(request("second", directory, jar, "package app\n\nfun two(): Int = lib.Api.two() + lib.Added.three()\n"))
-            assertEquals(emptyList<Any>(), second["errors"])
+            assertThat(second["errors"] as List<*>).isEmpty()
         } finally {
             bridge.close()
         }

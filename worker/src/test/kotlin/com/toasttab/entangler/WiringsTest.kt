@@ -1,16 +1,13 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Worktree
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
 private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
@@ -28,10 +25,10 @@ class WiringsTest {
 
         val result = wirings.sync(synced.worktree)
 
-        assertTrue(result.startsWith(".: 2 projects in "), result)
-        assertEquals("9.5.1", synced.agp(synced.wirings()))
-        assertEquals(1, synced.models().size)
-        assertEquals(1, synced.runs(synced.main))
+        assertThat(result).startsWith(".: 2 projects in ")
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
+        assertThat(synced.models().size).isEqualTo(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
     @Test
@@ -39,8 +36,8 @@ class WiringsTest {
         val synced = SyncedRepository()
         Files.delete(synced.main.resolve("gradlew"))
 
-        assertNull(synced.agp(synced.wirings()))
-        assertEquals("${synced.main} has no Gradle wrapper and settings script to sync\n", synced.wirings().sync(synced.worktree))
+        assertThat(synced.agp(synced.wirings())).isNull()
+        assertThat(synced.wirings().sync(synced.worktree)).isEqualTo("${synced.main} has no Gradle wrapper and settings script to sync\n")
     }
 
     @Test
@@ -50,8 +47,8 @@ class WiringsTest {
         val linked = synced.base.resolve("linked")
         synced.git("worktree", "add", "--quiet", "--detach", linked.toString())
 
-        assertEquals("9.5.1", synced.agp(synced.wirings(), Worktree(linked, Repo(synced.main))))
-        assertEquals(0, synced.runs(linked))
+        assertThat(synced.agp(synced.wirings(), Worktree(linked, Repo(synced.main)))).isEqualTo("9.5.1")
+        assertThat(synced.runs(linked)).isEqualTo(0)
     }
 
     @Test
@@ -62,16 +59,16 @@ class WiringsTest {
         synced.report(synced.main, "9.6.0")
         val wirings = synced.wirings()
 
-        assertEquals("9.5.1", synced.agp(wirings))
-        assertEquals(listOf(""), wirings.of(synced.worktree).unsynced)
+        assertThat(synced.agp(wirings)).isEqualTo("9.5.1")
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
         Thread.sleep(300)
-        assertEquals(1, synced.runs(synced.main))
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
 
         wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
         synced.await(2)
 
-        assertEquals("9.6.0", synced.agp(synced.wirings()))
-        assertEquals(2, synced.runs(synced.main))
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.6.0")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 
     @Test
@@ -80,13 +77,13 @@ class WiringsTest {
         synced.home.syncScript.parent.createDirectories()
         synced.home.syncScript.writeText("// reports one thing\n")
         synced.wirings().sync(synced.worktree)
-        assertEquals(emptyList(), synced.wirings().of(synced.worktree).unsynced)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
         synced.home.syncScript.writeText("// reports another\n")
         val wirings = synced.wirings()
 
-        assertEquals("9.5.1", synced.agp(wirings))
-        assertEquals(listOf(""), wirings.of(synced.worktree).unsynced)
+        assertThat(synced.agp(wirings)).isEqualTo("9.5.1")
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
     }
 
     @Test
@@ -94,16 +91,16 @@ class WiringsTest {
         val synced = SyncedRepository()
         val wirings = synced.wirings()
 
-        assertNull(synced.agp(wirings))
-        assertEquals(listOf(".: not synced"), wirings.describe(synced.worktree))
+        assertThat(synced.agp(wirings)).isNull()
+        assertThat(wirings.describe(synced.worktree)).containsExactly(".: not synced")
         Thread.sleep(300)
-        assertEquals(0, synced.runs(synced.main))
+        assertThat(synced.runs(synced.main)).isEqualTo(0)
 
         wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
         synced.await(1)
 
-        assertEquals("9.5.1", synced.agp(synced.wirings()))
-        assertEquals(1, synced.runs(synced.main))
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
     @Test
@@ -114,10 +111,10 @@ class WiringsTest {
         synced.report(synced.main, "9.6.0")
         synced.wirings().sync(synced.worktree)
 
-        assertEquals("9.6.0", synced.agp(synced.wirings()))
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.6.0")
         synced.main.resolve("app/build.gradle").writeText("// app\n")
-        assertEquals("9.5.1", synced.agp(synced.wirings()))
-        assertEquals(1, synced.models().size)
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
+        assertThat(synced.models().size).isEqualTo(1)
     }
 
     @Test
@@ -127,12 +124,9 @@ class WiringsTest {
         synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
         val wirings = synced.wirings()
 
-        assertEquals("2.1.0", wirings.of(synced.worktree).version(Tool.DETEKT, "2.0.0"))
-        assertTrue(
-            wirings.describe(synced.worktree).single().matches(Regex("""\.: 2 projects, synced \S+""")),
-            wirings.describe(synced.worktree).single()
-        )
-        assertEquals(1, synced.runs(synced.main))
+        assertThat(wirings.of(synced.worktree).version(Tool.DETEKT, "2.0.0")).isEqualTo("2.1.0")
+        assertThat(wirings.describe(synced.worktree).single()).matches("""\.: 2 projects, synced \S+""")
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
     @Test
@@ -143,8 +137,8 @@ class WiringsTest {
         synced.wirings().sync(synced.worktree)
         val wiring = synced.wirings().of(synced.worktree)
 
-        assertEquals(listOf(FETCHED_LIB), wiring.state("held")!!.fetched)
-        assertNull(wiring.state("unnamed"))
+        assertThat(wiring.state("held")!!.fetched).containsExactly(FETCHED_LIB)
+        assertThat(wiring.state("unnamed")).isNull()
     }
 
     @Test
@@ -152,16 +146,16 @@ class WiringsTest {
         val synced = SyncedRepository()
         synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE))
         synced.wirings().sync(synced.worktree)
-        assertEquals(emptyList(), synced.wirings().of(synced.worktree).unsynced)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
         synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
-        assertEquals(emptyList(), synced.wirings().of(synced.worktree).unsynced)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
         synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("4.12.0", "4.13.0"))
         val wirings = synced.wirings()
 
-        assertEquals(listOf(""), wirings.of(synced.worktree).unsynced)
-        assertNotNull(wirings.of(synced.worktree).state("held"))
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+        assertThat(wirings.of(synced.worktree).state("held")).isNotNull()
     }
 
     @Test
@@ -173,6 +167,6 @@ class WiringsTest {
         synced.git("add", ".")
         synced.git("commit", "--quiet", "-m", "nested")
 
-        assertEquals(listOf("."), synced.wirings().describe(synced.worktree).map { it.substringBefore(':') })
+        assertThat(synced.wirings().describe(synced.worktree).map { it.substringBefore(':') }).containsExactly(".")
     }
 }

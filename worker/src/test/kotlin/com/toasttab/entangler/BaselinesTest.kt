@@ -1,16 +1,13 @@
 package com.toasttab.entangler
 
+import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Baselines
+import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 
 private const val DETEKT =
     """<?xml version="1.0" ?>
@@ -53,10 +50,10 @@ class BaselinesTest {
 
         val slice = baselines.detekt(baseline, "Foo.kt").readText()
 
-        assertContains(slice, "<ID>LongMethod:Foo.kt:Foo${'$'}fun run(a: Map&lt;String, Int&gt;)</ID>")
-        assertContains(slice, "<ID>MagicNumber:Foo.kt:Foo${'$'}7</ID>")
-        assertFalse("Bar.kt" in slice)
-        assertContains(slice, "<SmellBaseline>")
+        assertThat(slice).contains("<ID>LongMethod:Foo.kt:Foo${'$'}fun run(a: Map&lt;String, Int&gt;)</ID>")
+        assertThat(slice).contains("<ID>MagicNumber:Foo.kt:Foo${'$'}7</ID>")
+        assertThat(slice).doesNotContain("Bar.kt")
+        assertThat(slice).contains("<SmellBaseline>")
     }
 
     @Test
@@ -66,23 +63,23 @@ class BaselinesTest {
 
         val slice = baselines.detekt(baseline, "Café.kt").readText()
 
-        assertContains(slice, entry)
-        assertFalse("Foo.kt" in slice)
+        assertThat(slice).contains(entry)
+        assertThat(slice).doesNotContain("Foo.kt")
     }
 
     @Test
     fun `detekt returns an empty baseline for a file with no entries`() {
         val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
 
-        assertFalse("<ID>" in baselines.detekt(baseline, "Other.kt").readText())
+        assertThat(baselines.detekt(baseline, "Other.kt").readText()).doesNotContain("<ID>")
     }
 
     @Test
     fun `files with no entries share one slice`() {
         val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
 
-        assertEquals(baselines.detekt(baseline, "Other.kt"), baselines.detekt(baseline, "Another.kt"))
-        assertNotEquals(baselines.detekt(baseline, "Other.kt"), baselines.detekt(baseline, "Foo.kt"))
+        assertThat(baselines.detekt(baseline, "Another.kt")).isEqualTo(baselines.detekt(baseline, "Other.kt"))
+        assertThat(baselines.detekt(baseline, "Foo.kt")).isNotEqualTo(baselines.detekt(baseline, "Other.kt"))
     }
 
     @Test
@@ -91,11 +88,11 @@ class BaselinesTest {
 
         val slice = baselines.lint(baseline, "a/src/main/java/Foo.kt").readText()
 
-        assertContains(slice, "id=\"SdCardPath\"")
-        assertContains(slice, "id=\"NewApi\"")
-        assertFalse("id=\"Other\"" in slice)
-        assertContains(slice, "<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">")
-        assertContains(slice, "</issues>")
+        assertThat(slice).contains("id=\"SdCardPath\"")
+        assertThat(slice).contains("id=\"NewApi\"")
+        assertThat(slice).doesNotContain("id=\"Other\"")
+        assertThat(slice).contains("<issues format=\"6\" by=\"lint 9.5.1\" type=\"baseline\">")
+        assertThat(slice).contains("</issues>")
     }
 
     @Test
@@ -108,6 +105,6 @@ class BaselinesTest {
         val slices = threads.invokeAll(List(64) { Callable { baselines.detekt(baseline, FILES[it % 2]).readText() } }).map { it.get() }
         threads.shutdown()
 
-        assertEquals(expected, slices)
+        assertThat(slices).isEqualTo(expected)
     }
 }
