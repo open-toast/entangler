@@ -14,7 +14,7 @@ commands change into <worktree>, and writes the scratch file there as those comm
 - verify finds each bridge saying of the scratch file what the analyzer's stock entry point says;
 - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
-Runs only against an installation with a registered repository and a worktree that has no changes of its own. No model is called.
+Runs only against a worktree of a large Android project that has no changes of its own. No model is called.
 """
 import json
 import os

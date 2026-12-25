@@ -347,7 +347,7 @@ internal class Wirings(
         ).resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
 
-private const val WRAPPER = "gradlew"
+internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"
 private const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"

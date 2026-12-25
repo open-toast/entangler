@@ -8,18 +8,18 @@ Status: demo, tried on largeapp.
 
 ## Install
 
-Requires macOS, JDK 27 and a built worktree of the repository.
+Requires macOS and JDK 27. Detekt with type resolution and Android lint also need a built worktree of the repository.
 
 ```sh
-bin/entangle install <path to largeapp>
+bin/entangle install
 ```
 
-The first run builds entangler. Any path in the repository will do, and from inside it none is needed. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens in the repository: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. The first file a session changes in a checkout syncs its Gradle builds in the background, which takes a minute or two. `bin/entangle report` shows what sessions were told.
+The first run builds entangler. From then on it works in every git checkout that has a Gradle wrapper at its root. Claude Code needs no further setup. Codex asks about the new hooks the next time it opens: choose `Trust all and continue`, once in each Codex home you launch it with. Then start sessions as usual. The first file a session changes in a checkout syncs its Gradle builds in the background, which takes a minute or two. `bin/entangle report` shows what sessions were told.
 
 To remove it:
 
 ```sh
-bin/entangle uninstall <path to largeapp>
+bin/entangle uninstall
 bin/entangle stop
 ```
 
@@ -191,4 +191,4 @@ Which task covers a file, and its configs, baseline, rule jars and versions, com
 - [Spotless bridge](bridge-spotless/README.md): how the build's steps are run, and the protocol.
 - [Sync](docs/sync.md): what is read from Gradle, when, and where it is kept.
 - [Performance record](bench/README.md): measurements, profiles and optimization history.
-- [Regression tests](regression/README.md): tests that run only locally, against a registered repository and a worktree.
+- [Regression tests](regression/README.md): tests that run only locally, against a built worktree of largeapp.

@@ -5,6 +5,7 @@ import com.github.benmanes.caffeine.cache.Ticker
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.workspace.TreeState
+import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 import java.time.Duration
@@ -14,6 +15,7 @@ import java.util.concurrent.locks.ReentrantLock
 internal class Snapshot(
     val content: String,
     val hash: String,
+    val wiring: Wiring,
     val analyses: Map<String, CompletableFuture<Analysis>>
 )
 
@@ -60,6 +62,8 @@ internal class Session(
     val reviewed = mutableSetOf<String>()
 
     val checkouts = mutableMapOf<Path, Checkout>()
+
+    var greeted = false
 }
 
 internal class Sessions(

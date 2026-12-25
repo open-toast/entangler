@@ -1,5 +1,5 @@
 #!/bin/sh
 # MCP stdio server for Codex: one long-lived connection to the warm worker, so a hook costs no process start.
-home=$(cd "$(dirname "$0")/.." && pwd)
+home=$(cd "$(dirname "$0")/.." && pwd -P)
 "$home/bin/entangle" start >/dev/null 2>&1
 exec nc -U "$home/var/run/worker.sock"

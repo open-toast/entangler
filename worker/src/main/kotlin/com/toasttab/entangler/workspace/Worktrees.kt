@@ -2,12 +2,6 @@ package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.FRESH_MILLIS
 import com.toasttab.entangler.Fresh
-import com.toasttab.entangler.Home
-import com.toasttab.entangler.json
-import com.toasttab.entangler.str
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
@@ -60,51 +54,30 @@ internal class Worktree(
         }.ifEmpty { null }
 }
 
-internal class Worktrees(
-    private val home: Home
-) {
+internal class Worktrees {
+    private val repos = ConcurrentHashMap<Path, Repo>()
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
     private val roots = Fresh<Path, Path>(FRESH_MILLIS)
-    private val stamps = Fresh<Path, String>(FRESH_MILLIS)
 
-    @Volatile
-    private var loaded: Pair<String, List<Repo>> = "" to emptyList()
-
-    fun repos(): List<Repo> {
-        val file = home.repos
-        val stamp = stamps.get(file) { if (it.exists()) "${Files.getLastModifiedTime(it).toMillis()}:${Files.size(it)}" else "" }
-        val (known, repos) = loaded
-        if (stamp == known) {
-            return repos
-        }
-        val entries = if (stamp.isEmpty()) {
-            emptyList()
-        } else {
-            (
-                runCatching {
-                    json.parseToJsonElement(file.readText())
-                }.getOrNull() as? JsonArray
-                ).orEmpty()
-        }
-        val parsed = entries.filterIsInstance<JsonObject>().mapNotNull { entry -> entry.str("root")?.let { Repo(Path.of(it)) } }
-        byRoot.clear()
-        loaded = stamp to parsed
-        return parsed
-    }
-
-    fun forget() {
-        stamps.clear()
-    }
+    fun repos(): List<Repo> =
+        repos.values.sortedBy { it.main }
 
     fun find(file: Path): Pair<Worktree, String>? {
         val absolute = file.toAbsolutePath().normalize()
-        val root = roots.get(absolute.parent ?: return null, ::checkout).takeIf { it != NOWHERE } ?: return null
-        val worktree = worktree(root, root.resolve(".git")) ?: return null
-        val relPath = root.relativize(absolute).toString()
+        val worktree = at(absolute.parent ?: return null) ?: return null
+        val relPath = worktree.root.relativize(absolute).toString()
         if ("/build/" in "/$relPath") {
             return null
         }
         return worktree to relPath
+    }
+
+    fun at(directory: Path): Worktree? =
+        roots.get(directory.toAbsolutePath().normalize(), ::checkout).takeIf { it != NOWHERE }?.let(::worktree)
+
+    fun named(text: String): List<Worktree> {
+        val expanded = text.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
+        return PATHS.findAll(expanded).mapNotNull { path -> runCatching { at(Path.of(path.value)) }.getOrNull() }.distinct().toList()
     }
 
     private fun checkout(start: Path): Path {
@@ -112,44 +85,26 @@ internal class Worktrees(
         while (directory != null && !directory.resolve(".git").exists()) {
             directory = directory.parent
         }
-        return directory ?: NOWHERE
+        return directory?.takeIf { it.resolve(WRAPPER).exists() } ?: NOWHERE
     }
 
-    fun at(directory: Path): Worktree? =
-        find(directory.resolve("probe"))?.first
-
-    fun named(text: String): List<Worktree> {
-        val expanded = text.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
-        return repos().flatMap { it.checkouts() }.filter { names(expanded, it.toString()) }.mapNotNull(::at)
-    }
-
-    private fun names(text: String, root: String): Boolean {
-        var index = text.indexOf(root)
-        while (index >= 0) {
-            val next = text.getOrNull(index + root.length)
-            if (next == null || !(next.isLetterOrDigit() || next in PATH_NAME_CHARACTERS)) {
-                return true
-            }
-            index = text.indexOf(root, index + 1)
-        }
-        return false
-    }
-
-    private fun worktree(root: Path, marker: Path): Worktree? {
-        val repos = repos()
-        byRoot[root]?.let { return it }
-        val main =
-            if (marker.isDirectory()) {
-                root
+    private fun worktree(root: Path): Worktree =
+        byRoot.computeIfAbsent(root) {
+            val marker = root.resolve(".git")
+            val gitDirectory = if (marker.isDirectory()) {
+                null
             } else {
-                val gitDir = marker.readText().substringAfter("gitdir:").trim()
-                Path.of(gitDir.substringBefore("/.git/worktrees/"))
+                runCatching {
+                    marker.readText()
+                }.getOrNull()?.substringAfter("gitdir:")?.trim()
             }
-        val repo = repos.firstOrNull { it.main == main } ?: return null
-        return Worktree(root, repo).also { byRoot[root] = it }
-    }
+            val main = gitDirectory?.takeIf { LINKED in it }?.let { Path.of(it.substringBefore(LINKED)) } ?: root
+            Worktree(root, repos.computeIfAbsent(main, ::Repo))
+        }
 }
 
 private val NOWHERE: Path = Path.of("")
 private val USER_HOME: String = System.getProperty("user.home")
-private const val PATH_NAME_CHARACTERS = "-_."
+private const val LINKED = "/.git/worktrees/"
+
+private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")

@@ -1,6 +1,6 @@
 """One session: checks one file over and over with a new trailing comment each round and reports warm latency.
 
-usage: bench/latency.py <file in a registered worktree> [rounds]
+usage: bench/latency.py <file in a worktree> [rounds]
 The second half of the rounds is measured. The file on disk is only read.
 """
 import os

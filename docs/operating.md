@@ -1,6 +1,6 @@
 # Operating entangler
 
-The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. A `<path>` below is any path in the repository, relative or not, and `install` and `uninstall` take the current directory when given none. State belongs to this entangler installation under `var/`.
+The [root README](../README.md) describes installation and the feedback loop; [worker](../worker/README.md) explains scheduling and compiler reuse. A `<path>` below is any path in a checkout, relative or not, and `sync` takes the current directory when given none. State belongs to this entangler installation under `var/`.
 
 ## Commands
 
@@ -8,7 +8,7 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 |---|---|
 | `build` | Build worker and bridges and fetch analyzer jars; does not start the worker |
 | `update` | Pull the checkout with `git pull --ff-only`, stop the worker, build, start it and `reinstall` |
-| `reinstall` | Write again the hooks of each harness already installed in a registered repository |
+| `reinstall` | Write again the hooks of each harness that has them. An installation made for chosen repositories moves to one for every session |
 | `start` | Start the worker if absent |
 | `status` | Show worker, pool, cache, compiler sessions, runtime JDK, each build's synced model, analyzer versions and available built artifacts |
 | `check <file>...` | Run applicable file analyzers on disk content, including findings already present before an agent session |
@@ -16,8 +16,8 @@ The [root README](../README.md) describes installation and the feedback loop; [w
 | `verify <file>...` | `check`, with detekt, typed detekt and lint also run through their stock entry points. Prints the stock answer and `verified`, or how the bridge's answer differs |
 | `repo-check <worktree>` | Run repository checks now, with per-check timings |
 | `repo-check <worktree> reuse` | Answer as a stop would: reuse the previous result if the tree and check jars are unchanged |
-| `install [<path>] [claude] [codex]` | Build on first use, register the repository when it is not registered yet, and write the hooks of the harnesses named, or of both |
-| `uninstall [<path>]` | Remove entangler's hook handlers and marked MCP config entries, preserving other settings, and the registration |
+| `install [claude] [codex]` | Build on first use and write the hooks of the harnesses named, or of both, into the settings of every install of them |
+| `uninstall` | Remove entangler's hook handlers, marked MCP config entries and link, preserving other settings |
 | `sync [<path>]` | Read from Gradle, now, how the builds of the checkout at the path wire their static analysis. See [sync](sync.md) |
 | `mode [on\|off]` | Read or change guidance mode |
 | `report` | Summarize the current event log |
@@ -71,7 +71,7 @@ Environment settings are read when the worker starts. After stopping it, use `EN
 
 Without `ENTANGLER_JAVA`, the launcher looks for JDK 27, then 25, then 21, then uses `java` on `PATH`. Defaults set equal initial and maximum heaps, bound metaspace, allow periodic G1 collection, fix marking at 70%, cap the common fork-join pool at 2, exit on out-of-memory errors and run headless. JDK 24+ also gets unsafe/native-access permissions. See [launcher options](../worker/README.md#launcher-jvm-options) for each flag and its reason. JDK 27 enables compact object headers by default.
 
-The worker exits after its idle interval when no MCP connections remain.
+The worker exits after its idle interval when no MCP connections remain. The first prompt of any session starts it again, whether or not the session is in a Gradle checkout: a hook that found no worker would show as failed.
 
 ## State on disk
 
@@ -79,12 +79,11 @@ The worker exits after its idle interval when no MCP connections remain.
 |---|---|
 | `sync/model.init.gradle` | The Gradle init script a sync runs |
 | `build/dist/` | Built worker and bridge jars |
-| `var/repos.json` | Registered repositories |
 | `build/dist/commit` | The commit the build was made from; empty when it was built outside a git checkout |
 | `var/update.json` | The commit `main` was at when last looked up, for which build, and when |
 | `var/mode` | The guidance mode; `on` if absent |
 | `var/run/worker.sock`, `var/run/worker.lock` | Unix endpoint and single-worker lock |
-| `var/port`, `var/run/token` | HTTP port and token used in Claude Code hook URLs |
+| `var/port` | HTTP port used in Claude Code hook URLs |
 | `var/tools/` | Downloaded analyzer jars |
 | `var/sync/` | What each build's projects reported to a sync, per state of the build logic; removed 14 days after last written |
 | `var/cache/results.sqlite` | Protokt analysis results: at most 200,000 rows, expired 14 days after last use by default |
@@ -97,7 +96,7 @@ The worker exits after its idle interval when no MCP connections remain.
 
 Caffeine keeps 4,000 results in memory in front of SQLite and shares identical in-flight runs. SQLite result writes happen in batches on a separate thread. Configs and jars are checked at most once a second. Model choice and classpath rebuild checks refresh after replies, so the first check after a build may use the previous compiler session. Agent session state expires after 12 idle hours; compiler sessions have their separate count and idle limits.
 
-Installation writes local harness configuration outside `var/`: `.claude/settings.local.json` and `.codex/hooks.json` in the main checkout, and a marked `entangler` MCP server block in each existing worktree's `.codex/config.toml`. Other settings in those files are kept. Run `install` again for worktrees created since; `update` does. Where git does not ignore `.codex/`, add it to `.git/info/exclude`. Uninstall removes those entries without deleting the local state above.
+Installation writes outside `var/`, under your home directory: the link `~/.entangler` to this installation, hooks in the `settings.json` of each Claude Code install, and hooks and a marked `entangler` MCP server block in the `hooks.json` and `config.toml` of each Codex install. An install is the directory `.claude` or `.codex`, or one named after it with a suffix, such as `.claude-second`. Other settings in those files are kept. What is written names the launcher through the link and holds nothing else of this machine, so the files can be shared between machines. Uninstall removes those entries and the link without deleting the local state above.
 
 What the machine needs beyond the README's line:
 
@@ -145,7 +144,7 @@ sqlite3 -readonly var/metrics/metrics.sqlite \
 - Build logic lives in `buildSrc`. Each `entangler.*` convention plugin is a few calls to functions that own one library's configuration: `lintKotlin`, `lintProtobuf`, `lintVersionCatalog`, `kotlinModule`, `generateProtobuf` and `benchmarks`. The build runs with the configuration cache and isolated projects.
 - Spotless formats Kotlin and Kotlin scripts with ktlint, protobuf with buf, and the version catalog. Kotlin lines run up to 145 characters, and no rule set beyond ktlint's own is used. The buf plugin lints protobuf under a shared buf configuration. `./gradlew check` runs all of it with the tests.
 - Tests are JUnit Jupiter tests with Truth assertions.
-- Entangler checks itself: after `bin/entangle install <entangler checkout>`, a session in that checkout gets Spotless's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
+- Entangler checks itself: once installed, a session in its checkout gets Spotless's findings on what it changes, and `bin/entangle format <file>` rewrites a file as `spotlessApply` would.
 
 ## Limits
 

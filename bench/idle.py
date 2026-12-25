@@ -1,6 +1,6 @@
 """One session that pauses between edits: what a check costs after the worker has been idle.
 
-usage: bench/idle.py <file in a registered worktree> [--gaps 0,2,10,70,150] [--rounds 3] [--collections 0] [--warm 150] [--settle 3]
+usage: bench/idle.py <file in a worktree> [--gaps 0,2,10,70,150] [--rounds 3] [--collections 0] [--warm 150] [--settle 3]
 After a warm-up, waits each gap and then checks the file once with new content, followed by --settle checks back to back. With
 --collections N, runs N full collections spread over each gap, which drops softly referenced caches the way a long idle period
 does. The file on disk is only read.

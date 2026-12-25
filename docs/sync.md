@@ -89,3 +89,4 @@ On a large project's root build (about 1,000 projects) a sync takes 20 s with Gr
 - Lint runs wherever the Android Gradle plugin registers its tasks, whether or not the repository's CI runs them.
 - The repo checks are largeapp's and are found by path, not synced.
 - A change to build logic made only in a settings script is not noticed until another sync.
+- A checkout is worked in only when its Gradle wrapper is at its root. A build with a wrapper of its own in a subdirectory is left alone.

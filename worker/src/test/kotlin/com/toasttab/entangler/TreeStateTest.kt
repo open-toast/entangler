@@ -6,7 +6,6 @@ import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
-import com.toasttab.entangler.workspace.readMainCheckout
 import com.toasttab.entangler.workspace.readTreeState
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -154,17 +153,6 @@ class TreeStateTest {
         assertThat(operationUnderWay(main)).isFalse()
         git(root, "merge", "--abort")
         assertThat(operationUnderWay(root)).isFalse()
-    }
-
-    @Test
-    fun `finds the main checkout from any repo path, including in a linked worktree`() {
-        val main = repository().toRealPath()
-        val linked = Files.createTempDirectory("linked").resolve("worktree")
-        git(main, "worktree", "add", "--quiet", "-b", "here", linked.toString())
-
-        assertThat(readMainCheckout(main.resolve("src"))).isEqualTo(main)
-        assertThat(readMainCheckout(linked.resolve("src"))).isEqualTo(main)
-        assertThat(readMainCheckout(Files.createTempDirectory("outside"))).isNull()
     }
 
     @Test

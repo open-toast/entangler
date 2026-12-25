@@ -45,8 +45,7 @@ def main():
     files = [line.strip() for line in open(arguments.files) if line.strip() and not line.startswith("#")]
     client.start()
     port = open(os.path.join(client.HOME, "var", "port")).read().strip()
-    token = open(os.path.join(client.HOME, "var", "run", "token")).read().strip()
-    url = "http://127.0.0.1:%s/hook/claude/%s" % (port, token)
+    url = "http://127.0.0.1:%s/hook/claude" % port
     think = arguments.think_ms / 1000
     steps = {}
     inside = {}

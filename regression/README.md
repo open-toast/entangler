@@ -1,10 +1,10 @@
 # Regression tests that run only locally
 
-These drive a running worker against a registered repository and write one scratch source file into a worktree, which they remove again. They need what a build server does not have: the repository's built worktrees, the installed hooks and, for one of them, a signed-in agent. The unit tests under each module's `src/test` cover what can run anywhere.
+These drive a running worker against a checkout of a large Android project and write one scratch source file into a worktree, which they remove again. They need what a build server does not have: the repository's built worktrees, the installed hooks and, for one of them, a signed-in agent. The unit tests under each module's `src/test` cover what can run anywhere.
 
 | Test | What it drives | Needs |
 |---|---|---|
-| `python3 regression/shell_session.py <worktree>` | The hook events of a session started in the main checkout whose shell commands change files in `<worktree>`. No model is called | A registered repository and a worktree with no changes of its own, synced with `bin/entangle sync <worktree>` |
+| `python3 regression/shell_session.py <worktree>` | The hook events of a session started in the main checkout whose shell commands change files in `<worktree>`. No model is called | A worktree with no changes of its own, synced with `bin/entangle sync <worktree>` |
 | `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | A real headless agent that writes a file through the shell and has to leave it passing static analysis | The above, the installed hooks and a signed-in harness. Costs a few cents |
 
 Both stop before writing anything when the worktree has changes of its own, because the answers they check are about what the branch changes. Use a worktree set aside for the purpose. The worker's mode must be `on`.

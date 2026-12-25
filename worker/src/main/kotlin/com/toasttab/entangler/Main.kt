@@ -30,10 +30,7 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
-import com.toasttab.entangler.workspace.readMainCheckout
 import com.toasttab.entangler.workspace.readTreeState
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -44,7 +41,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -69,7 +65,7 @@ internal class Worker(
     private val home: Home
 ) {
     private val started = System.currentTimeMillis()
-    private val worktrees = Worktrees(home)
+    private val worktrees = Worktrees()
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(home, ::log)
     private val disk = Disk()
@@ -132,7 +128,7 @@ internal class Worker(
         )
         fronts.listenUnix(home.socket)
         try {
-            fronts.listenHttp(port(), token())
+            fronts.listenHttp(port())
         } catch (failure: Exception) {
             fail("http listener", failure)
         }
@@ -185,7 +181,7 @@ internal class Worker(
 
             "reinstall" -> reinstall()
 
-            "uninstall" -> uninstall(words.drop(1))
+            "uninstall" -> uninstall()
 
             "stop" -> {
                 Thread.ofPlatform().start {
@@ -223,7 +219,7 @@ internal class Worker(
     }
 
     private fun format(file: Path): String {
-        val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
+        val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
         val target = Target(worktree, relPath, content)
@@ -250,7 +246,7 @@ internal class Worker(
     }
 
     private fun check(file: Path, verify: Boolean): String {
-        val (worktree, relPath) = worktrees.find(file) ?: return "$file: not in a registered repository\n"
+        val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
         val analyses = scheduler.submit(Target(worktree, relPath, content, verify = verify), URGENT)
@@ -266,7 +262,7 @@ internal class Worker(
     }
 
     private fun repoCheck(directory: Path, reuse: Boolean): String {
-        val worktree = worktrees.at(directory) ?: return "$directory: not in a registered repository\n"
+        val worktree = worktrees.at(directory) ?: return outside(directory)
         val checks = ConcurrentLinkedQueue<Pair<String, Long>>()
         val started = System.nanoTime()
         val run = if (reuse) {
@@ -289,7 +285,7 @@ internal class Worker(
 
     private fun timings(path: String, content: String): String {
         val (worktree, relPath) = worktrees.find(Path.of(path))
-            ?: return buildJsonObject { put("error", "not in a registered repository") }.toString()
+            ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
         val start = System.nanoTime()
         val analyses = scheduler.submit(Target(worktree, relPath, content), URGENT)
         val planned = System.nanoTime()
@@ -373,63 +369,38 @@ internal class Worker(
         }
 
     private fun sync(path: Path): String {
-        val worktree = worktrees.at(path) ?: return "$path: not in a registered repository\n"
+        val worktree = worktrees.at(path) ?: return outside(path)
         return wirings.sync(worktree)
     }
 
     private fun install(words: List<String>): String {
-        val given = words.firstOrNull()?.takeIf { it !in HARNESSES } ?: return "usage: install <path in the repository> [claude] [codex]\n"
-        val root = readMainCheckout(Path.of(given)) ?: return "$given is not in a git repository\n"
-        val lines = mutableListOf<String>()
-        if (repoEntries().none { it.str("root") == root.toString() }) {
-            saveRepos(repoEntries() + buildJsonObject { put("root", root.toString()) })
-            lines += "registered $root"
-        }
-        if (worktrees.at(root)?.let(wirings::of)?.models?.isEmpty() == true) {
-            lines +=
-                "its Gradle builds are not synced yet. The first file a session changes in a checkout syncs it in the background, which takes a minute or two. To do it now: ${home.launcher} sync <checkout>"
-        }
-        val install = Install(home, port(), token())
-        words.drop(1).ifEmpty { HARNESSES }.forEach { harness ->
-            lines +=
+        val install = Install(home, port(), USER_HOME)
+        val moved = install.migrate()
+        install.link()?.let { return "$it\n" }
+        val written =
+            words.ifEmpty { HARNESSES }.map { harness ->
                 when (harness) {
-                    "claude" -> install.claude(root)
-                    "codex" -> install.codex(root, checkouts(root))
+                    "claude" -> install.claude()
+                    "codex" -> install.codex()
                     else -> "unknown harness $harness"
                 }
-        }
-        return lines.joinToString("\n", postfix = "\n")
+            }
+        return said(listOf(moved) + written + STARTS)
     }
 
-    private fun uninstall(words: List<String>): String {
-        val given = words.firstOrNull() ?: return "usage: uninstall <path in the repository>\n"
-        val root = readMainCheckout(Path.of(given)) ?: Path.of(given)
-        val removed = Install(home, port(), token()).remove(root, checkouts(root))
-        saveRepos(repoEntries().filterNot { it.str("root") == root.toString() })
-        return listOf(removed, "forgot $root").filter(String::isNotEmpty).joinToString("\n", postfix = "\n")
-    }
+    private fun uninstall(): String =
+        said(listOf(Install(home, port(), USER_HOME).remove()))
 
     private fun reinstall(): String {
-        val install = Install(home, port(), token())
-        return worktrees.repos().map { install.refresh(it.main, it.checkouts()) }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+        val install = Install(home, port(), USER_HOME)
+        return said(listOf(install.migrate(), install.refresh()))
     }
 
-    private fun checkouts(root: Path): List<Path> =
-        worktrees.repos().firstOrNull { it.main == root }?.checkouts() ?: listOf(root)
+    private fun said(results: List<String>): String =
+        results.flatMap { it.lines() }.filter(String::isNotEmpty).distinct().joinToString("") { "$it\n" }
 
-    private fun repoEntries(): List<JsonObject> =
-        (
-            home.repos.takeIf {
-                it.exists()
-            }?.let { runCatching { json.parseToJsonElement(it.readText()) }.getOrNull() } as? JsonArray
-            ).orEmpty().filterIsInstance<JsonObject>()
-
-    private fun saveRepos(entries: List<JsonObject>): String {
-        home.repos.parent.createDirectories()
-        home.repos.writeText(JsonArray(entries).toString() + "\n")
-        worktrees.forget()
-        return "registered: ${entries.map { it.str("root") }}\n"
-    }
+    private fun outside(path: Path): String =
+        "$path: not in a git checkout with a Gradle wrapper\n"
 
     private fun openStore(): ResultStore? =
         try {
@@ -446,16 +417,6 @@ internal class Worker(
     private fun port(): Int =
         home.port.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: DEFAULT_PORT.also { home.port.writeText("$it\n") }
 
-    private fun token(): String {
-        if (!home.token.exists()) {
-            val bytes = ByteArray(24).also(SecureRandom()::nextBytes)
-            home.token.writeText(bytes.joinToString("") { "%02x".format(it) })
-            home.token.toFile().setReadable(false, false)
-            home.token.toFile().setReadable(true, true)
-        }
-        return home.token.readText().trim()
-    }
-
     private fun log(message: String) {
         Files.writeString(home.logs.resolve("worker.log"), "${Instant.now()} $message\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
     }
@@ -468,6 +429,10 @@ internal class Worker(
 
 private const val DEFAULT_PORT = 47912
 private val HARNESSES = listOf("claude", "codex")
+private val USER_HOME: Path = Path.of(System.getProperty("user.home"))
+private const val STARTS =
+    "entangler now works in every git checkout with a Gradle wrapper. The first file a session changes in one syncs its Gradle " +
+        "builds in the background, which takes a minute or two."
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val RESULTS_ON_DISK = 200_000

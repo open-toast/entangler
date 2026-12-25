@@ -1,12 +1,12 @@
 # Worker
 
-One JVM serves the machine's registered repositories. Analysis reads worktrees and writes scratch, results and telemetry under entangler's `var/`. Installation separately writes local agent configuration. See [operating](../docs/operating.md) for commands and limits.
+One JVM serves every git checkout on the machine that has a Gradle wrapper at its root. Analysis reads worktrees and writes scratch, results and telemetry under entangler's `var/`. Installation separately writes each harness's settings. See [operating](../docs/operating.md) for commands and limits.
 
 ## Transport: `transport`
 
 | Entry | Use | Reason |
 |---|---|---|
-| Loopback HTTP | Claude Code `http` hooks; URL token in `var/run/token` | Answer hooks without starting a JVM per event |
+| Loopback HTTP | Claude Code `http` hooks. Refuses what a web page could send: a request that names an origin, carries no JSON or names another host | Answer hooks without starting a process per event |
 | Unix socket | Codex MCP through `bin/entangle-mcp`, CLI and line requests | Share the same worker across clients |
 | Launcher | Session start in both harnesses and Claude Code's prompt, as `command` hooks | Start a worker that is not running; Codex has no MCP connection yet at session start |
 | Line protocol | `HOOK`, `CMD`, `CHECK <bytes> <path>` | Carry hook JSON, commands and synthetic file content |
@@ -73,7 +73,7 @@ Classpath identity includes when the module and its dependencies were built. Cha
 ## Workspace: `workspace`
 
 - A [sync](../docs/sync.md) reads from Gradle which task covers a file and its configs, baseline, rule jars, versions and model locations. `Wirings` stores that per state of a build's logic and `Wiring` answers for one worktree. The repo-check adapter's paths are the only repository-specific ones in the code.
-- Registrations name main checkouts. Worktrees are discovered from git bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
+- A file belongs to the closest git checkout above it, and only when that has a Gradle wrapper at its root. A linked worktree belongs to the repository of its main checkout, whose other worktrees are found from git's bookkeeping. Build-output lookup prefers the current worktree; missing artifacts can come from another built worktree of the repository.
 - The file's owning module is the nearest synced project above it. Lint models list their own source directories and test-source flags; the model naming the file's source directory supplies its classpath. No source-set regex list is needed. Test fixtures are not test sources.
 - Non-main models add their compiled classes, when present, beside main classes. The synced lint model directories of the module are the ones considered, the usual variant's first.
 - Other modules use the jars their builds made for dependents. If a newer `META-INF/*.kotlin_module` shows compilation since the jar, use class directories instead. The analyzed module's own classes remain directories. This avoids repeated directory listings during new compiler setup.

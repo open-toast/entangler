@@ -12,24 +12,95 @@ class WorktreesTest {
     private val base: Path = Files.createTempDirectory("worktrees").toRealPath()
     private val main = base.resolve("repo")
     private val linked = base.resolve("pool/slot-1")
-    private val worktrees = Worktrees(Home(base.resolve("tool")))
+    private val worktrees = Worktrees()
 
     init {
         main.resolve(".git/worktrees/slot-1").createDirectories()
         linked.createDirectories()
         main.resolve(".git/worktrees/slot-1/gitdir").writeText("$linked/.git\n")
         linked.resolve(".git").writeText("gitdir: $main/.git/worktrees/slot-1\n")
-        base.resolve("tool/var").createDirectories()
-        base.resolve("tool/var/repos.json").writeText("""[{"root":"$main"}]""")
+        listOf(main, linked).forEach { it.resolve("gradlew").writeText("") }
     }
 
     private fun named(command: String): List<Path> =
         worktrees.named(command).map { it.root }
 
     @Test
-    fun `matches checkouts whose roots appear in the command`() {
+    fun `assigns a file to its nearest enclosing checkout`() {
+        val (worktree, relPath) = worktrees.find(main.resolve("app/src/A.kt"))!!
+
+        assertThat(worktree.root).isEqualTo(main)
+        assertThat(relPath).isEqualTo("app/src/A.kt")
+    }
+
+    @Test
+    fun `maps a linked worktree to the main checkout's repository`() {
+        val worktree = worktrees.at(linked.resolve("app"))!!
+
+        assertThat(worktree.root).isEqualTo(linked)
+        assertThat(worktree.repo.main).isEqualTo(main)
+        assertThat(worktree.buildRoots()).containsExactly(linked, main).inOrder()
+    }
+
+    @Test
+    fun `maps a worktree created by git to the main checkout's repository`() {
+        val repository = base.resolve("made").createDirectories()
+        git(repository, listOf("init", "--quiet"))
+        repository.resolve("gradlew").writeText("")
+        git(repository, listOf("add", "."))
+        git(repository, listOf("commit", "--quiet", "-m", "first"))
+        val added = base.resolve("added")
+        git(repository, listOf("worktree", "add", "--quiet", "-b", "here", added.toString()))
+
+        val worktree = worktrees.at(added.resolve("app"))!!
+
+        assertThat(worktree.root).isEqualTo(added)
+        assertThat(worktree.repo.main).isEqualTo(repository)
+        assertThat(worktree.repo.checkouts()).containsExactly(repository, added)
+    }
+
+    @Test
+    fun `ignores checkouts without a Gradle wrapper`() {
+        val plain = base.resolve("plain")
+        plain.resolve(".git").createDirectories()
+
+        assertThat(worktrees.find(plain.resolve("src/A.kt"))).isNull()
+        assertThat(worktrees.at(plain)).isNull()
+    }
+
+    @Test
+    fun `ignores files outside checkouts or in build directories`() {
+        assertThat(worktrees.find(base.resolve("loose/A.kt"))).isNull()
+        assertThat(worktrees.find(main.resolve("app/build/generated/A.kt"))).isNull()
+    }
+
+    @Test
+    fun `treats a checkout as its own repository unless it's linked`() {
+        val nested = main.resolve("vendor/library")
+        nested.createDirectories()
+        nested.resolve(".git").writeText("gitdir: ../../.git/modules/library\n")
+        nested.resolve("gradlew").writeText("")
+
+        val worktree = worktrees.at(nested.resolve("src"))!!
+
+        assertThat(worktree.root).isEqualTo(nested)
+        assertThat(worktree.repo.main).isEqualTo(nested)
+    }
+
+    @Test
+    fun `remembers a repository after looking up a path in it`() {
+        assertThat(worktrees.repos()).isEmpty()
+
+        worktrees.find(linked.resolve("app/src/A.kt"))
+
+        assertThat(worktrees.repos().map { it.main }).containsExactly(main)
+    }
+
+    @Test
+    fun `identifies checkouts from paths in a command`() {
         assertThat(named("cd $linked && python3 fix.py")).containsExactly(linked)
         assertThat(named("diff $main/a.kt '$linked/a.kt'")).containsExactly(main, linked).inOrder()
+        assertThat(named("git --git-dir=$main/.git log -1; (cd $linked/app; ls)")).containsExactly(main, linked).inOrder()
     }
 
     @Test
@@ -38,7 +109,7 @@ class WorktreesTest {
     }
 
     @Test
-    fun `matches no checkouts when the command mentions no root`() {
-        assertThat(named("git status && ./gradlew detekt")).isEmpty()
+    fun `returns no checkouts for a command without checkout paths`() {
+        assertThat(named("git status && ./gradlew detekt && cat app/src/A.kt > /dev/null")).isEmpty()
     }
 }
