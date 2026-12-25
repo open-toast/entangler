@@ -368,7 +368,6 @@ internal class Worker(
 
     private fun install(words: List<String>): String {
         val install = Install(home, port(), USER_HOME)
-        val moved = install.migrate()
         install.link()?.let { return "$it\n" }
         val written =
             words.ifEmpty { HARNESSES }.map { harness ->
@@ -378,16 +377,14 @@ internal class Worker(
                     else -> "unknown harness $harness"
                 }
             }
-        return said(listOf(moved) + written + STARTS)
+        return said(written + STARTS)
     }
 
     private fun uninstall(): String =
         said(listOf(Install(home, port(), USER_HOME).remove()))
 
-    private fun reinstall(): String {
-        val install = Install(home, port(), USER_HOME)
-        return said(listOf(install.migrate(), install.refresh()))
-    }
+    private fun reinstall(): String =
+        said(listOf(Install(home, port(), USER_HOME).refresh()))
 
     private fun said(results: List<String>): String =
         results.flatMap { it.lines() }.filter(String::isNotEmpty).distinct().joinToString("") { "$it\n" }
@@ -424,8 +421,8 @@ private const val DEFAULT_PORT = 47912
 private val HARNESSES = listOf("claude", "codex")
 private val USER_HOME: Path = Path.of(System.getProperty("user.home"))
 private const val STARTS =
-    "entangler now works in every git checkout with a Gradle wrapper. The first file a session changes in one syncs its Gradle " +
-        "builds in the background, which takes a minute or two."
+    "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
+        "checkout, its Gradle builds are synced in the background, which takes a minute or two."
 private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val RESULTS_ON_DISK = 200_000
