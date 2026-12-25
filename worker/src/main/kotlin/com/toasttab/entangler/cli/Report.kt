@@ -3,11 +3,13 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.int
 import com.toasttab.entangler.list
+import com.toasttab.entangler.long
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.io.path.exists
 import kotlin.io.path.useLines
 
@@ -52,6 +54,17 @@ internal object Report {
                     )
                 )
             }
+            val failed =
+                events.flatMap { event ->
+                    event.list("analyses").filterIsInstance<JsonObject>().filter { it.str("outcome") == "FAILED" }.map { event to it }
+                }
+            append("\nanalyses that failed: ${failed.size}\n")
+            failed.groupBy { (_, analysis) -> "${analysis.str("analyzer")}: ${analysis.str("note").orEmpty().lineSequence().first().take(200)}" }
+                .entries.sortedByDescending { it.value.size }.take(20).forEach { (what, group) ->
+                    val (event, analysis) = group.last()
+                    val time = Instant.ofEpochMilli(event.long("at") ?: 0).toString().take(16)
+                    append("  %4d %s, last %s in %s\n".format(group.size, what, time, analysis.str("file")))
+                }
             append("\nfindings told to the agent: ${told.size}, withheld for compile errors: ${events.sumOf { it.int("withheld") ?: 0 }}\n")
             told.groupingBy {
                 "${it.str("analyzer")} ${it.str("rule")}"

@@ -67,14 +67,14 @@ Analysis starts before the edit is written, so the reply after an edit waits les
 
 | Analyzer | File | Response time (p50 / p90) |
 |---|---|---|
-| Spotless (ktlint) | largeapp `.kt` | 15.1 / 37.8 ms |
-| detekt | largeapp `.kt` | 16.4 / 37.3 ms |
-| detekt with type resolution | largeapp `.kt` | 46.4 / 161.8 ms |
-| Android lint | largeapp `.kt` | 62.6 / 200.2 ms |
-| Spotless (buf format) | entangler `.proto` | 51.8 / 54.5 ms |
-| buf lint | entangler `.proto` | 60.5 / 62.4 ms |
+| Spotless (ktlint) | Large project, `.kt` | 15.1 / 37.8 ms |
+| detekt | Large project, `.kt` | 16.4 / 37.3 ms |
+| detekt with type resolution | Large project, `.kt` | 46.4 / 161.8 ms |
+| Android lint | Large project, `.kt` | 62.6 / 200.2 ms |
+| Spotless (buf format) | Small project, `.proto` | 51.8 / 54.5 ms |
+| buf lint | Small project, `.proto` | 60.5 / 62.4 ms |
 
-Measured 2026-12-25 on an Apple M5 Max with JDK 27. The hook times are from 12 sessions that each edit one Kotlin file in largeapp. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 39 ms reply adds 0.4%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
+Measured 2026-12-25 on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 39 ms reply adds 0.4%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
 
@@ -104,8 +104,8 @@ flowchart TB
             BU["buf<br/>the build's executable,<br/>one process per run"]
         end
         WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
-        CACHE[("Results<br/>Caffeine in front of SQLite")]
-        LOG[("Event log and metrics")]
+        CACHE["Results<br/>in memory"]
+        LOG[("Event log and stats<br/>JSON lines")]
     end
 
     subgraph REPO["A checkout and its repository's other worktrees"]
@@ -167,7 +167,7 @@ A [sync](sync/README.md) asks Gradle once per build which of these cover which f
 Each directory documents its own code.
 
 - [bin](bin/README.md): commands, settings and JVM options.
-- [worker](worker/README.md): how the worker is put together, what it stores, its metrics and its limits.
+- [worker](worker/README.md): how the worker is put together, what it stores, its stats and its limits.
 - [sync](sync/README.md): what is read from Gradle, and when.
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements, profiles and everything tried to make it faster.

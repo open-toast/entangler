@@ -28,7 +28,6 @@ dependencies {
     implementation(libs.caffeine)
     implementation(libs.hdrhistogram)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.sqlite.jdbc)
     implementation(libs.tomlj)
 
     runtimeOnly(libs.slf4j.nop)

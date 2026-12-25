@@ -14,7 +14,6 @@ internal class Home(
     val commit: Path = root.resolve("build/dist/commit")
     val cache: Path = root.resolve("var/cache")
     val logs: Path = root.resolve("var/log")
-    val metrics: Path = root.resolve("var/metrics")
     val tools: Path = root.resolve("var/tools")
     val scratch: Path = root.resolve("var/tmp")
     val sync: Path = root.resolve("var/sync")

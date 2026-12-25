@@ -16,7 +16,6 @@ import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.engine.timed
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
-import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.Wirings
@@ -70,18 +69,18 @@ class GuidanceTest {
     private val go = synced.base.resolve("go")
     private val wirings = synced.wirings()
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "10000"))
-    private val metrics = Metrics(home.metrics, 1, System::currentTimeMillis) { _, _ -> }
+    private val stats = Stats(Journal(home.logs, "stats"), System::currentTimeMillis) { _, _ -> }
     private val scheduler =
         Scheduler(
             analyzers = listOf(Marked(wirings)),
             cache = ResultCache(100),
             buildStamp = "",
             executor = Executors.newVirtualThreadPerTaskExecutor(),
-            metrics = metrics,
+            stats = stats,
             history = SessionHistory(60_000, System::currentTimeMillis),
             onError = { _, _ -> },
         )
-    private val events = EventLog(home.logs)
+    private val events = Journal(home.logs, "events")
     private val guidance =
         Guidance(
             Worktrees(),
@@ -90,7 +89,7 @@ class GuidanceTest {
             Sessions(TimeUnit.HOURS.toMillis(1), Ticker.systemTicker()),
             events,
             settings,
-            metrics,
+            stats,
             home.launcher,
         )
 

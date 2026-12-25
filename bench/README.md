@@ -4,7 +4,7 @@ What entangler costs, and everything that was tried to make it cost less. The sc
 
 ## Current numbers
 
-Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `7c0c6db`. The largeapp worktree had about 60,000 tracked files. The `.kts`, `.proto` and `.toml` files are entangler's own.
+Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `7c0c6db`. The large project is an Android repository of about 1,000 modules and about 60,000 tracked files. The small project has 7 modules.
 
 ### Hooks as Claude Code sends them
 
@@ -45,23 +45,23 @@ With nothing to do, session start took 135.7 ms and an MCP hook 0.4 to 1.0 ms. T
 
 `bench/analyzers.py` sends content the worker has not seen to a freshly started worker. The first check has to load the analyzer or build a compiler session. Each later check follows a 2 s pause, because sessions do not send checks back to back: in 226 local transcripts, 99% of edits came more than a second after the previous event.
 
-| Repository, kind of file | Analyzer | First check | Response time (p50 / p90) |
+| Project, kind of file | Analyzer | First check | Response time (p50 / p90) |
 |---|---|---|---|
-| largeapp `.kt`, 12 files | Spotless (ktlint) | 9 ms | 15.1 / 37.8 ms |
-| largeapp `.kt`, 12 files | detekt | 16 ms | 16.4 / 37.3 ms |
-| largeapp `.kt`, 12 files | detekt with type resolution | 292 ms | 46.4 / 161.8 ms |
-| largeapp `.kt`, 12 files | Android lint | 361 ms | 62.6 / 200.2 ms |
-| entangler `.kt`, 2 files | Spotless (ktlint) | 289 ms | 74.3 / 81.3 ms |
-| entangler `.kts`, 2 files | Spotless (ktlint) | 5 ms | 9.1 / 18.0 ms |
-| entangler `.proto`, 1 file | Spotless (buf format) | 59 ms | 51.8 / 54.5 ms |
-| entangler `.proto`, 1 file | buf lint | 40 ms | 60.5 / 62.4 ms |
-| entangler `.toml`, 1 file | Spotless | 2 ms | 0.9 / 1.3 ms |
+| Large, `.kt`, 12 files | Spotless (ktlint) | 9 ms | 15.1 / 37.8 ms |
+| Large, `.kt`, 12 files | detekt | 16 ms | 16.4 / 37.3 ms |
+| Large, `.kt`, 12 files | detekt with type resolution | 292 ms | 46.4 / 161.8 ms |
+| Large, `.kt`, 12 files | Android lint | 361 ms | 62.6 / 200.2 ms |
+| Small, `.kt`, 2 files | Spotless (ktlint) | 289 ms | 74.3 / 81.3 ms |
+| Small, `.kts`, 2 files | Spotless (ktlint) | 5 ms | 9.1 / 18.0 ms |
+| Small, `.proto`, 1 file | Spotless (buf format) | 59 ms | 51.8 / 54.5 ms |
+| Small, `.proto`, 1 file | buf lint | 40 ms | 60.5 / 62.4 ms |
+| Small, `.toml`, 1 file | Spotless | 2 ms | 0.9 / 1.3 ms |
 
-Entangler's two Kotlin files have 788 and 400 lines; the largeapp files have 81 to 596, with a median of 121. buf starts a process per run.
+The small project's two Kotlin files have 788 and 400 lines; the large project's have 81 to 596, with a median of 121. buf starts a process per run.
 
 ### Where a stop's time goes
 
-From the worker's metrics for the same sessions. The git commands were also timed on their own, with a 0.5 s pause before each run.
+From the worker's stats for the same sessions. The git commands were also timed on their own, with a 0.5 s pause before each run.
 
 | Part | Time |
 |---|---|
@@ -76,10 +76,8 @@ The worktree had `core.untrackedCache` on and `core.fsmonitor` off.
 
 | Operation | Time |
 |---|---|
-| largeapp root sync, about 1,400 projects | 19 s |
-| `build-logic` sync | 3 s |
-| Included build sync | 1 s |
-| `repo-checks` sync | 4 s |
+| Sync of the large project's root build, about 1,400 Gradle projects | 19 s |
+| Sync of each of its three included builds | 3 s, 1 s and 4 s |
 | Update downtime | 0.85 s: stop 0.51 s, swap 0.001 s, start 0.34 s |
 
 ## Earlier measurements

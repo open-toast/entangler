@@ -1,6 +1,6 @@
 package com.toasttab.entangler.engine
 
-import com.toasttab.entangler.Metrics
+import com.toasttab.entangler.Stats
 import com.toasttab.entangler.sha256
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -12,7 +12,7 @@ internal class Scheduler(
     private val cache: ResultCache,
     private val buildStamp: String,
     private val executor: Executor,
-    private val metrics: Metrics,
+    private val stats: Stats,
     private val history: SessionHistory,
     private val onError: (String, Throwable) -> Unit,
 ) {
@@ -22,10 +22,10 @@ internal class Scheduler(
     val ids: List<String> = analyzers.map { it.id }
 
     fun submit(target: Target, only: Collection<String> = ids): Map<String, CompletableFuture<Analysis>> {
-        metrics.record("content bytes", target.content.length.toLong())
+        stats.record("content bytes", target.content.length.toLong())
         val now = System.nanoTime()
-        metrics.record("gap before a check ms", (now - lastCheck.getAndSet(now)) / 1_000_000)
-        metrics.record("jobs under way at a check", unfinished.get().toLong())
+        stats.record("gap before a check ms", (now - lastCheck.getAndSet(now)) / 1_000_000)
+        stats.record("jobs under way at a check", unfinished.get().toLong())
         return analyzers.filter {
             it.id in only
         }.mapNotNull { analyzer -> submit(analyzer, target)?.let { analyzer.id to it } }.toMap()
@@ -56,7 +56,7 @@ internal class Scheduler(
                 onError("${analyzer.id} plan", failure)
                 Plan.Skip("plan", "plan failed: ${failure.message}")
             }
-        metrics.record("plan µs|${analyzer.id}", (System.nanoTime() - asked) / 1_000)
+        stats.record("plan µs|${analyzer.id}", (System.nanoTime() - asked) / 1_000)
         return when (plan) {
             Plan.NotApplicable -> null
 
@@ -81,14 +81,14 @@ internal class Scheduler(
         val queued = System.nanoTime()
         unfinished.incrementAndGet()
         executor.execute {
-            metrics.record("wait for a thread µs|${analyzer.id}", (System.nanoTime() - queued) / 1_000)
+            stats.record("wait for a thread µs|${analyzer.id}", (System.nanoTime() - queued) / 1_000)
             val analysis = analyze(analyzer, target, plan)
-            metrics.record(
+            stats.record(
                 "analysis µs|${analyzer.id}|${analysis.outcome}|${if (analysis.cold) "new session" else "kept session"}",
                 analysis.micros
             )
             if (plan.session != null && plan.purpose != null) {
-                history.note(plan.session, plan.purpose, analysis.cold)?.let { why -> metrics.record("sessions built|${analyzer.id}|$why", 1) }
+                history.note(plan.session, plan.purpose, analysis.cold)?.let { why -> stats.record("sessions built|${analyzer.id}|$why", 1) }
             }
             try {
                 cache.finish(key, analysis)
@@ -109,7 +109,7 @@ internal class Scheduler(
         }
 
     private fun answered(analyzer: Analyzer, how: String, result: CompletableFuture<Analysis>): CompletableFuture<Analysis> {
-        metrics.record("requests|${analyzer.id}|$how", 1)
+        stats.record("requests|${analyzer.id}|$how", 1)
         return result
     }
 }

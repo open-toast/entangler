@@ -74,7 +74,7 @@ A result is keyed by a hash of the worker build, the analyzer, its planned input
 
 `Loaders` gives each tool classpath its own URL class loader with the platform loader as its parent. The two detekt modes share one. An analysis holds its loader while it runs. Each analyzer keeps the two classpaths it used last, and older loaders are closed once nothing holds them.
 
-A bridge is a class inside the tool's loader that the worker calls through [bridge-protocol](../bridge-protocol/README.md): [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails is logged, and that analyzer says nothing about the file.
+A bridge is a class inside the tool's loader that the worker calls through [bridge-protocol](../bridge-protocol/README.md): [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails says nothing about the file. The failure goes to `worker.log` with the file's path and to the event log with the event it belonged to, neither with the file's content, and `bin/entangle report` lists the failures.
 
 | Cached compiler state | Keyed by |
 |---|---|
@@ -121,7 +121,7 @@ Paths are relative to the installation.
 | `var/tools/` | Fetched analyzer jars |
 | `var/sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
 | `var/cache/lint/` | Lint's own cache |
-| `var/metrics/metrics.sqlite` | Metrics |
+| `var/log/stats.jsonl`, `var/log/stats.1.jsonl` | The [stats](#stats) and the file before it. It rotates at 64 MB |
 | `var/log/worker.log` | Starts, errors, syncs and fetches |
 | `var/log/worker.out` | Output of the JVM and the analyzers |
 | `var/log/sync.log`, `var/log/fetch.log` | Gradle's output from syncs and analyzer fetches |
@@ -141,12 +141,18 @@ An agent session is forgotten after 12 idle hours.
 
 Everything else in those files is left as it was.
 
-## Metrics
+## Stats
 
-The worker records its own timings so that real use can be compared with the benchmarks. A series is a name and its dimensions joined by `|`, for example `analysis µs|lint|OK|kept session`. Each series has one HdrHistogram per hour in SQLite, with two significant digits. Recording only touches memory; a flush runs every 30 s and at shutdown.
+The worker records its own timings so that real use can be compared with the benchmarks. A series is a name and its dimensions joined by `|`, for example `analysis µs|lint|OK|kept session`. Recording only touches memory. Every ten minutes and at shutdown, each series with new values gets a line in `var/log/stats.jsonl`:
+
+```json
+{"at":1798214400000,"series":"hook µs|claude|PostToolUse","count":12,"mean":41234.5,"highest":98000,"histogram":"HISTFAAA..."}
+```
+
+`at` is the Unix time in milliseconds when the line was written, and `histogram` is an HdrHistogram of two significant digits.
 
 ```sh
-bin/entangle metrics 6
+bin/entangle stats 6
 ```
 
 That merges the last six hours and prints count, mean, p50, p90, p99 and maximum for each series, with `µs` series shown in milliseconds.
@@ -167,14 +173,7 @@ That merges the last six hours and prints count, mean, p50, p90, p99 and maximum
 | `gradle tasks` by verdict | Requests for analyzer tasks |
 | `heap used MB`, `collecting ms per half minute` | Heap and collection time while hooks are active |
 
-To read the store directly:
-
-```sh
-sqlite3 -readonly var/metrics/metrics.sqlite \
-  'SELECT hour, name, count, mean, highest FROM series ORDER BY hour DESC, name;'
-```
-
-`hour` is the Unix epoch hour and `(hour, name)` is the primary key. Percentiles over a window have to come from merging the `histogram` blobs, which is what the command does; averaging hourly percentiles gives the wrong answer.
+Percentiles over a window have to come from merging the histograms, which is what the command does; averaging the lines' own numbers gives the wrong answer.
 
 ## Update check
 

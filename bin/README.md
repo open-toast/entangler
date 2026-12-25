@@ -16,7 +16,7 @@
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
-| `metrics [hours]` | Prints the worker's timing metrics for the last 24 hours, or the number given. See [metrics](../worker/README.md#metrics) |
+| `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
 `check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean.
 
@@ -35,6 +35,7 @@ The mode is stored with the installation and takes effect without a restart.
 
 - Events and sessions, and how long each hook took inside the worker, by harness.
 - How long each analyzer took, how often its result was cached, and its outcomes.
+- Analyses that failed, by analyzer and error, with when and in which file each last happened.
 - Findings reported, by analyzer and rule, and findings withheld.
 - How often agents asked Gradle for tasks that repeat the analyzers, and in how many sessions.
 - Stops that were held, and whether the findings were fixed by the end of the turn.
@@ -53,7 +54,6 @@ Environment variables, read when the worker starts.
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits for analysis |
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
-| `ENTANGLER_METRIC_DAYS` | 400 | How long metrics are kept |
 | `ENTANGLER_JAVA` | See below | The `java` executable to run the worker on |
 | `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below |
 

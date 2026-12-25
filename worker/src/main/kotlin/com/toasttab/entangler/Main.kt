@@ -18,7 +18,6 @@ import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.harness.HookEvent
 import com.toasttab.entangler.harness.Replies
-import com.toasttab.entangler.session.EventLog
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -71,7 +70,7 @@ internal class Worker(
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk, ::log)
     private val detektLoaders = Loaders(DETEKT_LOADER_LIMIT)
     private val cache = ResultCache(RESULTS_IN_MEMORY)
-    private val metrics = Metrics(home.metrics, settings.metricDays, System::currentTimeMillis, ::fail)
+    private val stats = Stats(Journal(home.logs, "stats"), System::currentTimeMillis, ::fail)
     private val spotless = SpotlessAnalyzer(host)
     private val buf = BufAnalyzer(host)
     private val scheduler =
@@ -87,19 +86,20 @@ internal class Worker(
             cache = cache,
             buildStamp = disk.stamp(home.root.resolve("build/dist/lib/worker.jar")),
             executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory()),
-            metrics = metrics,
+            stats = stats,
             history = SessionHistory(settings.sessionIdleMillis, System::currentTimeMillis),
             onError = ::fail,
         )
-    private val events = EventLog(home.logs)
+    private val events = Journal(home.logs, "events")
     private val sessions = Sessions(TimeUnit.HOURS.toMillis(12), Ticker.systemTicker())
-    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, metrics, home.launcher)
+    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher)
     private val fronts = Fronts(::hook, ::admin, ::timings, ::fail)
     private val updates =
         Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, System::currentTimeMillis) { mainCommit(home.root) }
     private val howToUpdate = "To update, run: ${home.launcher} update"
     private val idleLimitMillis = TimeUnit.MINUTES.toMillis(System.getenv("ENTANGLER_IDLE_MINUTES")?.toLongOrNull() ?: 120)
     private var collected = 0L
+    private var statsWritten = System.currentTimeMillis()
 
     fun serve() {
         listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
@@ -110,13 +110,12 @@ internal class Worker(
         System.setProperty("java.awt.headless", "true")
         System.setProperty("kotlin.environment.keepalive", "true")
         System.setProperty("android.lint.skip.bytecode.verifier", "true")
-        System.setProperty("org.sqlite.tmpdir", home.scratch.resolve("sqlite").createDirectories().toString())
         shadows.clear()
         baselines.clear()
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 home.socket.deleteIfExists()
-                metrics.close()
+                stats.close()
             }
         )
         fronts.listenUnix(home.socket)
@@ -140,13 +139,17 @@ internal class Worker(
 
     private fun measure() {
         val collecting = ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionTime }
-        if (System.currentTimeMillis() - guidance.lastEventMillis < HOUSEKEEPING_MILLIS) {
+        val time = System.currentTimeMillis()
+        if (time - guidance.lastEventMillis < HOUSEKEEPING_MILLIS) {
             val runtime = Runtime.getRuntime()
-            metrics.record("heap used MB", (runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE)
-            metrics.record("collecting ms per half minute", collecting - collected)
+            stats.record("heap used MB", (runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE)
+            stats.record("collecting ms per half minute", collecting - collected)
         }
         collected = collecting
-        metrics.flush()
+        if (time - statsWritten >= STATS_MILLIS) {
+            statsWritten = time
+            stats.flush()
+        }
     }
 
     private fun admin(words: List<String>): String =
@@ -155,7 +158,10 @@ internal class Worker(
 
             "report" -> Report.render(events.file)
 
-            "metrics" -> metrics.report(words.getOrNull(1)?.toLongOrNull() ?: METRIC_HOURS)
+            "stats" -> {
+                stats.flush()
+                stats.report(words.getOrNull(1)?.toLongOrNull() ?: STATS_HOURS)
+            }
 
             "check" -> words.drop(1).joinToString("") { check(Path.of(it)) }
 
@@ -179,7 +185,7 @@ internal class Worker(
                 "stopping\n"
             }
 
-            else -> "commands: status report metrics check format sync mode install reinstall uninstall stop\n"
+            else -> "commands: status report stats check format sync mode install reinstall uninstall stop\n"
         }
 
     private fun mode(requested: String?): String {
@@ -194,8 +200,8 @@ internal class Worker(
             val difference = if (event.name in SESSION_OPENERS && settings.mode() != Mode.OFF) updates.tell(event.session) else null
             return if (difference == null) reply else Replies.notice(reply, "$difference. $howToUpdate")
         } finally {
-            metrics.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
-            metrics.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
+            stats.record("hook µs|${event.harness}|${event.name}", (System.nanoTime() - started) / 1_000)
+            stats.record("sessions active within a minute", sessions.active(ACTIVE_MILLIS).toLong())
         }
     }
 
@@ -378,7 +384,8 @@ private const val DETEKT_LOADER_LIMIT = 2
 private const val RESULTS_IN_MEMORY = 4_000
 private const val MEGABYTE = 1024 * 1024
 private const val HOUSEKEEPING_MILLIS = 30_000L
+private const val STATS_MILLIS = 600_000L
 private const val ACTIVE_MILLIS = 60_000L
-private const val METRIC_HOURS = 24L
+private const val STATS_HOURS = 24L
 private const val SHORT_COMMIT = 7
 private val SESSION_OPENERS = setOf("SessionStart", "UserPromptSubmit")
