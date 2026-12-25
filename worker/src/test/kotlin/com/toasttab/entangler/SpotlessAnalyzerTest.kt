@@ -118,6 +118,16 @@ class SpotlessAnalyzerTest {
     }
 
     @Test
+    fun `reports that Spotless skipped analysis because no worktree built the local rule jar`() {
+        val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+
+        val reason = skipReason(there, steps, """{"bytes": "", "local": [".editorconfig", "rules/build/libs/rules.jar"], "fetched": []}""")
+
+        assertThat(reason).isEqualTo("no worktree has built rules/build/libs/rules.jar")
+    }
+
+    @Test
     fun `skips Spotless and names the format sync couldn't read`() {
         val unable = "no repository holds com.example:rules:1.0"
 

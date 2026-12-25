@@ -26,7 +26,7 @@ A checkout has one build for each tracked settings script. A nested build with i
 A step is the object the build configured, not a description of it. The sync writes each one with Java serialization, which Gradle's configuration cache also relies on, and the worker reads it back on the same Spotless jars the build loaded.
 
 - What a step would do needs no interpretation: its version, properties, rule sets and anything else it was given are inside it, with the jars Spotless resolved for it.
-- A file inside the checkout is written relative to the checkout, so every worktree reads the step with its own `.editorconfig`. A jar inside the checkout is the copy that worktree built, or else the most recent copy another worktree built.
+- A file inside the checkout is written relative to the checkout, so every worktree reads the step with its own `.editorconfig`. A jar inside the checkout is the copy that worktree built, or else the most recent copy another worktree built. While no worktree has built it, Spotless is skipped and says so.
 - A step can name a file as a path, as the `buf` step names its executable, so a string that names a file outside the checkout counts as one Gradle fetched.
 - A model holds each distinct step once. A large project's roughly 1,000 projects with Spotless share three.
 

@@ -105,6 +105,9 @@ internal class SpotlessAnalyzer(
         }
         val steps = formats.flatMap { it.steps }
         steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { return gone(it) }
+        steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(Path.of(file)) }?.let {
+            return skip("rules", "no worktree has built ${it.key}")
+        }
         val local = steps.flatMap { it.local.values }.distinct().map(Path::of)
         val named = formats.joinToString(",") { format -> "${format.name}:${format.ending.length}:${format.steps.joinToString("+") { it.id }}" }
         return Setup(
