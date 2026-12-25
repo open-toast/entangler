@@ -1,5 +1,5 @@
 #!/bin/dash
-# Talks to the one warm worker over its Unix socket and starts it when it is not running.
+# Talks to the worker, a background process, over its Unix socket and starts it when it is not running.
 home=$(cd "$(dirname "$0")/.." && pwd -P)
 socket="$home/var/run/worker.sock"
 # Paths are sent after tabs, so that the worker takes one with a space in it as one word.
@@ -61,6 +61,30 @@ ask() {
     printf '%s\n' "$1" | send || { start_worker && printf '%s\n' "$1" | send; }
 }
 
+# Whether the worker's process has ended, within so many tenths of a second.
+gone() {
+    tries=0
+    while [ "$tries" -lt "$1" ] && kill -0 "$pid" 2>/dev/null; do
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    ! kill -0 "$pid" 2>/dev/null
+}
+
+# Asks the worker to stop and waits for its process to end, which is when it lets go of its lock. One that stays is signalled.
+stop_worker() {
+    pid=$(printf 'CMD ping\n' | send) || return 0
+    printf 'CMD stop\n' | send >/dev/null
+    case "$pid" in
+        '' | *[!0-9]*)
+            # A worker from before ping named its process. It ends within a moment of being asked.
+            sleep 2
+            return 0
+            ;;
+    esac
+    gone 50 || { kill "$pid" 2>/dev/null; gone 50; } || kill -9 "$pid" 2>/dev/null
+}
+
 case "${1:-}" in
     hook)
         payload=$(cat)
@@ -73,25 +97,22 @@ case "${1:-}" in
         printf 'CMD ping\n' | send >/dev/null || start_worker
         ;;
     stop)
-        pid=$(printf 'CMD status\n' | send | sed -n 's/^pid \([0-9]*\).*/\1/p')
-        printf 'CMD stop\n' | send || exit 0
-        tries=0
-        while [ -n "$pid" ] && [ "$tries" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do
-            tries=$((tries + 1))
-            sleep 0.1
-        done
+        stop_worker
         ;;
     build)
-        cd "$home" && ./gradlew -q :worker:dist :tools:fetch
-        ;;
-    update)
-        git -C "$home" pull --ff-only || exit 1
+        # A running worker loads classes from its jars as it goes, so the build goes beside them and is swapped in with the
+        # worker stopped.
+        printf 'CMD ping\n' | send >/dev/null && running=1
         (cd "$home" && ./gradlew -q :worker:dist :tools:fetch -Pdist=build/dist.next) || exit 1
-        "$0" stop
+        stop_worker
         mkdir -p "$home/build/dist"
         mv "$home/build/dist" "$home/build/dist.old" && mv "$home/build/dist.next" "$home/build/dist" &&
             mv "$home/build/dist.old" "$home/build/dist.next" || exit 1
-        "$0" start && "$0" reinstall
+        [ -z "${running:-}" ] || start_worker
+        ;;
+    update)
+        git -C "$home" pull --ff-only || exit 1
+        "$0" build && "$0" start && "$0" reinstall
         ;;
     install)
         if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
@@ -99,17 +120,12 @@ case "${1:-}" in
         fi
         ask "CMD $*"
         ;;
-    sync)
-        target=${2:-$PWD}
-        case "$target" in
-            /*) ;;
-            *) target="$PWD/$target" ;;
-        esac
-        ask "CMD sync$tab$target"
-        ;;
-    check | format)
+    sync | check | format)
         command=$1
         shift
+        if [ "$command" = sync ] && [ $# -eq 0 ]; then
+            set -- "$PWD"
+        fi
         files=""
         for file in "$@"; do
             case "$file" in

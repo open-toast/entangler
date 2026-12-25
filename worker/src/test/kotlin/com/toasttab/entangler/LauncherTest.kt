@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 
 private const val STOP = """{"hook_event_name":"Stop","session_id":"s"}"""
@@ -28,6 +29,9 @@ class LauncherTest {
     private val elsewhere = Files.createTempDirectory("elsewhere").toRealPath()
     private val events = CopyOnWriteArrayList<HookEvent>()
     private val commands = CopyOnWriteArrayList<List<String>>()
+
+    @Volatile
+    private var pinged = SAID
     private val worker =
         Fronts(
             hook = {
@@ -36,7 +40,7 @@ class LauncherTest {
             },
             admin = {
                 commands += it
-                SAID
+                if (it == listOf("ping")) pinged else SAID
             },
             check = { _, _ -> "" },
             onError = { _, failure -> throw failure },
@@ -153,6 +157,31 @@ class LauncherTest {
 
         assertThat(ran.errors).isEqualTo("entangler: not built yet. Run: $launcher build\n")
         assertThat(ran.exit).isEqualTo(1)
+    }
+
+    @Test
+    fun `signals the worker process if it keeps running after a stop request`() {
+        val stays = ProcessBuilder("sleep", "60").start()
+        pinged = "${stays.pid()}\n"
+        listen()
+
+        val ran = run("", "stop")
+
+        assertThat(ran.exit).isEqualTo(0)
+        assertThat(ran.output + ran.errors).isEmpty()
+        assertThat(commands).containsExactly(listOf("ping"), listOf("stop")).inOrder()
+        assertThat(stays.waitFor(5, TimeUnit.SECONDS)).isTrue()
+    }
+
+    @Test
+    fun `requests a stop but sends no signal without a worker process ID`() {
+        listen()
+
+        val ran = run("", "stop")
+
+        assertThat(ran.exit).isEqualTo(0)
+        assertThat(ran.output + ran.errors).isEmpty()
+        assertThat(commands).containsExactly(listOf("ping"), listOf("stop")).inOrder()
     }
 
     @Test
