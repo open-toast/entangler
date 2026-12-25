@@ -83,29 +83,27 @@ Hooks reach one background process per machine, the worker: Claude Code over loo
 ```mermaid
 flowchart TB
     subgraph HARNESS["Agent harnesses"]
-        CC["Claude Code"]
         CX["Codex"]
+        CC["Claude Code"]
     end
 
     subgraph BIN["bin"]
-        CLI["entangle<br/>commands and command hooks,<br/>starts the worker"]
         MCP["entangle-mcp<br/>Codex's MCP connection"]
+        CLI["entangle<br/>commands and command hooks,<br/>starts the worker"]
     end
 
     subgraph WORKER["Worker: one JVM per machine"]
-        HTTP["Loopback HTTP"]
         SOCK["Unix socket"]
+        HTTP["Loopback HTTP"]
         GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
-        SCHED["Scheduler<br/>cached results, identical requests share one run,<br/>a virtual thread per run"]
+        SCHED["Scheduler<br/>results kept in memory, identical requests share one run,<br/>a virtual thread per run"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
-            SP["Spotless bridge<br/>the build's own steps and libraries"]
-            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions,<br/>one run in each at a time"]
             LI["lint bridge<br/>cached compiler sessions,<br/>one run in each at a time"]
+            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions,<br/>one run in each at a time"]
+            SP["Spotless bridge<br/>the build's own steps and libraries"]
             BU["buf<br/>the build's executable,<br/>one process per run"]
         end
         WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
-        CACHE["Results<br/>in memory"]
-        LOG[("Event log and stats<br/>JSON lines")]
     end
 
     subgraph REPO["A checkout and its repository's other worktrees"]
@@ -114,30 +112,29 @@ flowchart TB
         OUT["Build outputs<br/>lint models, module jars and classes, rule jars"]
     end
 
-    CC -- "tool and stop hooks" --> HTTP
-    CC -- "session start, prompt" --> CLI
-    CX -- "session start" --> CLI
     CX -- "other hooks" --> MCP
-    CLI --> SOCK
+    CX -- "session start" --> CLI
+    CC -- "session start, prompt" --> CLI
+    CC -- "tool and stop hooks" --> HTTP
     MCP --> SOCK
-    HTTP --> GUIDE
+    CLI --> SOCK
     SOCK --> GUIDE
+    HTTP --> GUIDE
     GUIDE --> SCHED
-    GUIDE --> LOG
-    SCHED --> LOG
-    SCHED --> CACHE
-    SCHED --> SP
-    SCHED --> DT
     SCHED --> LI
+    SCHED --> DT
+    SCHED --> SP
     SCHED --> BU
-    SP --> WS
-    DT --> WS
     LI --> WS
+    DT --> WS
+    SP --> WS
     BU --> WS
     WS -- "sync" --> GR
     WS --> SRC
     WS --> OUT
 ```
+
+The worker keeps results in memory, and writes its event log and its stats as JSON lines under `var/log`.
 
 ## Design principles
 
