@@ -242,7 +242,7 @@ One session rotating through 12 files, before the heap change:
 | 1,537 to 3,072 | 40 ms | 40 | 17 |
 | 3,073 to 6,144 | 39 ms | 39 | 16 |
 
-With the heap at its limit, the first seven windows measured 468, 97, 79, 61, 48, 38 and 33 ms. The worker does not warm itself up at start.
+With the heap at its limit, the first seven windows measured 468, 97, 79, 61, 48, 38 and 33 ms. The worker did not warm itself up then. It now repeats each analyzer's first run in the background: see the [optimization record](#made-checks-hooks-and-updates-faster).
 
 ### Heap size at start
 
@@ -399,6 +399,7 @@ Oldest first within each group. Each row's numbers come from the build of that e
 | Stamp a fetched analyzer by its directory and read each file's attributes in one call | After a pause, planning made about 600 file-system calls for 200 analyzer jars | Planning after a 2 s pause 21 ms to 3 ms; back to back 0.3 ms to 0.15 ms. Read and before-an-edit hooks 23 and 25 ms to 6 ms | `e9d04fe` |
 | Run the launchers on dash | macOS `/bin/sh` starts bash in POSIX mode in 16 to 18 ms; dash takes 11 ms | Launcher's hook path 44 ms to 28 ms back to back | `5ad5a17` |
 | Build an update beside the running worker | Updates stopped hooks for the build's duration | Downtime 0.85 s in place of the build's minutes | `4b01538` |
+| Repeat an analyzer's first run 150 times in the background | The worker exits after two idle hours, so most real checks ran before the JIT had compiled the analyzers: in a day's event log, detekt with type resolution took 176 ms and lint 186 ms at the median | Checks after a 2 s pause on a fresh worker, two runs each: detekt with type resolution 51.6 / 141.4 to 39.9 / 106.4 ms, lint 69.7 / 174.4 to 53.2 / 119.8 ms. First check of a file whose compiler session exists 266 to 235 ms and 380 to 328 ms. Spotless and detekt unchanged. One core is busy for about 22 s once per worker start. 400 repeats were no better than 150. | `7bde021` |
 
 ### Kept for the code with no change in speed
 
@@ -430,6 +431,7 @@ The paced A/B of `911cd61` against `d5041d6`, alternating fresh workers, found e
 |---|---|---|---|
 | GraalVM or native image | Asked whether it could make frequent checks faster | Discussed, not tried. The worker runs on HotSpot. | |
 | Class data sharing | Reduce cold class loading | On JDK 21, cold start went from 795 to 355 ms. The launcher does not use an archive. | |
+| Compile sooner with `-XX:CompileThresholdScaling` | Reach compiled code in fewer checks after a start | One session rotating through 12 files from a fresh worker, wall p50 for checks 1 to 12, 13 to 24, 25 to 48, 49 to 96, 97 to 192 and 193 to 384. Default: 469, 94, 73, 67, 42, 36 ms and 448, 94, 78, 68, 44, 39 ms. Scaling 0.5: 445, 90, 79, 52, 41, 31 ms. Scaling 0.2: 487, 95, 85, 74, 48, 34 ms. Scaling 0.1: 493, 119, 91, 57, 59, 35 ms. No setting was better across the windows, and the lower two made the first checks slower. | |
 | Serial GC and early JVM flags | Avoid AppKit and numerous GC threads, bound memory | Serial GC was proposed early and never measured. Headless mode and the heap bounds stayed, on G1. | |
 | Aggressive soft-reference expiry | Reduce retained compiler state and GC work | At 1 ms/MB ten sessions improved 100.2 to 112.3 checks/s in the early matrix, but the first check after idle rose from 340 to 731 ms. Kept the default. | |
 | Soft-reference expiry at 50 ms/MB | Check an intermediate policy | Early ten-session throughput 92.9 checks/s, wall 97 / 161 / 301 ms, pauses 7.8%. Kept the default. | |
@@ -475,7 +477,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
 | Codex's reply after an edit | 61 ms against Claude Code's 39 ms | Applying Codex's patch ahead of the write would close the gap. Not done |
 | Stop | 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
-| Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT. The worker does not warm itself up at start |
+| Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. The first check of each module still builds a compiler session |
 | Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
 | largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
 | New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's zip handler keeps only 20 jars open. Not addressed |
