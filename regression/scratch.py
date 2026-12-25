@@ -23,6 +23,9 @@ RELATIVE = "%s/%s.kt" % (SOURCE_DIRECTORY, NAME)
 PROBLEMS = "package %s\n\nclass %s {\n    fun now(): Long = System.currentTimeMillis()\n}\n" % (PACKAGE, NAME)
 DETEKT_RULE = "UndocumentedPublicClass"
 LINT_RULE = "ForbiddenClockCall"
+# The same class with a call that cannot be on null, which only detekt with type resolution can tell.
+TYPED_PROBLEMS = PROBLEMS.replace("}\n", "\n    fun length(text: String): Int = text?.length ?: 0\n}\n")
+TYPED_RULE = "UnnecessarySafeCall"
 CLEAN = (
     "package %s\n\nimport com.example.app.api.InstantSource\nimport javax.inject.Inject\n\n/**\n * Supplies timestamps.\n */\n"
     "class %s @Inject constructor(private val instantSource: InstantSource) {\n"
