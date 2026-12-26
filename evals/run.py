@@ -102,7 +102,7 @@ def codex_home(directory, source, arm):
             keeping = section.startswith("model_providers") or ours
         if keeping and not line.startswith("#"):
             kept.append(line.replace(hooks, os.path.join(directory, "hooks.json")))
-    preamble = [line for line in open(os.path.join(source, "config.toml")).read().split("\n") if line.startswith(("model_provider =", "model_catalog_json =", "service_tier =", "model_reasoning_effort ="))]
+    preamble = [line for line in open(os.path.join(source, "config.toml")).read().split("\n") if line.startswith(("model_provider =", "model_catalog_json =", "service_tier ="))]
     if arm == "on":
         shutil.copy(hooks, directory)
     with open(os.path.join(directory, "config.toml"), "w") as file:
@@ -163,9 +163,12 @@ def usage(harness, events):
                 began, text = opened.pop(event["tool_use_id"])
                 shells.append((text, at - began))
             elif kind == "result":
-                spent = event.get("usage", {})
-                tokens = {"input": spent.get("input_tokens", 0), "cached_input": spent.get("cache_read_input_tokens", 0), "cache_write": spent.get("cache_creation_input_tokens", 0), "output": spent.get("output_tokens", 0)}
-                cost, turns = event.get("total_cost_usd"), event.get("num_turns", 0)
+                spent = list(event.get("modelUsage", {}).values())
+                tokens = {
+                    "input": sum(model.get("inputTokens", 0) for model in spent), "cached_input": sum(model.get("cacheReadInputTokens", 0) for model in spent),
+                    "cache_write": sum(model.get("cacheCreationInputTokens", 0) for model in spent), "output": sum(model.get("outputTokens", 0) for model in spent),
+                }
+                cost, turns = event.get("total_cost_usd"), turns + event.get("num_turns", 0)
         else:
             item = event.get("item", {})
             if kind == "item.started" and item.get("type") == "command_execution":
