@@ -1,0 +1,44 @@
+[
+  {
+    "id": "rename",
+    "level": "simple",
+    "accept": "RenameAcceptanceTest",
+    "prompt": "In the core module, add `fun rename(id: Int, title: String): Boolean` to `TodoList`. It gives the task a new title with surrounding spaces removed and returns true. It returns false and changes nothing when there is no such task or the new title is blank."
+  },
+  {
+    "id": "priority",
+    "level": "simple",
+    "accept": "PriorityAcceptanceTest",
+    "prompt": "In the core module, add `enum class Priority { LOW, NORMAL, HIGH }` in package `com.example.todo.core`, a `priority: Priority` property on `Task` that defaults to `Priority.NORMAL`, and an optional second parameter `priority: Priority = Priority.NORMAL` on `TodoList.add`. `TodoList.all()` keeps tasks still to do before done ones, and within each group lists higher priority first, keeping the order of addition among equals. Show the priority in the line the app prints for a task when it is not NORMAL."
+  },
+  {
+    "id": "filter",
+    "level": "medium",
+    "accept": "FilterAcceptanceTest",
+    "prompt": "Add filtering. In the core module add `enum class Filter { ALL, ACTIVE, DONE }` in package `com.example.todo.core` and give `TodoList.all` an optional parameter `filter: Filter = Filter.ALL` that returns every task, only the ones still to do, or only the done ones. In the app, add three buttons above the list that switch the filter, keep the chosen filter across taps on tasks, and make a tap toggle the task that is shown at that position under the current filter."
+  },
+  {
+    "id": "due",
+    "level": "medium",
+    "accept": "DueAcceptanceTest",
+    "prompt": "Add due dates. In the core module give `Task` a property `due: java.time.LocalDate?` that defaults to null, give `TodoList.add` an optional parameter `due: java.time.LocalDate? = null` after the title, and add `fun overdue(today: java.time.LocalDate): List<Task>` to `TodoList`, which returns the tasks still to do whose due date is before `today`, earliest first. In the app, show a task's due date at the end of its line when it has one, and put the number of overdue tasks in the heading when there are any."
+  },
+  {
+    "id": "codec",
+    "level": "medium",
+    "accept": "CodecAcceptanceTest",
+    "prompt": "Make the list survive a restart. In the core module add `object TodoCodec` in package `com.example.todo.core` with `fun encode(tasks: List<Task>): String` and `fun decode(text: String): List<Task>`, using no library beyond Kotlin's own. Decoding what was encoded gives equal tasks in the same order, for any title including ones with newlines, tabs, commas, quotes and backslashes, and decoding an empty string gives no tasks. Add `fun restore(tasks: List<Task>)` to `TodoList`, which replaces its tasks and makes later ids continue after the highest restored id. In the app, save the encoded list to SharedPreferences whenever it changes and restore it when the activity is created."
+  },
+  {
+    "id": "undo",
+    "level": "complex",
+    "accept": "UndoAcceptanceTest",
+    "prompt": "Add undo and redo. In the core module add to `TodoList`: `fun undo(): Boolean`, `fun redo(): Boolean`, `fun canUndo(): Boolean` and `fun canRedo(): Boolean`. Every call of `add`, `toggle` or `clearDone` that changes the list is one step. `undo` puts the list back exactly as it was before the latest step, ids and order included, and returns false when there is none. `redo` applies again the step that was last undone, and any new step discards what could be redone. A task added after an undo never reuses the id of a task that could still be redone before that. Keep at most 50 steps of history. In the app, add Undo and Redo buttons that are enabled only when they can do something."
+  },
+  {
+    "id": "book",
+    "level": "complex",
+    "accept": "BookAcceptanceTest",
+    "prompt": "Support several named lists. In the core module add `class TodoBook` in package `com.example.todo.core` with: `fun create(name: String): TodoList?`, which returns null when the trimmed name is blank or a list of that name exists, compared without regard to case; `fun names(): List<String>`, in order of creation; `fun list(name: String): TodoList?`; `fun remove(name: String): Boolean`; `fun move(id: Int, from: String, to: String): Boolean`, which takes the task out of one list and adds it to the other with its title and done state kept and returns false when either list or the task is missing; and `fun remaining(): Int` across all lists. `TodoList` needs whatever `move` requires, as public documented functions. In the app, start with one list named Inbox, show the current list's name in the heading, and add controls to create a list and to switch between lists."
+  }
+]
