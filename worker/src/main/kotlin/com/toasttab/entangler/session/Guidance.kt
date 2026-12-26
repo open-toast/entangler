@@ -159,6 +159,7 @@ internal class Guidance(
                 establishBaseline(state, committed[state.relPath])
             }
             state.edited = true
+            sessions.edits(session, state.worktree.root.resolve(state.relPath))
             wirings.need(state.worktree, state.relPath)
             submit(state, disk)
             edited = true
@@ -178,7 +179,7 @@ internal class Guidance(
             adopt(session, checkout, look.join())
         }
         stats.record("tree state at stop µs", monotonic() - asked)
-        val edited = session.files.values.filter { it.edited }
+        val edited = session.files.values.filter { it.edited && !sessions.editedByAnother(session, it.worktree.root.resolve(it.relPath)) }
         edited.forEach(::refresh)
         fresh += gather(session, monotonic() + settings.stopWait, record)
         val byState = edited.associateWith(::unresolved)
@@ -286,6 +287,9 @@ internal class Guidance(
         checkout.commit = survey.commit ?: checkout.commit
         checkout.seen += survey.modified
         for ((relPath, before) in survey.changed) {
+            if (sessions.editedByAnother(session, checkout.worktree.root.resolve(relPath))) {
+                continue
+            }
             val state = state(session, checkout.worktree.root.resolve(relPath)) ?: continue
             establishBaseline(state, before)
             state.edited = true

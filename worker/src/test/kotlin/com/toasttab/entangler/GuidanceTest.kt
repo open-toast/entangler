@@ -139,8 +139,8 @@ class GuidanceTest {
         synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     }
 
-    private fun hook(name: String, more: String = "", harness: Harness = CLAUDE): String {
-        val event = harness.event(parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!)!!
+    private fun hook(name: String, more: String = "", harness: Harness = CLAUDE, session: String = "s"): String {
+        val event = harness.event(parseObject("""{"hook_event_name":"$name","session_id":"$session","cwd":"${synced.main}"$more}""")!!)!!
         return harness.reply(event, guidance.handle(event))
     }
 
@@ -327,6 +327,31 @@ class GuidanceTest {
 
         assertThat(reason).contains("3:1 detekt Marked")
         assertThat(reason).doesNotContain("2:1 detekt Marked")
+    }
+
+    @Test
+    fun `ignores files another session edited while a shell command ran`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT, session = "other")
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).doesNotContain("detekt Marked")
+        assertThat(parseObject(hook("Stop", session = "other"))!!.str("reason")).contains("3:1 detekt Marked")
+    }
+
+    @Test
+    fun `the next editor inherits findings for a file changed by a shell command`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+
+        hook("PostToolUse", EDIT, session = "other")
+
+        assertThat(hook("Stop")).doesNotContain("detekt Marked")
     }
 
     @Test
