@@ -38,8 +38,9 @@ fun Project.kotlinModule() {
 
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
-        jvmArgs("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED")
     }
+    mutation()
+    testJvm("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED")
 }
 
 /** Compiles the main Kotlin sources in [directory] alongside the project's own sources. The path is relative to the build root. */

@@ -58,7 +58,7 @@ dependencies {
     bridges(project(":bridge-spotless"))
 }
 
-tasks.test {
+fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val launcher = layout.settingsDirectory.file("bin/entangle")
     val syncScript = layout.settingsDirectory.file("sync/model.init.gradle")
     val logicJar: FileCollection = syncLogic
@@ -77,7 +77,7 @@ tasks.test {
     inputs.property("ktlint", ktlint)
     inputs.files(bufExe).withPropertyName("bufExe").withPathSensitivity(PathSensitivity.NONE)
     inputs.property("buf", buf)
-    jvmArgumentProviders.add(
+    arguments.add(
         CommandLineArgumentProvider {
             listOf(
                 "-Dentangler.launcher=${launcher.asFile}",
@@ -92,6 +92,14 @@ tasks.test {
             )
         }
     )
+}
+
+tasks.test {
+    fixtures(jvmArgumentProviders)
+}
+
+tasks.named<Mutate>("mutate") {
+    fixtures(jvmArgumentProviders)
 }
 
 val stampCommit =

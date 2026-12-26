@@ -15,6 +15,8 @@ kotlin = "2.5.0"
 kotlinx-benchmark = "0.4.16"
 kotlinx-serialization = "1.13.0"
 ktlint = "1.8.0"
+pitest = "1.31.1"
+pitest-junit5 = "1.2.3"
 protobuf-gradle = "0.10.0"
 slf4j = "2.0.17"
 spotless = "8.12.0"
@@ -38,6 +40,8 @@ kotlinx-benchmark-plugin = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-p
 kotlinx-benchmark-runtime = { module = "org.jetbrains.kotlinx:kotlinx-benchmark-runtime", version.ref = "kotlinx-benchmark" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 ktlint-cli = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }
+pitest-commandLine = { module = "org.pitest:pitest-command-line", version.ref = "pitest" }
+pitest-junit5 = { module = "org.pitest:pitest-junit5-plugin", version.ref = "pitest-junit5" }
 protobuf-gradlePlugin = { module = "com.google.protobuf:protobuf-gradle-plugin", version.ref = "protobuf-gradle" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }

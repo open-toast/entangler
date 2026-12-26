@@ -1,6 +1,5 @@
 import org.gradle.api.Project
 import org.gradle.api.tasks.compile.JavaCompile
-import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.withType
@@ -35,7 +34,5 @@ fun Project.gradleLogic() {
         "testImplementation"(gradleApi())
     }
 
-    tasks.withType<Test>().configureEach {
-        jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED")
-    }
+    testJvm("--add-opens=java.base/java.lang=ALL-UNNAMED")
 }
