@@ -1,13 +1,13 @@
 # Shared compiler helpers
 
-Sources that the detekt and lint bridges both compile in. This is not a module of its own, because each bridge compiles them against its own analyzer's compiler libraries.
+The detekt and lint bridges compile these sources against their own compiler libraries. This directory is not a Gradle module.
 
-| Helper | What it does |
+| Helper | Responsibility |
 |---|---|
-| `Places` | A keyed pool of compiler sessions. A session in use is never closed; idle ones are closed first, then the least recently used |
-| `kotlinFile` | Makes an in-memory Kotlin file at the path the file has on disk |
-| `Leftovers` | After a run, releases the request's files and the compiler caches that hold on to them |
-| `RebuiltJars` | Drops cached jar listings when a jar changes, so a new session sees the classes a rebuild added |
-| `EventThread` | Registers a thread that has already exited as IntelliJ's dispatch thread, which spares later runs its AWT lock checks |
+| `Places` | Pool sessions by key, close unused sessions by idle time or least recent use, and keep sessions in use open |
+| `kotlinFile` | Create an in-memory Kotlin file at its disk path, normalizing line endings and removing a leading byte order mark |
+| `Leftovers` | Clear compiler caches that retain a finished request's files |
+| `RebuiltJars` | Drop cached jar listings after a jar changes |
+| `EventThread` | Register a retired thread as IntelliJ's dispatch thread to avoid AWT lock checks |
 
-`Leftovers` clears some caches through private fields, by name. If a compiler update removes one, it says so once in `var/log/worker.out` and leaves that cache to the garbage collector.
+Some `Leftovers` caches are reached by private field name. A compiler version without one produces a warning once in `var/log/worker.out`; that cache is left for garbage collection.

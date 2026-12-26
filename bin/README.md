@@ -1,16 +1,20 @@
 # Commands
 
-`bin/entangle <command>` passes a command to the worker and starts the worker first if it is not running. File and directory arguments can be relative. The hooks use two more entry points that are not meant to be run by hand: `bin/entangle hook <harness>` for command hooks and `bin/entangle-mcp`, the MCP server Codex connects to.
+`bin/entangle <command>` talks to the worker over its Unix socket. Commands that need the worker start it if necessary. File and directory arguments can be relative and contain spaces; tabs and line breaks are refused.
+
+Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply.
 
 | Command | What it does |
 |---|---|
 | `install [claude] [codex]` | Builds entangler on first use and installs user-level hooks for the named harnesses, both by default |
 | `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
-| `update` | Runs `git pull --ff-only`, builds the new version beside the running one, restarts the worker on it and reinstalls the hooks. The worker is down for under a second, and the previous build stays in `build/dist.next` |
+| `update` | Runs `git pull --ff-only`, then `build`, `start` and `reinstall` |
 | `reinstall` | Rewrites the installed hooks to match this build |
-| `build` | Builds the worker, the bridges and the sync plugin, and fetches the analyzer jars. Does not start the worker |
-| `start`, `stop` | Starts the worker if it is not running, or stops it and waits for it to exit |
-| `status` | Uptime, jobs under way, cached results, compiler sessions, synced builds, analyzer versions and the build outputs it found. Warns when the worker's JDK differs from the one the repository builds with |
+| `build` | Builds into `build/dist.next` and fetches analyzer jars, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/dist.next` |
+| `start` | Starts the worker if it is not running |
+| `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
+| `ping` | Prints the worker's pid |
+| `status` | Process, HTTP port, mode, build, MCP connections, jobs, caches, synced builds, analyzer versions and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `check <file>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
@@ -20,7 +24,7 @@
 
 `check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean.
 
-`format` keeps the fixes of every Spotless step that succeeded. A step that meets a problem it cannot fix reports it, and that step's own fixes are dropped.
+`format` keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again.
 
 ## Mode and report
 
@@ -50,6 +54,7 @@ Environment variables, read when the worker starts.
 |---|---|---|
 | `ENTANGLER_SESSIONS` | 12 | Compiler sessions cached per type-aware analyzer |
 | `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | How long an unused compiler session is kept |
+| `ENTANGLER_WARM_UP_RUNS` | 150 | Background repeats of an analyzer's first complete Kotlin run; 0 turns warm-up off |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long the reply after an edit waits for analysis |
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits for analysis |
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
@@ -79,6 +84,39 @@ Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that 
 | `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` on JDK 24 and later | The analyzers' dependencies use unsafe and native access |
 | `--enable-final-field-mutation=ALL-UNNAMED` on JDK 26 and later | The analyzers' dependencies set final fields by reflection |
 
-No collector is chosen, so the worker runs on G1. The [performance record](../bench/README.md#heap-size-at-start) has the heap and collector experiments behind these.
+No collector is chosen, so the worker runs on G1, and no collection runs on a timer, because each one ages the worker's compiled code: see [After a stretch without edits](../bench/README.md#after-a-stretch-without-edits). The [performance record](../bench/README.md#heap-size-at-start) has the heap and collector experiments behind these.
 
-The worker's git commands run with `GIT_OPTIONAL_LOCKS=0`, so a `git status` from a hook never rewrites a checkout's index. Both launchers run on `/bin/dash`, which starts faster than macOS's `/bin/sh`.
+The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run on `/bin/dash`.
+
+## State on disk
+
+Paths below are relative to the installation.
+
+| Path | What it holds |
+|---|---|
+| `build/dist/` | The worker, bridge and sync jars and the sync init script. `build/dist/commit` is the commit they were built from |
+| `build/dist.next/` | The next distribution while it builds, then the previous build |
+| `var/run/worker.sock`, `var/run/worker.lock` | The Unix socket and the lock that allows one worker |
+| `var/port` | The loopback HTTP port, read at worker start |
+| `var/mode` | The mode |
+| `var/update.json` | The last answer about a newer version |
+| `var/tools/` | Fetched analyzer jars |
+| `var/sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
+| `var/cache/lint/` | Lint's own cache |
+| `var/log/stats.jsonl`, `var/log/stats.1.jsonl` | The [stats](../worker/README.md#stats) and the previous log. Rotation is at 64 MB |
+| `var/log/worker.log` | Starts, errors, syncs and fetches |
+| `var/log/worker.out` | Output of the JVM and the analyzers |
+| `var/log/sync.log`, `var/log/fetch.log` | Appended Gradle output from syncs and analyzer fetches |
+| `var/log/events.jsonl`, `var/log/events.1.jsonl` | The event log and the one before it. It rotates at 64 MB |
+| `var/tmp/` | Baseline slices, one-file lint projects and sync scratch. The first two are cleared at start |
+
+`install` writes outside the installation:
+
+| Path | What it holds |
+|---|---|
+| `~/.entangler` | A link to the installation, so hook definitions read the same on every machine |
+| `settings.json` in `~/.claude` and every `~/.claude-*` | Command hooks for session start and prompt, HTTP hooks for tool use and stop |
+| `hooks.json` in `~/.codex` and every `~/.codex-*` | A command hook for session start and `mcp_tool` hooks for the rest |
+| `config.toml` in the same Codex directories | The `entangler` MCP server, between `# >>> entangler` and `# <<< entangler` |
+
+Other settings are preserved; JSON settings may be reformatted.

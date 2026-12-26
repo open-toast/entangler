@@ -1,6 +1,6 @@
-# Regression tests that need a large Android project
+# Local regression scripts
 
-Three scripts that run entangler against a built worktree of a large Android project. Everything that does not need one is covered by the modules' own tests.
+These scripts run entangler against a built worktree of a large Android project. They are separate from the modules' test tasks.
 
 Give them a worktree with no uncommitted changes and no commits of its own on top of the default branch. Each script refuses a worktree that has uncommitted changes or a leftover scratch file; none checks the branch. They start the worker if it is not running, and the two session scripts need the mode to be `on`. Each writes one scratch Kotlin file and removes it afterwards.
 
@@ -20,17 +20,17 @@ Give them a worktree with no uncommitted changes and no commits of its own on to
 - `check` takes several files and finds the detekt and lint problems planted in the scratch file and none in the fixed one, and `format` fixes the unformatted one,
 - a stop with nothing outstanding goes through, and the event log has the verdicts on the Gradle tasks.
 
-`agent_session.py` passes when hook events were recorded, the file ends with no findings and the agent never asked Gradle for an analyzer task. `scratch.py` holds the project's scratch location and the rules and tasks the scripts expect.
+`agent_session.py` passes when the worker heard the agent's shell commands, every analyzer checked the final file with outcome `OK` and no findings, and the agent never asked Gradle for an analyzer task. `scratch.py` holds the scratch location, expected rules and tasks, and shared worker helpers.
 
 ## Checking the answers against Gradle
 
-entangler runs the analyzers itself and never asks Gradle for an answer. `against_gradle.py` is the one place Gradle's own tasks are run, to be compared with:
+`against_gradle.py` runs Gradle's analysis tasks to compare their answers with entangler's:
 
 | Analyzer | Gradle task | Compared |
 |---|---|---|
 | detekt | `detekt` | Rule, line and column of every error in the task's XML report |
 | detekt with type resolution | `detektDebug` | The same |
-| Android lint | `lintDebug` | Issue, line and column of every error in the task's XML report |
+| Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report |
 | Spotless | `spotlessApply` | The file as the task leaves it, against the file as `entangle format` leaves it |
 
-The first three are compared for every Kotlin file in the scratch module's main sources, baselines applied on both sides, with a scratch file that has a problem for each of the three so that the comparison is not of nothing with nothing. Run it after changing how an analyzer is driven, and after an analyzer or the Android Gradle plugin changes version.
+The first three comparisons cover every Kotlin file in the scratch module's main sources, with baselines applied and a planted finding for each analyzer. Run after changes to an analyzer's integration or version, or to the Android Gradle plugin.

@@ -1,14 +1,16 @@
 # Build conventions
 
-Every module gets its configuration from a convention plugin here, so a module's build script is little more than a plugin ID and its dependencies. The configuration cache and isolated projects are on. Nothing is published.
+Convention plugins configure the modules. Configuration cache and isolated projects are enabled; nothing is published.
 
-| Plugin | What it sets up |
+| Plugin | Configuration |
 |---|---|
-| `entangler.kotlin` | Kotlin on JDK 27 for JVM 21, with warnings as errors, JUnit Jupiter and Truth for tests, and `entangler.lint` |
-| `entangler.lint` | ktlint through Spotless for the module's Kotlin and Kotlin scripts: 145-character lines and no rule set beyond ktlint's own |
-| `entangler.bridge` | `entangler.kotlin` and the dependency on `bridge-protocol` |
-| `entangler.gradle-logic` | For code that runs inside another build's Gradle, which is the sync plugin: the Gradle API, JVM 17, Kotlin API 2.3, and a JaCoCo floor of 95% line coverage that fails `check` |
-| `entangler.benchmarks` | A `benchmarks` source set run with kotlinx-benchmark (`./gradlew :worker:benchmark`) |
-| `entangler.root` | Formatting for `buildSrc`, `bridge-shared` and the version catalog |
+| `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth and `entangler.lint` |
+| `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, 145-character lines and ktlint's own rules |
+| `entangler.bridge` | `entangler.kotlin` and `bridge-protocol` |
+| `entangler.gradle-logic` | `entangler.kotlin`, Gradle API, JVM 17, Kotlin API 2.3 and a 95% JaCoCo line-coverage floor enforced by `check` |
+| `entangler.benchmarks` | A `benchmarks` source set with kotlinx-benchmark, run as `./gradlew :worker:benchmark` |
+| `entangler.root` | Formatting for root scripts, `buildSrc`, `bridge-shared` and the version catalog |
 
-Tests use JUnit Jupiter and Truth. Run the test tasks you need by name, for example `./gradlew :worker:test :sync:test`: the installed hooks already check entangler's own Kotlin, scripts and version catalog.
+Run test tasks by name, for example `./gradlew :worker:test :sync:test`. Test JVM options and worker fixture arguments also reach mutation-test JVMs.
+
+Every Kotlin module has an independent `mutate` task: `./gradlew :<module>:mutate`. It runs PIT 1.31.1 with the module's tests and writes `build/reports/pitest`; `check` does not run it. There is no threshold or Kotlin filter, so reports include compiler-generated code. `bridge-lint` has no tests to run.

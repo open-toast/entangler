@@ -1,13 +1,10 @@
 # Detekt bridge
 
-Runs detekt on a Kotlin file held in memory, and keeps the rules, plugin class loaders and compiler setup between runs. Running the rules, suppression, path filters and baseline matching are all detekt's own code.
+Runs detekt on an in-memory Kotlin file, keeping rules, plugin class loaders and compiler setups between requests. Rule execution, suppression, path filters and baseline matching use detekt's code.
 
-- A syntax-only setup can serve several requests at once. Requests for a type-resolution setup take turns, and one that fails closes the setup, so the next builds it again.
-- A type-resolution run also returns the file's syntax error or its compiler errors, and runs no rules on a file that has any. That is how the worker knows not to trust lint on content that does not compile.
-- `SEALED_INHERITOR_IN_DIFFERENT_MODULE` is ignored, because the file is analyzed beside its own compiled module.
+- Syntax-only requests can share a setup concurrently. Type-resolution requests take turns; a failed setup is closed and rebuilt on the next request.
+- Type resolution returns syntax or compiler errors without running rules on that content. `SEALED_INHERITOR_IN_DIFFERENT_MODULE` is ignored because the file sits beside its own compiled module.
+- The baseline is applied per request. The worker reports unsuppressed `Error` issues and marks compiler errors as degraded.
+- A task with no configs uses detekt's defaults. A missing named config skips analysis until it returns or the build is synced without it.
 
-## Protocol
-
-The bridge implements `DetektProtocol` from [bridge-protocol](../bridge-protocol/README.md), which documents the request and the reply.
-
-The worker reports issues of severity `Error` that are not suppressed, and marks the result degraded when there are compiler errors. The baseline is applied on every request. Sibling source files cannot be passed in.
+Implements [DetektProtocol](../bridge-protocol/src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt), using [shared compiler helpers](../bridge-shared/README.md). Classpaths and sibling-source limits are in [worker](../worker/README.md#limits).

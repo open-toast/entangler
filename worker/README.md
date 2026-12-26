@@ -1,198 +1,148 @@
 # Worker
 
-One JVM per machine, shared by every agent session and every checkout. `Main.kt` wires together the parts below. Commands and settings are in [bin](../bin/README.md); how the Gradle build is read is in [sync](../sync/README.md).
-
-Every task the worker starts runs on its own virtual thread: a connection, an analysis, a sync. Where something cannot be shared, such as a compiler session, a lock makes its users take turns, and a thread that is waiting holds no processor.
+`Main.kt` connects the harnesses, session tracking, scheduler and workspace. Connections, analyses and syncs run on virtual threads; locks serialize access to a compiler session or its files. Commands, settings and disk state are in [bin](../bin/README.md).
 
 ## Transport: `transport`
 
-| Entry | Used by |
+`Main` loads [harnesses](../harness-api/README.md) with `ServiceLoader`. `Fronts` selects one by name and passes its `Event` to `Guidance`, then renders the returned `Answer` through that harness.
+
+| Entry | Requests |
 |---|---|
-| Loopback HTTP | Claude Code's tool and stop hooks. Only a JSON POST with a local `Host` and no `Origin` is accepted |
-| Unix socket | The launcher, for commands and command hooks, and Codex's MCP connection |
-| MCP | One tool, `static_analysis`, which Codex's hooks call over a connection that stays open |
+| Loopback HTTP | JSON POST to `/hook/<name>`, with a local `Host` and no `Origin`. An unknown harness gets 403 |
+| Unix socket | Launcher commands and hooks, benchmark checks, and MCP connections |
+| MCP | `static_analysis`, called by the hooks of the harness whose setup uses MCP |
 
-Session-start hooks and Claude Code's prompt hook go through the launcher, because only the launcher can start a worker that is not running. A lock file keeps a second worker from starting in the same installation. A hook that throws gets an empty reply.
-
-The socket takes three kinds of request:
+The socket accepts:
 
 ```text
-HOOK <harness>\n<hook JSON>
+HOOK <name>\n<hook JSON>
 CMD <words>\n
 CHECK <content length in bytes> <absolute path>\n<content>
 ```
 
-A connection whose first byte is `{` is an MCP session instead. `CHECK` analyzes the content it is given without touching the file and replies with JSON that includes timings; the benchmarks use it. `CMD` words are separated by spaces up to the first tab and by tabs after it. The launcher sends paths after tabs, so a path can contain spaces.
+A first byte of `{` starts an MCP connection. `CMD` words are separated by spaces before the first tab and by tabs afterwards. `CHECK` analyzes supplied content without changing the file and returns JSON with timings. A socket hook with an unknown or absent harness name gets `{}`. An unrecognized event gets `{}` and no event-log entry; hook exceptions also get `{}`.
 
-## Guidance: `session`, `harness`
+The worker holds an installation lock, binds HTTP before the socket, and exits with a message if the port is taken. Harness setup determines which hooks use the launcher and can start a worker; see [Claude Code](../harness-claude/README.md) and [Codex](../harness-codex/README.md).
 
-`HookEvent` turns each harness's hook input into one shape. `Guidance` handles a session's events one at a time. For every file it remembers the baseline (the content when the session first saw it), the latest analysis and the findings already reported.
+## Guidance: `session`
+
+`Guidance` handles a session's events one at a time. `Sessions` keeps each changed file's baseline, latest analysis and reported findings. A baseline is the content before the session first changed the file, taken before the edit or read from the checkout's commit when that event is missing. If git cannot supply it, the file is left out until git can. Reading a file sets no baseline.
 
 | Event | What happens |
 |---|---|
-| First event in a checkout | Record `HEAD` and warm the analyzers on the last file analyzed in that repository |
-| Read | Analyze the file in case an edit follows. Reading does not make it a changed file |
-| Before an edit | Take the current content as the baseline and analyze the content that `Write`, `Edit` or `MultiEdit` is about to produce. A Codex patch is not applied ahead of the edit |
-| After an edit | Start a sync if the file's build needs one, analyze the file as it is on disk, and reply with new findings within `ENTANGLER_EDIT_WAIT_MS` |
+| First event in a checkout | Record its commit and the time the session first had to do with it |
+| Read | Start analysis in case an edit follows |
+| Before an edit | Establish the baseline if needed and analyze the proposed content when the harness can supply it. A refused or failed edit does not replace the file's current state |
+| After an edit | Request any needed sync, analyze the file on disk and wait up to `ENTANGLER_EDIT_WAIT_MS` for findings |
 | After a shell command | Look for changed files in the checkouts the command concerns, in the background |
-| Before a shell command | Report findings from earlier shell changes, and add the note about Gradle tasks described below |
-| Prompt | Report findings that arrived late, and give the session-start guidance if a sync has only now made it available |
-| Stop | Look for changed files in every checkout the session touched, read edited files again and wait for analysis |
+| Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks |
+| Prompt | Report late findings and give standing advice if it was not available earlier |
+| Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain |
 
-A shell command concerns the checkouts whose paths appear in it. If none do, it concerns the checkout its first `cd` enters (none, when that is outside every checkout), or with no `cd` the one it runs in. Uncommitted files found this way count as the session's changes and are compared with their committed content. So do commits the session makes; the reflog tells a commit from a checkout, pull, rebase or reset, which do not count.
+A shell command concerns the checkouts it names by path, otherwise those reached by each `cd` the worker can resolve, otherwise its starting checkout. A directory change only the shell can resolve concerns none. `TreeState` takes in a file when it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin, or when a commit made there since changed it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan takes in 40 files and passes a commit only after taking in all its files.
 
-What gets reported:
+At a Claude Code stop, another scan is needed only after a tool call other than an edit or a read since the last scan started, or when that scan failed or left files for later. The scan after a shell command already counts. Codex stops always scan because its hooks report shell commands and patches only. This distinction comes from `Setup.tellsEveryCall`.
 
-- A reply holds the findings that the current content has and the baseline did not, minus the ones already reported.
-- A stop lists every finding still outstanding, whether reported before or not, and holds the turn only once (when `stop_hook_active` is false).
-- If Spotless fails on the content, nothing is reported for it. A file with conflict markers, or one a command is partway through rewriting, is not source yet.
-- A degraded analysis reports nothing. detekt with type resolution is degraded when the content has compiler errors, and lint's findings are then withheld too, because lint cannot tell that its input did not compile.
-- When a sync changes which analyzers cover a file, its baseline and current content are analyzed again.
+### Findings
+
+- An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.
+- A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
+- A reply holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies. Stops and Gradle advice put newly reported findings first.
+- An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
+- A stop lists outstanding findings and holds only once. Findings gone at a later stop are forgotten, so they can be reported if they return.
+
+`Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note. A session is forgotten after 12 idle hours.
 
 ### Gradle tasks
 
-An analyzer task is a Gradle task that only runs these analyzers, such as `detekt` or `spotlessCheck`. The session-start guidance lists the ones the build has and asks the agent not to run them, or an umbrella task such as `check` that includes them.
+Standing advice names the analyzer tasks to skip and notes that lint reads only Kotlin here when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
 
-A command that asks for one anyway still runs unchanged. The reply adds what the analyzers find in every source file the branch changes against its base on `origin`'s default branch, whichever projects the command names, so the agent can leave the task out next time. Each task is judged on its own, and the reply leaves a task out when:
+| Scope | Reasons to withhold advice |
+|---|---|
+| Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced as the checkout is now |
+| Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; an analyzer unable to check a file or finish in time |
 
-- the branch changes one of its inputs that the analyzers do not cover,
-- an analyzer could not check one of the files, or
-- the branch changes more than 400 source files, or 40 for a type-aware task.
+When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
 
 ## Engine: `engine`
 
 ### Scheduling and results
 
-| Part | What it does |
-|---|---|
-| `Scheduler` | Plans each analyzer that covers the file, in the order `lint`, `detekt-tr`, `detekt`, `buf`, `spotless`, and starts a thread for each run. Identical requests share one run |
-| Turns | A cached compiler session serves one run at a time, in the order the runs asked. detekt's bridge locks each type-resolution setup. Lint's bridge locks each environment, and the worker locks the tree of files it keeps for that environment. Syntax-only detekt and Spotless run side by side, and buf starts a process per run |
+`Scheduler` plans `lint`, `detekt-tr`, `detekt`, `buf` and `spotless` in that order and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, without the worker's build. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
 
-A result is keyed by a hash of the worker build, the analyzer, its planned inputs (jars, rules, configuration, baseline and classpath), the file's relative path and its content, so worktrees with the same inputs share results. Caffeine keeps 4,000 results in memory while the worker runs, and failed results are not kept. A worker that restarts analyzes again.
+An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run under way for more than five minutes ends the worker; the next event starts another. A hung run cannot be ended alone and holds up runs behind it.
 
 ### Class loaders and bridges
 
-`Loaders` gives each tool classpath its own URL class loader. Its parent has the JDK's classes and those of [bridge-protocol](../bridge-protocol/README.md), so a tool sees nothing else of the worker. The two detekt modes share one. An analysis holds its loader while it runs. Each analyzer keeps the two classpaths it used last, and older loaders are closed once nothing holds them.
+`Loaders` isolates each tool classpath behind a parent that exposes only the JDK and [bridge-protocol](../bridge-protocol/README.md). Both detekt modes share loaders. Each loader creates its bridge on first use, and each loader pool keeps the two most recently used classpaths, closing older loaders and their bridges once unused. Status and trimming do not create bridges.
 
-A bridge is a class inside the tool's loader that implements its analyzer's interface from bridge-protocol: [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md). `Hosted.ask` creates each bridge once per loader. A bridge that fails says nothing about the file. The failure goes to `worker.log` with the file's path and to the event log with the event it belonged to, neither with the file's content, and `bin/entangle report` lists the failures.
-
-| Cached compiler state | Keyed by |
+| Kept compiler state | Key |
 |---|---|
-| detekt setup | Mode, plugins, configs, default-config choice, classpath and JVM target |
-| Lint environment | Classpath, including the timestamps of lint models and build outputs |
+| detekt setup | Mode, rule jars, configs, default-config choice, classpath and JVM target |
+| Lint environment | Classpath, including lint-model and build-output timestamps |
 
-Each type-aware analyzer keeps up to `ENTANGLER_SESSIONS` of these, closing idle ones first and then the least recently used. A rebuilt module changes the key, so it gets a new session and new results.
+Type-aware runs take turns within a setup or environment. Lint also locks its kept tree. Syntax-only detekt and Spotless can serve concurrent requests; buf starts a process per run. Compiler-session limits are in [bin](../bin/README.md#settings), and bridge details are in [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md).
 
 ### Baselines and git
 
-- detekt and lint each take a baseline file, and the repository's are large. `Baselines` searches a baseline's bytes for the file being analyzed and writes the matching entries to a small baseline that is reused. Files with no entries share one empty slice.
-- `TreeState` is what git reports about a worktree: its commit and the files that differ from it, untracked ones included. git is asked for whole untracked directories, which it answers from its untracked cache, and only those are listed file by file.
-- Committed content is read through one `git cat-file --batch` process per batch of files.
+- `Baselines` extracts matching entries from detekt and lint baseline files into reusable slices; files with no entries share an empty slice.
+- Git status asks for whole untracked directories, then lists their files. Committed content comes through one `git cat-file --batch` process per batch.
+- Every git command has a ten-second limit covering its output too, and processes it started are ended with it on timeout.
+- Git answers for an unreadable object as for a path absent from the commit. The worker checks such paths in the commit's tree, which a clone without that tree cannot do.
 
 ## Workspace: `workspace`
 
-| Part | What it does |
+| Part | Responsibility |
 |---|---|
-| `Worktrees` | Finds the closest git checkout above a file that has `gradlew` at its root, and groups linked worktrees with their main checkout |
-| `Wirings`, `Wiring` | Load the synced model and answer which project and which analyzers cover a file |
-| `Toolchain` | Fetches the analyzer versions the build asks for, which needs access to the build's repositories, and finds build outputs: in this worktree first, otherwise the most recently built copy in another worktree of the repository |
-| `ModuleModels` | Finds the built lint model that covers a file's source directory and puts together the compiler classpath |
+| `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
+| `Wirings`, `Wiring` | Load [synced models](../sync/README.md) and select the project's analyzers |
+| `Toolchain` | Fetch analyzer jars and find build outputs in this worktree, otherwise the newest copy in another worktree |
+| `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
-A lint model names a module's source directories and says which hold test sources. Test fixtures do not count as test sources. The classpath is the module's own class directories, the compiled main classes too when the file is in another source set, and every other module as the jar its build produced. A module with no jar, or with a jar older than its `META-INF/*.kotlin_module` marker, goes on as class directories instead.
+A lint model identifies source directories and tests; test fixtures count as main sources. The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
 
-`Wirings` and `ModuleModels` cache their answers with `Refreshed`, which is Caffeine's `refreshAfterWrite`: the first lookup reads, later ones return the cached answer and refresh it in the background once it is older than a minute for wiring or a second for classpaths. So the first check after a rebuild can still run on the previous compiler session. A finished sync clears the cached wiring.
-
-`Disk` caches file attributes and content for a second. A fetched analyzer is identified by its directory's modification time and size, and its jars are listed again only when the directory changes. An analyzer that is still being fetched counts as unavailable.
-
-Type-aware analysis needs a built worktree. `bin/entangle status` lists the build outputs it found, and `bin/entangle check <file>` says what is missing for that file.
-
-## State on disk
-
-Paths are relative to the installation.
-
-| Path | What it holds |
+| Cached data | Refresh and retention |
 |---|---|
-| `build/dist/` | The worker, bridge and sync jars and the sync init script. `build/dist/commit` is the commit they were built from |
-| `build/dist.next/` | An update while it builds, then the previous build |
-| `var/run/worker.sock`, `var/run/worker.lock` | The Unix socket and the lock that allows one worker |
-| `var/port` | The HTTP port Claude Code's hooks use |
-| `var/mode` | The mode |
-| `var/update.json` | The last answer about a newer version |
-| `var/tools/` | Fetched analyzer jars |
-| `var/sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
-| `var/cache/lint/` | Lint's own cache |
-| `var/log/stats.jsonl`, `var/log/stats.1.jsonl` | The [stats](#stats) and the file before it. It rotates at 64 MB |
-| `var/log/worker.log` | Starts, errors, syncs and fetches |
-| `var/log/worker.out` | Output of the JVM and the analyzers |
-| `var/log/sync.log`, `var/log/fetch.log` | Gradle's output from syncs and analyzer fetches |
-| `var/log/events.jsonl`, `var/log/events.1.jsonl` | The event log and the one before it. It rotates at 64 MB |
-| `var/tmp/` | Baseline slices, one-file lint projects and sync scratch. The first two are cleared at start |
+| Worktree wiring | Refresh in the background after a minute; a completed sync clears it |
+| Source-set classpath | Refresh in the background after a second |
+| File attributes | Read again after a second |
+| File hashes, text and jar listings | Reuse while attributes match |
 
-An agent session is forgotten after 12 idle hours.
+Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Fetched analyzer directories are stamped by modification time and size; jars are listed again when that changes. A tool being fetched is unavailable. Fetch output is appended to `var/log/fetch.log`; an attempt that leaves the tool missing rests ten minutes.
 
-`install` writes outside the installation:
-
-| Path | What it holds |
-|---|---|
-| `~/.entangler` | A link to the installation, so hook definitions read the same on every machine |
-| `settings.json` in `~/.claude` and every `~/.claude-*` | Command hooks for session start and prompt, HTTP hooks for tool use and stop |
-| `hooks.json` in `~/.codex` and every `~/.codex-*` | A command hook for session start and `mcp_tool` hooks for the rest |
-| `config.toml` in the same Codex directories | The `entangler` MCP server, between `# >>> entangler` and `# <<< entangler` |
-
-Everything else in those files is left as it was.
+Lint models and lint reports use the same XML parser, which refuses a document type.
 
 ## Stats
 
-The worker records its own timings so that real use can be compared with the benchmarks. A series is a name and its dimensions joined by `|`, for example `analysis µs|lint|OK|kept session`. Recording only touches memory. Every ten minutes and at shutdown, each series with new values gets a line in `var/log/stats.jsonl`:
+`Stats` records in memory and writes new values every ten minutes and at shutdown to [JSON-lines logs](../bin/README.md#state-on-disk). A series joins its name and dimensions with `|`:
 
 ```json
 {"at":1798214400000,"series":"hook µs|claude|PostToolUse","count":12,"mean":41234.5,"highest":98000,"histogram":"HISTFAAA..."}
 ```
 
-`at` is the Unix time in milliseconds when the line was written, and `histogram` is an HdrHistogram of two significant digits.
+`at` is Unix time in milliseconds. `histogram` is an HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
 
-```sh
-bin/entangle stats 6
-```
-
-That merges the last six hours and prints count, mean, p50, p90, p99 and maximum for each series, with `µs` series shown in milliseconds.
-
-| Series | What it measures |
+| Series | Measures |
 |---|---|
-| `hook µs` by harness and event | Time inside the worker for a hook, without transport or process starts |
-| `analysis µs` by analyzer, outcome and whether the compiler session was cached | Analyzer run time, including building a compiler session and waiting its turn for one |
-| `plan µs` by analyzer | Working out an analyzer's inputs before it runs |
-| `wait for a thread µs` by analyzer | Time from the request until the run's thread started |
-| `requests` by analyzer and source | Whether an answer came from memory, a shared run or a new run, or was skipped |
-| `sessions built` by analyzer and reason | Why a compiler session was built: `first use`, `inputs changed`, `closed idle` or `evicted` |
-| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the reply after an edit |
-| `gap before a check ms`, `jobs under way at a check` | How idle or how busy the worker was |
+| `hook µs` by harness and event | Time inside the worker, without transport or process starts |
+| `analysis µs` by analyzer, outcome and session reuse | Run time, including setup and waiting for a compiler session |
+| `plan µs`, `wait for a thread µs` by analyzer | Input planning and thread-start delay |
+| `requests` by analyzer and source | Memory hit, shared run, new run or skip |
+| `sessions built` by analyzer and reason | `first use`, `inputs changed`, `closed idle` or `evicted` |
+| `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the edit reply |
+| `gap before a check µs`, `jobs under way at a check` | Idle time and concurrency |
 | `sessions active within a minute`, `content bytes` | Load |
-| `tree state after a shell command µs`, `tree state at stop µs` | Git scanning |
-| `findings told` by analyzer | Findings reported per event |
-| `gradle tasks` by verdict | Requests for analyzer tasks |
-| `heap used MB`, `collecting ms per half minute` | Heap and collection time while hooks are active |
-
-Percentiles over a window have to come from merging the histograms, which is what the command does; averaging the lines' own numbers gives the wrong answer.
-
-## Update check
-
-`Updates` compares the build's commit with `main` on `origin` at most once an hour, using `git ls-remote` with prompts off and a ten-second timeout. A difference shows up in `status` and as a one-line notice at the start of a session. A failed lookup keeps the last answer.
+| `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
+| `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
+| `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
 
 ## Limits
 
-| Area | Limit |
-|---|---|
-| Checkouts | A git checkout needs `gradlew` at its root. A nested build with its own wrapper is ignored |
-| First use | The first changed file in a checkout that has not been synced starts Gradle there in the background. Findings start when the sync finishes |
-| Worker start | The first prompt of any session starts the worker, whether or not the session is in a Gradle checkout |
-| Codex | Restarting the worker drops Codex's MCP connection, and an open Codex session has no hooks until it is restarted. A changed hook has to be trusted again in each Codex home. Session-start guidance arrives with the first turn |
-| File types | Shell changes are picked up for `.kt`, `.kts`, `.java`, `.proto` and `.toml`, at most 40 files at a time. Files over 1,000,000 bytes and files under `build/` are ignored |
-| Shell changes | Analysis starts after the command finishes, so findings arrive with a later event |
-| Git operations | During an unfinished merge, rebase, cherry-pick or revert, shell changes are not picked up and Gradle tasks get no note |
-| Classpaths | Sibling source files that have not been compiled are not passed to the analyzers, so a file that uses one gets degraded type-aware results |
-| Rebuilds | A recompilation that changes only Java is noticed when the module's jar is rebuilt |
-| Lint | A detector that reads the module directory sees a one-file project. Java files are not covered |
-| Not covered | Lint on XML resources, compilation and tests |
+- Shell scans take in `.kt`, `.kts`, `.java`, `.proto` and `.toml`. They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
+- Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
+- Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
+- Uncompiled sibling sources are not passed to analyzers. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
+- A lint detector that reads the module directory sees a one-file project. Lint here does not cover Java or XML resources; compilation and tests are outside entangler.
+- Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
-[Sync](../sync/README.md#limits) has its own limits, and the [performance record](../bench/README.md#what-is-left) lists what is still slow.
+[Sync](../sync/README.md#limits) documents the remaining wiring limits. The [performance record](../bench/README.md#what-is-left) records the remaining costs.

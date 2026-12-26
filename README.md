@@ -37,10 +37,10 @@ In the 30 days to 2026-12-25, largeapp's PR builds reported a few thousand lint 
 
 ## How it works
 
-When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). After that entangler speaks only when an edit introduces a finding:
+When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). Later replies report findings introduced by the session's changes:
 
 ```text
-This repository's static analysis reports problems this edit introduced. Fix them now.
+This repository's static analysis reports problems your changes introduced. Fix them now.
 <path>
   <line>:<column> <analyzer> <rule>: <message>
 ```
@@ -49,7 +49,9 @@ This repository's static analysis reports problems this edit introduced. Fix the
 - A shell command always runs as the agent wrote it. If it asks Gradle for one of those tasks, the agent also gets a note with what the analyzers found in the files the branch changes.
 - If findings remain when the agent stops, the stop hook holds the turn once and lists them.
 
-What each hook does in Claude Code, and how long the agent waits for it:
+## Performance
+
+Claude Code hooks in the last complete benchmark round:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
@@ -57,24 +59,24 @@ What each hook does in Claude Code, and how long the agent waits for it:
 | Prompt | Passes on findings that arrived after the last tool call | 75.5 / 78.8 ms |
 | Read | Starts analyzing the file, in case an edit follows | 7.1 / 8.3 ms |
 | Before an edit | Starts analyzing the new content | 6.8 / 8.8 ms |
-| After an edit | Replies with the findings the edit introduced | 38.6 / 92.6 ms |
+| After an edit | Replies with findings the session's changes introduced | 38.6 / 92.6 ms |
 | Before a shell command | Passes on findings in files that earlier commands changed | 3.4 / 3.6 ms |
 | After a shell command | Starts looking for files the command changed | 3.0 / 3.5 ms |
 | Before a shell command that runs those Gradle tasks | Adds the note about the branch's findings | 243.0 / 247.0 ms |
-| Stop | Rechecks the files the session changed, and holds the turn once if findings remain | 212.0 / 214.0 ms |
+| Stop with a checkout scan | Rechecks the files the session changed, and holds the turn once if findings remain | 212.0 / 214.0 ms |
 
 Analysis starts before the edit is written, so the reply after an edit waits less than a whole check takes:
 
 | Analyzer | File | Response time (p50 / p90) |
 |---|---|---|
-| Spotless (ktlint) | Large project, `.kt` | 15.1 / 37.8 ms |
-| detekt | Large project, `.kt` | 16.4 / 37.3 ms |
-| detekt with type resolution | Large project, `.kt` | 46.4 / 161.8 ms |
-| Android lint | Large project, `.kt` | 62.6 / 200.2 ms |
+| Spotless (ktlint) | Large project (1000 modules), `.kt` | 15.1 / 37.8 ms |
+| detekt | Large project (1000 modules), `.kt` | 16.4 / 37.3 ms |
+| detekt with type resolution | Large project (1000 modules), `.kt` | 46.4 / 161.8 ms |
+| Android lint | Large project (1000 modules), `.kt` | 62.6 / 200.2 ms |
 | Spotless (buf format) | Small project, `.proto` | 51.8 / 54.5 ms |
 | buf lint | Small project, `.proto` | 60.5 / 62.4 ms |
 
-Measured 2026-12-25 on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 39 ms reply adds 0.4%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
+Measured 2026-12-25 on an Apple M5 Max with JDK 27, build `0dccf5b`. Hook times are from 12 sessions that each edit one Kotlin file in the large project, with events 2 s apart. The [performance record](bench/README.md#current-numbers) has the procedures, Codex, other file types and later experiments.
 
 ## Architecture
 
@@ -95,7 +97,7 @@ flowchart TB
     subgraph WORKER["Worker: one JVM per machine"]
         SOCK["Unix socket"]
         HTTP["Loopback HTTP"]
-        GUIDE["Guidance<br/>per session: each file as first seen,<br/>what has been reported, what to say now"]
+        GUIDE["Guidance<br/>per session: each file before its first change,<br/>what has been reported, what to say now"]
         SCHED["Scheduler<br/>results kept in memory, identical requests share one run,<br/>a virtual thread per run"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
             LI["lint bridge<br/>cached compiler sessions,<br/>one run in each at a time"]
@@ -134,8 +136,6 @@ flowchart TB
     WS --> OUT
 ```
 
-The worker keeps results in memory, and writes its event log and its stats as JSON lines under `var/log`.
-
 ## Design principles
 
 - Run the real analyzers, with the rules, configuration and baselines of the checkout being edited.
@@ -144,7 +144,7 @@ The worker keeps results in memory, and writes its event log and its stats as JS
 - Start analyzing before the answer is needed.
 - Report only what the session introduced.
 - Advise: commands run as the agent wrote them.
-- Fail open: after an error or a timeout the agent hears nothing.
+- Fail open: an unavailable check does not block the agent.
 - Keep entangler's state out of the repositories it checks.
 
 ## What it runs
@@ -157,14 +157,13 @@ The worker keeps results in memory, and writes its event log and its stats as JS
 | detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |
 | Android lint | Lint's command-line flow for one file, on a cached compiler session | Lint config, baseline, custom checks and lint models |
 
-A [sync](sync/README.md) asks Gradle once per build which of these cover which files. The two type-aware analyzers need a built checkout: lint models and compiled classes, from this worktree or another worktree of the same repository.
+A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
 ## Where to read more
 
-Each directory documents its own code.
-
 - [bin](bin/README.md): commands, settings and JVM options.
-- [worker](worker/README.md): how the worker is put together, what it stores, its stats and its limits.
+- [worker](worker/README.md): session tracking, scheduling, classpaths, stats and limits.
+- [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md): the harness contract and its implementations.
 - [sync](sync/README.md): what is read from Gradle, and when.
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
