@@ -4,75 +4,93 @@ Measurements and optimization history, with the scripts listed under [Tools](#to
 
 ## Current numbers
 
-The last complete round ran 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `0dccf5b`. Large project (1000 modules) labels an Android dataset of about 1,000 modules and about 60,000 tracked files; Small project had 7 modules.
+Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `5323c98`. The large project is an Android repository of about 1,000 modules and about 60,000 tracked files. The small project has 7 modules. Each table starts from a worker that was just started.
 
 ### Hooks as Claude Code sends them
 
-`bench/hooks.py <worktree> --harness claude` measures 12 sessions that each edit one file in Large project (1000 modules). Every event follows a 2 s pause except the reply after an edit. Session start and prompt run the launcher in a shell; other events use HTTP. The current script first leaves out a session per file, configurable with `--skip N`, so measured sessions reach modules the worker has seen. `--skip 1` on a newly started worker measures first visits to modules.
-
-The current script measures stops after a shell command and after a search. The recorded stop row below includes a checkout scan; later scan-reuse results are in the [optimization record](#made-checks-hooks-and-updates-faster).
+`bench/hooks.py <worktree> --harness claude` plays 24 sessions that each edit one file, and measures the last 12, so that each measured session comes to a module the worker has seen. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
 
 | Hook | Response time (p50 / p90) | Inside the worker (p50) |
 |---|---|---|
-| Session start | 99.9 / 110.3 ms | 19.6 ms |
-| Prompt | 75.5 / 78.8 ms | 0.1 ms |
-| Read | 7.1 / 8.3 ms | 3.7 ms |
-| Before an edit | 6.8 / 8.8 ms | 3.4 ms |
-| After an edit | 38.6 / 92.6 ms | 37.1 ms |
-| Before a shell command | 3.4 / 3.6 ms | 0.3 ms |
-| After a shell command | 3.0 / 3.5 ms | 0.3 ms |
-| Before a shell command that runs Gradle's analyzer tasks | 243.0 / 247.0 ms | 240.8 ms |
-| Stop with a checkout scan | 212.0 / 214.0 ms | 209.8 ms |
+| Session start | 83.1 / 101.2 ms | 16.6 ms |
+| Prompt | 70.4 / 84.7 ms | 0.2 ms |
+| Read | 6.2 / 9.9 ms | 3.2 ms |
+| Before an edit | 6.4 / 8.8 ms | 3.3 ms |
+| After an edit | 93.5 / 201.6 ms | 91.0 ms |
+| Before a shell command | 3.3 / 4.0 ms | 0.5 ms |
+| After a shell command | 2.8 / 3.6 ms | 0.3 ms |
+| Before a shell command that runs Gradle's analyzer tasks | 241.1 / 249.0 ms | 239.2 ms |
+| Stop | 6.4 / 7.9 ms | 3.6 ms |
+| After a tool call the worker cannot follow | 3.2 / 3.6 ms | 0.3 ms |
+| Stop after such a call | 195.2 / 204.0 ms | 193.3 ms |
 
-Outside a checkout, session start took 73.5 ms, prompt 70.9 ms and an HTTP hook 1.2 to 2.2 ms, with no analysis work.
+A session ends its turn twice. The first stop follows a shell command, after which the worker has already looked through the checkout. The second follows a tool call the worker cannot follow, here a search, so the worker looks through the checkout again: one `git status`.
+
+With `--skip 1`, each measured session comes to a module for the first time. The read took 34.6 / 51.1 ms and the reply after an edit 103.5 / 218.9 ms, because the worker reads the module's classpath at the read and builds its compiler sessions.
+
+In a session outside any checkout, where the worker has nothing to do, session start took 74.3 ms, prompt 69.5 ms and an HTTP hook 1.3 to 3.4 ms. That is the transport alone.
 
 ### Hooks as Codex sends them
 
-`bench/hooks.py <worktree> --harness codex` uses the same files and pauses: session start through a login shell, everything else over one MCP connection. Codex has no read hook and ends each measured session once.
+`bench/hooks.py <worktree> --harness codex` plays the same sessions as Codex sends them: session start through a login shell, everything else over one MCP connection that stays open. Codex has no read hook. It tells the worker of shell commands and patches only, so the worker looks through the checkout at every stop.
 
 | Hook | Response time (p50 / p90) | Inside the worker (p50) |
 |---|---|---|
-| Session start | 163.2 / 170.7 ms | 16.2 ms |
-| Prompt | 1.8 / 2.0 ms | 0.1 ms |
-| Before an edit | 4.6 / 5.3 ms | 3.2 ms |
-| After an edit | 60.9 / 102.1 ms | 60.4 ms |
-| Before a shell command | 1.8 / 2.0 ms | 0.3 ms |
-| After a shell command | 1.8 / 1.9 ms | 0.4 ms |
-| Before a shell command that runs Gradle's analyzer tasks | 241.8 / 244.4 ms | 240.9 ms |
-| Stop | 213.1 / 216.0 ms | 212.2 ms |
+| Session start | 155.6 / 165.0 ms | 14.5 ms |
+| Prompt | 2.6 / 2.8 ms | 0.3 ms |
+| Before an edit | 5.3 / 6.4 ms | 3.6 ms |
+| After an edit | 81.9 / 185.8 ms | 81.2 ms |
+| Before a shell command | 2.5 / 2.8 ms | 0.6 ms |
+| After a shell command | 1.7 / 2.5 ms | 0.4 ms |
+| Before a shell command that runs Gradle's analyzer tasks | 245.6 / 249.8 ms | 244.6 ms |
+| Stop | 196.2 / 198.9 ms | 195.2 ms |
 
-Without analysis work, session start took 135.7 ms and an MCP hook 0.4 to 1.0 ms. Codex's reply after an edit waits longer because its earlier event carries a patch the worker does not apply ahead of time.
+With nothing to do, session start took 141.3 ms and an MCP hook 0.8 to 2.2 ms.
 
 ### Analyzers by kind of file
 
-`bench/analyzers.py` sends unseen content without changing files. Restart the worker first to include analyzer loading and compiler-session setup in the first check. The script then checks each file back to back `--warm-up` times (30 by default, unreported), waits for the worker's own warm-up, and measures six checks per file, each after a 2 s pause. With `--warm-up 2`, these are the fourth through ninth checks. The earlier sample of 226 local transcripts found 99% of edits more than a second after the previous event.
+`bench/analyzers.py --warm-up 2` sends content the worker has not seen. A file's first check has to load the analyzer or build a compiler session. After two more checks of each file and the worker's own warm-up, each check follows a 2 s pause, because sessions do not send checks back to back: in 226 local transcripts, 99% of edits came more than a second after the previous event. Those are the response times: a file's fourth to ninth checks. The last column is the same after 30 more checks of each file, back to back, which is the default of `bench/analyzers.py`.
 
-| Project, kind of file | Analyzer | First check | Response time (p50 / p90) |
+| Project, kind of file | Analyzer | First check | Response time (p50 / p90) | After 30 more checks (p50 / p90) |
+|---|---|---|---|---|
+| Large project (1000 modules), `.kt`, 12 files | Spotless (ktlint) | 13 ms | 20.3 / 45.4 ms | 19.3 / 41.8 ms |
+| Large project (1000 modules), `.kt`, 12 files | detekt | 17 ms | 21.3 / 44.8 ms | 21.3 / 44.4 ms |
+| Large project (1000 modules), `.kt`, 12 files | detekt with type resolution | 384 ms | 51.3 / 115.6 ms | 43.7 / 90.4 ms |
+| Large project (1000 modules), `.kt`, 12 files | Android lint | 556 ms | 65.8 / 129.7 ms | 56.7 / 102.7 ms |
+| Small project, `.kt`, 2 files | Spotless (ktlint) | 69 ms | 70.3 / 88.7 ms | 74.6 / 93.0 ms |
+| Small project, `.kts`, 2 files | Spotless (ktlint) | 6 ms | 8.1 / 20.1 ms | 14.1 / 23.9 ms |
+| Small project, `.toml`, 1 file | Spotless | 3 ms | 0.6 / 0.8 ms | 0.6 / 0.6 ms |
+| Small project, `.proto`, 1 file | Spotless (buf format) | 309 ms | 62.3 / 64.8 ms | 61.0 / 63.2 ms |
+| Small project, `.proto`, 1 file | buf lint | 313 ms | 71.7 / 75.2 ms | 71.6 / 74.7 ms |
+
+The small project's two Kotlin files have 745 and 399 lines; the large project's have 81 to 596, with a median of 121. buf starts a process per run.
+
+### Git commands behind the hooks
+
+`bench/git.py <worktree>` runs each command seven times, each after a 0.5 s pause.
+
+| Command, and when the worker runs it | Median | Fastest | Slowest |
 |---|---|---|---|
-| Large project (1000 modules), `.kt`, 12 files | Spotless (ktlint) | 9 ms | 15.1 / 37.8 ms |
-| Large project (1000 modules), `.kt`, 12 files | detekt | 16 ms | 16.4 / 37.3 ms |
-| Large project (1000 modules), `.kt`, 12 files | detekt with type resolution | 292 ms | 46.4 / 161.8 ms |
-| Large project (1000 modules), `.kt`, 12 files | Android lint | 361 ms | 62.6 / 200.2 ms |
-| Small project, `.kt`, 2 files | Spotless (ktlint) | 289 ms | 74.3 / 81.3 ms |
-| Small project, `.kts`, 2 files | Spotless (ktlint) | 5 ms | 9.1 / 18.0 ms |
-| Small project, `.proto`, 1 file | Spotless (buf format) | 59 ms | 51.8 / 54.5 ms |
-| Small project, `.proto`, 1 file | buf lint | 40 ms | 60.5 / 62.4 ms |
-| Small project, `.toml`, 1 file | Spotless | 2 ms | 0.9 / 1.3 ms |
-
-The small project's two Kotlin files have 788 and 400 lines; the large project's have 81 to 596, with a median of 121. buf starts a process per run.
-
-### Where a stop's time goes
-
-From the worker's stats for the same sessions. The git commands were also timed on their own, with a 0.5 s pause before each run.
-
-| Part | Time |
-|---|---|
-| Reading the worktree's state from git, p50 | 203 ms |
-| `git status` as the worker asks for it | 190 ms |
-| The same without untracked files | 111 ms |
-| A git process that only resolves `HEAD` | 11 to 21 ms |
+| Version, which is what starting git costs | 20 ms | 8 ms | 23 ms |
+| The commit, on first sight of a checkout | 23 ms | 9 ms | 23 ms |
+| Status, after a shell command and at a stop | 199 ms | 189 ms | 201 ms |
+| What 20 files held at the commit, for the files a shell command changed | 33 ms | 22 ms | 46 ms |
+| Where HEAD has been, after a commit made in the checkout | 28 ms | 21 ms | 31 ms |
+| Where the branch left the default branch, when a command asks Gradle for analyzer tasks | 32 ms | 15 ms | 33 ms |
+| What the branch changes, for the same | 29 ms | 13 ms | 30 ms |
+| The builds of the worktree, once a minute | 41 ms | 18 ms | 44 ms |
+| The root build's logic files, once a minute | 53 ms | 49 ms | 55 ms |
 
 The worktree had `core.untrackedCache` on and `core.fsmonitor` off.
+
+### Where the time goes
+
+From 1 ms samples of the worker on build `18087ae` (`bench/profile.sh`).
+
+| Workload | Finding |
+|---|---|
+| Twelve files checked with 2 s pauses, after the worker's own warm-up | 99.8% of the samples on analysis threads are inside the analyzers: lint 38.8%, detekt with type resolution 35.3%, detekt 13.1%, Spotless 11.9%. Lint's detectors are 89.6% of lint. Compiler diagnostics are 63.8% of detekt with type resolution and its rules 29.7% |
+| The hooks of 24 Claude Code sessions | Of 447 samples on the threads that answer hooks, 143 start a git process. The worker's own handling of an event is too short to show |
 
 ### After a stretch without edits
 
@@ -88,9 +106,9 @@ The worktree had `core.untrackedCache` on and `core.fsmonitor` off.
 
 | Operation | Time |
 |---|---|
-| Large project (1000 modules): root sync, about 1,400 Gradle projects | 19 s |
-| Sync of each of its three included builds | 3 s, 1 s and 4 s |
-| Update downtime | 0.85 s: stop 0.51 s, swap 0.001 s, start 0.34 s |
+| Sync of the large project's root build, about 1,400 Gradle projects | 17 s, or 4 s when Gradle reuses its configuration cache |
+| Sync of each of its three included builds | 1 s, 3 s and 4 s |
+| Update downtime | 0.95 s: stop 0.61 s, swap 0.001 s, start 0.34 s |
 
 ## Earlier measurements
 
@@ -487,14 +505,14 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | Where | Size | Status |
 |---|---|---|
 | Sibling sources that are not compiled | In the [coverage sample](#coverage-by-source-set), 68 of 120 Android tests and 20 of 120 unit tests lost their type-aware findings | Passing sibling sources to the analyzers is not done |
-| Process starts in command hooks | Recorded about 70 to 160 ms for session start and Claude Code's prompt, including about 30 ms in the harness's shell | HTTP and MCP hooks cannot start a worker |
+| Process starts in command hooks | 70 to 156 ms for Claude Code's session start and prompt and Codex's session start. About 30 ms of that is the shell the harness starts before the launcher runs | HTTP and MCP hooks start no process, but they cannot start a worker that is not running |
 | Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the bridges and the settings files |
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
-| Codex's reply after an edit | 61 ms against Claude Code's 39 ms | Applying Codex's patch ahead of the write would close the gap. Not done |
-| Stop with a checkout scan | Recorded 212 ms, including `git status` at 190 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | The tree has about 60,000 files. Claude Code can reuse a completed scan; Codex always scans. Enabling `core.fsmonitor` is the repository owner's call |
-| Worker warm-up | Earlier first-dozen p50 468 ms, 97 ms for checks 13 to 24, 33 ms for checks 385 to 768 | Class loading and JIT. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. The first check of each module still builds a compiler session |
+| A stop that looks through the checkout | 195 ms, of which `git status` is 199 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | Every stop in Codex, and in Claude Code a stop after a tool call other than a shell command, an edit or a read. The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
+| A file's first checks | Lint takes 66 ms on a file's fourth to ninth checks and 57 ms after 30 more; detekt with type resolution 51 and 44 ms | The JIT compiles the code a file reaches as it runs. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. [Compiling sooner](#tried-and-dropped) did not help |
+| A worker's first checks | 556 ms for lint and 384 ms for detekt with type resolution: the median first check of 12 files right after a start | Classes load, the JIT has compiled nothing yet, and each module's compiler sessions are built. In Claude Code the read hook starts a file's first check before an edit follows |
 | Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
-| Large project (1000 modules): `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
+| largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
 | New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's zip handler keeps only 20 jars open. Not addressed |
 
 largeapp's `lint.xml` ignores one regular expression under `all`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without its leading and trailing wildcards matches the same strings in 0.27 and 0.06 µs. largeapp's config was not changed.

@@ -51,32 +51,34 @@ This repository's static analysis reports problems your changes introduced. Fix 
 
 ## Performance
 
-Claude Code hooks in the last complete benchmark round:
+What each hook does in Claude Code, and how long the agent waits for it:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
-| Session start | Tells the agent which Gradle tasks to skip | 99.9 / 110.3 ms |
-| Prompt | Passes on findings that arrived after the last tool call | 75.5 / 78.8 ms |
-| Read | Starts analyzing the file, in case an edit follows | 7.1 / 8.3 ms |
-| Before an edit | Starts analyzing the new content | 6.8 / 8.8 ms |
-| After an edit | Replies with findings the session's changes introduced | 38.6 / 92.6 ms |
-| Before a shell command | Passes on findings in files that earlier commands changed | 3.4 / 3.6 ms |
-| After a shell command | Starts looking for files the command changed | 3.0 / 3.5 ms |
-| Before a shell command that runs those Gradle tasks | Adds the note about the branch's findings | 243.0 / 247.0 ms |
-| Stop with a checkout scan | Rechecks the files the session changed, and holds the turn once if findings remain | 212.0 / 214.0 ms |
+| Session start | Tells the agent which Gradle tasks to skip | 83.1 / 101.2 ms |
+| Prompt | Passes on findings that arrived after the last tool call | 70.4 / 84.7 ms |
+| Read | Starts analyzing the file, in case an edit follows | 6.2 / 9.9 ms |
+| Before an edit | Starts analyzing the new content | 6.4 / 8.8 ms |
+| After an edit | Replies with the findings the edit introduced | 93.5 / 201.6 ms |
+| Before a shell command | Passes on findings in files that earlier commands changed | 3.3 / 4.0 ms |
+| After a shell command | Starts looking for files the command changed | 2.8 / 3.6 ms |
+| Before a shell command that runs those Gradle tasks | Adds the note about the branch's findings | 241.1 / 249.0 ms |
+| Stop | Rechecks the files the session changed, and holds the turn once if findings remain | 6.4 / 7.9 ms |
+| After any other tool call | Notes that a file may have changed unseen | 3.2 / 3.6 ms |
+| Stop after such a call | Looks through the checkout for changed files first | 195.2 / 204.0 ms |
 
-Analysis starts before the edit is written, so the reply after an edit waits less than a whole check takes:
+The reply after an edit waits for the slowest analyzer that covers the file. On a file a session has begun to edit, each takes:
 
 | Analyzer | File | Response time (p50 / p90) |
 |---|---|---|
-| Spotless (ktlint) | Large project (1000 modules), `.kt` | 15.1 / 37.8 ms |
-| detekt | Large project (1000 modules), `.kt` | 16.4 / 37.3 ms |
-| detekt with type resolution | Large project (1000 modules), `.kt` | 46.4 / 161.8 ms |
-| Android lint | Large project (1000 modules), `.kt` | 62.6 / 200.2 ms |
-| Spotless (buf format) | Small project, `.proto` | 51.8 / 54.5 ms |
-| buf lint | Small project, `.proto` | 60.5 / 62.4 ms |
+| Spotless (ktlint) | Large project, `.kt` | 20.3 / 45.4 ms |
+| detekt | Large project, `.kt` | 21.3 / 44.8 ms |
+| detekt with type resolution | Large project, `.kt` | 51.3 / 115.6 ms |
+| Android lint | Large project, `.kt` | 65.8 / 129.7 ms |
+| Spotless (buf format) | Small project, `.proto` | 62.3 / 64.8 ms |
+| buf lint | Small project, `.proto` | 71.7 / 75.2 ms |
 
-Measured 2026-12-25 on an Apple M5 Max with JDK 27, build `0dccf5b`. Hook times are from 12 sessions that each edit one Kotlin file in the large project, with events 2 s apart. The [performance record](bench/README.md#current-numbers) has the procedures, Codex, other file types and later experiments.
+Measured 2026-12-25 on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
 
