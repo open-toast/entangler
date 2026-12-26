@@ -2,6 +2,7 @@ package com.toasttab.entangler.bridge.detekt
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.bridge.protocol.DetektRequest
+import com.toasttab.entangler.bridge.protocol.DetektSource
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.util.concurrent.Callable
@@ -28,6 +29,28 @@ class DetektBridgeTest {
             assertThat(markers.issues).isEmpty()
             assertThat(unresolved.errors.map { it.line }).containsExactly(4)
             assertThat(unresolved.issues).isEmpty()
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun `prefers neighboring sources over the classpath and reports errors only in the target file`() {
+        val bridge = DetektBridge()
+        try {
+            val caller = "package app\n\nfun two(): Int = lib.Api.two() + helper()\n"
+            val beside =
+                listOf(
+                    DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nobject Api {\n    fun two(): Int = 2\n}\n"),
+                    DetektSource("src/main/kotlin/app/Helper.kt", "package app\n\nfun helper(): Int = missing()\n")
+                )
+            val alone = bridge.analyze(request("shared", directory, jar, caller))
+            val together = bridge.analyze(request("shared", directory, jar, caller, beside = beside))
+            val after = bridge.analyze(request("shared", directory, jar, caller))
+
+            assertThat(alone.errors).isNotEmpty()
+            assertThat(together.errors).isEmpty()
+            assertThat(after.errors).hasSize(alone.errors.size)
         } finally {
             bridge.close()
         }

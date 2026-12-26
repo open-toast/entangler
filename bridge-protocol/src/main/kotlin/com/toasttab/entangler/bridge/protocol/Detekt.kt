@@ -24,6 +24,8 @@ interface DetektProtocol {
  * @property limit maximum number of setups of this kind to keep
  * @property full whether to enable type resolution
  * @property basePath checkout root
+ * @property beside current sources of other files in the module. detekt resolves references against these before
+ *     searching the classpath.
  * @property plugins rule jars
  * @property pluginsName identifier for the contents of the rule jars
  * @property jvmTarget JVM target, or null to use detekt's default
@@ -36,6 +38,7 @@ class DetektRequest(
     val basePath: String,
     val relPath: String,
     val content: String,
+    val beside: List<DetektSource>,
     val configs: List<String>,
     val buildUponDefaultConfig: Boolean,
     val plugins: List<String>,
@@ -44,6 +47,12 @@ class DetektRequest(
     val friends: List<String>,
     val jvmTarget: String?,
     val baseline: String?,
+)
+
+/** Contents of the file at [relPath] relative to the checkout root. */
+class DetektSource(
+    val relPath: String,
+    val content: String
 )
 
 /**

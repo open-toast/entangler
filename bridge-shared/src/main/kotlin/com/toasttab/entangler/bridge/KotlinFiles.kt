@@ -16,15 +16,16 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.nio.file.Path
 
 @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
-internal fun kotlinFile(module: KaSourceModule, path: Path, content: String): KtFile {
-    val file = PathedFile(path, StringUtilRt.convertLineSeparators(content.removePrefix("\uFEFF")))
-    val source = (
-        PsiFileFactory.getInstance(
-            module.project
-        ) as PsiFileFactoryImpl
-        ).trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false) as KtFile
-    source.explicitModule = KaDanglingFileModuleImpl(listOf(source), module, KaDanglingFileResolutionMode.PREFER_SELF)
-    return source
+internal fun kotlinFile(module: KaSourceModule, path: Path, content: String, beside: Map<Path, String> = emptyMap()): KtFile {
+    val factory = PsiFileFactory.getInstance(module.project) as PsiFileFactoryImpl
+    val sources =
+        (listOf(path to content) + beside.toList()).map { (where, text) ->
+            val file = PathedFile(where, StringUtilRt.convertLineSeparators(text.removePrefix("\uFEFF")))
+            factory.trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false) as KtFile
+        }
+    val together = KaDanglingFileModuleImpl(sources, module, KaDanglingFileResolutionMode.PREFER_SELF)
+    sources.forEach { it.explicitModule = together }
+    return sources.first()
 }
 
 private class PathedFile(

@@ -2,6 +2,7 @@ package com.toasttab.entangler.bridge.detekt
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.bridge.protocol.DetektRequest
+import com.toasttab.entangler.bridge.protocol.DetektSource
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,7 +50,8 @@ internal fun request(
     jar: Path,
     content: String,
     relPath: String = "src/main/kotlin/app/File.kt",
-    baseline: String? = null
+    baseline: String? = null,
+    beside: List<DetektSource> = emptyList(),
 ): DetektRequest =
     DetektRequest(
         setup = setup,
@@ -58,6 +60,7 @@ internal fun request(
         basePath = base.toString(),
         relPath = relPath,
         content = content,
+        beside = beside,
         configs = emptyList(),
         buildUponDefaultConfig = true,
         plugins = emptyList(),

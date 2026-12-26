@@ -41,6 +41,8 @@ internal class ModuleClasspath(
     val lint: LintOptions,
     val origin: Path,
     val stamp: String,
+    val sources: List<Path>,
+    val compiled: Long,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
@@ -238,6 +240,12 @@ internal class ModuleModels(
             )
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val stamp = "${place.stamp}|$written"
+        val main =
+            wiring(worktree).at(module)?.lint?.models.orEmpty().firstNotNullOfOrNull { location ->
+                coverage(place.root.resolve(location))?.main?.takeIf { it.isNotEmpty() }
+            }
+        val tests = if (place.test) place.coverage.test + place.coverage.fixtures else emptyList()
+        val visible = (main.orEmpty() + place.coverage.main + tests).distinct()
         if (last?.stamp == stamp) {
             return last
         }
@@ -258,6 +266,8 @@ internal class ModuleModels(
             model.lint,
             place.directory,
             stamp,
+            visible.map(worktree.root.resolve(module)::resolve),
+            compiled,
         )
     }
 

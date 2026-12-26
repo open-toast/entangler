@@ -150,7 +150,7 @@ internal class Guidance(
                 scheduler.submit(Target(worktree, relPath, content))
             }
         }
-        var edited = false
+        val edited = mutableSetOf<FileState>()
         for (file in event.edited) {
             val state = state(session, file) ?: continue
             val disk = readSource(file) ?: continue
@@ -162,9 +162,10 @@ internal class Guidance(
             sessions.edits(session, state.worktree.root.resolve(state.relPath))
             wirings.need(state.worktree, state.relPath)
             submit(state, disk)
-            edited = true
+            edited += state
         }
-        return edited
+        replan(session, edited)
+        return edited.isNotEmpty()
     }
 
     private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? {
@@ -291,6 +292,7 @@ internal class Guidance(
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         checkout.seen += survey.modified
+        val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
             if (sessions.editedByAnother(session, checkout.worktree.root.resolve(relPath))) {
                 continue
@@ -300,6 +302,18 @@ internal class Guidance(
             state.edited = true
             wirings.need(state.worktree, state.relPath)
             refresh(state)
+            adopted += state
+        }
+        replan(session, adopted)
+    }
+
+    private fun replan(session: Session, changed: Set<FileState>) {
+        if (changed.isEmpty()) {
+            return
+        }
+        for (state in session.files.values.filter { it.edited && it !in changed }) {
+            state.baseline = state.baseline?.let { again(state, it) }
+            state.current = state.current?.let { again(state, it) }
         }
     }
 
