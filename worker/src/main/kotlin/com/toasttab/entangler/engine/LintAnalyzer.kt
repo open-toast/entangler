@@ -151,6 +151,7 @@ internal class LintAnalyzer(
                     empty = emptyDirectory.toString(),
                     path = shadow.file.toString(),
                     content = target.content,
+                    checkTestSources = options.checkTestSources,
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
             check(reply.served) { "lint did not analyze the in-memory content" }

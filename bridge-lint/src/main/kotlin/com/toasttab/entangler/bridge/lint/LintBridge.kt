@@ -42,7 +42,7 @@ class LintBridge :
         val seat = seats.enter(request.environment) { Seat(request.environment) }
         try {
             return seat.turn.withLock {
-                val main = PooledMain(seat, File(request.empty), File(request.path), request.content)
+                val main = PooledMain(seat, File(request.empty), File(request.path), request.content, request.checkTestSources)
                 val exit = main.run(request.args.toTypedArray())
                 LintReply(exit, main.reused, main.served)
             }

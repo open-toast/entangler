@@ -25,6 +25,7 @@ internal class ManifestFacts(
 internal class LintOptions(
     val disabled: List<String>,
     val warningsAsErrors: Boolean,
+    val checkTestSources: Boolean,
     val severities: Map<String, String>
 )
 
@@ -218,6 +219,7 @@ internal class ModuleModels(
             LintOptions(
                 disabled = options?.getAttribute("disable").orEmpty().split(',').filter { it.isNotEmpty() },
                 warningsAsErrors = options?.getAttribute("warningsAsErrors") == "true",
+                checkTestSources = options?.getAttribute("checkTestSources") == "true",
                 severities = options?.descendants("severity").orEmpty().associate { it.getAttribute("id") to it.getAttribute("severity") },
             ),
         )

@@ -5,7 +5,8 @@ usage: regression/against_gradle.py
 Writes the scratch file into its module with a problem for detekt, one for detekt with type resolution and one for lint, runs
 the module's tasks for those three through Gradle, and reads the reports they write. Holds when, for the scratch file and for
 every other Kotlin file of the module's main sources, each analyzer of the worker reports the same rules at the same places as
-the task that runs that analyzer, and when the scratch file's three problems are among them. Then holds when the worker's format
+the task that runs that analyzer, and when the scratch file's three problems are among them. The build's lint also checks test
+sources, so the same holds for lint on a second scratch file among the module's tests. Then holds when the worker's format
 command leaves an unformatted scratch file as the module's Spotless task leaves it.
 
 Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs an Android
@@ -27,6 +28,8 @@ TASKS = {
 }
 LINT_ERRORS = ("Error", "Fatal")
 MODULE_DIRECTORY = scratch.SOURCE_DIRECTORY.split("/src/")[0]
+TEST_NAME = scratch.NAME + "Test"
+TEST_RELATIVE = scratch.RELATIVE.replace("/src/main/", "/src/test/").replace(scratch.NAME, TEST_NAME)
 
 
 def gradle(worktree, tasks):
@@ -78,6 +81,7 @@ def main():
         sys.exit(__doc__)
     worktree = os.path.realpath(scratch.prepare())
     path = os.path.join(worktree, scratch.RELATIVE)
+    test_path = os.path.join(worktree, TEST_RELATIVE)
     subprocess.run([scratch.LAUNCHER, "start"], check=True)
     scratch.refuse_changed(worktree)
     checks = scratch.Checks()
@@ -85,6 +89,9 @@ def main():
     try:
         with open(path, "w") as file:
             file.write(scratch.TYPED_PROBLEMS)
+        os.makedirs(os.path.dirname(test_path), exist_ok=True)
+        with open(test_path, "w") as file:
+            file.write(scratch.PROBLEMS.replace(scratch.NAME, TEST_NAME))
         sources = sorted(glob.glob(os.path.join(main_sources, "**", "*.kt"), recursive=True))
         written = {analyzer: os.path.join(worktree, MODULE_DIRECTORY, report) for analyzer, (_, report) in TASKS.items()}
         for report in written.values():
@@ -95,7 +102,7 @@ def main():
         for analyzer, report in written.items():
             if checks.expect(os.path.exists(report), "Gradle's %s wrote its report" % TASKS[analyzer][0], printed):
                 reports[analyzer] = (lint_report if analyzer == "lint" else detekt_report)(report, worktree)
-        said = checked(scratch.launcher("check", *sources))
+        said = checked(scratch.launcher("check", *sources, test_path))
         for analyzer, by_file in reports.items():
             task = TASKS[analyzer][0]
             differing = {}
@@ -109,6 +116,9 @@ def main():
         for analyzer, rule in planted.items():
             both = [rule in {finding[0] for finding in findings} for findings in (reports.get(analyzer, {}).get(scratch.RELATIVE, set()), said.get(scratch.RELATIVE, {}).get(analyzer, ("", set()))[1])]
             checks.expect(all(both), "and both report %s in the scratch file" % rule, both)
+        both = [scratch.LINT_RULE in {finding[0] for finding in findings} for findings in (reports.get("lint", {}).get(TEST_RELATIVE, set()), said.get(TEST_RELATIVE, {}).get("lint", ("", set()))[1])]
+        checks.expect(all(both), "and both report %s in the scratch file among the tests" % scratch.LINT_RULE, both)
+        os.remove(test_path)
 
         with open(path, "w") as file:
             file.write(scratch.UNFORMATTED)
@@ -119,8 +129,9 @@ def main():
         printed = gradle(worktree, [scratch.FORMAT_TASK])
         checks.expect(open(path).read() == formatted != scratch.UNFORMATTED, "the format command leaves an unformatted file as Gradle's %s does" % scratch.FORMAT_TASK, printed)
     finally:
-        if os.path.exists(path):
-            os.remove(path)
+        for written in (path, test_path):
+            if os.path.exists(written):
+                os.remove(written)
     checks.finish()
 
 

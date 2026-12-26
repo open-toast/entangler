@@ -32,12 +32,14 @@ import java.lang.reflect.Method
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
  * @param file on-disk path of the file under analysis, as listed in the lint project
+ * @param checkTestSources whether to run every check on test sources too
  */
 class PooledMain(
     private val seat: Seat,
     private val emptyDirectory: File,
     private val file: File,
     private val content: String,
+    private val checkTestSources: Boolean,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -55,8 +57,10 @@ class PooledMain(
     override fun run(args: Array<String>): Int {
         try {
             val state = ArgumentState()
-            val client = PooledClient(FLAGS.get(this) as LintCliFlags, state, CLIENT_ID.call(null, args) as String)
+            val flags = FLAGS.get(this) as LintCliFlags
+            val client = PooledClient(flags, state, CLIENT_ID.call(null, args) as String)
             var exit = PARSE_ARGUMENTS.call(this, args, client, state) as Int
+            flags.isCheckTestSources = checkTestSources
             if (exit != LintCliFlags.ERRNO_INTERNAL_CONTINUE) {
                 return exit
             }

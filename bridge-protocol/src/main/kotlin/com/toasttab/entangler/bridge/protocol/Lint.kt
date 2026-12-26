@@ -21,6 +21,7 @@ interface LintProtocol {
  * @property limit maximum number of compiler environments to keep
  * @property empty an existing empty directory
  * @property path file path as listed in the lint project
+ * @property checkTestSources whether the build's lint options enable every check on test sources too
  */
 class LintRequest(
     val args: List<String>,
@@ -29,6 +30,7 @@ class LintRequest(
     val empty: String,
     val path: String,
     val content: String,
+    val checkTestSources: Boolean,
 )
 
 /**
