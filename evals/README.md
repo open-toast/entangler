@@ -27,6 +27,8 @@ Sessions cost model usage. `run.py` stops before a session once `--cap` dollars 
 | `codec` | Medium | Encode and decode the list with no library, and keep it across restarts |
 | `undo` | Complex | Undo and redo with exact restoration and a 50-step limit |
 | `book` | Complex | Several named lists, moving tasks between them, and app controls for them |
+| `quickadd` | Heavy | Priorities, due dates, repeating tasks and tags, with a one-line syntax that sets them, a sort order over all of it, and tag filters in the app |
+| `sync` | Heavy | Two copies of a list that record their changes and merge to the same result in any order, with a rule for each kind of conflict |
 
 ## Running
 
@@ -41,6 +43,7 @@ python3 evals/report.py
 | Option | Meaning |
 |---|---|
 | `--tasks rename,undo` | Only these tasks |
+| `--levels heavy` | Only tasks of these levels. The simple ones cost cents a session; the heavy ones are sized to cost dollars on the larger models |
 | `--arms on,off` | Which arms to run |
 | `--repeats 3` | Sessions per task, model and arm |
 | `--home <directory>` | The harness home to take the sign-in from, and for the `on` arm entangler's hooks. Default `~/.claude` or `~/.codex` |

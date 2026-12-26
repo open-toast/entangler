@@ -1,6 +1,6 @@
 """Runs coding tasks on the to-do app in real agent sessions, with and without entangler, and records what each cost.
 
-usage: evals/run.py --harness claude|codex --model <name>... [--tasks id,...] [--arms on,off] [--repeats 1]
+usage: evals/run.py --harness claude|codex --model <name>... [--tasks id,...] [--levels simple,medium,complex,heavy] [--arms on,off] [--repeats 1]
                     [--home <harness home to take the sign-in from>] [--command <executable>] [--cap 1000] [--timeout 2700]
 
 Each session gets a fresh copy of regression/todo as its own git repository, already built, and an empty harness home: no
@@ -241,6 +241,7 @@ def main():
     parser.add_argument("--harness", choices=("claude", "codex"), required=True)
     parser.add_argument("--model", nargs="+", required=True)
     parser.add_argument("--tasks")
+    parser.add_argument("--levels")
     parser.add_argument("--arms", default="on,off")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--home")
@@ -251,7 +252,7 @@ def main():
     parser.add_argument("--no-goal", dest="goal", action="store_false")
     arguments = parser.parse_args()
     source = os.path.expanduser(arguments.home or ("~/.claude" if arguments.harness == "claude" else "~/.codex"))
-    tasks = [task for task in json.load(open(os.path.join(EVALS, "tasks.json"))) if not arguments.tasks or task["id"] in arguments.tasks.split(",")]
+    tasks = [task for task in json.load(open(os.path.join(EVALS, "tasks.json"))) if (not arguments.tasks or task["id"] in arguments.tasks.split(",")) and (not arguments.levels or task["level"] in arguments.levels.split(","))]
     template()
     for repeat in range(arguments.repeats):
         for task in tasks:
