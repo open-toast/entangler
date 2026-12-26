@@ -216,14 +216,14 @@ class GuidanceTest {
     fun `ignores proposed edits that were never applied`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
-        hook("PostToolUse", EDIT)
+        val edited = hook("PostToolUse", EDIT)
 
-        hook("PreToolUse", PROPOSAL)
+        val proposed = hook("PreToolUse", PROPOSAL)
         settle()
-        val prompted = said(hook("UserPromptSubmit"))
+        val told = edited + proposed + hook("UserPromptSubmit")
 
-        assertThat(prompted).contains("3:1 detekt Marked")
-        assertThat(prompted).doesNotContain("4:1 detekt Marked")
+        assertThat(told).contains("3:1 detekt Marked")
+        assertThat(told).doesNotContain("4:1 detekt Marked")
     }
 
     @Test
