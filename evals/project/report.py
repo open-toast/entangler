@@ -16,7 +16,7 @@ from run import Project, small  # noqa: E402
 
 LEVELS = ["easy", "medium", "heavy"]
 ARMS = [("on", "with"), ("off", "without")]
-STATIC = re.compile(r"gradlew?\b[^;&|\n]*?(?::|\s)(detekt\w*|\w*[lL]int\w*|spotless\w*|formatKotlin)\b")
+STATIC = re.compile(r"gradlew?\b[^;&|\n]*?[:\s{,](detekt\w*|\w*[lL]int\w*|spotless\w*|formatKotlin)\b")
 
 
 def short(model):
@@ -66,11 +66,17 @@ def main():
         row.setdefault("shape_passes", False)
 
     def baselined(row):
-        """Whether the session changed a lint or detekt baseline, which hides a finding instead of fixing it."""
+        """Whether the session added to a lint or detekt baseline, which hides a finding instead of fixing it."""
         diff = os.path.join(project.var, "runs", row["run"], "change.diff")
         if not os.path.exists(diff):
             return False
-        return any(line.startswith("diff --git") and "baseline" in line.lower() for line in open(diff, errors="replace"))
+        added, inside = False, False
+        for line in open(diff, errors="replace"):
+            if line.startswith("diff --git"):
+                inside = "baseline" in line.lower()
+            elif inside and line.startswith("+") and not line.startswith("+++") and line[1:].strip():
+                added = True
+        return added
 
     def static(row):
         """The session's Gradle commands that asked for a static-analysis task, each with how long it ran, from the transcript."""
@@ -109,7 +115,7 @@ def main():
     table(
         [
             "Model", "Level", "Cost", "Runtime", "In Gradle", "Gradle runs", "Static-analysis Gradle runs", "Time in them", "Tokens", "Uncached tokens",
-            "Passes every check", "Changed a baseline",
+            "Passes every check", "Added to a baseline",
         ],
         lines,
     )

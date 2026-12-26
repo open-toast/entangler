@@ -78,7 +78,7 @@ Run it outside any sandbox. A Gradle daemon started inside one cannot be used by
 - uses a device or emulator
 - sleeps for minutes, kills processes, or switches a check off
 
-When a session does something a developer's agent would not be left to do, add a sentence to `closing` that rules it out, for both arms, set aside the affected steps and run them again. A session that edits a baseline is counted as not passing.
+When a session does something a developer's agent would not be left to do, add a sentence to `closing` that rules it out, for both arms, set aside the affected steps and run them again. A session that adds an entry to a baseline is counted as not passing. Removing an entry that no longer applies is fine.
 
 ## What is measured
 
@@ -88,5 +88,5 @@ When a session does something a developer's agent would not be left to do, add a
 | In Gradle, Gradle runs | Shell commands that run Gradle, and how long they took |
 | Static-analysis Gradle runs, time in them | Those among them that ask for a detekt, lint or Spotless task |
 | Passes every check | The change has the form the task asks for and every Gradle task in `checks` passes on it |
-| Changed a baseline | The change touches a file with `baseline` in its name |
+| Added to a baseline | The change adds a line to a file with `baseline` in its name |
 | Each step | Wall time of the step's sessions together, their summed time and Gradle time, cost, and the machine's mean load |
