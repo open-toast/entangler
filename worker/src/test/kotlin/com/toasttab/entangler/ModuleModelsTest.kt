@@ -133,6 +133,26 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `only test sources use the module's compiled unit tests`() {
+        val checkout = Checkout()
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""",
+        )
+        checkout.model("debugUnitTest", """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders>""")
+        checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/META-INF/app.kotlin_module", COMPILED)
+        checkout.file("app/build/kotlinc/debugUnitTest/compileDebugUnitTestKotlin/classes/META-INF/app_debugUnitTest.kotlin_module", COMPILED)
+
+        val tests = checkout.find("src/test")!!
+        val compiled = "app/build/kotlinc/debugUnitTest/compileDebugUnitTestKotlin/classes"
+
+        assertThat(tests.entries.map { checkout.root.relativize(it).toString() }).contains(compiled)
+        assertThat(tests.friends.map { checkout.root.relativize(it).toString() }).contains(compiled)
+        assertThat(checkout.entries()).doesNotContain(compiled)
+    }
+
+    @Test
     fun `finds sources as soon as a build writes their missing model`() {
         val checkout = Checkout()
         assertThat(checkout.find("src/test")).isNull()

@@ -252,12 +252,16 @@ internal class ModuleModels(
         val offered = model.libraries.map { library -> (library as? Dependency)?.let { offer(worktree, place.root, it.module) } }
         val ownRoot = if (classOutputs(worktree, worktree.root, module).isNotEmpty()) worktree.root else place.root
         val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
-        val own = (classOutputs(worktree, ownRoot, module) + outputs.filter { it.exists() }).distinct()
-        val compiled =
-            maxOf(
+        val mainClasses = classOutputs(worktree, ownRoot, module)
+        val testClasses = if (place.test && beyond == null) testOutputs(mainClasses, place.coverage.variant) else emptyList()
+        val own = (mainClasses + outputs.filter { it.exists() } + testClasses).distinct()
+        val builds =
+            listOf(
                 compiled("$ownRoot|$module", declaredOutputs(worktree, ownRoot, module)),
-                compiled("$ownRoot|$module|${place.directory}", outputs)
+                compiled("$ownRoot|$module|${place.directory}", outputs),
+                compiled("$ownRoot|$module|tests", testClasses)
             )
+        val compiled = if (testClasses.isEmpty()) builds.max() else builds.filter { it > 0 }.minOrNull() ?: 0
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val libraries = wiring(worktree).at(module)?.lint?.libraries.orEmpty()
         val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
@@ -331,6 +335,24 @@ internal class ModuleModels(
         return known.maxOfOrNull { it.toFile().lastModified() } ?: 0
     }
 
+    private fun testOutputs(main: List<Path>, variant: String): List<Path> =
+        main.mapNotNull { output ->
+            val at = (0 until output.nameCount).lastOrNull { output.getName(it).toString() == variant } ?: return@mapNotNull null
+            val parent = output.root.resolve(output.subpath(0, at))
+            val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount).toString() else ""
+            runCatching { parent.listDirectoryEntries().map { it.fileName.toString() } }.getOrDefault(emptyList())
+                .filter { it.endsWith(UNIT_TEST) || (variant == JVM_MAIN && it == JVM_TEST) }
+                .sortedBy { if (it.startsWith(variant)) 0 else 1 }
+                .map { tests ->
+                    val named = rest.replace(
+                        variant.replaceFirstChar(Char::uppercase),
+                        tests.replaceFirstChar(Char::uppercase)
+                    ).replace(variant, tests)
+                    if (named.isEmpty()) parent.resolve(tests) else parent.resolve(tests).resolve(named)
+                }
+                .firstOrNull { it.isDirectory() }
+        }.distinct()
+
     private fun classOutputs(worktree: Worktree, root: Path, module: String): List<Path> =
         declaredOutputs(worktree, root, module).filter { it.exists() }
 
@@ -358,4 +380,7 @@ internal class ModuleModels(
 
 private const val PROJECT = "project:"
 private const val MAIN = "src/main"
+private const val UNIT_TEST = "UnitTest"
+private const val JVM_MAIN = "main"
+private const val JVM_TEST = "test"
 private val MODELED = setOf("main", "test")
