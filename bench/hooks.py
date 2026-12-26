@@ -1,6 +1,6 @@
 """What each hook costs as a harness sees it: the wall time of every event in a session that reads and edits one file.
 
-usage: bench/hooks.py <worktree> [--harness claude|codex] [--rounds 12] [--skip N] [--think-ms 2000] [--files bench/files.txt]
+usage: bench/hooks.py <worktree> [--harness claude|codex] [--rounds 12] [--skip N] [--think-ms 2000] [--files bench/todo-files.txt]
 
 Each round is a new session on the next file of the list. Events travel as the installed hooks of the harness send them. For
 Claude Code that is the launcher for the session start and the prompt, which starts a process in a shell, and the worker's HTTP

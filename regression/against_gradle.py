@@ -1,6 +1,6 @@
 """What entangler says of a module's files, next to what the repository's own Gradle tasks say of them.
 
-usage: regression/against_gradle.py <worktree>
+usage: regression/against_gradle.py
 
 Writes the scratch file into its module with a problem for detekt, one for detekt with type resolution and one for lint, runs
 the module's tasks for those three through Gradle, and reads the reports they write. Holds when, for the scratch file and for
@@ -8,8 +8,8 @@ every other Kotlin file of the module's main sources, each analyzer of the worke
 the task that runs that analyzer, and when the scratch file's three problems are among them. Then holds when the worker's format
 command leaves an unformatted scratch file as the module's Spotless task leaves it.
 
-Gradle is run only here, to be compared with: the worker never runs it to answer. Runs only against a built worktree of
-a large Android project that has no changes of its own, and takes as long as those Gradle tasks do.
+Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs an Android
+SDK, and takes as long as those Gradle tasks do.
 """
 import glob
 import os
@@ -74,9 +74,9 @@ def checked(output):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 1:
         sys.exit(__doc__)
-    worktree = os.path.realpath(sys.argv[1])
+    worktree = os.path.realpath(scratch.prepare())
     path = os.path.join(worktree, scratch.RELATIVE)
     subprocess.run([scratch.LAUNCHER, "start"], check=True)
     scratch.refuse_changed(worktree)

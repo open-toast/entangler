@@ -1,6 +1,6 @@
 """Checks that analyses give the same findings when many run at once as when each runs alone.
 
-usage: bench/consistency.py <worktree> [--files bench/modules.txt] [--threads 10] [--seconds 60]
+usage: bench/consistency.py <worktree> [--files bench/todo-files.txt] [--threads 10] [--seconds 60]
 Each file is first checked alone, twice, to get its reference findings. Then the threads check random files at the same time and
 every result is compared with the reference. Content differs from the file only in a trailing comment, so the cache never answers.
 Files are read from the worktree and never written. Exits 1 on any difference.

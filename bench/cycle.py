@@ -1,6 +1,6 @@
 """A steady workload to profile: checks every file of a list in turn, back to back, with content the worker has not seen.
 
-usage: bench/cycle.py <worktree> [--files bench/files.txt] [--seconds 30] [--threads 1]
+usage: bench/cycle.py <worktree> [--files bench/todo-files.txt] [--seconds 30] [--threads 1]
 With one thread every analysis runs alone, so a profile taken meanwhile shows each analyzer without contention. Prints each
 analyzer's time inside the analyzer per file and overall.
 """

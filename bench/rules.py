@@ -1,6 +1,6 @@
 """What each rule costs: profiles the worker while sessions check files, then splits every analyzer's time among its rules.
 
-usage: bench/rules.py <worktree> [--files bench/files.txt] [--sessions 10] [--seconds 30] [--warm-seconds 15] [--rows 20]
+usage: bench/rules.py <worktree> [--files bench/todo-files.txt] [--sessions 10] [--seconds 30] [--warm-seconds 15] [--rows 20]
 
 Session i checks file i of the list back to back, as in load.py, so more sessions cover more files. The profile samples stacks
 every millisecond. A sample belongs to the rule whose class is the first rule frame below the analyzer's entry point, so a rule is

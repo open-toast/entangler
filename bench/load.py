@@ -1,6 +1,6 @@
 """Concurrent sessions: each one checks its own file with new content every round.
 
-usage: bench/load.py <worktree> [--files bench/files.txt] [--sessions 1,2,4,6,8,10] [--seconds 20] [--think-ms 0]
+usage: bench/load.py <worktree> [--files bench/todo-files.txt] [--sessions 1,2,4,6,8,10] [--seconds 20] [--think-ms 0]
            [--warm-seconds 40] [--alone-seconds 3]
 Session i checks file i of the list. Files are read from the worktree and never written.
 

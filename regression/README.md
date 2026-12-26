@@ -1,14 +1,14 @@
 # Local regression scripts
 
-These scripts run entangler against a built worktree of a large Android project. They are separate from the modules' test tasks.
+These scripts run entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. They are separate from the modules' test tasks.
 
-Give them a worktree with no uncommitted changes and no commits of its own on top of the default branch. Each script refuses a worktree that has uncommitted changes or a leftover scratch file; none checks the branch. They start the worker if it is not running, and the two session scripts need the mode to be `on`. Each writes one scratch Kotlin file and removes it afterwards.
+Each script copies the app into a repository of its own under `var/regression`, adds a second worktree, builds it and syncs it, so the first run takes a few minutes and needs an Android SDK (`ANDROID_HOME`). They start the worker if it is not running, and the two session scripts need the mode to be `on`. Each writes one scratch Kotlin file into the worktree and removes it afterwards.
 
 | Script | What it does | Needs |
 |---|---|---|
-| `python3 regression/shell_session.py <worktree>` | Replays the hook events of a session that runs in the main checkout and edits another worktree through the shell. No model is called | A synced, built worktree |
-| `python3 regression/agent_session.py <worktree> [--harness claude\|codex] [--command <executable>]` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness. For Codex the hooks must already be trusted |
-| `python3 regression/against_gradle.py <worktree>` | Runs the scratch module's own Gradle tasks and compares what they report with what entangler reports. No model is called | The same, and the minutes those tasks take |
+| `python3 regression/shell_session.py` | Replays the hook events of a session that runs in the main checkout and edits the other worktree through the shell. No model is called | An Android SDK |
+| `python3 regression/agent_session.py [--harness claude\|codex] [--command <executable>]` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness. For Codex the hooks must already be trusted |
+| `python3 regression/against_gradle.py` | Runs the app module's own Gradle tasks and compares what they report with what entangler reports. No model is called | An Android SDK, and the time those tasks take |
 
 `agent_session.py` also takes `--model <name>` and `--transcript <file>`. It costs model usage. Save the transcript and read it before treating a failure as a regression.
 

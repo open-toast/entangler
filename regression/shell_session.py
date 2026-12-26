@@ -1,9 +1,9 @@
 """A session that changes files only through the shell, in a checkout other than the one it was started in.
 
-usage: regression/shell_session.py <worktree>
+usage: regression/shell_session.py
 
-Sends the worker the hook events an agent runtime would, as a session started in the repository's main checkout whose shell
-commands change into <worktree>, and writes the scratch file there as those commands would. Holds when:
+Sends the worker the hook events an agent runtime would, as a session started in the main checkout of the to-do app's
+repository whose shell commands change into its second worktree, and writes the scratch file there as those commands would. Holds when:
 
 - a session that starts in the repository is told which Gradle tasks the analyzers repeat;
 - nothing is told about a file with conflict markers in it;
@@ -13,7 +13,7 @@ commands change into <worktree>, and writes the scratch file there as those comm
 - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
 - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
-Runs only against a worktree of a large Android project that has no changes of its own. No model is called.
+Builds the to-do app first, which needs an Android SDK. No model is called.
 """
 import json
 import os
@@ -24,9 +24,9 @@ import scratch
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 1:
         sys.exit(__doc__)
-    worktree = os.path.realpath(sys.argv[1])
+    worktree = os.path.realpath(scratch.prepare())
     path = os.path.join(worktree, scratch.RELATIVE)
     scratch.require_worker_telling()
     scratch.refuse_changed(worktree)

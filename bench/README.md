@@ -116,7 +116,7 @@ These are earlier builds. Rows named ktlint measured the bridge that Spotless re
 
 ### Load
 
-Session *i* checks file *i* of [files.txt](files.txt), 81 to 596 lines. Checked alone, the ten files took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
+Session *i* checks file *i* of a list of twelve of the large project's files, 81 to 596 lines. Checked alone, the ten files took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
 
 Sessions sending their next check as soon as the last one returns (`bench/load.py`):
 
@@ -512,10 +512,10 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | A file's first checks | Lint takes 66 ms on a file's fourth to ninth checks and 57 ms after 30 more; detekt with type resolution 51 and 44 ms | The JIT compiles the code a file reaches as it runs. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. [Compiling sooner](#tried-and-dropped) did not help |
 | A worker's first checks | 556 ms for lint and 384 ms for detekt with type resolution: the median first check of 12 files right after a start | Classes load, the JIT has compiled nothing yet, and each module's compiler sessions are built. In Claude Code the read hook starts a file's first check before an edit follows |
 | Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
-| largeapp's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A largeapp change |
+| The large project's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A change to that project |
 | New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's zip handler keeps only 20 jars open. Not addressed |
 
-largeapp's `lint.xml` ignores one regular expression under `all`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without its leading and trailing wildcards matches the same strings in 0.27 and 0.06 µs. largeapp's config was not changed.
+The large project's `lint.xml` ignores one regular expression under `all`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without its leading and trailing wildcards matches the same strings in 0.27 and 0.06 µs. That project's config was not changed.
 
 ## Tools
 
@@ -549,7 +549,7 @@ Experiments on the repository and the machine from earlier in the work. Their ti
 
 ### Repository state
 
-largeapp had several thousand packs and a quarter of a million loose objects; opening an object cost 0.26 s. `git repack -d -l --geometric=2 --write-midx` left 6 packs and no loose objects:
+The large project's repository had several thousand packs and a quarter of a million loose objects; opening an object cost 0.26 s. `git repack -d -l --geometric=2 --write-midx` left 6 packs and no loose objects:
 
 | Command | Before | After |
 |---|---|---|

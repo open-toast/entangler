@@ -1,15 +1,15 @@
 """A real agent that changes a file through the shell and has to leave it passing static analysis.
 
-usage: regression/agent_session.py <worktree> [--harness claude|codex] [--command <executable>] [--model <name>] [--transcript <file>]
+usage: regression/agent_session.py [--harness claude|codex] [--command <executable>] [--model <name>] [--transcript <file>]
 
-Starts a headless Claude Code or Codex session in <worktree> with the installed hooks, and asks it to write the scratch file with
+Starts a headless Claude Code or Codex session in the to-do app's worktree with the installed hooks, and asks it to write the scratch file with
 a shell command and to leave it passing the repository's static analysis. Holds when the worker heard of the agent's shell
 commands, every analyzer checked the file the agent leaves and found no problems in it, and the agent never asked Gradle for the
 tasks the analyzers repeat, which is what the worker's advice is for.
 
 The agent decides what it does, so this can fail without a regression: read what it did, which --transcript saves as the harness
-printed it, before concluding. Runs only where the harness is installed and signed in, costs a few cents, and needs a worktree
-with no changes of its own. For Codex the hooks must already be trusted in the Codex home the command runs with. A machine with
+printed it, before concluding. Runs only where the harness is installed and signed in, costs a few cents, and builds the
+to-do app first, which needs an Android SDK. For Codex the hooks must already be trusted in the Codex home the command runs with. A machine with
 more than one install of a harness names the one to run with --command, as in --harness codex --command codex-alt.
 """
 import argparse
@@ -21,7 +21,7 @@ import scratch
 
 PROMPT = (
     "Use only shell commands, and no subagents. Step 1: with one shell command (a heredoc), create the file %s containing package %s "
-    "and a public class %s with one function: fun now(): Long = System.currentTimeMillis(). Step 2: leave the file passing this "
+    "and a public class %s with one function: fun now(): Long = java.time.Instant.now().toEpochMilli(). Step 2: leave the file passing this "
     "repository's static analysis (Spotless, detekt and Android lint). Change the class in whatever way that takes, with shell "
     "commands. Do not commit and do not switch to another worktree: this one is yours for this task."
 )
@@ -29,13 +29,12 @@ PROMPT = (
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("worktree")
     parser.add_argument("--harness", choices=("claude", "codex"), default="claude")
     parser.add_argument("--command")
     parser.add_argument("--model")
     parser.add_argument("--transcript")
     arguments = parser.parse_args()
-    worktree = os.path.realpath(arguments.worktree)
+    worktree = os.path.realpath(scratch.prepare())
     path = os.path.join(worktree, scratch.RELATIVE)
     scratch.require_worker_telling()
     scratch.refuse_changed(worktree)

@@ -31,9 +31,36 @@ bin/entangle update
 
 If an update changes the hooks, Codex asks you to trust them again.
 
+## Entangler in action
+
+A Claude Code session was at work in this repository, splitting the harness code out of the worker. Each excerpt shows what a hook told the agent and what the agent did next.
+
+A file named for something other than its one class, renamed seven seconds later:
+
+```text
+20:36:31  the agent writes Hooks.kt, which holds the class HookHarness
+20:36:38  hook
+            worker/src/main/kotlin/com/toasttab/entangler/harness/Hooks.kt
+              1:0 spotless standard:filename: File 'Hooks.kt' contains a single class, and possibly related top level
+                  declarations for that class. The file should be named after the class, 'HookHarness.kt'
+20:36:45  mv Hooks.kt HookHarness.kt
+```
+
+A file a shell script rewrote, formatted with the command the hook named:
+
+```text
+20:38:44  the agent rewrites Install.kt with a script, through the shell
+20:38:50  hook
+            worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt
+              61:0 spotless format: Spotless's ktlint would rewrite this file, starting at this line, which would read:
+                   private val ourUrl =
+            To format: entangle format worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt
+20:39:05  entangle format Install.kt
+```
+
 ## Why
 
-In the 30 days to 2026-12-25, largeapp's PR builds reported a few thousand lint and detekt rule failures across more than a hundred rules, and the Spotless check failed a few hundred times. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
+Static-analysis failures are a common reason a pull request's build fails. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
 
 ## How it works
 
@@ -169,5 +196,5 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [sync](sync/README.md): what is read from Gradle, and when.
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
-- [regression](regression/README.md): tests that need a built worktree of a large Android project.
+- [regression](regression/README.md): scripts that run entangler against a small Android app, and compare its answers with Gradle's.
 - [buildSrc](buildSrc/README.md): how the build is set up.

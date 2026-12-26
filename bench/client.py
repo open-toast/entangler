@@ -8,8 +8,9 @@ import subprocess
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCKET = os.path.join(HOME, "var", "run", "worker.sock")
 LAUNCHER = os.path.join(HOME, "bin", "entangle")
-FILES = os.path.join(HOME, "bench", "files.txt")
-MODULES = os.path.join(HOME, "bench", "modules.txt")
+# The to-do app's Kotlin files. A run on another project names its own list with --files.
+FILES = os.path.join(HOME, "bench", "todo-files.txt")
+MODULES = FILES
 ANALYZERS = ("spotless", "buf", "detekt", "detekt-tr", "lint")
 
 

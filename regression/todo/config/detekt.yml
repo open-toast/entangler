@@ -1,0 +1,14 @@
+comments:
+  UndocumentedPublicClass:
+    active: true
+
+potential-bugs:
+  UnnecessarySafeCall:
+    active: true
+
+style:
+  MagicNumber:
+    active: true
+  MaxLineLength:
+    active: true
+    maxLineLength: 120
