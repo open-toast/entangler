@@ -1,6 +1,6 @@
 """Runs coding tasks on the to-do app in real agent sessions, with and without entangler, and records what each cost.
 
-usage: evals/run.py --harness claude|codex --model <name>... [--tasks id,...] [--levels simple,medium,complex,heavy] [--arms on,off] [--repeats 1]
+usage: evals/run.py --harness claude|codex --model <name>... [--tasks id,...] [--levels easy,medium,heavy] [--arms on,off] [--repeats 1]
                     [--home <harness home to take the sign-in from>] [--command <executable>] [--cap 1000] [--timeout 2700]
 
 Each session gets a fresh copy of regression/todo as its own git repository, already built, and an empty harness home: no
@@ -196,10 +196,14 @@ def grade(repo, task, arm):
     changed = [line[3:] for line in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines() if line[3:].endswith(".kt")]
     tests = sum(len(TEST.findall(open(os.path.join(repo, path)).read())) for path in changed if "/src/test/" in path and os.path.exists(os.path.join(repo, path)))
     before = sum(len(TEST.findall(git(repo, "show", "HEAD:" + path))) for path in changed if "/src/test/" in path and git(repo, "ls-files", path))
-    target = os.path.join(repo, "core/src/test/kotlin/com/example/todo/core", task["accept"] + ".kt")
-    shutil.copy(os.path.join(EVALS, "acceptance", task["accept"] + ".kt"), target)
-    accepted, said, _ = sh(["./gradlew", "--console=plain", "-q", ":core:test", "--tests", "com.example.todo.core." + task["accept"]], repo)
-    os.remove(target)
+    tests_directory = os.path.join(repo, "core/src/test/kotlin/com/example/todo/core")
+    os.makedirs(tests_directory, exist_ok=True)
+    for name in task["accept"]:
+        shutil.copy(os.path.join(EVALS, "acceptance", name + ".kt"), tests_directory)
+    wanted = [word for name in task["accept"] for word in ("--tests", "com.example.todo.core." + name)]
+    accepted, said, _ = sh(["./gradlew", "--console=plain", "-q", ":core:test", *wanted], repo)
+    for name in task["accept"]:
+        os.remove(os.path.join(tests_directory, name + ".kt"))
     found = subprocess.run([LAUNCHER, "check", *[os.path.join(repo, path) for path in changed]], capture_output=True, text=True).stdout if changed else ""
     return {
         "check_passes": code == 0,

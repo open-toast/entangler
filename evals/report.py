@@ -10,7 +10,7 @@ import sys
 
 path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "var", "results.jsonl")
 rows = [row for row in map(json.loads, open(path)) if row.get("ran", True)]
-LEVELS = {"simple": 0, "medium": 1, "complex": 2, "heavy": 3}
+LEVELS = {"easy": 0, "simple": 0, "medium": 1, "complex": 2, "heavy": 3, "part": 4}
 
 
 def dollars(value):

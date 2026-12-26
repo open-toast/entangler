@@ -20,15 +20,14 @@ Sessions cost model usage. `run.py` stops before a session once `--cap` dollars 
 
 | Task | Level | What is asked for |
 |---|---|---|
-| `rename` | Simple | Rename a task, refusing a blank title or an unknown id |
-| `priority` | Simple | A priority on tasks, ordering by it, and the priority in the app's line |
-| `filter` | Medium | Show all, active or done tasks, with buttons in the app |
-| `due` | Medium | Due dates and overdue tasks, shown in the app |
-| `codec` | Medium | Encode and decode the list with no library, and keep it across restarts |
-| `undo` | Complex | Undo and redo with exact restoration and a 50-step limit |
-| `book` | Complex | Several named lists, moving tasks between them, and app controls for them |
-| `quickadd` | Heavy | Priorities, due dates, repeating tasks and tags, with a one-line syntax that sets them, a sort order over all of it, and tag filters in the app |
-| `sync` | Heavy | Two copies of a list that record their changes and merge to the same result in any order, with a rule for each kind of conflict |
+| `rename` | Easy | Rename a task, refusing a blank title or an unknown id |
+| `undo` | Easy | Undo and redo with exact restoration and a 50-step limit |
+| `quickadd` | Medium | Priorities, due dates, repeating tasks and tags, with a one-line syntax that sets them, a sort order over all of it, and tag filters in the app |
+| `sync` | Medium | Two copies of a list that record their changes and merge to the same result in any order, with a rule for each kind of conflict |
+| `planner` | Heavy | `quickadd` and `sync` together with renaming, filtering, saving across restarts, undo, several named lists, search and due dates: nine parts, each with its own acceptance test |
+| `replicas` | Heavy | `sync` together with priorities, due dates, renaming, filtering, saving across restarts, undo, several named lists and search: nine parts, each with its own acceptance test |
+
+The levels are sized by cost. On the largest models a session without entangler costs under $1 for an easy task, $1 to $2 for a medium one and $5 to $10 for a heavy one.
 
 ## Running
 
@@ -42,8 +41,8 @@ python3 evals/report.py
 
 | Option | Meaning |
 |---|---|
-| `--tasks rename,undo` | Only these tasks |
-| `--levels heavy` | Only tasks of these levels. The simple ones cost cents a session; the heavy ones are sized to cost dollars on the larger models |
+| `--tasks rename,sync` | Only these tasks |
+| `--levels heavy` | Only tasks of these levels |
 | `--arms on,off` | Which arms to run |
 | `--repeats 3` | Sessions per task, model and arm |
 | `--home <directory>` | The harness home to take the sign-in from, and for the `on` arm entangler's hooks. Default `~/.claude` or `~/.codex` |
