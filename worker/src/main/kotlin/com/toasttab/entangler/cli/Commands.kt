@@ -5,6 +5,7 @@ import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
+import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.nio.file.Path
@@ -21,6 +22,7 @@ internal class Commands(
     private val status: Status,
     private val check: Check,
     private val format: Format,
+    private val harnesses: List<Harness>,
 ) {
     fun run(words: List<String>): String =
         when (words.firstOrNull()) {
@@ -45,9 +47,9 @@ internal class Commands(
 
             "install" -> install(words.drop(1))
 
-            "reinstall" -> said(listOf(Install(home, home.httpPort(), USER_HOME).refresh()))
+            "reinstall" -> said(listOf(installer().refresh()))
 
-            "uninstall" -> said(listOf(Install(home, home.httpPort(), USER_HOME).remove()))
+            "uninstall" -> said(listOf(installer().remove()))
 
             "stop" -> {
                 Thread.ofVirtual().start {
@@ -70,16 +72,15 @@ internal class Commands(
         return wirings.sync(worktree)
     }
 
+    private fun installer(): Install =
+        Install(home, home.httpPort(), USER_HOME, harnesses)
+
     private fun install(words: List<String>): String {
-        val install = Install(home, home.httpPort(), USER_HOME)
+        val install = installer()
         install.link()?.let { return "$it\n" }
         val written =
-            words.ifEmpty { HARNESSES }.map { harness ->
-                when (harness) {
-                    "claude" -> install.claude()
-                    "codex" -> install.codex()
-                    else -> "unknown harness $harness"
-                }
+            words.ifEmpty { harnesses.map { it.name } }.map { name ->
+                harnesses.firstOrNull { it.name == name }?.let(install::install) ?: "unknown harness $name"
             }
         return said(written + STARTS)
     }
@@ -91,7 +92,6 @@ internal class Commands(
 internal fun outside(path: Path): String =
     "$path: not in a git checkout with a Gradle wrapper\n"
 
-private val HARNESSES = listOf("claude", "codex")
 private val USER_HOME: Path = Path.of(System.getProperty("user.home"))
 private const val STARTS =
     "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +

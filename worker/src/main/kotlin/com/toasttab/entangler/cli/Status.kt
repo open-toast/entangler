@@ -38,7 +38,7 @@ internal class Status(
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it\n") }
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
-            append("sessions ${sessions.size}, codex connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
+            append("sessions ${sessions.size}, MCP connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${scheduler.underWay()} jobs under way\n")
             append("kept: ${scheduler.kept().joinToString(", ")}, ${cache.inMemory()}\n")
             append(

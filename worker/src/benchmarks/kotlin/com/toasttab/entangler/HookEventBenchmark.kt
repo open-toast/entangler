@@ -1,6 +1,6 @@
 package com.toasttab.entangler
 
-import com.toasttab.entangler.harness.HookEvent
+import com.toasttab.entangler.harness.ClaudeCode
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.Scope
 import org.openjdk.jmh.annotations.State
@@ -17,5 +17,5 @@ class HookEventBenchmark {
 
     @Benchmark
     fun parse(): Any =
-        HookEvent.parse("claude", parseObject(payload)!!)
+        ClaudeCode.event(parseObject(payload)!!)!!
 }

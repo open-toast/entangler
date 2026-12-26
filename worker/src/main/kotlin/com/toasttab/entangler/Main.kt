@@ -16,8 +16,11 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.SpotlessAnalyzer
-import com.toasttab.entangler.harness.HookEvent
-import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.harness.Answer
+import com.toasttab.entangler.harness.ClaudeCode
+import com.toasttab.entangler.harness.Codex
+import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -89,7 +92,7 @@ internal class Worker(
     private val updates =
         Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, home.launcher, InstantSource.system()) { mainCommit(home.root) }
     private val check = Check(worktrees, wirings, scheduler)
-    private val fronts: Fronts = Fronts(::hook, { commands.run(it) }, check::timings, log::failure)
+    private val fronts: Fronts = Fronts(HARNESSES, ::hook, { commands.run(it) }, check::timings, log::failure)
     private val commands =
         Commands(
             home,
@@ -101,6 +104,7 @@ internal class Worker(
             Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
             check,
             Format(worktrees, wirings, listOf(spotless::format, buf::format)),
+            HARNESSES,
         )
     private var collected = Duration.ZERO
     private var statsWritten = Instant.now()
@@ -164,14 +168,14 @@ internal class Worker(
         }
     }
 
-    private fun hook(event: HookEvent): String {
+    private fun hook(event: Event): Answer {
         val started = monotonic()
         try {
-            val reply = guidance.handle(event)
-            val difference = if (event.name in SESSION_OPENERS && settings.mode() != Mode.OFF) updates.tell(event.session) else null
-            return if (difference == null) reply else Replies.notice(reply, difference)
+            val answer = guidance.handle(event)
+            val difference = if (event.moment in SESSION_OPENERS && settings.mode() != Mode.OFF) updates.tell(event.session) else null
+            return if (difference == null) answer else answer.copy(notice = difference)
         } finally {
-            stats.record("hook µs|${event.harness}|${event.name}", monotonic() - started)
+            stats.record("hook µs|${event.harness.name}|${event.moment.label}", monotonic() - started)
             stats.record("sessions active within a minute", sessions.active(ACTIVE).toLong())
         }
     }
@@ -187,4 +191,5 @@ private val STATS_EVERY = Duration.ofMinutes(10)
 private val ACTIVE = Duration.ofMinutes(1)
 private val SESSION_KEPT = Duration.ofHours(12)
 private val MODULE_LAYOUT = Duration.ofMinutes(10)
-private val SESSION_OPENERS = setOf("SessionStart", "UserPromptSubmit")
+private val SESSION_OPENERS = setOf(Moment.SESSION_START, Moment.PROMPT)
+private val HARNESSES = listOf(ClaudeCode, Codex)

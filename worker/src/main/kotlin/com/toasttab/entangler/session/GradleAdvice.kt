@@ -4,7 +4,7 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.harness.HookEvent
+import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
@@ -43,7 +43,7 @@ internal class GradleAdvice(
         val answered: List<String>
     )
 
-    fun advise(session: Session, event: HookEvent): Advice? {
+    fun advise(session: Session, event: Event): Advice? {
         val command = event.command.orEmpty()
         val asked = gradleTasks(command).ifEmpty { return null }
         val worktree = event.cwd?.let { worktrees.ranIn(command, it) } ?: return null

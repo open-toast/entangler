@@ -7,8 +7,9 @@ import com.toasttab.entangler.Stats
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.harness.HookEvent
-import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.harness.Answer
+import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wirings
@@ -45,10 +46,10 @@ internal class Guidance(
     var lastEvent: Instant = Instant.now()
         private set
 
-    fun handle(event: HookEvent): String {
+    fun handle(event: Event): Answer {
         lastEvent = Instant.now()
         if (settings.mode() == Mode.OFF) {
-            return Replies.NONE
+            return Answer()
         }
         val session = sessions.get(event.session)
         val arrived = monotonic()
@@ -61,10 +62,10 @@ internal class Guidance(
             var advice: String? = null
             val concerned = enter(session, event)
             recheck(session)
-            when (event.name) {
-                "SessionStart" -> advice = greet(session, concerned)
+            when (event.moment) {
+                Moment.SESSION_START -> advice = greet(session, concerned)
 
-                "PreToolUse" -> {
+                Moment.BEFORE_TOOL -> {
                     before(session, event)
                     if (event.command != null && heard) {
                         val deadline = monotonic() + settings.editWait
@@ -77,7 +78,7 @@ internal class Guidance(
                     }
                 }
 
-                "PostToolUse" -> {
+                Moment.AFTER_TOOL -> {
                     fold(session, monotonic())
                     val edited = after(session, event)
                     if (heard) {
@@ -89,7 +90,7 @@ internal class Guidance(
                             1
                         )
                     }
-                    if (event.editedFiles().isEmpty() && event.readFile() == null) {
+                    if (event.edited.isEmpty() && event.read == null) {
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
@@ -97,7 +98,7 @@ internal class Guidance(
                     }
                 }
 
-                "UserPromptSubmit" -> if (heard) {
+                Moment.PROMPT -> if (heard) {
                     if (!session.greeted) {
                         advice = greet(session, concerned)
                     }
@@ -105,7 +106,7 @@ internal class Guidance(
                     fresh += gather(session, monotonic(), record)
                 }
 
-                "Stop" -> if (heard && !event.stopHookActive) {
+                Moment.STOP -> if (heard && !event.held) {
                     blocked = stop(session, event, record, fresh)
                 }
             }
@@ -113,11 +114,7 @@ internal class Guidance(
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             val notes = listOfNotNull(advice, wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() })
-            return when {
-                blocked != null -> Replies.block(blocked)
-                notes.isEmpty() -> Replies.NONE
-                else -> Replies.context(event.name, notes.joinToString("\n"))
-            }
+            return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() }, hold = blocked)
         }
     }
 
@@ -134,19 +131,19 @@ internal class Guidance(
         }
     }
 
-    private fun before(session: Session, event: HookEvent) {
-        for (file in event.editedFiles()) {
+    private fun before(session: Session, event: Event) {
+        for (file in event.edited) {
             val state = state(session, file) ?: continue
             val disk = readSource(file)
             if (disk != null || file.notExists()) {
                 establishBaseline(state, disk)
             }
-            event.proposedContent(disk)?.let { scheduler.submit(Target(state.worktree, state.relPath, it)) }
+            event.proposed(disk)?.let { scheduler.submit(Target(state.worktree, state.relPath, it)) }
         }
     }
 
-    private fun after(session: Session, event: HookEvent): Boolean {
-        event.readFile()?.let { file ->
+    private fun after(session: Session, event: Event): Boolean {
+        event.read?.let { file ->
             val (worktree, relPath) = worktrees.find(file) ?: return@let
             val content = readSource(file)
             if (content != null && worktree.root.resolve(relPath) !in session.files) {
@@ -154,7 +151,7 @@ internal class Guidance(
             }
         }
         var edited = false
-        for (file in event.editedFiles()) {
+        for (file in event.edited) {
             val state = state(session, file) ?: continue
             val disk = readSource(file) ?: continue
             if (!state.baselineKnown) {
@@ -169,11 +166,11 @@ internal class Guidance(
         return edited
     }
 
-    private fun stop(session: Session, event: HookEvent, record: Record, fresh: MutableList<Told>): String? {
+    private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? {
         val asked = monotonic()
         val looks =
             session.checkouts.values.mapNotNull { checkout ->
-                val look = if (checkout.looked && event.tellsEveryCall) checkout.survey else survey(checkout)
+                val look = if (checkout.looked && event.harness.setup.tellsEveryCall) checkout.survey else survey(checkout)
                 look?.let { checkout to it }
             }
         looks.forEach { (checkout, look) ->
@@ -238,7 +235,7 @@ internal class Guidance(
         return gone.size
     }
 
-    private fun enter(session: Session, event: HookEvent): List<Checkout> {
+    private fun enter(session: Session, event: Event): List<Checkout> {
         val concerned = event.command?.let { worktrees.concerned(it, event.cwd) } ?: listOfNotNull(event.cwd?.let(worktrees::at))
         return concerned.map { checkout(session, it) }
     }

@@ -96,8 +96,8 @@ stop_worker() {
 case "${1:-}" in
     hook)
         payload=$(cat)
-        reply=$(printf 'HOOK %s\n%s' "${2:-claude}" "$payload" | send) ||
-            { start_worker >/dev/null 2>&1 && reply=$(printf 'HOOK %s\n%s' "${2:-claude}" "$payload" | send); }
+        reply=$(printf 'HOOK %s\n%s' "${2:-}" "$payload" | send) ||
+            { start_worker >/dev/null 2>&1 && reply=$(printf 'HOOK %s\n%s' "${2:-}" "$payload" | send); }
         [ -n "$reply" ] || reply='{}'
         printf '%s\n' "$reply"
         ;;

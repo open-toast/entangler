@@ -1,7 +1,7 @@
 package com.toasttab.entangler.session
 
 import com.toasttab.entangler.engine.Analysis
-import com.toasttab.entangler.harness.HookEvent
+import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import kotlinx.serialization.json.JsonObject
@@ -38,12 +38,12 @@ internal class Record {
             }
     }
 
-    fun entry(event: HookEvent, started: Duration, fresh: List<Told>, blocked: Boolean): JsonObject =
+    fun entry(event: Event, started: Duration, fresh: List<Told>, blocked: Boolean): JsonObject =
         buildJsonObject {
             put("at", Instant.now().toEpochMilli())
             put("session", event.session)
-            put("harness", event.harness)
-            put("event", event.name)
+            put("harness", event.harness.name)
+            put("event", event.moment.label)
             put("tool", event.tool)
             put("micros", (monotonic() - started).toMicros())
             put("pending", pending)

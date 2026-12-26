@@ -12,8 +12,10 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.Verdict
-import com.toasttab.entangler.harness.HookEvent
-import com.toasttab.entangler.harness.Replies
+import com.toasttab.entangler.harness.ClaudeCode
+import com.toasttab.entangler.harness.Codex
+import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.Wirings
@@ -135,8 +137,10 @@ class GuidanceTest {
         synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     }
 
-    private fun hook(name: String, more: String = "", harness: String = "claude"): String =
-        guidance.handle(HookEvent.parse(harness, parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!))
+    private fun hook(name: String, more: String = "", harness: Harness = ClaudeCode): String {
+        val event = harness.event(parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!)!!
+        return harness.reply(event, guidance.handle(event))
+    }
 
     private fun letSync() {
         go.writeText("")
@@ -159,7 +163,7 @@ class GuidanceTest {
     fun `checks pre-sync edits against the original content once the checkout syncs`() {
         synced.main.resolve(SOURCE).writeText(AFTER)
 
-        assertThat(hook("PostToolUse", EDIT)).isEqualTo(Replies.NONE)
+        assertThat(hook("PostToolUse", EDIT)).isEqualTo(NOTHING)
         assertThat(go.exists()).isFalse()
         letSync()
         val stopped = parseObject(hook("Stop"))!!
@@ -211,7 +215,7 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
 
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -266,7 +270,7 @@ class GuidanceTest {
 
         hook("PostToolUse", EDIT)
 
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -292,7 +296,7 @@ class GuidanceTest {
 
         hook("PostToolUse", SHELL)
 
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -306,7 +310,7 @@ class GuidanceTest {
         settle()
 
         assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
-        assertThat(hook("UserPromptSubmit")).isEqualTo(Replies.NONE)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -347,7 +351,7 @@ class GuidanceTest {
         settle()
         marked.strict = false
 
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -391,17 +395,17 @@ class GuidanceTest {
     @Test
     fun `always rechecks at turn end if the harness reports only shell commands and patches`() {
         sync()
-        hook("SessionStart", harness = "codex")
+        hook("SessionStart", harness = Codex)
         synced.main.resolve(OTHER).writeText(MARKED)
-        hook("PostToolUse", SHELL, "codex")
+        hook("PostToolUse", SHELL, Codex)
         var told = false
         await {
-            told = told || OTHER in hook("PreToolUse", SHELL, "codex")
+            told = told || OTHER in hook("PreToolUse", SHELL, Codex)
             told
         }
         synced.main.resolve(LATER).writeText(MARKED)
 
-        assertThat(parseObject(hook("Stop", harness = "codex"))!!.str("reason")).contains(LATER)
+        assertThat(parseObject(hook("Stop", harness = Codex))!!.str("reason")).contains(LATER)
     }
 
     @Test
@@ -412,7 +416,7 @@ class GuidanceTest {
         synced.main.resolve(OTHER).writeText(MARKED)
         hook("PostToolUse", SHELL)
 
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
         Files.delete(merging)
 
         assertThat(parseObject(hook("Stop"))!!.str("reason")).contains(OTHER)
@@ -424,7 +428,7 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
 
-        assertThat(hook("Stop", ""","stop_hook_active":true""")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop", ""","stop_hook_active":true""")).isEqualTo(NOTHING)
         settle()
 
         assertThat(said(hook("UserPromptSubmit"))).contains("3:1 detekt Marked")
@@ -438,7 +442,7 @@ class GuidanceTest {
         hook("Stop")
         synced.main.resolve(SOURCE).writeText(BEFORE)
         hook("PostToolUse", EDIT)
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
 
         synced.main.resolve(SOURCE).writeText(AFTER)
 
@@ -490,7 +494,7 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         corrupt(synced.main, BEFORE)
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
     }
 
     @Test
@@ -499,7 +503,7 @@ class GuidanceTest {
         branchFromHere()
         synced.main.resolve("app/src/C.kt").writeText(CLEAN + "// filler\n".repeat(120_000))
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
     }
 
     @Test
@@ -509,7 +513,7 @@ class GuidanceTest {
         synced.main.resolve("app/src/C.kt").writeText(CLEAN)
         synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
     }
 
     @Test
@@ -519,7 +523,7 @@ class GuidanceTest {
         val added = synced.main.resolve("added").createDirectories()
         repeat(5_001) { added.resolve("$it.txt").writeText("") }
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
     }
 
     @Test
@@ -528,7 +532,7 @@ class GuidanceTest {
         branchFromHere()
         synced.main.resolve(SOURCE).writeText("$BEFORE\nclass Added\n")
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(Replies.NONE)
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
     }
 
     @Test
@@ -540,7 +544,7 @@ class GuidanceTest {
 
         assertThat(started).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
         assertThat(started).doesNotContain("lint")
-        assertThat(hook("UserPromptSubmit")).isEqualTo(Replies.NONE)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -555,8 +559,8 @@ class GuidanceTest {
     fun `shows guidance at the first prompt after sync if the session started before sync`() {
         synced.main.resolve(SOURCE).writeText(AFTER)
 
-        assertThat(hook("SessionStart")).isEqualTo(Replies.NONE)
-        assertThat(hook("UserPromptSubmit")).isEqualTo(Replies.NONE)
+        assertThat(hook("SessionStart")).isEqualTo(NOTHING)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
         hook("PostToolUse", EDIT)
         letSync()
         val prompted = parseObject(hook("UserPromptSubmit"))!!.obj("hookSpecificOutput")!!.str("additionalContext")
@@ -600,8 +604,8 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         settings.mode("off")
 
-        assertThat(hook("PostToolUse", EDIT)).isEqualTo(Replies.NONE)
-        assertThat(hook("Stop")).isEqualTo(Replies.NONE)
+        assertThat(hook("PostToolUse", EDIT)).isEqualTo(NOTHING)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
         assertThat(events.file.exists()).isFalse()
     }
 }
