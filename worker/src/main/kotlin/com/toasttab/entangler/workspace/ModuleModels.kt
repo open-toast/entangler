@@ -130,8 +130,12 @@ internal class ModuleModels(
     private val declared = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
     private val markers = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
 
+    /**
+     * Retry a missing model because a build removes its models while rewriting them. Caching that miss would leave
+     * [sources] unchecked until the next request.
+     */
     fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? =
-        resolved.get(Sources(worktree, module, sources)).classpath
+        Sources(worktree, module, sources).let { key -> resolved.get(key).classpath ?: resolved.again(key).classpath }
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
         val covering = locate(sources.worktree, sources.module, sources.directory)

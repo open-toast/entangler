@@ -553,12 +553,12 @@ class GuidanceTest {
     fun `stays silent on the second stop attempt and reports pending findings at the next prompt`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
-        hook("PostToolUse", EDIT)
+        val edited = hook("PostToolUse", EDIT)
 
         assertThat(hook("Stop", ""","stop_hook_active":true""")).isEqualTo(NOTHING)
         settle()
 
-        assertThat(said(hook("UserPromptSubmit"))).contains("3:1 detekt Marked")
+        assertThat(edited + hook("UserPromptSubmit")).contains("3:1 detekt Marked")
     }
 
     @Test

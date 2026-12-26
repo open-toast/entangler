@@ -231,7 +231,8 @@ internal class Wirings(
         val command =
             listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
                 syncArguments(home.syncScript, home.syncLogic, out, root) +
-                listOf("--no-scan", "--priority", "low", "--console=plain", "-q") + listOfNotNull("--offline".takeIf { offline })
+                listOf("--no-scan", "--priority", "low", "--max-workers=$SYNC_WORKERS", "--console=plain", "-q") +
+                listOfNotNull("--offline".takeIf { offline })
         val builder =
             ProcessBuilder(
                 command
@@ -362,6 +363,8 @@ internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): Li
 
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"
+
+private val SYNC_WORKERS = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(2)
 private const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
 private const val STATES = "states"

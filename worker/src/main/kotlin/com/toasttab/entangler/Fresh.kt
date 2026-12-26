@@ -42,6 +42,11 @@ internal class Refreshed<K : Any, V : Any>(
     fun get(key: K): V =
         answers.get(key)
 
+    fun again(key: K): V {
+        answers.invalidate(key)
+        return answers.get(key)
+    }
+
     fun clear() {
         answers.invalidateAll()
     }
