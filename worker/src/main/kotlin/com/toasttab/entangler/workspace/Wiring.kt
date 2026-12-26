@@ -107,7 +107,8 @@ internal class LintWiring(
     val checks: List<String>,
     val config: String?,
     val baseline: String?,
-    val models: List<String>
+    val models: List<String>,
+    val libraries: Map<String, List<String>>
 )
 
 internal class SpotlessStep(
@@ -291,6 +292,7 @@ internal class WiringReader {
             config = source.str("config")?.let(::shared),
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
+            libraries = listOf("main", "test").associateWith { kind -> source.obj("libraries")?.strings(kind).orEmpty() },
         )
 
     private fun spotless(source: JsonObject): SpotlessWiring =

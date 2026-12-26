@@ -1,5 +1,8 @@
 package com.toasttab.entangler.sync
 
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
 import java.io.File
@@ -42,6 +45,7 @@ internal fun ProjectReader.lint(): Lint? {
             }
         }
     val dsl = dsl()
+    val directories = models.sortedWith(compareBy({ it.unusual }, { it.kind }, { it.task })).map { it.directory }.distinct()
     return Lint(
         entry(
             "agp" to agp(lintTypes.keys.first()),
@@ -49,7 +53,8 @@ internal fun ProjectReader.lint(): Lint? {
             "checks" to declared(project.configurations.findByName("lintChecks")),
             "config" to setting(dsl, "lintConfig"),
             "baseline" to setting(dsl, "baseline"),
-            "models" to models.sortedWith(compareBy({ it.unusual }, { it.kind }, { it.task })).map { it.directory }.distinct()
+            "models" to directories,
+            "libraries" to libraries(usual, directories)
         ),
         usual
     )
@@ -63,6 +68,40 @@ private class LintModel(
 ) {
     val unusual = if (usual.any { task.lowercase().contains(it.lowercase()) }) 0 else 1
 }
+
+private fun ProjectReader.libraries(usual: List<String>, directories: List<String>): Entry? {
+    val written = directories.maxOfOrNull { File(File(checkout, it), "module.xml").lastModified() } ?: 0
+    if (written >= project.buildFile.lastModified()) {
+        return null
+    }
+    val android = project.extensions.findByName("android") != null
+    val variants = if (android) usual.map { it.replaceFirstChar(Char::lowercase) } + "debug" else listOf("")
+    val type = if (android) "android-classes-jar" else "jar"
+
+    fun jars(suffix: String): List<String> =
+        variants.firstNotNullOfOrNull { project.configurations.findByName((it + suffix).replaceFirstChar(Char::lowercase)) }
+            ?.let { configuration ->
+                try {
+                    val projects =
+                        configuration.incoming.resolutionResult.allComponents.mapNotNull { it.id as? ProjectComponentIdentifier }
+                            .filter { it.build.buildPath == ":" && it.projectPath != project.path }
+                            .map { "project:${it.projectPath}" }
+                    val jars =
+                        configuration.incoming.artifactView { view ->
+                            view.isLenient = true
+                            view.componentFilter { it is ModuleComponentIdentifier }
+                            view.attributes { it.attribute(ARTIFACT_TYPE, type) }
+                        }.files.files.map { it.path }
+                    projects + jars
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .orEmpty()
+    return entry("main" to jars("CompileClasspath"), "test" to jars("UnitTestCompileClasspath").ifEmpty { jars("TestCompileClasspath") })
+}
+
+private val ARTIFACT_TYPE = Attribute.of("artifactType", String::class.java)
 
 private fun ProjectReader.directory(task: String, property: String): String =
     rel(task(task).read<Provider<FileSystemLocation>>(property).get().asFile)

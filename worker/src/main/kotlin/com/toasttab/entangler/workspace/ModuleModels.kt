@@ -239,7 +239,13 @@ internal class ModuleModels(
                 compiled("$ownRoot|$module|${place.directory}", outputs)
             )
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
-        val stamp = "${place.stamp}|$written"
+        val libraries = wiring(worktree).at(module)?.lint?.libraries.orEmpty()
+        val synced = libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
+        val (projects, jars) = synced.partition { it.startsWith(PROJECT) }
+        val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
+        val added = projects.map { it.removePrefix(PROJECT).trim(':').replace(':', '/') }.filter { it !in known && it != module }.distinct()
+        val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + jars.map(Path::of).filter { it.exists() }
+        val stamp = "${place.stamp}|$written|${newer.hashCode()}"
         val main =
             wiring(worktree).at(module)?.lint?.models.orEmpty().firstNotNullOfOrNull { location ->
                 coverage(place.root.resolve(location))?.main?.takeIf { it.isNotEmpty() }
@@ -249,7 +255,7 @@ internal class ModuleModels(
         if (last?.stamp == stamp) {
             return last
         }
-        val entries = mutableSetOf<Path>()
+        val entries = newer.toMutableSet()
         model.libraries.zip(offered).forEach { (library, offer) ->
             entries += (library as? Jars)?.paths ?: offer!!.entries
         }
@@ -328,3 +334,5 @@ internal class ModuleModels(
         return (0 until nodes.length).map { nodes.item(it) as Element }
     }
 }
+
+private const val PROJECT = "project:"

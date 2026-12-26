@@ -23,16 +23,21 @@ private const val MODEL =
     {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
      "lint": {"models": ["lib/build/model/debug"]}},
-    {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]}
+    {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]},
+    {"path": ":extra", "dir": "extra", "classes": ["extra/build/classes"], "offers": [["extra/build/libs/extra.jar"]]}
   ]
 }"""
 
 private const val COMPILED = 1_700_000_000_000L
 
-private class Checkout {
+private class Checkout(
+    libraries: String = ""
+) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root))
-    val wiring = Wiring(listOf(WiringReader().build("", parseObject(MODEL)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
+    val added: Path = file("external/added.jar", COMPILED)
+    val model = MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
+    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run) { wiring }
 
@@ -48,6 +53,8 @@ private class Checkout {
         file("lib/build/jar/debug/R.jar", COMPILED + 1_000)
         file("plain/build/classes/META-INF/plain.kotlin_module", COMPILED)
         file("plain/build/libs/plain.jar", COMPILED + 1_000)
+        file("extra/build/classes/META-INF/extra.kotlin_module", COMPILED)
+        file("extra/build/libs/extra.jar", COMPILED + 1_000)
     }
 
     fun model(name: String, variant: String, module: String = "app") {
@@ -98,6 +105,15 @@ class ModuleModelsTest {
                 "app/build/classes",
             ).inOrder()
         assertThat(checkout.find().friends.map { checkout.root.relativize(it).toString() }).containsExactly("app/build/classes")
+    }
+
+    @Test
+    fun `puts synced libraries first on the classpath for a build script newer than the model`() {
+        val checkout = Checkout(""""libraries": {"main": ["project::plain", "project::extra", "ADDED", "/gone/missing.jar"], "test": []}, """)
+
+        assertThat(checkout.entries().take(2)).containsExactly("extra/build/libs/extra.jar", "external/added.jar").inOrder()
+        assertThat(checkout.entries()).containsAtLeast("external/external.jar", "app/build/classes")
+        assertThat(checkout.entries().none { it.endsWith("missing.jar") }).isTrue()
     }
 
     @Test

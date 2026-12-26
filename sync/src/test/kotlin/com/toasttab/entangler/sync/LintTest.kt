@@ -40,6 +40,9 @@ private fun androidLint(project: Project) {
     tasks.register("lint", AndroidLintGlobalTask::class.java) { it.dependsOn("lintRelease") }
 }
 
+private const val POM =
+    """<project><modelVersion>4.0.0</modelVersion><groupId>lib</groupId><artifactId>added</artifactId><version>1</version></project>"""
+
 class LintTest {
     private val checkout = Checkout()
     private val project = checkout.project
@@ -58,9 +61,35 @@ class LintTest {
                 "checks" to listOf("build-logic/lint-checks/build/libs/lint-checks.jar"),
                 "config" to "lint.xml",
                 "baseline" to "lint-baseline.xml",
-                "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug")
+                "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug"),
+                "libraries" to null
             )
         )
+    }
+
+    @Test
+    fun `reports current compile libraries only for build scripts newer than the lint model`() {
+        androidLint(project)
+        val repository = checkout.file("repository/lib/added/1/added-1.jar").parentFile
+        checkout.file("repository/lib/added/1/added-1.pom", POM)
+        project.repositories.maven { it.url = checkout.file("repository/marker").parentFile.toURI() }
+        project.configurations.create("compileClasspath")
+        project.configurations.create("testCompileClasspath").extendsFrom(project.configurations.getByName("compileClasspath"))
+        project.dependencies.add("compileClasspath", "lib:added:1")
+        project.dependencies.add("compileClasspath", project.files("local.jar"))
+        val beside = checkout.child("beside").also { it.configurations.create("default") }
+        project.dependencies.add("compileClasspath", beside)
+        val model = checkout.file("build/intermediates/lint_model/Release/module.xml")
+        val script = checkout.file("build.gradle")
+        val jar = java.io.File(repository, "added-1.jar").path
+
+        script.setLastModified(model.lastModified() + 2_000)
+        val after = checkout.reported().at("lint")["libraries"]
+        script.setLastModified(model.lastModified() - 2_000)
+        val before = checkout.reported().at("lint")["libraries"]
+
+        assertThat(after).isEqualTo(mapOf("main" to listOf("project::beside", jar), "test" to listOf("project::beside", jar)))
+        assertThat(before).isNull()
     }
 
     @Test
