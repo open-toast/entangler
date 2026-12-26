@@ -26,6 +26,7 @@ VAR = os.path.join(EVALS, "var")
 TEMPLATE = os.path.join(VAR, "template")
 RESULTS = os.path.join(VAR, "results.jsonl")
 FIXTURE = os.path.join(HOME, "regression", "todo")
+GOAL_LIMIT = 8000
 LAUNCHER = os.path.expanduser("~/.entangler/bin/entangle")
 DONE = "The task is implemented as described, with unit tests for what was added, and `./gradlew check` passes."
 CLOSING = "\n\nWrite unit tests for what you add. The work is done when `./gradlew check` passes."
@@ -110,7 +111,8 @@ def codex_home(directory, source, arm):
 
 def command(arguments, model, prompt, repo):
     if arguments.harness == "claude":
-        words = [arguments.command or "claude", "-p", "/goal " + prompt if arguments.goal else prompt, "--model", model, "--strict-mcp-config"]
+        goal = arguments.goal and len(prompt) <= GOAL_LIMIT
+        words = [arguments.command or "claude", "-p", "/goal " + prompt if goal else prompt, "--model", model, "--strict-mcp-config"]
         words += ["--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep", "--output-format", "stream-json", "--verbose"]
         return words + ["--no-session-persistence", "--max-budget-usd", str(arguments.session_cap)]
     roots = json.dumps([os.path.expanduser("~/.gradle"), os.path.expanduser("~/.android"), os.path.expanduser("~/.kotlin")])
@@ -269,6 +271,7 @@ def main():
                     repo = os.path.join(directory, "repo")
                     os.makedirs(directory)
                     subprocess.run(["cp", "-R", TEMPLATE, repo], check=True)
+                    subprocess.run(["./gradlew", "--console=plain", "-q", "check"], cwd=repo, check=True, capture_output=True)
                     environment = dict(os.environ)
                     if arguments.harness == "claude":
                         claude_home(os.path.join(directory, "home"), source, arm)
@@ -302,4 +305,5 @@ def main():
                     shutil.rmtree(os.path.join(repo, "app", "build"), ignore_errors=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
