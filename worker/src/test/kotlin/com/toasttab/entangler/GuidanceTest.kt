@@ -209,7 +209,7 @@ class GuidanceTest {
     }
 
     @Test
-    fun `withholds findings when analysis of the previous file content is unreliable`() {
+    fun `withholds and counts findings when analysis of the previous file contents is unreliable`() {
         sync()
         synced.main.resolve(SOURCE).writeText(BROKEN)
         synced.git("commit", "--quiet", "-am", "broken")
@@ -218,6 +218,7 @@ class GuidanceTest {
         hook("PostToolUse", EDIT)
 
         assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(Report.render(events.file)).contains("findings told to the agent: 0, withheld as unreliable: 2")
     }
 
     @Test
@@ -313,6 +314,19 @@ class GuidanceTest {
 
         assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `hides existing findings after a shell command changes a file`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", SHELL)
+        val reason = parseObject(hook("Stop"))!!.str("reason")
+
+        assertThat(reason).contains("3:1 detekt Marked")
+        assertThat(reason).doesNotContain("2:1 detekt Marked")
     }
 
     @Test
@@ -585,6 +599,19 @@ class GuidanceTest {
             "1 detekt Marked",
             "turn ends 1, blocked 1, findings fixed before the turn ended 0, still present 1",
         )
+    }
+
+    @Test
+    fun `counts a finding as fixed if it is gone at the end of a later turn`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        hook("Stop")
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+        hook("PostToolUse", EDIT)
+        hook("Stop")
+
+        assertThat(Report.render(events.file)).contains("turn ends 2, blocked 1, findings fixed before the turn ended 1, still present 1")
     }
 
     @Test

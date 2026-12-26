@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Hosted
 import com.toasttab.entangler.engine.Loaders
 import org.junit.jupiter.api.Test
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -64,6 +65,19 @@ class LoadersTest {
         assertThat(lists.askCreated { it.size }).isEmpty()
         assertThat(lists.ask("a", jars) { it.size }).isEqualTo(0)
         assertThat(lists.askCreated { it.size }).containsExactly(0)
+    }
+
+    @Test
+    fun `closes the loader and its bridge when the cache exceeds its limit and use ends`() {
+        val sockets = Loaders(Socket::class.java, "java.net.Socket")
+        val first = sockets.ask("a", listOf(jar("a"))) { it }
+        sockets.ask("b", listOf(jar("b"))) { it }
+        val closedWithinLimit = first.isClosed
+
+        sockets.ask("c", listOf(jar("c"))) { it }
+
+        assertThat(closedWithinLimit).isFalse()
+        assertThat(first.isClosed).isTrue()
     }
 
     @Test
