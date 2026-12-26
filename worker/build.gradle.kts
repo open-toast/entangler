@@ -25,12 +25,20 @@ val bufFixture = bufExecutable("bufFixture")
 
 dependencies {
     implementation(project(":bridge-protocol"))
+    implementation(project(":harness-api"))
     implementation(libs.caffeine)
     implementation(libs.hdrhistogram)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tomlj)
 
+    runtimeOnly(project(":harness-claude"))
+    runtimeOnly(project(":harness-codex"))
+
+    testImplementation(project(":harness-claude"))
+    testImplementation(project(":harness-codex"))
     testImplementation(gradleTestKit())
+
+    "benchmarksImplementation"(project(":harness-claude"))
 
     syncLogic(project(":sync"))
 

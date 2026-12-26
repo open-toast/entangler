@@ -12,10 +12,10 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.engine.Verdict
-import com.toasttab.entangler.harness.ClaudeCode
-import com.toasttab.entangler.harness.Codex
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.harness.claude.ClaudeCode
+import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.Wirings
@@ -49,6 +49,8 @@ private const val LATER = "app/src/Later.kt"
 private const val GRADLE = ""","tool_name":"Bash","tool_input":{"command":"./gradlew detekt"}"""
 private const val SPACED = "app/src/Two Words.kt"
 private val TWENTY = "class A {\n" + "    val a = name!!\n".repeat(20) + "}\n"
+private val CLAUDE = ClaudeCode()
+private val CODEX = Codex()
 private const val LINTED = """"lint": {"agp": "9.5.1", "models": []}, "tasks": {"lint": ["lint"], """
 
 private fun lines(said: String): List<Int> =
@@ -137,7 +139,7 @@ class GuidanceTest {
         synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     }
 
-    private fun hook(name: String, more: String = "", harness: Harness = ClaudeCode): String {
+    private fun hook(name: String, more: String = "", harness: Harness = CLAUDE): String {
         val event = harness.event(parseObject("""{"hook_event_name":"$name","session_id":"s","cwd":"${synced.main}"$more}""")!!)!!
         return harness.reply(event, guidance.handle(event))
     }
@@ -395,17 +397,17 @@ class GuidanceTest {
     @Test
     fun `always rechecks at turn end if the harness reports only shell commands and patches`() {
         sync()
-        hook("SessionStart", harness = Codex)
+        hook("SessionStart", harness = CODEX)
         synced.main.resolve(OTHER).writeText(MARKED)
-        hook("PostToolUse", SHELL, Codex)
+        hook("PostToolUse", SHELL, CODEX)
         var told = false
         await {
-            told = told || OTHER in hook("PreToolUse", SHELL, Codex)
+            told = told || OTHER in hook("PreToolUse", SHELL, CODEX)
             told
         }
         synced.main.resolve(LATER).writeText(MARKED)
 
-        assertThat(parseObject(hook("Stop", harness = Codex))!!.str("reason")).contains(LATER)
+        assertThat(parseObject(hook("Stop", harness = CODEX))!!.str("reason")).contains(LATER)
     }
 
     @Test

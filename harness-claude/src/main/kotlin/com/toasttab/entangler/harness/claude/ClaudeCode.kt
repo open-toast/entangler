@@ -1,11 +1,14 @@
-package com.toasttab.entangler.harness
+package com.toasttab.entangler.harness.claude
 
-import com.toasttab.entangler.bool
-import com.toasttab.entangler.list
-import com.toasttab.entangler.str
+import com.toasttab.entangler.harness.Command
+import com.toasttab.entangler.harness.Hook
+import com.toasttab.entangler.harness.HookHarness
+import com.toasttab.entangler.harness.Http
+import com.toasttab.entangler.harness.Moment
+import com.toasttab.entangler.harness.Setup
 import kotlinx.serialization.json.JsonObject
 
-internal object ClaudeCode : HookHarness() {
+class ClaudeCode : HookHarness() {
     override val name = "claude"
     override val title = "Claude Code"
     override val setup =
@@ -26,26 +29,26 @@ internal object ClaudeCode : HookHarness() {
         )
 
     override fun written(tool: String, input: JsonObject): List<String> =
-        if (tool in EDITORS) listOfNotNull(input.str("file_path")) else emptyList()
+        if (tool in EDITORS) listOfNotNull(input.text("file_path")) else emptyList()
 
     override fun read(tool: String, input: JsonObject): String? =
-        if (tool == "Read") input.str("file_path") else null
+        if (tool == "Read") input.text("file_path") else null
 
     override fun proposed(tool: String, input: JsonObject, current: String?): String? =
         when (tool) {
-            "Write" -> input.str("content")
+            "Write" -> input.text("content")
             "Edit" -> current?.let { replace(it, input) }
-            "MultiEdit" -> input.list("edits").filterIsInstance<JsonObject>().fold(current) { text, edit -> text?.let { replace(it, edit) } }
+            "MultiEdit" -> input.objects("edits").fold(current) { text, edit -> text?.let { replace(it, edit) } }
             else -> null
         }
 
     private fun replace(text: String, edit: JsonObject): String? {
-        val old = edit.str("old_string") ?: return null
-        val new = edit.str("new_string") ?: return null
+        val old = edit.text("old_string") ?: return null
+        val new = edit.text("new_string") ?: return null
         val index = text.indexOf(old)
         return when {
             index < 0 -> null
-            edit.bool("replace_all") -> text.replace(old, new)
+            edit.flag("replace_all") -> text.replace(old, new)
             else -> text.substring(0, index) + new + text.substring(index + old.length)
         }
     }

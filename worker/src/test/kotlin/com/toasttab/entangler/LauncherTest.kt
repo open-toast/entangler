@@ -2,9 +2,9 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
-import com.toasttab.entangler.harness.ClaudeCode
-import com.toasttab.entangler.harness.Codex
 import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.claude.ClaudeCode
+import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.transport.Fronts
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -38,7 +38,7 @@ class LauncherTest {
     private var pinged = SAID
     private val worker =
         Fronts(
-            harnesses = listOf(ClaudeCode, Codex),
+            harnesses = listOf(ClaudeCode(), Codex()),
             hook = {
                 events += it
                 Answer(hold = "r")

@@ -17,9 +17,8 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.harness.Answer
-import com.toasttab.entangler.harness.ClaudeCode
-import com.toasttab.entangler.harness.Codex
 import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
@@ -37,6 +36,7 @@ import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.ServiceLoader
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -192,4 +192,5 @@ private val ACTIVE = Duration.ofMinutes(1)
 private val SESSION_KEPT = Duration.ofHours(12)
 private val MODULE_LAYOUT = Duration.ofMinutes(10)
 private val SESSION_OPENERS = setOf(Moment.SESSION_START, Moment.PROMPT)
-private val HARNESSES = listOf(ClaudeCode, Codex)
+
+private val HARNESSES = ServiceLoader.load(Harness::class.java).toList()

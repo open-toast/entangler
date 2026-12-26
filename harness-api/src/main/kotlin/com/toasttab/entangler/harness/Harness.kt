@@ -3,7 +3,11 @@ package com.toasttab.entangler.harness
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 
-internal interface Harness {
+/**
+ * An adapter that parses hook events, formats replies and configures the harness to reach the worker. The worker receives an
+ * [Event] and replies with an [Answer]. Register the implementation in `META-INF/services` so `ServiceLoader` can find it.
+ */
+interface Harness {
     val name: String
 
     val title: String
@@ -16,7 +20,8 @@ internal interface Harness {
     fun reply(event: Event, answer: Answer): String
 }
 
-internal enum class Moment(
+/** The point in a session when a hook fires. Its [label] identifies it in the event log and statistics. */
+enum class Moment(
     val label: String
 ) {
     SESSION_START("SessionStart"),
@@ -26,7 +31,7 @@ internal enum class Moment(
     STOP("Stop"),
 }
 
-internal class Event(
+class Event(
     val harness: Harness,
     val moment: Moment,
     val session: String,
@@ -39,13 +44,13 @@ internal class Event(
     val proposed: (current: String?) -> String?,
 )
 
-internal data class Answer(
+data class Answer(
     val advice: String? = null,
     val hold: String? = null,
     val notice: String? = null
 )
 
-internal class Setup(
+class Setup(
     val directory: String,
     val file: String,
     val owned: Boolean,
@@ -56,32 +61,36 @@ internal class Setup(
     val tellsEveryCall = hooks.any { it.moment == Moment.AFTER_TOOL && it.matcher == null }
 }
 
-internal class Hook(
+class Hook(
     val moment: Moment,
     val matcher: String?,
     val handler: Handler
 )
 
-internal sealed interface Handler {
+/** The way a hook contacts the worker and how many seconds the harness waits for a response. */
+sealed interface Handler {
     val timeout: Int
 }
 
-internal class Command(
+class Command(
     override val timeout: Int
 ) : Handler
 
-internal class Http(
+/** A hook handler that posts the event to the worker over HTTP on the loopback interface. */
+class Http(
     override val timeout: Int
 ) : Handler
 
-internal class McpTool(
+/** A hook handler that calls the worker's MCP tool with the session, its directory and the event [fields] listed here. */
+class McpTool(
     override val timeout: Int,
     vararg val fields: String
 ) : Handler
 
-internal class Server(
+class Server(
     val file: String,
     val entry: String
 )
 
-internal const val NOTHING = "{}"
+/** The hook output when the worker has nothing to report or couldn't read the event. */
+const val NOTHING = "{}"
