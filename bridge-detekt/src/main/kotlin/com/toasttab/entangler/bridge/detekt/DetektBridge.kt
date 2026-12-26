@@ -50,6 +50,10 @@ import kotlin.concurrent.withLock
  * A bridge to detekt that analyzes in-memory files and reuses compiler sessions across requests. A setup without type resolution
  * can handle concurrent requests. With type resolution, each setup handles one request at a time.
  *
+ * A function in both another source file in the request and the compiled classes can resolve twice. If a file fails to compile
+ * with the other source files in the request, the bridge retries it against the classpath alone and uses the retry result if it
+ * compiles.
+ *
  * Each request identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
  * compiler session. Later requests add only their files. Detekt runs the rules, applies suppressions and path filters, and matches
  * findings against the baseline.
@@ -93,7 +97,15 @@ class DetektBridge :
                 }
             val target = setup.file(request.relPath, request.content, request.beside)
             val errors = mutableListOf<CompileError>()
-            val issues = if (request.full) typed(setup, target, errors) else setup.run(target)
+            var issues = if (request.full) typed(setup, target, errors) else setup.run(target)
+            if (errors.isNotEmpty() && request.beside.isNotEmpty()) {
+                val alone = mutableListOf<CompileError>()
+                val against = typed(setup, setup.file(request.relPath, request.content, emptyList()), alone)
+                if (alone.isEmpty()) {
+                    errors.clear()
+                    issues = against
+                }
+            }
             val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
             return DetektReply(kept.map(::describe), errors, reused)
         } catch (failure: Throwable) {

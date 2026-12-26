@@ -37,6 +37,9 @@ private const val BEFORE = "class A {\n    val old = name!!\n}\n"
 private const val AFTER = "class A {\n    val old = name!!\n    val new = other!!\n}\n"
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle", "tasks": {"detekt": ["detekt"]}}"""
 private const val APP_PROJECT = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}}"""
+private const val BASELINED_PROJECT =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}, "detekt": {"version": "2.0.0", "plugins": [],
+        "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [], "baseline": "config/baseline.xml"}]}}"""
 private const val EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SOURCE","old_string":"a","new_string":"b"}"""
 private const val LONGER = "class A {\n    val old = name!!\n    val new = other!!\n    val more = third!!\n}\n"
 private const val PROPOSAL =
@@ -609,6 +612,26 @@ class GuidanceTest {
         val advised = said(hook("PreToolUse", GRADLE))
 
         assertThat(advised).contains("detekt in that command repeats analyzers that had already checked the 1 source file this branch changes")
+    }
+
+    @Test
+    fun `answers Gradle tasks if baseline edits affect only files changed on the branch`() {
+        synced.main.resolve("config").createDirectories()
+        synced.main.resolve("config/baseline.xml").writeText("<ID>Marked:C.kt:x</ID>\n<ID>Marked:Elsewhere.kt:y</ID>\n")
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "baseline")
+        synced.report(synced.main, ROOT_PROJECT, BASELINED_PROJECT, emptyMap())
+        sync()
+        branchFromHere()
+        synced.main.resolve("app/src/C.kt").writeText(CLEAN)
+
+        synced.main.resolve("config/baseline.xml").writeText("<ID>Marked:Elsewhere.kt:y</ID>\n")
+        val own = said(hook("PreToolUse", GRADLE))
+        synced.main.resolve("config/baseline.xml").writeText("<ID>Marked:C.kt:x</ID>\n")
+        val others = hook("PreToolUse", GRADLE)
+
+        assertThat(own).contains("detekt in that command repeats analyzers")
+        assertThat(others).isEqualTo(NOTHING)
     }
 
     @Test

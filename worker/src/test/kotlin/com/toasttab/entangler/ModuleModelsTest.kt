@@ -117,6 +117,22 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `source sets without a lint model use synced dependencies and the main classpath`() {
+        val checkout = Checkout(""""libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
+
+        val found = checkout.find("src/screenshotTestDebug")!!
+        val entries = found.entries.map { checkout.root.relativize(it).toString() }
+
+        assertThat(entries.take(2)).containsExactly("extra/build/libs/extra.jar", "external/added.jar").inOrder()
+        assertThat(entries).containsAtLeast("external/external.jar", "app/build/classes")
+        assertThat(found.modeled).isFalse()
+        assertThat(found.test).isTrue()
+        assertThat(found.sources.map { checkout.root.relativize(it).toString() }).contains("app/src/screenshotTestDebug")
+        assertThat(checkout.find().modeled).isTrue()
+        assertThat(checkout.find("src/androidTest")).isNull()
+    }
+
+    @Test
     fun `uses class directories when the module was compiled after its jar`() {
         val checkout = Checkout()
         checkout.file("lib/build/classes/META-INF/lib.kotlin_module", COMPILED + 5_000)

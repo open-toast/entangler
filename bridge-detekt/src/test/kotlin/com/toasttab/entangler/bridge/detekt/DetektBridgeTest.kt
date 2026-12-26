@@ -57,6 +57,22 @@ class DetektBridgeTest {
     }
 
     @Test
+    fun `falls back to the classpath if the file compiles there but fails with neighboring sources`() {
+        val bridge = DetektBridge()
+        try {
+            val caller = "package app\n\nfun f() {\n}\n\nfun one(): Any = lib.Api()\n"
+            val beside = listOf(DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nclass Api private constructor()\n"))
+
+            val reply = bridge.analyze(request("shared", directory, jar, caller, beside = beside))
+
+            assertThat(reply.errors).isEmpty()
+            assertThat(reply.issues.map { it.rule }).contains("EmptyFunctionBlock")
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
     fun `concurrent requests sharing a typed setup each get results for their own file`() {
         val bridge = DetektBridge()
         val threads = Executors.newFixedThreadPool(8)

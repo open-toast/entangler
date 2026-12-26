@@ -93,6 +93,17 @@ class LintTest {
     }
 
     @Test
+    fun `reports compile dependencies for sources without a lint model`() {
+        androidLint(project)
+        project.extensions.add("android", Android(LintSettings(null, null)))
+        project.configurations.create("debugScreenshotTestCompileClasspath")
+        project.dependencies.add("debugScreenshotTestCompileClasspath", checkout.child("beside").also { it.configurations.create("default") })
+        checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
+
+        assertThat(checkout.reported().at("lint")["libraries"]).isEqualTo(mapOf("screenshotTest" to listOf("project::beside")))
+    }
+
+    @Test
     fun `distinguishes lint checks from fixes, vital tasks and tasks that only move reports`() {
         androidLint(project)
 

@@ -43,6 +43,7 @@ internal class ModuleClasspath(
     val stamp: String,
     val sources: List<Path>,
     val compiled: Long,
+    val modeled: Boolean,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
@@ -107,6 +108,11 @@ internal class ModuleModels(
         val stamp = "$directory:${coverage.stamp}"
     }
 
+    private class Beyond(
+        val directory: String,
+        val libraries: List<String>
+    )
+
     private data class Sources(
         val worktree: Worktree,
         val module: String,
@@ -128,9 +134,19 @@ internal class ModuleModels(
         resolved.get(Sources(worktree, module, sources)).classpath
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
-        val place = locate(sources.worktree, sources.module, sources.directory)
+        val covering = locate(sources.worktree, sources.module, sources.directory)
+        val beyond = if (covering == null) beyond(sources) else null
+        val place = covering ?: beyond?.let { locate(sources.worktree, sources.module, MAIN) }
         val model = place?.let { known?.model?.takeIf { last -> last.place.stamp == it.stamp } ?: parse(it, sources.module) }
-        return Resolved(model, model?.let { assemble(sources.worktree, sources.module, it, known?.classpath) })
+        return Resolved(model, model?.let { assemble(sources.worktree, sources.module, it, known?.classpath, beyond) })
+    }
+
+    private fun beyond(sources: Sources): Beyond? {
+        val name = sources.directory.removePrefix("src/")
+        val libraries = wiring(sources.worktree).at(sources.module)?.lint?.libraries.orEmpty()
+        return libraries.entries.firstOrNull { (kind, _) ->
+            kind !in MODELED && name.startsWith(kind)
+        }?.let { Beyond(sources.directory, it.value) }
     }
 
     private fun locate(worktree: Worktree, module: String, sources: String): Located? {
@@ -227,7 +243,7 @@ internal class ModuleModels(
         )
     }
 
-    private fun assemble(worktree: Worktree, module: String, model: Model, last: ModuleClasspath?): ModuleClasspath {
+    private fun assemble(worktree: Worktree, module: String, model: Model, last: ModuleClasspath?, beyond: Beyond?): ModuleClasspath {
         val place = model.place
         val offered = model.libraries.map { library -> (library as? Dependency)?.let { offer(worktree, place.root, it.module) } }
         val ownRoot = if (classOutputs(worktree, worktree.root, module).isNotEmpty()) worktree.root else place.root
@@ -240,18 +256,18 @@ internal class ModuleModels(
             )
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val libraries = wiring(worktree).at(module)?.lint?.libraries.orEmpty()
-        val synced = libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
+        val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
         val (projects, jars) = synced.partition { it.startsWith(PROJECT) }
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
         val added = projects.map { it.removePrefix(PROJECT).trim(':').replace(':', '/') }.filter { it !in known && it != module }.distinct()
         val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + jars.map(Path::of).filter { it.exists() }
-        val stamp = "${place.stamp}|$written|${newer.hashCode()}"
+        val stamp = "${place.stamp}|$written|${newer.hashCode()}|${beyond?.directory}"
         val main =
             wiring(worktree).at(module)?.lint?.models.orEmpty().firstNotNullOfOrNull { location ->
                 coverage(place.root.resolve(location))?.main?.takeIf { it.isNotEmpty() }
             }
         val tests = if (place.test) place.coverage.test + place.coverage.fixtures else emptyList()
-        val visible = (main.orEmpty() + place.coverage.main + tests).distinct()
+        val visible = (main.orEmpty() + place.coverage.main + tests + listOfNotNull(beyond?.directory)).distinct()
         if (last?.stamp == stamp) {
             return last
         }
@@ -262,7 +278,7 @@ internal class ModuleModels(
         entries += own
         return ModuleClasspath(
             module,
-            place.test,
+            place.test || beyond != null,
             model.android,
             model.boot,
             entries.toList(),
@@ -274,6 +290,7 @@ internal class ModuleModels(
             stamp,
             visible.map(worktree.root.resolve(module)::resolve),
             compiled,
+            beyond == null,
         )
     }
 
@@ -336,3 +353,5 @@ internal class ModuleModels(
 }
 
 private const val PROJECT = "project:"
+private const val MAIN = "src/main"
+private val MODELED = setOf("main", "test")

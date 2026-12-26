@@ -64,6 +64,9 @@ internal class LintAnalyzer(
                 host.toolchain.built(worktree, check) ?: return Plan.Skip("rules", "no worktree has built $check")
             }
         val classpath = host.classpath(target) { return it }
+        if (!classpath.modeled) {
+            return Plan.Skip("classpath", "the build writes no lint model for ${target.relPath.substringBeforeLast('/')}")
+        }
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")

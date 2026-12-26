@@ -148,6 +148,17 @@ internal fun readBranchChanges(root: Path, tree: TreeState): BranchChanges? {
     return BranchChanges(base, (committed.split(NUL).filter(String::isNotEmpty) + tree.present).distinct())
 }
 
+internal fun readBaselineChanges(root: Path, base: String, baseline: String): Set<String>? {
+    val diff = git(root, listOf("diff", "--unified=0", "--no-renames", base, "--", baseline)) ?: return null
+    return diff.lineSequence()
+        .filter { (it.startsWith("+") || it.startsWith("-")) && !it.startsWith("+++") && !it.startsWith("---") }
+        .flatMap { line -> BASELINE_FILE.findAll(line).map { it.groupValues[1].ifEmpty { it.groupValues[2] }.substringAfterLast('/') } }
+        .toSet()
+}
+
+internal fun readDeleted(root: Path, base: String): List<String>? =
+    git(root, listOf("diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base))?.split(NUL)?.filter(String::isNotEmpty)
+
 /**
  * Check the tree before treating a path as absent. When Git cannot read a blob, `cat-file --batch` can give the same answer
  * as for a missing path.
@@ -235,3 +246,4 @@ private val COMMIT_ID = Regex("[a-f0-9]{40,64}")
 private val COMMIT_MOVES = listOf("commit", "cherry-pick")
 
 private val FIELDS_BEFORE_PATH = mapOf('1' to 8, 'u' to 10, UNTRACKED to 1)
+private val BASELINE_FILE = Regex("""<ID>[^:<]+:([^:<]+):|file="([^"]+)"""")

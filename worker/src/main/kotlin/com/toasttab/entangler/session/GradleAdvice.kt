@@ -6,6 +6,7 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.workspace.BranchChanges
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
@@ -13,13 +14,16 @@ import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.operationUnderWay
+import com.toasttab.entangler.workspace.readBaselineChanges
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readDeleted
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.nio.file.Path
 
 internal class Advice(
     val note: String?,
@@ -87,9 +91,10 @@ internal class GradleAdvice(
         val tree = readTreeState(root)?.takeIf { it.whole } ?: return unchecked("git could not report on the checkout", 0)
         val changes = readBranchChanges(root, tree) ?: return unchecked("the branch has no base to compare with", 0)
         val sources = changes.files.filter { isSource(it) && worktrees.find(root.resolve(it)) != null }
+        val read = changes.files - settled(root, changes).toSet()
         val unable =
             covered.mapValues { (_, analyzers) ->
-                val alsoRead = table.alsoReads(analyzers, changes.files)
+                val alsoRead = table.alsoReads(analyzers, read)
                 val limit = if (analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
                 when {
                     alsoRead != null -> "the branch changes $alsoRead"
@@ -147,6 +152,15 @@ internal class GradleAdvice(
             answering.sumOf { older[it] ?: 0 },
             answered.keys.toList()
         )
+    }
+
+    private fun settled(root: Path, changes: BranchChanges): List<String> {
+        val baselines = changes.files.filter { it.endsWith(".xml") && "baseline" in it.substringAfterLast('/').lowercase() }
+        if (baselines.isEmpty()) {
+            return emptyList()
+        }
+        val touched = (changes.files + readDeleted(root, changes.base).orEmpty()).mapTo(mutableSetOf()) { it.substringAfterLast('/') }
+        return baselines.filter { readBaselineChanges(root, changes.base, it)?.let(touched::containsAll) == true }
     }
 
     private fun unchecked(why: String, files: Int): Review =

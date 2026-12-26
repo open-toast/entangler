@@ -71,7 +71,10 @@ private class LintModel(
 
 private fun ProjectReader.libraries(usual: List<String>, directories: List<String>): Entry? {
     val written = directories.maxOfOrNull { File(File(checkout, it), "module.xml").lastModified() } ?: 0
-    if (written >= project.buildFile.lastModified()) {
+    val stale = written < project.buildFile.lastModified()
+    val held = File(project.projectDir, "src").list().orEmpty()
+    val kinds = UNMODELED.filter { kind -> held.any { it.startsWith(kind) } }
+    if (!stale && kinds.isEmpty()) {
         return null
     }
     val android = project.extensions.findByName("android") != null
@@ -98,8 +101,16 @@ private fun ProjectReader.libraries(usual: List<String>, directories: List<Strin
                 }
             }
             .orEmpty()
-    return entry("main" to jars("CompileClasspath"), "test" to jars("UnitTestCompileClasspath").ifEmpty { jars("TestCompileClasspath") })
+    val reported = entry()
+    if (stale) {
+        reported["main"] = jars("CompileClasspath")
+        reported["test"] = jars("UnitTestCompileClasspath").ifEmpty { jars("TestCompileClasspath") }
+    }
+    kinds.forEach { reported[it] = jars(it.replaceFirstChar(Char::uppercase) + "CompileClasspath") }
+    return reported
 }
+
+private val UNMODELED = listOf("androidTest", "screenshotTest")
 
 private val ARTIFACT_TYPE = Attribute.of("artifactType", String::class.java)
 

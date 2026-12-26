@@ -292,7 +292,7 @@ internal class WiringReader {
             config = source.str("config")?.let(::shared),
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
-            libraries = listOf("main", "test").associateWith { kind -> source.obj("libraries")?.strings(kind).orEmpty() },
+            libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
         )
 
     private fun spotless(source: JsonObject): SpotlessWiring =
