@@ -2,6 +2,8 @@
 
 Real agent sessions do coding tasks on the [to-do app](../regression/todo), once with entangler's hooks and once without, and each session is graded and priced. The question is what entangler changes: runtime, cost, how often the agent runs Gradle, and whether it leaves the build passing.
 
+For the same comparison in a large project of your own, see [project](project/README.md).
+
 Sessions cost model usage. `run.py` stops before a session once `--cap` dollars (default 1000) are recorded in the results file.
 
 ## What a session gets

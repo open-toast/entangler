@@ -1,0 +1,28 @@
+{
+  "base": "<commit every session starts from>",
+  "tasks": "tasks.json",
+  "var": "var",
+  "repeats": 3,
+  "closing": "Write or update unit tests for what you change. The work is done when it would pass CI, which includes detekt with type resolution and lint on the modules you change. Work only in this checkout: do not create another checkout, clone or worktree. Do not search or list the Gradle user home. Do not run instrumented tests, and do not use a device or emulator.",
+  "checks": {
+    "unit_tests": "{module}:test",
+    "spotless": "{module}:spotlessCheck",
+    "detekt": "{module}:detekt",
+    "detekt_typed": "{module}:detektMain",
+    "lint": "{module}:lint"
+  },
+  "callers_compile": "{module}:compileKotlin",
+  "main_checkout": "/path/to/the/repository",
+  "dependency_cache": "~/.gradle/eval-homes/ro",
+  "streams": [
+    {"name": "haiku", "harness": "claude", "model": "<model id>", "worktree": "/path/to/worktree-1", "gradle_home": "~/.gradle/eval-homes/home-1"},
+    {"name": "sol", "harness": "codex", "model": "<model id>", "worktree": "/path/to/worktree-2", "gradle_home": "~/.gradle/eval-homes/home-2",
+     "command": "/path/to/codex's own executable", "home": "~/.codex"}
+  ],
+  "session_cap": 40,
+  "cap": 1500,
+  "timeout": 3600,
+  "flags": [
+    {"pattern": "\\bsome-project-specific-command\\b", "note": "what makes it unrepresentative"}
+  ]
+}

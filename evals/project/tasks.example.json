@@ -1,0 +1,14 @@
+[
+  {
+    "id": "listing-to-flow",
+    "level": "easy",
+    "kind": "coroutines",
+    "modules": [":feature:data"],
+    "compile": [":feature:view"],
+    "prompt": "Convert the two listener functions of ListingRepository from RxJava to Flow, and update what calls them.",
+    "must_match": [["feature/data/src/main", "fun listings\\(\\): Flow<"]],
+    "must_not_match": [["feature/data/src/main/kotlin/ListingRepository.kt", "io\\.reactivex"]],
+    "must_be_gone": [],
+    "tests": ["feature/data/src/test"]
+  }
+]
