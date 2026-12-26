@@ -1,6 +1,6 @@
 """What each hook costs as a harness sees it: the wall time of every event in a session that reads and edits one file.
 
-usage: bench/hooks.py <worktree> [--harness claude|codex] [--rounds 12] [--think-ms 2000] [--files bench/files.txt]
+usage: bench/hooks.py <worktree> [--harness claude|codex] [--rounds 12] [--skip N] [--think-ms 2000] [--files bench/files.txt]
 
 Each round is a new session on the next file of the list. Events travel as the installed hooks of the harness send them. For
 Claude Code that is the launcher for the session start and the prompt, which starts a process in a shell, and the worker's HTTP
@@ -8,10 +8,16 @@ endpoint for the rest. For Codex it is the launcher in a login shell for the ses
 Each event has a pause before it, as an agent has, except the one after an edit, which follows the edit at once.
 
 The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes of
-its own. The first round is left out. A session ends twice: once after a shell command, when the worker has already looked
-through the checkout, and once after a tool call that could have changed a file unseen, when it looks again. The second table
-is the same events, with the same pauses, in a directory that is no checkout, so the worker has nothing to do: what the
-transport alone costs.
+its own. The sessions before the measured ones are left out: one for each file unless --skip says otherwise, so that the worker
+has seen every module before a measured session comes to it. The first time, it reads the module's classpath and builds its
+compiler sessions, which --skip 1 on a worker that was just started measures.
+
+A Claude Code session ends twice: once after a shell command, when the worker has already looked through the checkout, and once
+after a tool call that could have changed a file unseen, when it looks again. Codex sends no event after such a call, so the
+worker looks at every end of a Codex session's turn.
+
+The second table is the same events, with the same pauses, in a directory that is no checkout, so the worker has nothing to do:
+what the transport alone costs.
 """
 import argparse
 import json
@@ -36,6 +42,7 @@ class Claude:
 
     name = "claude"
     reads = True
+    every_call = True
 
     def __init__(self):
         self.url = "http://127.0.0.1:%s/hook/claude" % open(os.path.join(client.HOME, "var", "port")).read().strip()
@@ -66,6 +73,7 @@ class Codex:
 
     name = "codex"
     reads = False
+    every_call = False
 
     def __init__(self):
         self.server = subprocess.Popen([MCP_LAUNCHER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -121,9 +129,12 @@ def session(harness, cwd, path, think, quiet):
         ("After a shell command", harness.tool, shell("PostToolUse", LOOK), True),
         ("Before a shell command that runs Gradle's analyzer tasks", harness.tool, shell("PreToolUse", GRADLE), True),
         ("Stop", harness.tool, {"hook_event_name": "Stop"}, True),
-        ("After a tool call the worker cannot follow", harness.tool, {"hook_event_name": "PostToolUse", **SEARCH}, True),
-        ("Stop after such a call", harness.tool, {"hook_event_name": "Stop"}, True),
     ]
+    if harness.every_call:
+        steps += [
+            ("After a tool call the worker cannot follow", harness.tool, {"hook_event_name": "PostToolUse", **SEARCH}, True),
+            ("Stop after such a call", harness.tool, {"hook_event_name": "Stop"}, True),
+        ]
     measured = []
     try:
         for name, send, event, pause in steps:
@@ -166,6 +177,7 @@ def main():
     parser.add_argument("worktree")
     parser.add_argument("--harness", choices=("claude", "codex"), default="claude")
     parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--skip", type=int)
     parser.add_argument("--think-ms", type=int, default=2000)
     parser.add_argument("--files", default=client.FILES)
     arguments = parser.parse_args()
@@ -177,14 +189,15 @@ def main():
     harness = Claude() if arguments.harness == "claude" else Codex()
     try:
         for title, quiet, cwd in (("Hook", False, worktree), ("Hook with nothing to do", True, "/")):
+            skipped = 1 if quiet else len(files) if arguments.skip is None else arguments.skip
             runs = []
-            for number in range(arguments.rounds + 1):
+            for number in range(skipped + arguments.rounds):
                 path = "/nowhere/A.kt" if quiet else files[number % len(files)]
                 runs.append(session(harness, cwd, path, arguments.think_ms / 1000, quiet))
             time.sleep(1)
-            spent = inside({name for name, _ in runs[1:]})
+            spent = inside({name for name, _ in runs[skipped:]})
             rows, worker = {}, {}
-            for name, measured in runs[1:]:
+            for name, measured in runs[skipped:]:
                 for index, (step, millis) in enumerate(measured):
                     rows.setdefault(step, []).append(millis)
                     worker.setdefault(step, []).append(spent.get(name, [0] * len(measured))[index] if index < len(spent.get(name, [])) else 0)

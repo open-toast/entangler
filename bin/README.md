@@ -72,7 +72,6 @@ Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that 
 |---|---|
 | `-Xms2g -Xmx2g` | A heap that starts at its limit. A heap that shrinks to fit keeps G1 marking |
 | `-XX:MaxMetaspaceSize=1g` | Bounds the analyzers' class metadata |
-| `-XX:G1PeriodicGCInterval=60000` | Lets an idle worker collect |
 | `-XX:G1IHOP=70` on JDK 27, `-XX:InitiatingHeapOccupancyPercent=70` before it, with `-XX:-G1UseAdaptiveIHOP` | Fixes the threshold at which G1 starts marking |
 | `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Keeps the compiler caches' upkeep to two threads |
 | `-XX:+ExitOnOutOfMemoryError` | A worker that runs out of memory exits, and the next session start or prompt starts a new one |

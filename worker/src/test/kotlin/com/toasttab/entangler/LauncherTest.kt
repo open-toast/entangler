@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 
 private const val STOP = """{"hook_event_name":"Stop","session_id":"s"}"""
@@ -60,9 +61,10 @@ class LauncherTest {
         worker.listenUnix(home.resolve("var/run").createDirectories().resolve("worker.sock"))
     }
 
-    private fun run(input: String, vararg words: String): Ran {
+    private fun run(input: String, vararg words: String, environment: Map<String, String> = emptyMap()): Ran {
         val builder = ProcessBuilder(listOf(launcher.toString()) + words).directory(elsewhere.toFile())
         builder.environment().remove("PWD")
+        builder.environment() += environment
         val process = builder.start()
         process.outputStream.use { it.write(input.toByteArray()) }
         val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
@@ -162,6 +164,49 @@ class LauncherTest {
         assertThat(ran.exit).isEqualTo(0)
         assertThat(ran.errors).isEmpty()
         assertThat(commands).containsExactly(listOf("ping"))
+    }
+
+    private fun started(environment: Map<String, String>): List<String> {
+        val words = home.resolve("words")
+        val java = home.resolve("java")
+        Files.writeString(
+            java,
+            """
+            #!/bin/sh
+            case "$*" in
+                *-version*) echo " java.specification.version = 27" >&2 ;;
+                *) printf '%s\n' "$@" >$words ;;
+            esac
+            """.trimIndent() + "\n"
+        )
+        java.toFile().setExecutable(true)
+        Files.createFile(home.resolve("build/dist/lib").createDirectories().resolve("worker.jar"))
+        val answering =
+            thread {
+                while (!Files.exists(words)) {
+                    Thread.sleep(10)
+                }
+                listen()
+            }
+
+        val ran = run("", "start", environment = environment + ("ENTANGLER_JAVA" to java.toString()))
+
+        answering.join()
+        assertThat(ran.errors).isEmpty()
+        assertThat(ran.exit).isEqualTo(0)
+        return Files.readAllLines(words)
+    }
+
+    @Test
+    fun `caller's JVM options come last and override the launcher's`() {
+        val words = started(mapOf("JAVA_OPTS" to "-Dfirst=1", "ENTANGLER_OPTS" to "-Xmx3g"))
+
+        assertThat(words).containsAtLeast("-Xmx2g", "-Dfirst=1", "-Xmx3g", "com.toasttab.entangler.MainKt", "serve", home.toString()).inOrder()
+    }
+
+    @Test
+    fun `worker JVM disables periodic garbage collection`() {
+        assertThat(started(emptyMap()).filter { "PeriodicGC" in it }).isEmpty()
     }
 
     @Test

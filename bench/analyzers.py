@@ -3,13 +3,13 @@
 usage: bench/analyzers.py <file>... [--label NAME] [--warm-up 30] [--paused 6] [--pause-ms 2000]
 
 Every check sends a file with a new trailing comment. Each file is checked once, which is its first check. Then each is checked
---warm-up times back to back, which is not reported: it leaves the worker as one that has been in use for a while, with the
-analyzers' code compiled by the JIT. Then each is checked with a pause before each check, as an agent has, and those are the
-response times. The files are only read. A file's analyzers are the ones its build wires for it, so files of several kinds and
-repositories can be given at once, and the table has a row for each analyzer of each kind of file in each repository. A row
-names its repository by its directory, or by --label when that is given. Restart the worker first for the first check to be the
-one that builds an analyzer's session, and let its own warm-up finish (status shows no jobs under way) before the paused checks
-are meant to stand for a worker that was just started.
+--warm-up times back to back, which is not reported: 30 leaves the worker as one that has been in use for a while, with the
+code those files reach compiled by the JIT, and 2 leaves each file as one a session has just begun to edit. Once the worker's
+own warm-up is over, each file is checked with a pause before each check, as an agent has, and those are the response times.
+The files are only read. A file's analyzers are the ones its build wires for it, so files of several kinds and repositories
+can be given at once, and the table has a row for each analyzer of each kind of file in each repository. A row names its
+repository by its directory, or by --label when that is given. Restart the worker first for the first check to be the one that
+builds an analyzer's session.
 """
 import argparse
 import os
@@ -44,6 +44,8 @@ def main():
         kind = (arguments.label or repository(path), os.path.splitext(path)[1])
         kinds[kind] = kinds.get(kind, 0) + 1
     for into, count, pause in ((first, 1, 0), ({}, arguments.warm_up, 0), (paused, arguments.paused, arguments.pause_ms / 1000)):
+        while into is paused and " 0 jobs under way" not in client.status():
+            time.sleep(0.5)
         for path in paths:
             original = open(path).read()
             kind = (arguments.label or repository(path), os.path.splitext(path)[1])
