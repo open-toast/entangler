@@ -57,9 +57,9 @@ internal class Snapshot(
         return if (believed) Reading.Findings(analysis.findings) else Reading.Unreliable(analysis.findings.size)
     }
 
-    fun introduced(analyzer: String, baseline: Snapshot?, deadline: Duration): Reading {
+    fun introduced(analyzer: String, baseline: Snapshot?, deadline: Duration, alone: Boolean): Reading {
         val now = reading(analyzer, deadline)
-        if (now !is Reading.Findings) {
+        if (now !is Reading.Findings || (!alone && analyzer in ACROSS_FILES)) {
             return now
         }
         return when (val before = baseline?.reading(analyzer, deadline) ?: Reading.Findings(emptyList())) {
@@ -135,7 +135,7 @@ internal class Sessions(
         if (editor === session) {
             return false
         }
-        if (sessions.asMap().values.none { it === editor }) {
+        if (editor.lastEvent < Instant.now() - EDITOR_QUIET) {
             editors.remove(file, editor)
             return false
         }
@@ -185,3 +185,6 @@ internal fun introduced(current: List<Finding>, currentText: String, baseline: L
 
 private const val TYPED = "detekt-tr"
 private const val LINT = "lint"
+
+private val EDITOR_QUIET = Duration.ofMinutes(5)
+private val ACROSS_FILES = setOf(TYPED, LINT)

@@ -121,7 +121,7 @@ internal class GradleAdvice(
         val older = mutableMapOf<String, Int>()
         for ((relPath, now, then) in runs) {
             for (analyzer in asked.filter { it in now.analyses && it !in failed }) {
-                when (val reading = now.introduced(analyzer, then, deadline)) {
+                when (val reading = now.introduced(analyzer, then, deadline, sources.size == 1)) {
                     Reading.Pending -> failed[analyzer] = "$analyzer did not finish in time"
 
                     is Reading.Unreliable -> failed[analyzer] = "$analyzer could not check $relPath"

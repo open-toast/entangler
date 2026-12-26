@@ -42,6 +42,8 @@ private const val PROPOSAL =
 private const val OTHER = "app/src/B.kt"
 private const val MARKED = "class B {\n    val b = name!!\n}\n"
 private const val CLEAN = "class C\n"
+private const val CALLER = "class B {\n    fun use() {\n        ignored()\n    }\n}\n"
+private const val CALLER_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$OTHER","old_string":"a","new_string":"b"}"""
 private const val BROKEN = "class A {\n    val old = name!!\n    broken\n}\n"
 private const val SHELL = ""","tool_name":"Bash","tool_input":{"command":"python3 rewrite.py"}"""
 private const val SEARCH = ""","tool_name":"Grep","tool_input":{"pattern":"name"}"""
@@ -90,6 +92,29 @@ private class Marked(
         }
 }
 
+private class Typed(
+    private val wirings: Wirings
+) : Analyzer {
+    override val id = "detekt-tr"
+
+    @Volatile
+    var on = false
+
+    override fun plan(target: Target): Plan =
+        if (!on || wirings.of(target.worktree).models.isEmpty()) {
+            Plan.NotApplicable
+        } else {
+            Plan.Run("typed", null, null) {
+                Verdict(
+                    Outcome.OK,
+                    target.content.lines().mapIndexedNotNull { index, line ->
+                        if ("ignored()" in line) Finding("detekt-tr", "Ignored", "ignores what the call returns", index + 1, 1) else null
+                    }
+                )
+            }
+        }
+}
+
 class GuidanceTest {
     private val synced = SyncedRepository()
     private val home = synced.home
@@ -98,9 +123,10 @@ class GuidanceTest {
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "10000"))
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, _ -> }
     private val marked = Marked(wirings)
+    private val typed = Typed(wirings)
     private val scheduler =
         Scheduler(
-            analyzers = listOf(marked),
+            analyzers = listOf(marked, typed),
             cache = ResultCache(100),
             warmUpRuns = 0,
             stats = stats,
@@ -352,6 +378,36 @@ class GuidanceTest {
         hook("PostToolUse", EDIT, session = "other")
 
         assertThat(hook("Stop")).doesNotContain("detekt Marked")
+    }
+
+    @Test
+    fun `hides existing typed findings while the file is the session's only change`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+
+        synced.main.resolve(OTHER).writeText("$CALLER\n")
+        hook("PostToolUse", CALLER_EDIT)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports a typed finding in a second changed file even if its previous contents show it too`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+        synced.main.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", EDIT)
+
+        synced.main.resolve(OTHER).writeText("$CALLER\n")
+        hook("PostToolUse", CALLER_EDIT)
+
+        assertThat(parseObject(hook("Stop"))!!.str("reason")).contains("$OTHER\n  3:1 detekt-tr Ignored")
     }
 
     @Test
