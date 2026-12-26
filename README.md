@@ -1,10 +1,10 @@
 # entangler
 
-Tells an AI coding agent which static-analysis failures its edit introduces, while it is editing. A background process runs the repository's own analyzers, and Claude Code and Codex hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
+Tells an AI coding agent which static analysis failures its edit introduces while it is editing. A background process runs the repository's analyzers, and harness hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
-Status: demo. Tried on largeapp and on this repository.
+Status: beta. Works on modern library versions but depends on their internals.
 
 ## Install
 
