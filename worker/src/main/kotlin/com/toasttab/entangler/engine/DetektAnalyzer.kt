@@ -119,11 +119,11 @@ internal class DetektAnalyzer(
             host.differing(target.worktree)
                 .filter { file -> file.endsWith(".kt") && MAIN_SOURCES in file && classpath.uses.any { file.startsWith("$it/") } }
                 .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
-        return (beside + used)
-            .distinctBy { it.first }
-            .sortedByDescending { it.second }
+        val newest = (beside + used).distinctBy { it.first }.sortedByDescending { it.second }.map { it.first }
+        return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
+            .distinct()
             .take(MAX_BESIDE)
-            .mapNotNull { (file, _) -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
+            .mapNotNull { file -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
             .sortedBy { it.relPath }
     }
 
