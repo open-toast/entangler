@@ -56,6 +56,18 @@ private fun androidLint(project: Project) {
     tasks.register("lint", AndroidLintGlobalTask::class.java) { it.dependsOn("lintRelease") }
 }
 
+private val FOLLOWED =
+    mapOf(
+        "lintRelease" to listOf("Release"),
+        "lintReportRelease" to listOf("Release"),
+        "lintAnalyzeRelease" to listOf("Release"),
+        "lintDebug" to listOf("Debug"),
+        "lintReportDebug" to listOf("Debug"),
+        "lintAnalyzeDebug" to listOf("Debug"),
+        "lintTextDebug" to listOf("Debug"),
+        "lint" to listOf("Release")
+    )
+
 private const val POM =
     """<project><modelVersion>4.0.0</modelVersion><groupId>lib</groupId><artifactId>added</artifactId><version>1</version></project>"""
 
@@ -82,7 +94,8 @@ class LintTest {
                 "config" to "lint.xml",
                 "baseline" to "lint-baseline.xml",
                 "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug"),
-                "libraries" to null
+                "libraries" to null,
+                "variants" to FOLLOWED
             )
         )
     }
@@ -174,6 +187,19 @@ class LintTest {
             "lintAnalyzeRelease",
             "lintTextDebug"
         )
+    }
+
+    @Test
+    fun `reports a lint-only task with the variants it checks`() {
+        androidLint(project)
+        project.tasks.register("lintAll") { it.dependsOn("lintDebug", "lintReportRelease") }
+        project.tasks.register("verify") { it.dependsOn("lintAll") }
+
+        val variants = checkout.reported().at("lint")["variants"] as Map<*, *>
+
+        assertThat(variants).containsAtLeastEntriesIn(FOLLOWED)
+        assertThat(variants["lintAll"] as List<*>).containsExactly("Debug", "Release")
+        assertThat(variants["verify"] as List<*>).containsExactly("Debug", "Release")
     }
 
     @Test

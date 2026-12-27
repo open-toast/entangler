@@ -83,21 +83,32 @@ internal class LintAnalyzer(
                 host.toolchain.built(worktree, check) ?: return Plan.Skip("rules", "no worktree has built $check")
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
-        val classpath = if (kind == Kind.KOTLIN) host.classpath(target) { return it } else uncompiled(target, owner.dir, groovy) { return it }
+        val classpaths =
+            if (kind == Kind.KOTLIN) host.classpaths(target) { return it } else listOf(uncompiled(target, owner.dir, groovy) { return it })
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
         val toolClasspath = disk.jars(tool) + groovy + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge) + groovy)
-        val loaded = checks + classpath.checks
         val beside = if (kind == Kind.VALUES) translations(worktree.root, target.relPath) else emptyList()
-        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, beside)
         val catalog = worktree.root.resolve(CATALOG).takeIf { kind == Kind.SCRIPT }
-        val settings =
-            loaded + listOf(config, baseline, catalog) + (directoryConfigs(target) + beside).map { worktree.root.resolve(it) }
-        val fingerprint = listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
-        return Plan.Run(fingerprint, "$id:${environment(inputs)}", "$id:${classpath.origin}") { analyze(inputs) }
+        val runs =
+            classpaths.map { classpath ->
+                val loaded = checks + classpath.checks
+                val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, beside)
+                val settings =
+                    loaded + listOf(config, baseline, catalog) + (directoryConfigs(target) + beside).map { worktree.root.resolve(it) }
+                inputs to listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
+            }
+        val first = runs.first().first
+        return Plan.Run(runs.joinToString("+") { it.second }, "$id:${environment(first)}", "$id:${first.classpath.origin}") {
+            together(runs.map { analyze(it.first) })
+        }
     }
+
+    private fun together(verdicts: List<Verdict>): Verdict =
+        verdicts.firstOrNull { it.outcome != Outcome.OK }
+            ?: Verdict(Outcome.OK, verdicts.flatMap { it.findings }.distinct(), cold = verdicts.any { it.cold })
 
     private inline fun uncompiled(target: Target, module: String, groovy: List<Path>, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
         if (module.isEmpty()) {

@@ -13,11 +13,18 @@ import java.net.URI
 private const val LINT_TASKS = "com.android.build.gradle.internal.lint."
 private val ANALYZING = setOf("AndroidLintTask", "AndroidLintTextOutputTask", "AndroidLintGlobalTask", "AndroidLintAnalysisTask")
 private val REWRITING = listOf("lintFix", "updateLintBaseline")
+private const val ANALYSIS = "lintAnalyze"
 
 internal class Lint(
     val model: Entry,
-    val usual: List<String>
-)
+    val usual: List<String>,
+    val variants: List<String>
+) {
+    fun followed(graph: TaskGraph): Map<String, List<String>> =
+        graph.tasks.filterValues { it == listOf("lint") }.keys.associateWith { task ->
+            graph.leaves(task).flatMap { leaf -> if (leaf == "lint") usual else variants.filter { leaf.contains(it) } }.distinct()
+        }.filterValues { it.isNotEmpty() }
+}
 
 internal fun ProjectReader.lint(): Lint? {
     val lintTypes = types.filter { (name, type) -> type.startsWith(LINT_TASKS) && "Vital" !in name }
@@ -62,7 +69,8 @@ internal fun ProjectReader.lint(): Lint? {
             "libraries" to libraries(variants, kinds, directories),
             "groovy" to GROOVY
         ),
-        usual
+        usual,
+        lintTypes.filterValues { it.endsWith(".AndroidLintAnalysisTask") }.keys.map { it.removePrefix(ANALYSIS) }.filter { it.isNotEmpty() }
     )
 }
 

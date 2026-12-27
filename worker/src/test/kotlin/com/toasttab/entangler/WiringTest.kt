@@ -214,6 +214,18 @@ class WiringTest {
     }
 
     @Test
+    fun `marks a project outdated if its build script changed after the build wrote its lint model`() {
+        val reason = "" to "app/build.gradle was written again after a build made its lint model"
+
+        fun outdated(model: Long, script: Long) =
+            Synced(written = mapOf("app/build/model/debug/module.xml" to model, "app/build.gradle" to script)).wiring.outdated(SOURCE, "app")
+
+        assertThat(outdated(model = 5, script = 9)).containsExactly(reason)
+        assertThat(outdated(model = 5, script = 1)).isEmpty()
+        assertThat(outdated(model = 1, script = 9)).isEmpty()
+    }
+
+    @Test
     fun `marks a file as outdated if its source set was missing at sync time`() {
         val before = Synced(BUILD.replace(""""path": ":app",""", """"path": ":app", "sets": ["main", "test"],""")).wiring
 

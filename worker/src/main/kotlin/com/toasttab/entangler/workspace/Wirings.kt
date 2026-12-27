@@ -81,6 +81,7 @@ internal class Wirings(
     private val failures = ConcurrentHashMap<String, Failure>()
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
+    private val preferred = ConcurrentHashMap<Path, List<String>>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
 
     fun of(worktree: Worktree): Wiring =
@@ -90,6 +91,19 @@ internal class Wirings(
         val module = worktree.moduleOf(relPath)
         of(worktree).outdated(relPath, module).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
     }
+
+    fun prefer(worktree: Worktree, tasks: Collection<String>, files: List<String>) {
+        val wiring = of(worktree)
+        val variants = files.mapNotNull {
+            wiring.owner(it)?.lint
+        }.distinct().flatMap { lint -> tasks.flatMap { lint.variants[it].orEmpty() } }.distinct()
+        if (variants.isNotEmpty()) {
+            preferred.merge(worktree.root, variants) { before, asked -> (before + asked).distinct() }
+        }
+    }
+
+    fun preferred(worktree: Worktree): List<String> =
+        preferred[worktree.root].orEmpty()
 
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         of(worktree).outdated(relPath, worktree.moduleOf(relPath)).firstNotNullOfOrNull { (build, _) ->

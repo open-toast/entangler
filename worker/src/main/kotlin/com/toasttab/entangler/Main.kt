@@ -63,7 +63,7 @@ internal class Worker(
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
-    private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::of)
+    private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val detektLoaders = Loaders(DetektProtocol::class.java, "com.toasttab.entangler.bridge.detekt.DetektBridge")
     private val cache = ResultCache(RESULTS_IN_MEMORY)

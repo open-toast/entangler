@@ -140,8 +140,10 @@ internal class DetektAnalyzer(
         if (!synced || !classpath.modeled) {
             return null
         }
-        val read = (classpath.uses + classpath.module).map { "$it/" }
-        return Vouching(host.differing(worktree).any { file -> !file.endsWith(KOTLIN) && read.any(file::startsWith) })
+        val modules = classpath.uses + classpath.module
+        val read = modules.map { "$it/" }
+        val changed = host.differing(worktree).any { file -> !file.endsWith(KOTLIN) && read.any(file::startsWith) }
+        return Vouching(changed || modules.any { host.generatedFrom(worktree.root.resolve(it)) > classpath.compiled })
     }
 
     private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
@@ -179,7 +181,8 @@ internal class DetektAnalyzer(
         val shown =
             reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(BREAKS, " ").take(ERROR_LENGTH)}" }
-        val told = inputs.vouching?.let { compilerFindings(reply.errors, it.generating) }.orEmpty()
+        val steady = classpath != null && host.steady(target, classpath)
+        val told = inputs.vouching?.takeIf { steady }?.let { compilerFindings(reply.errors, it.generating) }.orEmpty()
         return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
     }
 }

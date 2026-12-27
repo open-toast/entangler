@@ -199,6 +199,7 @@ internal class Guidance(
     private fun gather(session: Session, deadline: Duration, record: Record): List<Told> {
         val fresh = mutableListOf<Told>()
         val alone = alone(session)
+        val unsettled = session.checkouts.values.any { it.survey != null }
         for (state in session.files.values.filter { it.edited }) {
             val current = state.current ?: continue
             val lines by lazy { current.content.lines() }
@@ -217,7 +218,7 @@ internal class Guidance(
                     Reading.Pending -> Unit
                 }
             }
-            val room = current.untold.subList(0, minOf(current.untold.size, MAX_TOLD - fresh.size))
+            val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {
                 refresh(state)
                 continue
@@ -226,7 +227,7 @@ internal class Guidance(
                 state.delivered += key
                 fresh += told(state, finding)
             }
-            room.clear()
+            current.untold -= room.toSet()
             record.later += current.untold.size
         }
         return fresh
@@ -373,3 +374,5 @@ internal class Guidance(
 }
 
 private val HEARD_WITHIN = Duration.ofSeconds(4)
+
+private const val COMPILER = "kotlin"

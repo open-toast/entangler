@@ -109,6 +109,7 @@ internal class LintWiring(
     val baseline: String?,
     val models: List<String>,
     val libraries: Map<String, List<String>>,
+    val variants: Map<String, List<String>>,
     val groovy: List<String>
 )
 
@@ -296,6 +297,7 @@ internal class WiringReader {
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
             libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
+            variants = source.obj("variants")?.let { reported -> reported.keys.associateWith { shared(reported.strings(it)) } }.orEmpty(),
             groovy = shared(source.strings("groovy")),
         )
 
@@ -476,6 +478,12 @@ internal class Wiring(
         if (owner != null && owner.scriptHash != hashOf(owner)) {
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
         }
+        if (owner?.script != null && owner.lint != null) {
+            val script = modified(owner.script)
+            if (owner.lint.models.any { modified("$it/$MODEL_MARKER").let { written -> written > owner.synced && script > written } }) {
+                reasons += owner.build to "${owner.script} was written again after a build made its lint model"
+            }
+        }
         val set = owner?.let { sourceSet(relPath, it.dir) }
         if (owner?.sets != null && set != null && set !in owner.sets) {
             reasons += owner.build to "${owner.dir}/src/$set was added since it was synced"
@@ -556,3 +564,5 @@ private val LINT_ALSO_READS = listOf(".java", ".xml", ".toml", ".gradle", ".grad
 
 internal fun sourceSet(relPath: String, dir: String): String? =
     relPath.removePrefix(if (dir.isEmpty()) "" else "$dir/").split('/').takeIf { it.size > 2 && it.first() == "src" }?.get(1)
+
+internal const val MODEL_MARKER = "module.xml"

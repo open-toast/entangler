@@ -20,7 +20,7 @@ import kotlin.io.path.writeText
 private const val MODEL =
     """{
   "projects": [
-    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures"]}},
+    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
      "lint": {"models": ["lib/build/model/debug"]}},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]},
@@ -42,7 +42,8 @@ private class Checkout(
             .replace("SHIPPED", shipped.toString())
     val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
-    val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run) { wiring }
+    var preferred = emptyList<String>()
+    val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
 
     init {
         model(
@@ -226,6 +227,29 @@ class ModuleModelsTest {
         checkout.file("app/build/classes/META-INF/app.kotlin_module", COMPILED + 9_000)
 
         assertThat(checkout.find().identity).isNotEqualTo(before.identity)
+    }
+
+    @Test
+    fun `lints sources for each requested variant using its lint model when available`() {
+        val checkout = Checkout()
+        val models = checkout.root.resolve("app/build/model")
+
+        fun asked(vararg variants: String): List<Path> {
+            checkout.preferred = variants.toList()
+            return checkout.models.asked(checkout.worktree, "app", "src/main").map { it.origin }
+        }
+        val unwritten = asked("Release")
+        checkout.model(
+            "release",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin:src/release/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>""",
+        )
+
+        assertThat(unwritten).containsExactly(models.resolve("debug"))
+        assertThat(asked("Release")).containsExactly(models.resolve("release"))
+        assertThat(asked("Debug", "Release", "Staging")).containsExactly(models.resolve("debug"), models.resolve("release")).inOrder()
+        assertThat(asked()).isEmpty()
+        assertThat(checkout.find().origin).isEqualTo(models.resolve("debug"))
     }
 
     @Test

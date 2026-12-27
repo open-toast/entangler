@@ -96,6 +96,7 @@ internal class GradleAdvice(
         val tree = readTreeState(root)?.takeIf { it.whole } ?: return unchecked("git could not report on the checkout", 0)
         val changes = readBranchChanges(root, tree) ?: return unchecked("the branch has no base to compare with", 0)
         val sources = changes.files.filter { isSource(it) && worktrees.find(root.resolve(it)) != null }
+        wirings.prefer(worktree, covered.filterValues { LINT in it }.keys, sources)
         val read = changes.files - settled(root, changes).toSet()
         val unable =
             covered.mapValues { (_, analyzers) ->
@@ -181,3 +182,4 @@ private const val NOT_SYNCED = "a build is not synced as the checkout is now"
 private const val MAX_REVIEWED = 400
 private const val MAX_REVIEWED_COMPILING = 40
 private val COMPILING = setOf("detekt-tr", "lint")
+private const val LINT = "lint"

@@ -42,6 +42,7 @@ internal class ProjectReader(
         val buf = buf()
         val graph = TaskGraph(this)
         detektTasks.forEach { it["checked"] = it["name"] in graph.checked }
+        lint?.let { it.model["variants"] = it.followed(graph) }
         val reported =
             entry(
                 "path" to project.path,
