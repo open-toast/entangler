@@ -12,6 +12,8 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -36,6 +38,9 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
 
         - once the branch introduces nothing, the agent is told the tasks were not needed;
 
+        - a layout a shell command wrote is told with what lint says of it, a command that asks Gradle for lint is told the same,
+          and once the layout is deleted that the task was not needed;
+
         - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
 
         - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
@@ -45,7 +50,7 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
 
     override fun run() {
         val status =
-            withTodo(telling = true, scratch = listOf(Scratch.RELATIVE)) { prepared ->
+            withTodo(telling = true, scratch = listOf(Scratch.RELATIVE, Scratch.LAYOUT_RELATIVE)) { prepared ->
                 val worker = prepared.worker
                 val id = "regression-${Instant.now().toEpochMilli()}"
                 val replay =
@@ -64,6 +69,7 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
                 replay.problems()
                 replay.gradleTasks()
                 replay.clean()
+                replay.layout()
                 replay.unformatted()
                 replay.stop()
             }
@@ -88,6 +94,8 @@ internal class Replay(
         "cd $worktree && ./gradlew ${Scratch.CHECK_TASKS.joinToString(" ") { "${Scratch.MODULE}:$it" }} " +
             "${Scratch.MODULE}:testDebugUnitTest 2>&1 | tail -5"
     private val apply = "cd $worktree && ./gradlew ${Scratch.MODULE}:${Scratch.FORMAT_TASK}"
+    private val layout = worktree.resolve(Scratch.LAYOUT_RELATIVE)
+    private val lint = "cd $worktree && ./gradlew ${Scratch.MODULE}:${Scratch.LINT_TASK} 2>&1 | tail -5"
 
     fun start() {
         val standing = session.hook("SessionStart")
@@ -146,6 +154,29 @@ internal class Replay(
         checks.expect(passed, "the check command prints no problem in it", lines(analyses))
     }
 
+    fun layout() {
+        layout.parent.createDirectories()
+        shell(layout, Scratch.LAYOUT_RELATIVE, Scratch.LAYOUT_PROBLEMS)
+        val rules = Scratch.LAYOUT_RULES
+        val told = lookUntil(Duration.ofSeconds(PROBLEMS_SECONDS)) { text -> rules.all { it in text } }
+        val later = "a later shell command is told what lint says of a layout a shell command wrote"
+        checks.expect(Scratch.LAYOUT_RELATIVE in told && rules.all { it in told }, later, told)
+        val answer = session.hook("PreToolUse", lint)
+        val found = answer.effect == Effect.TOLD && Scratch.LINT_TASK in answer.text && rules.all { it in answer.text }
+        checks.expect(found, "a command that asks Gradle for ${Scratch.LINT_TASK} is told what lint finds in the layout", answer)
+        val remove = "cd $worktree && rm ${Scratch.LAYOUT_RELATIVE}"
+        session.hook("PreToolUse", remove)
+        layout.deleteIfExists()
+        session.hook("PostToolUse", remove)
+        val after = session.hook("PreToolUse", lint)
+        val unneeded = "found no problems" in after.text && "the 1 source file this branch changes" in after.text
+        checks.expect(
+            after.effect == Effect.TOLD && unneeded,
+            "once the layout is deleted the agent is told ${Scratch.LINT_TASK} was not needed",
+            after
+        )
+    }
+
     fun unformatted() {
         shell(Scratch.UNFORMATTED)
         val told = lookUntil(Duration.ofSeconds(UNFORMATTED_SECONDS)) { SPOTLESS_FORMAT in it }
@@ -170,14 +201,18 @@ internal class Replay(
         checks.expect(stop.effect != Effect.BLOCKED, "a stop is not blocked once the file is clean", stop.text)
         checks.expect(session.intervened.isEmpty(), "no reply refused or changed a command", session.intervened)
         val verdicts = events().filter { it.has("tasks") }.map { it.child("tasks").text("verdict").orEmpty() }.sorted()
-        val what = "the event log records what the analyzers found at each of the five requests"
+        val what = "the event log records what the analyzers found at each of the seven requests"
         checks.expect(verdicts == VERDICTS, what, verdicts)
     }
 
     private fun shell(content: String) {
-        val command = "cd $worktree && python3 - <<'PY'\nopen('${Scratch.RELATIVE}', 'w').write(...)\nPY"
+        shell(path, Scratch.RELATIVE, content)
+    }
+
+    private fun shell(file: Path, relative: String, content: String) {
+        val command = "cd $worktree && python3 - <<'PY'\nopen('$relative', 'w').write(...)\nPY"
         session.hook("PreToolUse", command)
-        path.writeText(content)
+        file.writeText(content)
         session.hook("PostToolUse", command)
     }
 
@@ -202,7 +237,7 @@ internal class Replay(
         analyses.values.joinToString("\n") { it.line }
 }
 
-private val VERDICTS = List(2) { "nothing found" } + List(3) { "problems found" }
+private val VERDICTS = List(3) { "nothing found" } + List(4) { "problems found" }
 private const val SPOTLESS_FORMAT = " spotless format: "
 private const val CONFLICT_LOOKS = 4
 private const val PROBLEMS_SECONDS = 60L

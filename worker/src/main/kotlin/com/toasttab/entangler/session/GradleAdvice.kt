@@ -4,6 +4,7 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.engine.configurations
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.BranchChanges
@@ -15,6 +16,7 @@ import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.isResource
 import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readBaselineChanges
@@ -26,6 +28,7 @@ import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.nio.file.Files
 import java.nio.file.Path
 
 internal class Advice(
@@ -127,12 +130,22 @@ internal class GradleAdvice(
             }
             return unchecked(NOT_SYNCED, sources.size)
         }
-        val runs =
+        val changed =
             sources.map { relPath ->
                 val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
                 val then = before[relPath]?.let { Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started)) }
                 Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started)), then)
             }
+        val left =
+            if (LINT in asked) {
+                leftBehind(root, changes).filter { it !in sources }.map { relPath ->
+                    val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
+                    Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), listOf(LINT))), null)
+                }
+            } else {
+                emptyList()
+            }
+        val runs = changed + left
         val deadline = monotonic() + settings.taskWait
         val failed = mutableMapOf<String, String>()
         val findings = mutableListOf<Pair<String, Told>>()
@@ -165,6 +178,9 @@ internal class GradleAdvice(
             answered.keys.toList()
         )
     }
+
+    private fun leftBehind(root: Path, changes: BranchChanges): List<String> =
+        readDeleted(root, changes.base).orEmpty().filter(::isResource).flatMap { configurations(root, it, Files::exists) }.distinct()
 
     private fun settled(root: Path, changes: BranchChanges): List<String> {
         val baselines = changes.files.filter { it.endsWith(".xml") && "baseline" in it.substringAfterLast('/').lowercase() }

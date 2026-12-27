@@ -23,8 +23,11 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         runs the module's tasks for those three through Gradle, and reads the reports they write. Holds when, for the scratch file
         and for every other Kotlin file of the module's main sources, each analyzer of the worker reports the same rules at the
         same places as the task that runs that analyzer, and when the scratch file's three problems are among them. The build's
-        lint also checks test sources, so the same holds for lint on a second scratch file among the module's tests. Then holds
-        when the worker's format command leaves an unformatted scratch file as the module's Spotless task leaves it.
+        lint also checks test sources, so the same holds for lint on a second scratch file among the module's tests. Lint checks
+        resources too, so it also holds for lint on every XML resource of the module's main sources, which are three scratch
+        layouts: one with three problems, the same layout for a wide screen with none, and one for a wide screen alone, which is
+        a problem. Then holds when the worker's format command leaves an unformatted scratch file as the module's Spotless task
+        leaves it.
 
         Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs
         an Android SDK, and takes as long as those Gradle tasks do.
@@ -32,7 +35,7 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
 
     override fun run() {
         val status =
-            withTodo(telling = false, scratch = listOf(Scratch.RELATIVE, TEST_RELATIVE)) { prepared ->
+            withTodo(telling = false, scratch = listOf(Scratch.RELATIVE, TEST_RELATIVE) + Scratch.LAYOUTS.keys) { prepared ->
                 val worktree = prepared.worktree
                 val testPath = worktree.resolve(TEST_RELATIVE)
                 val launch = { words: List<String> -> prepared.worker.launcher(*words.toTypedArray()) }
@@ -40,8 +43,12 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
                 worktree.resolve(Scratch.RELATIVE).writeText(Scratch.TYPED_PROBLEMS)
                 testPath.parent.createDirectories()
                 testPath.writeText(Scratch.PROBLEMS.replace(Scratch.NAME, TEST_NAME))
+                Scratch.LAYOUTS.forEach { (layout, content) ->
+                    worktree.resolve(layout).also { it.parent.createDirectories() }.writeText(content)
+                }
                 comparison.analyzers()
                 testPath.deleteExisting()
+                Scratch.LAYOUTS.keys.forEach { worktree.resolve(it).deleteExisting() }
                 comparison.format()
             }
         throw ProgramResult(status)
@@ -56,7 +63,8 @@ internal class GradleComparison(
 ) {
     fun analyzers() {
         val module = worktree.resolve(MODULE_DIRECTORY)
-        val sources = kotlinSources(module.resolve("src/main"))
+        val sources = files(module.resolve("src/main"), ".kt")
+        val resources = files(module.resolve("src/main/res"), ".xml")
         val written = TASKS.mapValues { (_, task) -> module.resolve(task.report) }
         written.values.forEach { it.deleteIfExists() }
         val printed = gradle(TASKS.values.map { it.name })
@@ -67,31 +75,49 @@ internal class GradleComparison(
             }
         }
         val script = module.resolve(BUILD_SCRIPT)
-        val files = sources + listOf(worktree.resolve(TEST_RELATIVE), script)
+        val files = sources + listOf(worktree.resolve(TEST_RELATIVE), script) + resources
         val said = checked(launcher(listOf("check") + files.map { it.toString() }))
         for ((analyzer, byFile) in reports) {
-            val differing =
-                sources.map { worktree.relativize(it).toString() }.mapNotNull { relative ->
-                    val analysis = said[relative]?.get(analyzer) ?: MISSING
-                    val expected = byFile[relative].orEmpty()
-                    "$relative: ${compared(analysis, expected)}".takeIf { analysis.outcome != "OK" || analysis.findings != expected }
-                }
             val task = TASKS.getValue(analyzer).name
             val what = "$analyzer reports what Gradle's $task does in each of the module's ${sources.size} files"
-            checks.expect(differing.isEmpty(), what, differing.joinToString("\n"))
+            val unlike = differing(sources, said, analyzer, byFile)
+            checks.expect(unlike.isEmpty(), what, unlike.joinToString("\n"))
         }
         val relative = worktree.relativize(script).toString()
         val analysis = said[relative]?.get("lint") ?: MISSING
         val expected = reports["lint"]?.get(relative).orEmpty()
         val what = "lint reports what Gradle's ${TASKS.getValue("lint").name} does in the module's build script"
         checks.expect(analysis.outcome == "OK" && analysis.findings == expected, what, compared(analysis, expected))
+        reports["lint"]?.let { byFile ->
+            val unlike = differing(resources, said, "lint", byFile)
+            val each = "lint reports what Gradle's ${TASKS.getValue("lint").name} does in each of the module's ${resources.size} resource files"
+            checks.expect(unlike.isEmpty(), each, unlike.joinToString("\n"))
+        }
         for ((analyzer, rule) in PLANTED) {
             val both = both(reports, said, analyzer, Scratch.RELATIVE, rule)
             checks.expect(both.all { it }, "and both report $rule in the scratch file", both)
         }
         val both = both(reports, said, "lint", TEST_RELATIVE, Scratch.LINT_RULE)
         checks.expect(both.all { it }, "and both report ${Scratch.LINT_RULE} in the scratch file among the tests", both)
+        for ((layout, rules) in Scratch.LAYOUT_PLANTED) {
+            for (rule in rules) {
+                val inLayout = both(reports, said, "lint", layout, rule)
+                checks.expect(inLayout.all { it }, "and both report $rule in ${layout.substringAfter("/res/")}", inLayout)
+            }
+        }
     }
+
+    private fun differing(
+        files: List<Path>,
+        said: Map<String, Map<String, Analysis>>,
+        analyzer: String,
+        byFile: Map<String, Set<Finding>>,
+    ): List<String> =
+        files.map { worktree.relativize(it).toString() }.mapNotNull { relative ->
+            val analysis = said[relative]?.get(analyzer) ?: MISSING
+            val expected = byFile[relative].orEmpty()
+            "$relative: ${compared(analysis, expected)}".takeIf { analysis.outcome != "OK" || analysis.findings != expected }
+        }
 
     fun format() {
         val path = worktree.resolve(Scratch.RELATIVE)
@@ -115,9 +141,9 @@ internal fun gradle(worktree: Path, tasks: List<String>): String =
         .output
         .takeLast(GRADLE_OUTPUT_KEPT)
 
-private fun kotlinSources(directory: Path): List<Path> =
+private fun files(directory: Path, suffix: String): List<Path> =
     Files.walk(directory).use { paths ->
-        paths.filter { it.isRegularFile() && it.toString().endsWith(".kt") }.toList()
+        paths.filter { it.isRegularFile() && it.toString().endsWith(suffix) }.toList()
     }.sortedBy { it.toString() }
 
 private fun compared(analysis: Analysis, expected: Set<Finding>): String =

@@ -87,7 +87,10 @@ class WordingTest {
         assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("the Gradle tasks detekt, lint check each source file")
         assertThat(
             wording.standing(listOf("detekt", "lint"), true)
-        ).contains("After changing Java or another resource file, such as a layout, run its task.")
+        ).contains(
+            "lint here reads Kotlin files, a module's own build scripts and its XML resources, such as layouts, drawables and " +
+                "strings.xml. After changing Java, an Android manifest or a resource file that is not XML, such as an image, run its task."
+        )
         assertThat(wording.standing(listOf("detekt"), false)).contains("'/opt/my tools/bin/entangle' check <file>...")
         assertThat(wording.standing(listOf("detekt"), false)).doesNotContain("lint")
     }

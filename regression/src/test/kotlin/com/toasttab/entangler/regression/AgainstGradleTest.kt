@@ -20,6 +20,13 @@ private val SAFE_CALL = Finding("UnnecessarySafeCall", 6, 42)
 private val NEW_API = Finding("NewApi", 4, 38)
 private val OLD_DEPENDENCY = Finding("GradleDependency", 12, 5)
 private val MAGIC = Finding("MagicNumber", 9, 20)
+private const val LAYOUT = "app/src/main/res/layout/entangler_regression.xml"
+private const val WIDE = "app/src/main/res/layout-land/entangler_regression.xml"
+private const val ALONE = "app/src/main/res/layout-land/entangler_regression_alone.xml"
+private val UNDESCRIBED = Finding("ContentDescription", 7, 6)
+private val TWICE = Finding("DuplicateIds", 13, 9)
+private val HARDCODED = Finding("HardcodedText", 17, 9)
+private val NO_DEFAULT = Finding("MissingDefaultResource", 2, 2)
 private val REPORTS =
     mapOf(
         "detekt" to "build/reports/detekt/detekt.xml",
@@ -30,7 +37,14 @@ private val FOUND =
     mapOf(
         "detekt" to mapOf(SCRATCH to setOf(UNDOCUMENTED)),
         "detekt-tr" to mapOf(SCRATCH to setOf(UNDOCUMENTED, SAFE_CALL)),
-        "lint" to mapOf(SCRATCH to setOf(NEW_API), TEST_SCRATCH to setOf(NEW_API), SCRIPT to setOf(OLD_DEPENDENCY)),
+        "lint" to
+            mapOf(
+                SCRATCH to setOf(NEW_API),
+                TEST_SCRATCH to setOf(NEW_API),
+                SCRIPT to setOf(OLD_DEPENDENCY),
+                LAYOUT to setOf(UNDESCRIBED, TWICE, HARDCODED),
+                ALONE to setOf(NO_DEFAULT),
+            ),
     )
 private val HELD =
     listOf(
@@ -41,11 +55,17 @@ private val HELD =
         "ok    detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
         "ok    lint reports what Gradle's lintDebug does in each of the module's 2 files",
         "ok    lint reports what Gradle's lintDebug does in the module's build script",
+        "ok    lint reports what Gradle's lintDebug does in each of the module's 3 resource files",
         "ok    and both report UndocumentedPublicClass in the scratch file",
         "ok    and both report UnnecessarySafeCall in the scratch file",
         "ok    and both report NewApi in the scratch file",
         "ok    and both report NewApi in the scratch file among the tests",
+        "ok    and both report ContentDescription in layout/entangler_regression.xml",
+        "ok    and both report DuplicateIds in layout/entangler_regression.xml",
+        "ok    and both report HardcodedText in layout/entangler_regression.xml",
+        "ok    and both report MissingDefaultResource in layout-land/entangler_regression_alone.xml",
     )
+private const val RESOURCES_FAILED = "FAIL  lint reports what Gradle's lintDebug does in each of the module's 3 resource files"
 private const val SCRIPT_FAILED = "FAIL  lint reports what Gradle's lintDebug does in the module's build script"
 private const val FORMAT_HELD = "ok    the format command leaves an unformatted file as Gradle's spotlessApply does"
 private const val FORMAT_FAILED = "FAIL  the format command leaves an unformatted file as Gradle's spotlessApply does"
@@ -93,7 +113,17 @@ private class Module(
     val comparison = GradleComparison(Checks(printed::add), worktree, ::launch, ::gradle)
 
     init {
-        listOf(SCRATCH to Scratch.TYPED_PROBLEMS, NEIGHBOR to "", TEST_SCRATCH to Scratch.PROBLEMS, SCRIPT to "", "$SOURCES/notes.txt" to "")
+        val layouts = Scratch.LAYOUTS.toList() + ("app/src/main/res/drawable-hdpi/icon.png" to "")
+        (
+            listOf(
+                SCRATCH to Scratch.TYPED_PROBLEMS,
+                NEIGHBOR to "",
+                TEST_SCRATCH to Scratch.PROBLEMS,
+                SCRIPT to "",
+                "$SOURCES/notes.txt" to ""
+            ) +
+                layouts
+            )
             .forEach { (file, content) -> worktree.resolve(file).also { it.parent.createDirectories() }.writeText(content) }
     }
 
@@ -150,14 +180,17 @@ class AgainstGradleTest {
     }
 
     @Test
-    fun `calls Gradle once for three tasks and the worker once for main sources, test file and build script`() {
+    fun `asks Gradle once for three tasks and the worker once for main sources, scratch test, build script and XML`() {
         val module = module()
 
         module.comparison.analyzers()
 
         assertThat(module.tasks).containsExactly(listOf("detekt", "detektDebug", "lintDebug"))
         assertThat(module.launched)
-            .containsExactly(listOf("check") + listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT).map { module.worktree.resolve(it).toString() })
+            .containsExactly(
+                listOf("check") +
+                    listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT, WIDE, ALONE, LAYOUT).map { module.worktree.resolve(it).toString() }
+            )
     }
 
     @Test
@@ -179,10 +212,15 @@ class AgainstGradleTest {
                 HELD[5],
                 HELD[6],
                 HELD[7],
+                HELD[8],
                 "FAIL  and both report UnnecessarySafeCall in the scratch file",
                 "        [false, true]",
-                HELD[9],
                 HELD[10],
+                HELD[11],
+                HELD[12],
+                HELD[13],
+                HELD[14],
+                HELD[15],
             ).inOrder()
     }
 
@@ -278,9 +316,10 @@ class AgainstGradleTest {
 
         assertThat(module.printed)
             .containsExactlyElementsIn(
-                HELD.take(7) +
-                    listOf("FAIL  and both report UndocumentedPublicClass in the scratch file", "        [false, false]", HELD[8], HELD[9]) +
-                    listOf("FAIL  and both report NewApi in the scratch file among the tests", "        [false, false]")
+                HELD.take(8) +
+                    listOf("FAIL  and both report UndocumentedPublicClass in the scratch file", "        [false, false]", HELD[9], HELD[10]) +
+                    listOf("FAIL  and both report NewApi in the scratch file among the tests", "        [false, false]") +
+                    HELD.drop(12)
             ).inOrder()
     }
 
@@ -291,9 +330,36 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.printed.takeLast(3))
-            .containsExactly("FAIL  and both report NewApi in the scratch file", "        [true, false]", HELD[10])
+        assertThat(module.printed.takeLast(7))
+            .containsExactlyElementsIn(listOf("FAIL  and both report NewApi in the scratch file", "        [true, false]") + HELD.drop(11))
             .inOrder()
+    }
+
+    @Test
+    fun `fails on resource lint mismatches and shows both results for each affected file`() {
+        val module = module()
+        module.workerFound = FOUND.with("lint", WIDE, HARDCODED).with("lint", ALONE)
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed())
+            .containsExactly(RESOURCES_FAILED, "FAIL  and both report MissingDefaultResource in layout-land/entangler_regression_alone.xml")
+            .inOrder()
+        assertThat(module.printed).contains("        $WIDE: the worker: OK [$HARDCODED], Gradle: []")
+        assertThat(module.printed).contains("        $ALONE: the worker: OK [], Gradle: [$NO_DEFAULT]")
+        assertThat(module.printed.last()).isEqualTo("        [true, false]")
+    }
+
+    @Test
+    fun `fails if both sides miss the same planted layout issue`() {
+        val module = module()
+        module.gradleFound = FOUND.with("lint", LAYOUT, UNDESCRIBED, HARDCODED)
+        module.workerFound = module.gradleFound
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed()).containsExactly("FAIL  and both report DuplicateIds in layout/entangler_regression.xml")
+        assertThat(module.printed).contains(HELD[7])
     }
 
     @Test

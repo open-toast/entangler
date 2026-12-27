@@ -105,7 +105,7 @@ The reply after an edit waits for the slowest analyzer that covers the file. On 
 | Spotless (buf format) | Small project, `.proto` | 62.3 / 64.8 ms |
 | buf lint | Small project, `.proto` | 71.7 / 75.2 ms |
 
-Measured 2026-12-25 on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
+Measured on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
 
@@ -164,17 +164,6 @@ flowchart TB
     WS --> SRC
     WS --> OUT
 ```
-
-## Design principles
-
-- Run the real analyzers, with the rules, configuration and baselines of the checkout being edited.
-- Learn from the Gradle build which analyzers cover a file, not from a second configuration.
-- One background process per machine, shared by every session and checkout.
-- Start analyzing before the answer is needed.
-- Report only what the session introduced.
-- Advise: commands run as the agent wrote them.
-- Fail open: an unavailable check does not block the agent.
-- Keep entangler's state out of the repositories it checks.
 
 ## What it runs
 

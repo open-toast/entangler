@@ -29,6 +29,11 @@ private const val COMMANDS = "To check: $LAUNCHER check <file>\nTo format: $LAUN
 private const val STANDING = "Skip spotlessCheck, detekt and spotlessApply.\n$COMMANDS"
 private const val UNNEEDED = "The analyzers found no problems in the 1 source file this branch changes.\nTo check: $LAUNCHER check <file>"
 private const val REWRITE = "  7:0 spotless format: Spotless would rewrite this file"
+private const val LINTED =
+    "${Scratch.LAYOUT_RELATIVE}\n  7:6 lint ContentDescription: Missing.\n  13:9 lint DuplicateIds: Twice.\n  17:9 lint HardcodedText: Hardcoded."
+private const val LAYOUT_NEVER_TOLD = "FAIL  a later shell command is told what lint says of a layout a shell command wrote"
+private const val LINT_UNTOLD = "FAIL  a command that asks Gradle for lintDebug is told what lint finds in the layout"
+private const val LINT_STILL_NEEDED = "FAIL  once the layout is deleted the agent is told lintDebug was not needed"
 private const val DENIAL = """{"hookSpecificOutput": {"permissionDecision": "deny"}}"""
 private val FAILED_ANALYSIS = Json.parseToJsonElement("""{"analyses": [{"analyzer": "spotless", "outcome": "FAILED"}, 1]}""").jsonObject
 private const val NEVER_TOLD =
@@ -48,6 +53,9 @@ private val HELD =
         "ok    once the file is clean the agent is told the tasks were not needed",
         "ok    and how to check a file",
         "ok    the check command prints no problem in it",
+        "ok    a later shell command is told what lint says of a layout a shell command wrote",
+        "ok    a command that asks Gradle for lintDebug is told what lint finds in the layout",
+        "ok    once the layout is deleted the agent is told lintDebug was not needed",
         "ok    a later shell command is told that Spotless would rewrite an unformatted file, with the command that formats it",
         "ok    spotlessApply on an unformatted file is told that Spotless would rewrite it",
         "ok    and the command that formats the file",
@@ -55,7 +63,7 @@ private val HELD =
         "ok    after which the agent is told spotlessApply was not needed",
         "ok    a stop is not blocked once the file is clean",
         "ok    no reply refused or changed a command",
-        "ok    the event log records what the analyzers found at each of the five requests",
+        "ok    the event log records what the analyzers found at each of the seven requests",
     )
 
 private fun told(context: String): String =
@@ -81,6 +89,7 @@ private class Session(
     val worktree: Path
 ) {
     val path: Path = worktree.resolve(Scratch.RELATIVE)
+    val layout: Path = worktree.resolve(Scratch.LAYOUT_RELATIVE)
     val printed = mutableListOf<String>()
     val hooks = mutableListOf<Pair<String, String?>>()
     val launched = mutableListOf<List<String>>()
@@ -136,6 +145,8 @@ private class Session(
             command == null -> ""
             "python3" in command -> "".also { analyzed(name) }
             "git status" in command -> if (name == "PostToolUse") found() else ""
+            " rm " in command -> ""
+            Scratch.LINT_TASK in command -> linted()
             name == "PreToolUse" -> asked()
             else -> ""
         }
@@ -146,8 +157,14 @@ private class Session(
         }
     }
 
+    private fun linted(): String {
+        events += verdict(if (layout.exists()) "problems found" else "nothing found")
+        return if (layout.exists()) "lintDebug:\n$LINTED" else UNNEEDED
+    }
+
     private fun found(): String =
-        when (content()) {
+        when (if (layout.exists()) Scratch.LAYOUT_PROBLEMS else content()) {
+            Scratch.LAYOUT_PROBLEMS -> LINTED
             Scratch.PROBLEMS -> "${Scratch.RELATIVE}\n  3:7 UndocumentedPublicClass: Missing.\n  4:38 NewApi: Call requires API level 26"
             Scratch.UNFORMATTED -> "${Scratch.RELATIVE}\n$REWRITE\nTo format: $LAUNCHER format $path"
             else -> ""
@@ -203,11 +220,13 @@ class ShellSessionTest {
         session.replay.problems()
         session.replay.gradleTasks()
         session.replay.clean()
+        session.replay.layout()
         session.replay.unformatted()
         session.replay.stop()
 
         assertThat(session.printed).containsExactlyElementsIn(HELD).inOrder()
         assertThat(session.path.readText()).isEqualTo(Scratch.CLEAN)
+        assertThat(session.layout.exists()).isFalse()
     }
 
     @Test
@@ -433,6 +452,67 @@ class ShellSessionTest {
     }
 
     @Test
+    fun `writes a layout in the shell, checks it, deletes it in the shell and checks again`() {
+        val session = session()
+
+        session.replay.layout()
+
+        val write = "cd ${session.worktree} && python3 - <<'PY'\nopen('${Scratch.LAYOUT_RELATIVE}', 'w').write(...)\nPY"
+        val look = "cd ${session.worktree} && git status --short"
+        val lint = "cd ${session.worktree} && ./gradlew :app:lintDebug 2>&1 | tail -5"
+        val remove = "cd ${session.worktree} && rm ${Scratch.LAYOUT_RELATIVE}"
+        assertThat(session.hooks)
+            .containsExactly(
+                "PreToolUse" to write,
+                "PostToolUse" to write,
+                "PreToolUse" to look,
+                "PostToolUse" to look,
+                "PreToolUse" to lint,
+                "PreToolUse" to remove,
+                "PostToolUse" to remove,
+                "PreToolUse" to lint,
+            ).inOrder()
+        assertThat(session.printed).containsExactlyElementsIn(HELD.subList(13, 16)).inOrder()
+        assertThat(session.layout.exists()).isFalse()
+    }
+
+    @Test
+    fun `polls once a second for a minute before failing on an unreported layout`() {
+        val session = session()
+        session.replying = { _, command -> "".takeIf { "git status" in command.orEmpty() } }
+
+        session.replay.layout()
+
+        assertThat(session.pauses).isEqualTo(List(60) { Duration.ofSeconds(1) })
+        assertThat(session.failed()).containsExactly(LAYOUT_NEVER_TOLD)
+    }
+
+    @Test
+    fun `fails if a layout report misses an issue or the lint task gets no findings`() {
+        val partly = session().also {
+            it.replying =
+                { _, command -> told(LINTED.replace("DuplicateIds", "")).takeIf { "git status" in command.orEmpty() } }
+        }
+        val untold = session().also { it.replying = { name, command -> "".takeIf { name == "PreToolUse" && "lintDebug" in command.orEmpty() } } }
+
+        partly.replay.layout()
+        untold.replay.layout()
+
+        assertThat(partly.failed()).containsExactly(LAYOUT_NEVER_TOLD)
+        assertThat(untold.failed()).containsExactly(LINT_UNTOLD, LINT_STILL_NEEDED).inOrder()
+    }
+
+    @Test
+    fun `fails if lint still reports a deleted layout`() {
+        val session = session()
+        session.replying = { name, command -> told("lintDebug:\n$LINTED").takeIf { name == "PreToolUse" && "lintDebug" in command.orEmpty() } }
+
+        session.replay.layout()
+
+        assertThat(session.failed()).containsExactly(LINT_STILL_NEEDED)
+    }
+
+    @Test
     fun `polls every second for 30 s before failing on a missing formatting warning`() {
         val session = session()
         session.replying = { _, command -> "".takeIf { "git status" in command.orEmpty() } }
@@ -510,13 +590,13 @@ class ShellSessionTest {
     @Test
     fun `reports the reason when the worker blocks stop`() {
         val session = session()
-        session.events += List(2) { verdict("nothing found") } + List(3) { verdict("problems found") }
+        session.events += List(3) { verdict("nothing found") } + List(4) { verdict("problems found") }
         session.replying = { _, _ -> """{"decision": "block", "reason": "Findings remain."}""" }
 
         session.replay.stop()
 
         assertThat(session.printed)
-            .containsExactly("FAIL  a stop is not blocked once the file is clean", "        Findings remain.", HELD[19], HELD[20])
+            .containsExactly("FAIL  a stop is not blocked once the file is clean", "        Findings remain.", HELD[22], HELD[23])
             .inOrder()
         assertThat(session.hooks).containsExactly("Stop" to null)
     }
@@ -533,13 +613,13 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  no reply refused or changed a command",
                 "        [permissionDecision, permissionDecision]",
-                "FAIL  the event log records what the analyzers found at each of the five requests",
+                "FAIL  the event log records what the analyzers found at each of the seven requests",
                 "        []",
             ).inOrder()
     }
 
     @Test
-    fun `fails with logged verdicts unless two report no findings and three report problems`() {
+    fun `fails with the logged verdicts unless three are clean and four report problems`() {
         val session = session()
         val asked = JsonObject(mapOf("tasks" to JsonObject(emptyMap())))
         session.events += listOf(verdict("problems found"), FAILED_ANALYSIS, verdict("nothing found"), asked)
@@ -548,7 +628,7 @@ class ShellSessionTest {
 
         assertThat(session.printed.takeLast(2))
             .containsExactly(
-                "FAIL  the event log records what the analyzers found at each of the five requests",
+                "FAIL  the event log records what the analyzers found at each of the seven requests",
                 "        [nothing found, problems found]",
             ).inOrder()
     }

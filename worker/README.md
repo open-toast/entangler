@@ -56,14 +56,14 @@ At a Claude Code stop, another scan is needed only after a tool call other than 
 
 ### Gradle tasks
 
-Standing advice names the analyzer tasks to skip and notes which files lint reads here (Kotlin, a module's own build scripts and its values resources) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
+Standing advice names the analyzer tasks to skip and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
 
 | Scope | Reasons to withhold advice |
 |---|---|
 | Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced as the checkout is now |
 | Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; an analyzer unable to check a file or finish in time |
 
-When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
+When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of its name that it leaves behind in the other directories of its resource type, and everything found there counts as the branch's, such as a layout for a wide screen that has lost its default. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
 
 ## Engine: `engine`
 
@@ -139,11 +139,12 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 
 ## Limits
 
-- Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the values XML resources of a source set. They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
+- Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
 - Type-resolution detekt is given up to 24 of the Kotlin files its module's classes may be behind, and tries the file alone when it does not compile beside them. Lint is given none. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
-- A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and its values resource files, each of those with the files of its name for other configurations. It does not cover Java or other XML resources; compilation and tests are outside entangler.
+- A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. A resource file is given with the files of its name in the other directories of its resource type, such as `layout-land` beside `layout`, and the classes it names are looked up on the module's classpath. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
+- Lint on a resource file reports what that file and its other configurations show. Findings that turn on the rest of the module are left out: `UnknownId` and `UnknownIdInLayout` (another layout or values file may declare the id), `OnClick` (the handler is in the module's sources), `AppCompatResource` (whether the module depends on the library) and a `MissingClass` whose class a source file of the module is named after. Checks that lint makes only on a whole project say nothing here either: `InconsistentLayout`, `DuplicateIncludedIds`, `UnusedResources` and the like. A lint task finds those.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
 [Sync](../sync/README.md#limits) documents the remaining wiring limits. The [performance record](../bench/README.md#what-is-left) records the remaining costs.

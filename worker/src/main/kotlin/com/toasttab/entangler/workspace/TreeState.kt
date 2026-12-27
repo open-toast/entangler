@@ -39,10 +39,13 @@ internal class Survey(
 }
 
 internal fun isSource(relPath: String): Boolean =
-    SOURCE_SUFFIXES.any(relPath::endsWith) || isValues(relPath)
+    SOURCE_SUFFIXES.any(relPath::endsWith) || isResource(relPath)
 
-internal fun isValues(relPath: String): Boolean =
-    VALUES_FILE.containsMatchIn(relPath)
+internal fun isResource(relPath: String): Boolean =
+    RESOURCE_FILE.containsMatchIn(relPath)
+
+internal fun isBinaryResource(relPath: String): Boolean =
+    IN_RESOURCES.containsMatchIn(relPath) && !relPath.endsWith(".xml")
 
 internal fun readSource(file: Path): String? =
     runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_FILE_BYTES }?.readText() }.getOrNull()
@@ -270,7 +273,8 @@ private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val MAX_DISCOVERED = 40
 private const val MAX_FILE_BYTES = 1_000_000L
-private val VALUES_FILE = Regex("""(^|/)src/[^/]+/res/values[^/]*/[^/]+\.xml$""")
+private val RESOURCE_FILE = Regex("""(^|/)src/[^/]+/res/[^/]+/[^/]+\.xml$""")
+private val IN_RESOURCES = Regex("""(^|/)src/[^/]+/res/[^/]+/[^/]+$""")
 private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "

@@ -42,4 +42,30 @@ class ScratchTest {
 
         assertThat(Scratch.CONFLICTED).isEqualTo(expected)
     }
+
+    @Test
+    fun `creates a faulty layout, its landscape version and a landscape-only layout`() {
+        val names = Scratch.LAYOUTS.keys.map { it.substringAfter("/res/") }
+
+        assertThat(
+            names
+        ).containsExactly(
+            "layout/entangler_regression.xml",
+            "layout-land/entangler_regression.xml",
+            "layout-land/entangler_regression_alone.xml"
+        )
+        assertThat(Scratch.LAYOUTS.filterValues { it == Scratch.LAYOUT_PROBLEMS }.keys).containsExactly(Scratch.LAYOUT_RELATIVE)
+        assertThat(Scratch.LAYOUT_PLANTED.keys).containsExactly(Scratch.LAYOUT_RELATIVE, Scratch.ALONE_RELATIVE)
+    }
+
+    @Test
+    fun `plants a duplicate view id, hardcoded text and an image without a description in the layout`() {
+        val lines = Scratch.LAYOUT_PROBLEMS.lines()
+
+        assertThat(lines.filter { "android:id=\"@+id/entangler_regression\"" in it }).hasSize(2)
+        assertThat(lines[16].trim()).isEqualTo("android:text=\"Planted\"")
+        assertThat(lines[6].trim()).isEqualTo("<ImageView")
+        assertThat(Scratch.LAYOUT_PROBLEMS).doesNotContain("contentDescription")
+        assertThat(Scratch.LAYOUT_CLEAN).doesNotContain("android:id")
+    }
 }

@@ -297,8 +297,8 @@ class WiringTest {
         assertThat(tasks.alsoReads(setOf("detekt-tr"), listOf("config/baseline.xml"))).isNull()
         assertThat(tasks.alsoReads(setOf("spotless"), listOf("rules/src/main/kotlin/Rule.kt"))).isEqualTo("rules/src/main/kotlin/Rule.kt")
         assertThat(tasks.alsoReads(setOf("spotless"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
-        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout/a.xml"))).isEqualTo("app/src/main/res/layout/a.xml")
-        assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/layout/a.xml", "app/src/main/kotlin/A.kt"))).isNull()
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/AndroidManifest.xml"))).isEqualTo("app/src/main/AndroidManifest.xml")
+        assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/AndroidManifest.xml", "app/src/main/kotlin/A.kt"))).isNull()
     }
 
     @Test
@@ -313,16 +313,36 @@ class WiringTest {
     }
 
     @Test
-    fun `lint also reads resources except values files in a source set`() {
+    fun `alsoReads includes non-XML resources for lint but excludes source set XML resources`() {
         val tasks = Synced().wiring.tasks
-        val values =
-            listOf("app/src/main/res/values/strings.xml", "app/src/debug/res/values-fr-rCA/strings.xml", "src/main/res/values/dimens.xml")
+        val resources =
+            listOf(
+                "app/src/main/res/values/strings.xml",
+                "app/src/debug/res/values-fr-rCA/strings.xml",
+                "src/main/res/values/dimens.xml",
+                "app/src/main/res/layout/a.xml",
+                "app/src/main/res/layout-land/a.xml",
+                "app/src/main/res/drawable-v24/shape.xml",
+                "app/src/main/res/menu/actions.xml",
+                "app/src/main/res/navigation/graph.xml",
+                "app/src/main/res/xml/rules.xml",
+                "app/src/main/res/color/tint.xml",
+                "app/src/main/res/anim/fade.xml",
+            )
 
-        assertThat(tasks.alsoReads(setOf("lint"), values)).isNull()
-        assertThat(values.all(::isSource)).isTrue()
-        assertThat(tasks.alsoReads(setOf("lint"), values + "app/src/main/res/layout/a.xml")).isEqualTo("app/src/main/res/layout/a.xml")
+        assertThat(tasks.alsoReads(setOf("lint"), resources)).isNull()
+        assertThat(resources.all(::isSource)).isTrue()
+        assertThat(tasks.alsoReads(setOf("lint"), resources + "app/src/main/res/drawable-hdpi/icon.png"))
+            .isEqualTo("app/src/main/res/drawable-hdpi/icon.png")
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/font/body.ttf"))).isEqualTo("app/src/main/res/font/body.ttf")
+        assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/drawable-hdpi/icon.png"))).isNull()
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/values/strings.xml"))).isEqualTo("app/values/strings.xml")
-        assertThat(isSource("app/src/main/res/layout/a.xml")).isFalse()
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout.xml"))).isEqualTo("app/src/main/res/layout.xml")
+        assertThat(
+            tasks.alsoReads(setOf("lint"), listOf("app/src/main/assets/res/layout/a.xml"))
+        ).isEqualTo("app/src/main/assets/res/layout/a.xml")
+        assertThat(isSource("app/src/main/res/drawable-hdpi/icon.png")).isFalse()
+        assertThat(isSource("app/src/main/AndroidManifest.xml")).isFalse()
     }
 
     @Test

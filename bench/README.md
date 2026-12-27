@@ -4,7 +4,7 @@ Measurements and optimization history. The `bench` commands that took them are l
 
 ## Current numbers
 
-Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `5323c98`. The large project is an Android repository of about 1,000 modules and about 60,000 tracked files. The small project has 7 modules. Each table starts from a worker that was just started.
+Measured on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.1.1, build `5323c98`. The large project is an Android repository of about 1,000 modules and about 60,000 tracked files. The small project has 7 modules. Each table starts from a worker that was just started.
 
 ### Hooks as Claude Code sends them
 

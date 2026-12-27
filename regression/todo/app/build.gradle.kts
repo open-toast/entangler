@@ -26,6 +26,7 @@ android {
         checkTestSources = true
         warningsAsErrors = false
         abortOnError = true
+        error += setOf("HardcodedText", "ContentDescription")
     }
 }
 

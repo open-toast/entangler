@@ -62,8 +62,9 @@ internal class Wording(
         }
         val exception =
             if (lint) {
-                " One exception: lint here reads Kotlin files, a module's own build scripts and its values resources such as " +
-                    "strings.xml. After changing Java or another resource file, such as a layout, run its task."
+                " One exception: lint here reads Kotlin files, a module's own build scripts and its XML resources, such as " +
+                    "layouts, drawables and strings.xml. After changing Java, an Android manifest or a resource file that is not " +
+                    "XML, such as an image, run its task."
             } else {
                 ""
             }

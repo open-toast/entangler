@@ -23,8 +23,54 @@ internal object Scratch {
         PROBLEMS
             .replace("    fun now", "<<<<<<< HEAD\n    fun now")
             .replace("}\n", "=======\n    fun now(): Long = 0\n>>>>>>> other\n}\n")
+    const val LAYOUT_RELATIVE = "app/src/main/res/layout/entangler_regression.xml"
+
+    val LAYOUT_PROBLEMS =
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/entangler_regression"
+                android:layout_width="24dp"
+                android:layout_height="24dp" />
+
+            <TextView
+                android:id="@+id/entangler_regression"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Planted"
+                android:textSize="12dp" />
+
+        </LinearLayout>
+
+        """.trimIndent()
+    val LAYOUT_RULES = listOf("ContentDescription", "DuplicateIds", "HardcodedText")
+
+    val LAYOUT_CLEAN =
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <Space xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="8dp" />
+
+        """.trimIndent()
+
+    const val WIDE_RELATIVE = "app/src/main/res/layout-land/entangler_regression.xml"
+
+    const val ALONE_RELATIVE = "app/src/main/res/layout-land/entangler_regression_alone.xml"
+    const val ALONE_RULE = "MissingDefaultResource"
+
+    val LAYOUTS = mapOf(LAYOUT_RELATIVE to LAYOUT_PROBLEMS, WIDE_RELATIVE to LAYOUT_CLEAN, ALONE_RELATIVE to LAYOUT_CLEAN)
+
+    val LAYOUT_PLANTED = mapOf(LAYOUT_RELATIVE to LAYOUT_RULES, ALONE_RELATIVE to listOf(ALONE_RULE))
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")
     const val FORMAT_TASK = "spotlessApply"
+    const val LINT_TASK = "lintDebug"
 }
