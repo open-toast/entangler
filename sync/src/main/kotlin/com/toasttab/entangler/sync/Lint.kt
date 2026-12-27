@@ -47,8 +47,9 @@ internal fun ProjectReader.lint(): Lint? {
                 null
             }
         }
-    val held = File(project.projectDir, "src").list().orEmpty()
-    val unread = UNMODELED.filter { kind -> held.any { it.startsWith(kind) } && lintTypes.keys.none { it.contains(kind, ignoreCase = true) } }
+    val variants = variants(usual)
+    val kinds = kinds(variants)
+    val unread = kinds.filter { kind -> lintTypes.keys.none { it.contains(kind, ignoreCase = true) } }
     val dsl = dsl()
     val directories = models.sortedWith(compareBy({ it.unusual }, { it.kind }, { it.task })).map { it.directory }.distinct()
     return Lint(
@@ -59,7 +60,7 @@ internal fun ProjectReader.lint(): Lint? {
             "config" to setting(dsl, "lintConfig"),
             "baseline" to setting(dsl, "baseline"),
             "models" to directories,
-            "libraries" to libraries(usual, directories),
+            "libraries" to libraries(variants, kinds, directories),
             "unread" to unread,
             "groovy" to GROOVY
         ),
@@ -76,16 +77,26 @@ private class LintModel(
     val unusual = if (usual.any { task.lowercase().contains(it.lowercase()) }) 0 else 1
 }
 
-private fun ProjectReader.libraries(usual: List<String>, directories: List<String>): Entry? {
+private fun ProjectReader.variants(usual: List<String>): List<String> =
+    if (project.extensions.findByName("android") != null) usual.map { it.replaceFirstChar(Char::lowercase) } + "debug" else listOf("")
+
+private fun ProjectReader.kinds(variants: List<String>): List<String> {
+    val held = File(project.projectDir, "src").list().orEmpty()
+    return project.configurations.names.flatMap { name ->
+        variants.mapNotNull { variant ->
+            name.takeIf { it.startsWith(variant) && it.endsWith(COMPILE_CLASSPATH) }
+                ?.removePrefix(variant)?.removeSuffix(COMPILE_CLASSPATH)?.replaceFirstChar(Char::lowercase)
+        }
+    }.filter { kind -> kind.isNotEmpty() && kind != UNIT_TESTS && held.any { it.startsWith(kind) } }.distinct().sorted()
+}
+
+private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>, directories: List<String>): Entry? {
     val written = directories.maxOfOrNull { File(File(checkout, it), "module.xml").lastModified() } ?: 0
     val stale = written < project.buildFile.lastModified()
-    val held = File(project.projectDir, "src").list().orEmpty()
-    val kinds = UNMODELED.filter { kind -> held.any { it.startsWith(kind) } }
     if (!stale && kinds.isEmpty()) {
         return null
     }
     val android = project.extensions.findByName("android") != null
-    val variants = if (android) usual.map { it.replaceFirstChar(Char::lowercase) } + "debug" else listOf("")
     val type = if (android) "android-classes-jar" else "jar"
 
     fun jars(suffix: String): List<String> =
@@ -127,7 +138,9 @@ private fun ProjectReader.libraries(usual: List<String>, directories: List<Strin
     return reported
 }
 
-private val UNMODELED = listOf("androidTest", "screenshotTest")
+private const val COMPILE_CLASSPATH = "CompileClasspath"
+
+private const val UNIT_TESTS = "test"
 
 private val ARTIFACT_TYPE = Attribute.of("artifactType", String::class.java)
 

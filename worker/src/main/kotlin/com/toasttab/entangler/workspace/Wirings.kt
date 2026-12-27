@@ -123,7 +123,8 @@ internal class Wirings(
         val logic = logicFiles(root, build, newest?.included.orEmpty())?.let { logic(root, it, newest?.follows.orEmpty()) }
         val scripts = BUILD_SCRIPTS.map { root.resolve(listOfNotNull(module, it).joinToString("/")) }
         val settings = SETTINGS.map { root.resolve(if (build.isEmpty()) it else "$build/$it") }
-        return "$logic ${disk.identity(scripts + settings)}"
+        val sets = module?.let { runCatching { root.resolve("$it/src").listDirectoryEntries().map { set -> set.name }.sorted() }.getOrNull() }
+        return "$logic ${disk.identity(scripts + settings)} $sets"
     }
 
     fun sync(worktree: Worktree): String {

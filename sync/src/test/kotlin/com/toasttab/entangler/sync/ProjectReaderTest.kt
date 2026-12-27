@@ -15,6 +15,7 @@ class ProjectReaderTest {
             "path", ":",
             "dir", "",
             "script", null,
+            "sets", emptyList<String>(),
             "included", emptyList<String>(),
             "detekt", null,
             "lint", null,
@@ -26,6 +27,14 @@ class ProjectReaderTest {
             "umbrellas", emptyList<String>()
         )
         assertThat(checkout.reader().read().states).isEmpty()
+    }
+
+    @Test
+    fun `reports the project's source sets`() {
+        checkout.file("src/main/kotlin/A.kt")
+        checkout.file("src/androidTest/kotlin/OnDevice.kt")
+
+        assertThat(checkout.reported()["sets"]).isEqualTo(listOf("androidTest", "main"))
     }
 
     @Test

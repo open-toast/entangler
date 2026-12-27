@@ -131,10 +131,16 @@ class LintTest {
             it.lintModelDirectory.set(project.layout.buildDirectory.dir("intermediates/android_test_lint_model/Debug"))
         }
         project.extensions.add("android", Android(LintSettings(null, null)))
+        listOf("ScreenshotTest", "AndroidTest", "UnitTest", "Benchmark").forEach { project.configurations.create("debug${it}CompileClasspath") }
         checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
         checkout.file("src/androidTest/kotlin/OnDevice.kt")
+        checkout.file("src/main/kotlin/A.kt")
+        checkout.file("src/test/kotlin/ATest.kt")
 
-        assertThat(checkout.reported().at("lint")["unread"]).isEqualTo(listOf("screenshotTest"))
+        val lint = checkout.reported().at("lint")
+
+        assertThat(lint["unread"]).isEqualTo(listOf("screenshotTest"))
+        assertThat((lint["libraries"] as Map<*, *>).keys).containsExactly("androidTest", "screenshotTest")
     }
 
     @Test

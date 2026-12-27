@@ -47,6 +47,7 @@ internal class ProjectReader(
                 "path" to project.path,
                 "dir" to rel(project.projectDir),
                 "script" to project.buildFile.takeIf { it.exists() }?.let(::rel),
+                "sets" to File(project.projectDir, "src").list().orEmpty().sorted(),
                 "included" to if (project.path == ":") project.gradle.includedBuilds.map { rel(it.projectDir) } else emptyList(),
                 "detekt" to detektTasks.takeIf { it.isNotEmpty() }?.let(::detekt),
                 "lint" to lint?.model,

@@ -7,6 +7,7 @@ import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.isValues
+import com.toasttab.entangler.workspace.sourceSet
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
@@ -73,8 +74,8 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
-        val sourceSet = target.relPath.removePrefix("${owner.dir}/").split('/').takeIf { it.first() == "src" }?.getOrNull(1)
-        if (sourceSet != null && lint.unread.any(sourceSet::startsWith)) {
+        val unread = sourceSet(target.relPath, owner.dir)?.let { set -> lint.unread.any(set::startsWith) } == true
+        if (kind == Kind.KOTLIN && unread && !host.classpath(target) { return Plan.NotApplicable }.modeled) {
             return Plan.NotApplicable
         }
         val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
@@ -88,9 +89,6 @@ internal class LintAnalyzer(
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
         val classpath = if (kind == Kind.KOTLIN) host.classpath(target) { return it } else uncompiled(target, owner.dir, groovy) { return it }
-        if (kind == Kind.KOTLIN && !classpath.modeled) {
-            return Plan.Skip("classpath", "the build writes no lint model for ${target.relPath.substringBeforeLast('/')}")
-        }
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")

@@ -181,6 +181,7 @@ internal class ProjectWiring(
     val dir: String,
     val script: String?,
     val scriptHash: String,
+    val sets: List<String>?,
     val synced: Instant,
     val included: List<String>,
     val detekt: DetektWiring?,
@@ -254,6 +255,7 @@ internal class WiringReader {
             dir = shared(source.str("dir").orEmpty()),
             script = source.str("script"),
             scriptHash = source.str("scriptHash") ?: NO_SCRIPT,
+            sets = if ("sets" in source) shared(source.strings("sets")) else null,
             synced = Instant.ofEpochMilli(source.long("synced") ?: 0),
             included = source.strings("included"),
             detekt = source.obj("detekt")?.let(::detekt),
@@ -476,6 +478,10 @@ internal class Wiring(
         if (owner != null && owner.scriptHash != hashOf(owner)) {
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
         }
+        val set = owner?.let { sourceSet(relPath, it.dir) }
+        if (owner?.sets != null && set != null && set !in owner.sets) {
+            reasons += owner.build to "${owner.dir}/src/$set was added since it was synced"
+        }
         if (owner != null && nearest != null && nearest != owner.dir) {
             val decide = BUILD_SCRIPTS.map { "$nearest/$it" } + SETTINGS.map { if (owner.build.isEmpty()) it else "${owner.build}/$it" }
             if (decide.any { modified(it) > owner.synced }) {
@@ -549,3 +555,6 @@ internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 private const val COMMON_PER_ANALYZER = 4
 
 private val LINT_ALSO_READS = listOf(".java", ".xml", ".toml", ".gradle", ".gradle.kts")
+
+internal fun sourceSet(relPath: String, dir: String): String? =
+    relPath.removePrefix(if (dir.isEmpty()) "" else "$dir/").split('/').takeIf { it.size > 2 && it.first() == "src" }?.get(1)
