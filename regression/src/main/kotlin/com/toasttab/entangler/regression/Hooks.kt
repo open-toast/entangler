@@ -1,5 +1,7 @@
 package com.toasttab.entangler.regression
 
+import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject

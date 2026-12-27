@@ -1,0 +1,15 @@
+plugins {
+    id("entangler.kotlin")
+    application
+}
+
+application {
+    mainClass.set("com.toasttab.entangler.evals.MainKt")
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+}
+
+dependencies {
+    implementation(project(":client"))
+    implementation(libs.clikt)
+    implementation(libs.kotlinx.serialization.json)
+}

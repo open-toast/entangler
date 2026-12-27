@@ -1,4 +1,4 @@
-package com.toasttab.entangler.regression
+package com.toasttab.entangler.client
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test

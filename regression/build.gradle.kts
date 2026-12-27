@@ -9,6 +9,7 @@ application {
 }
 
 dependencies {
+    implementation(project(":client"))
     implementation(libs.clikt)
     implementation(libs.kotlinx.serialization.json)
 }

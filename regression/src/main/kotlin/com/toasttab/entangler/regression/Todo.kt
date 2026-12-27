@@ -1,13 +1,17 @@
 package com.toasttab.entangler.regression
 
 import com.github.ajalt.clikt.core.PrintMessage
+import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.androidSdk
+import com.toasttab.entangler.client.copyTree
+import com.toasttab.entangler.client.deleteTree
+import com.toasttab.entangler.client.run
+import com.toasttab.entangler.client.succeed
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.HexFormat
-import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
@@ -20,7 +24,7 @@ internal class Todo(
     private val installation: Installation
 ) {
     fun prepare(): Path {
-        val sdk = Path.of(sdk())
+        val sdk = Path.of(androidSdk(System.getenv(), System.getProperty("user.home")))
         if (!sdk.isDirectory()) {
             throw refusal("the to-do app is an Android app: set ANDROID_HOME to an Android SDK")
         }
@@ -41,8 +45,8 @@ internal class Todo(
 
     private fun create() {
         val main = installation.main
-        delete(installation.checkouts)
-        copy(installation.fixture, main)
+        deleteTree(installation.checkouts)
+        copyTree(installation.fixture, main, UNCOPIED)
         git(main, "init", "--quiet", "--initial-branch", "main")
         git(main, "add", "--all")
         git(main, "commit", "--quiet", "--message", "The to-do app")
@@ -78,27 +82,8 @@ internal fun hash(directory: Path): String {
     return HexFormat.of().formatHex(digest.digest())
 }
 
-private fun sdk(): String =
-    listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").firstNotNullOfOrNull { name -> System.getenv(name)?.takeIf { it.isNotEmpty() } }
-        ?: (System.getProperty("user.home") + "/Library/Android/sdk")
-
 private fun git(directory: Path, vararg words: String): String =
     succeed(listOf("git", "-C", directory.toString(), "-c", "user.name=entangler", "-c", "user.email=entangler@example.com", *words))
-
-private fun copy(from: Path, to: Path) {
-    if (from.isDirectory()) {
-        to.createDirectories()
-        from.listDirectoryEntries().filterNot { it.name in UNCOPIED }.forEach { copy(it, to.resolve(it.name)) }
-    } else {
-        Files.copy(from, to, StandardCopyOption.COPY_ATTRIBUTES)
-    }
-}
-
-private fun delete(directory: Path) {
-    if (directory.exists()) {
-        Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-    }
-}
 
 private fun refusal(message: String): PrintMessage =
     PrintMessage(message, statusCode = 1, printError = true)

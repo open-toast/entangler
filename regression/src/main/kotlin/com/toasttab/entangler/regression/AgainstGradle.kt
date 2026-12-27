@@ -3,6 +3,8 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.run
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories

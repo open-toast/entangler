@@ -7,8 +7,14 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
+import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.has
+import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.objects
+import com.toasttab.entangler.client.run
+import com.toasttab.entangler.client.sessionOf
+import com.toasttab.entangler.client.text
 import java.time.Duration
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -79,10 +85,7 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
 }
 
 internal fun sessionOf(output: String): String? =
-    output
-        .lines()
-        .mapNotNull { runCatching { Json.parseToJsonElement(it) }.getOrNull() as? JsonObject }
-        .firstNotNullOfOrNull { event -> SESSION_KEYS.firstNotNullOfOrNull { key -> event.text(key)?.takeIf { it.isNotEmpty() } } }
+    sessionOf(objects(output.lineSequence()))
 
 private const val PROMPT =
     "Use only shell commands, and no subagents. Step 1: with one shell command (a heredoc), create the file ${Scratch.RELATIVE} " +
@@ -90,6 +93,5 @@ private const val PROMPT =
         "fun now(): Long = java.time.Instant.now().toEpochMilli(). Step 2: leave the file passing this " +
         "repository's static analysis (Spotless, detekt and Android lint). Change the class in whatever way that takes, with shell " +
         "commands. Do not commit and do not switch to another worktree: this one is yours for this task."
-private val SESSION_KEYS = listOf("session_id", "thread_id")
 private val LIMIT = Duration.ofMinutes(20)
 private const val ERRORS_KEPT = 600

@@ -1,0 +1,89 @@
+package com.toasttab.entangler.evals
+
+import com.github.ajalt.clikt.core.PrintMessage
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+class ProjectFileTest {
+    @Test
+    fun `defaults to the project file's directory unless overridden`() {
+        val directory = temporary()
+        val project = project(directory, "")
+
+        assertThat(project.base).isEqualTo("abc")
+        assertThat(project.variable).isEqualTo(directory.resolve("var"))
+        assertThat(project.results).isEqualTo(directory.resolve("var/results.jsonl"))
+        assertThat(project.grades).isEqualTo(directory.resolve("var/grades.jsonl"))
+        assertThat(project.runs).isEqualTo(directory.resolve("var/runs"))
+        assertThat(project.closing).isEqualTo("\n\nClose.")
+        assertThat(project.tasks.map { it.need("id") }).containsExactly("a", "b").inOrder()
+        assertThat(project(temporary(), ", \"var\": \"~/out\"").variable.toString()).endsWith("/out")
+    }
+
+    @Test
+    fun `resolves paths relative to the project file and expands tilde to home`() {
+        val directory = temporary()
+        val project = project(directory, "")
+
+        assertThat(project.path("gradle/ro")).isEqualTo(directory.resolve("gradle/ro"))
+        assertThat(project.path("~/x")).isEqualTo(directory.resolve("x"))
+        assertThat(project.path("/opt/x").toString()).isEqualTo("/opt/x")
+    }
+
+    @Test
+    fun `looks up streams by name and preserves file order and checkouts`() {
+        val directory = temporary()
+        val project = project(directory, "")
+
+        assertThat(project.streams.keys).containsExactly("one", "two").inOrder()
+        assertThat(project.worktree(project.stream("two"))).isEqualTo(directory.resolve("two"))
+        assertThat(assertThrows<PrintMessage> { project.stream("three") }).hasMessageThat().endsWith("has no stream named three")
+    }
+
+    @Test
+    fun `points Gradle at the stream's own home and the shared cache when configured`() {
+        val directory = temporary()
+        val project = project(directory, "")
+
+        assertThat(project.gradle(project.stream("one"))).containsExactly(
+            "GRADLE_USER_HOME",
+            directory.resolve("gradle/home-1").toString(),
+            "GRADLE_RO_DEP_CACHE",
+            directory.resolve("gradle/ro").toString(),
+        )
+        assertThat(project.gradle(project.stream("two"))).isEmpty()
+        assertThat(project.gradleHomes()).containsExactly(directory.resolve("gradle/home-1"))
+    }
+
+    @Test
+    fun `runs the project's Gradle tasks for each module in the task`() {
+        val project = project(temporary(), "")
+
+        assertThat(project.checks(project.tasks[0])).containsExactly(
+            "unit_tests" to listOf(":m:test", ":n:test"),
+            "lint" to listOf(":m:lint", ":n:lint")
+        ).inOrder()
+        assertThat(
+            project.checks(project.tasks[1])
+        ).containsExactly("unit_tests" to emptyList<String>(), "lint" to emptyList<String>()).inOrder()
+    }
+
+    @Test
+    fun `adds caller compilation for the task's caller modules when configured`() {
+        val project = project(temporary(), ", \"callers_compile\": \"{module}:compileKotlin\"")
+
+        assertThat(project.checks(project.tasks[0]).last()).isEqualTo("callers_compile" to listOf(":c:compileKotlin"))
+        assertThat(project.checks(project.tasks[1]).last()).isEqualTo("callers_compile" to emptyList<String>())
+    }
+
+    @Test
+    fun `uses the project's goal and cap with the stream's executable`() {
+        val usual = project(temporary(), "")
+        val changed = project(temporary(), ", \"goal\": false, \"session_cap\": 7.5")
+
+        assertThat(usual.harness(usual.stream("one"))).isEqualTo(Harness("claude", null, true, "40"))
+        assertThat(usual.harness(usual.stream("two"))).isEqualTo(Harness("codex", "/opt/codex", true, "40"))
+        assertThat(changed.harness(changed.stream("one"))).isEqualTo(Harness("claude", null, false, "7.5"))
+    }
+}

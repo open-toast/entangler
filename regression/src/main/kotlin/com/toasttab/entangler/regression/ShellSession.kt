@@ -3,6 +3,11 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.has
+import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import java.time.Duration
