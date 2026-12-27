@@ -21,4 +21,5 @@ internal class Places(
     val stamp: Path by lazy { evals.resolve("var/template.sha256") }
     val runs: Path by lazy { evals.resolve("var/runs") }
     val results: Path by lazy { evals.resolve("var/results.jsonl") }
+    val quality: Path by lazy { results.resolveSibling(QUALITY) }
 }

@@ -177,6 +177,12 @@ internal fun grade(machine: Machine, places: Places, repo: Path, task: JsonObjec
     }
 }
 
+internal fun change(machine: Machine, repo: Path): String {
+    val first = git(machine, repo, "rev-list", "--max-parents=0", "HEAD").trim().lines().last()
+    git(machine, repo, "add", "--all")
+    return git(machine, repo, "diff", "--cached", first)
+}
+
 internal fun failed(output: String): List<String> =
     FAILED.findAll(output).map { it.groupValues[1] }.toSortedSet().toList()
 

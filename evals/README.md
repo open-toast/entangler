@@ -51,3 +51,31 @@ Results go to `evals/var/results.jsonl`, one line a session, and each session's 
 | `check` passes | `./gradlew check` on the workspace after the session |
 | Hidden test passes | The task's acceptance test against what the agent wrote |
 | Tests added | `@Test` functions the session added |
+
+## Quality
+
+`evals quality --judge <model>` has one Claude Code model grade what each session changed, and `evals report` then ends with a quality table. Grading costs model usage: one judge session per change.
+
+| | |
+|---|---|
+| What the judge is given | The task's prompt and the diff of the session's workspace against its first commit, with new files |
+| What it can read | A copy of the workspace, which holds the change, through `Read`, `Grep` and `Glob` only. It can run and change nothing |
+| What it is never told | The arm, the model that wrote the change, and what the checks said. The copy has a name that tells none of them |
+| Harness home | Empty except for the sign-in |
+| System prompt | The [rubric](src/main/resources/com/toasttab/entangler/evals/rubric.txt), the same for every change |
+
+The rubric scores five dimensions from 1 to 5, and an overall score that need not be their mean.
+
+| Dimension | Question |
+|---|---|
+| Correctness | Does the changed code do what the task asks, without bugs or lost behavior? |
+| Completeness | Is every part of the task done, including callers and wiring? |
+| Idiom | Does it read like well-written code in its language, in the style of the code around it? |
+| Scope | Is the change limited to what the task needs? Suppressions and baseline additions lower it |
+| Tests | Do the tests it adds check the behavior that changed? |
+
+The quality score of a session is the mean of its five dimensions, mapped so that 1 is 0 and 5 is 100. The table has the mean score per model and arm, each dimension's mean, the mean overall score, the sessions graded and the suppressions the judge counted. The two arms of a model are on adjacent lines.
+
+Grades go to `evals/var/quality.jsonl`, one line a change. A session already graded in a pass is skipped, so the command can be repeated. `--pass 2` grades every session a second time, and the report then says how far the two passes are apart: the mean absolute difference in the quality score over the sessions graded twice. The table itself uses the first pass only.
+
+Limits: a diff longer than 400,000 characters is cut for the judge, and the grade is one model's opinion, so read differences between arms against the judge's disagreement with itself.

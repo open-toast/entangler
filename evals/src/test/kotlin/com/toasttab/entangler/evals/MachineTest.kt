@@ -36,6 +36,16 @@ class MachineTest {
     }
 
     @Test
+    fun `passes stdin and the supplied environment to the command and stops it on timeout`() {
+        val directory = temporary()
+
+        val ran = Host.fed(shell("cat; echo \$GREETING; pwd; echo error >&2; exit 3"), directory, mapOf("GREETING" to "hello"), "read\n", LONG)
+
+        assertThat(ran).isEqualTo(Ran(3, "read\nhello\n$directory\n", "error\n"))
+        assertThat(Host.fed(shell("exec sleep 600"), directory, emptyMap(), "", Duration.ofMillis(200)).status).isEqualTo(TIMED_OUT)
+    }
+
+    @Test
     fun `runs with the given environment and returns exit status, combined output and elapsed time`() {
         val outcome = Host.timed(shell("echo \$GREETING; echo error >&2; exit 3"), temporary(), mapOf("GREETING" to "hello"), LONG)
 

@@ -73,6 +73,20 @@ To stop a matrix, run `evals project stop --project <project.json>`. Ending `ste
 
 Run it outside any sandbox. A Gradle daemon started inside one cannot be used by another checkout's build, which then fails within a second.
 
+## Quality
+
+```sh
+evals project quality --project <project.json> --judge <model> --checkout <directory>
+```
+
+One model grades each session's change as in the [to-do app evals](../README.md#quality): the same rubric, score and second pass, and the report ends with the same table. Grading costs model usage.
+
+The judge is given the task and the saved `change.diff`, and reads the project with the change applied through read-only tools. `--checkout` names a directory that holds the project's files at `base`. A plain copy will do. It need not be a git worktree, and it should not be a directory inside another git repository. The change is applied there with `git apply` for the judge and taken out again afterwards. A change that does not apply is reported and skipped.
+
+Each checkout seats one judge at a time. Give `--checkout` several times to grade side by side.
+
+The judge is never told the arm, the model that wrote the change or what the checks said, so a checkout must hold nothing that reveals them: no results, transcripts or run directories.
+
 ## Keeping sessions representative
 
 `watch` lists what each live session is running and marks a command that:

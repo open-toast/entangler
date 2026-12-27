@@ -24,6 +24,7 @@ internal class ProjectFile(
     val variable: Path = path(settings.text("var") ?: "var")
     val results: Path = variable.resolve("results.jsonl")
     val grades: Path = variable.resolve("grades.jsonl")
+    val quality: Path = variable.resolve(QUALITY)
     val runs: Path = variable.resolve("runs")
     val tasks: List<JsonObject> = parsed(path(settings.need("tasks"))).jsonArray.map { it.jsonObject }
 

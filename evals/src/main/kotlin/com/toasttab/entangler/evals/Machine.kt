@@ -51,6 +51,8 @@ internal interface Machine {
 
     fun timed(command: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Outcome
 
+    fun fed(command: List<String>, directory: Path, environment: Map<String, String>, input: String, limit: Duration): Ran
+
     fun session(words: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Ended
 
     fun again(arguments: List<String>, log: Path): () -> Int
@@ -84,6 +86,13 @@ internal object Host : Machine {
             Outcome(TIMED_OUT, ended.output, since(started))
         }
     }
+
+    override fun fed(command: List<String>, directory: Path, environment: Map<String, String>, input: String, limit: Duration): Ran =
+        try {
+            run(command, directory, limit, input, environment)
+        } catch (ended: TimedOut) {
+            Ran(TIMED_OUT, ended.output, "")
+        }
 
     override fun session(words: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Ended =
         session(words, directory, environment) { end ->

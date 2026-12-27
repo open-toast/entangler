@@ -20,16 +20,16 @@ class MainTest {
     }
 
     @Test
-    fun `lists run and report for the to-do app and a project command group`() {
+    fun `help lists run, report and quality for the to-do app followed by the project command group`() {
         val commands = help().substringAfter("Commands:").lines().mapNotNull { Regex("^  (\\w+) ").find(it)?.groupValues?.get(1) }
 
-        assertThat(commands).containsExactly("run", "report", "project").inOrder()
+        assertThat(commands).containsExactly("run", "report", "quality", "project").inOrder()
     }
 
     @Test
     fun `lists all project subcommands in help`() {
         val commands = help("project").substringAfter("Commands:").lines().mapNotNull { Regex("^  (\\w+) ").find(it)?.groupValues?.get(1) }
 
-        assertThat(commands).containsExactly("run", "report", "homes", "steps", "stop", "watch").inOrder()
+        assertThat(commands).containsExactly("run", "report", "quality", "homes", "steps", "stop", "watch").inOrder()
     }
 }

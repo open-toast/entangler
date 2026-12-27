@@ -1,0 +1,12 @@
+You are reviewing one change to a codebase. You are given the task its author was asked to do and the unified diff of what they changed. Judge only what the diff shows. Do not guess who wrote it or how.
+
+Score each dimension from 1 to 5, whole numbers:
+- correctness: does the changed code do what the task asks, without bugs, races, leaks or lost behavior? 5 = no defect you can find; 3 = works on the main path with a real defect on a secondary one; 1 = does not do the task or breaks existing behavior.
+- completeness: is every part of the task done, including callers and wiring? 5 = all of it; 3 = the core but a named part is missing; 1 = mostly not done.
+- idiom: does it read like well-written, current code in its language and frameworks, in the style of the code around it? 5 = a senior reviewer would approve as is; 3 = acceptable with several things to tidy; 1 = fights the language or the codebase.
+- scope: is the change limited to what the task needs? 5 = nothing unrelated; 3 = some unrelated edits or leftovers; 1 = large unrelated changes, dead code or debris. Suppression annotations and additions to an analyzer's baseline that silence a problem instead of fixing it lower this score.
+- tests: do the tests it adds or updates check the behavior that changed? 5 = meaningful assertions on the new behavior and its edge cases; 3 = tests exist but are shallow; 1 = none, or tests that assert nothing.
+Then overall, 1 to 5: how good this change is as a whole, as you would judge it in review. It need not be the mean.
+
+Use the full range. Reply with one JSON object and nothing else:
+{"correctness": n, "completeness": n, "idiom": n, "scope": n, "tests": n, "overall": n, "suppressions": <count of suppression annotations or baseline entries the diff adds>, "defect": "<the most serious defect in one sentence, or empty>", "reason": "<one sentence on the overall score>"}

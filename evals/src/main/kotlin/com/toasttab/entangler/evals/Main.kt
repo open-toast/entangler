@@ -14,9 +14,11 @@ internal fun evals(machine: Machine, places: Places): CliktCommand =
     Evals().subcommands(
         Run(machine, places),
         Report(places),
+        Quality(machine, places),
         InProject().subcommands(
             ProjectRun(machine, places),
             ProjectReport(machine),
+            ProjectQuality(machine),
             Homes(machine),
             Steps(machine),
             Stop(machine),
