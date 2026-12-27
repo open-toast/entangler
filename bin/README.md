@@ -15,7 +15,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
 | `status` | Process, HTTP port, mode, build, MCP connections, jobs, caches, synced builds, analyzer versions and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
-| `check <file>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session |
+| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |

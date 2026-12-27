@@ -1,6 +1,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Analyzer
 import com.toasttab.entangler.engine.Finding
@@ -728,12 +729,27 @@ class GuidanceTest {
 
         assertThat(advised).contains("nothing can be said of what detekt would find")
         assertThat(advised).containsMatch("That took \\d+ s the last time and has run for \\d+ s\\.")
-        assertThat(
-            advised
-        ).contains("${home.launcher} check ${synced.main.resolve("app/build.gradle")} ${synced.main.resolve("app/src/C.kt")}\n")
+        assertThat(advised).contains("find in the source files this branch changes: ${home.launcher} check ${synced.main}\n")
         letSync()
         await { wirings.syncing(synced.worktree, "app/src/C.kt") == null }
         assertThat(hook("PreToolUse", GRADLE)).contains("found no problems")
+    }
+
+    @Test
+    fun `check on a directory checks only source files changed on the branch under that directory`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        synced.main.resolve("notes.txt").writeText("not source\n")
+        val check = Check(Worktrees(), wirings, scheduler)
+
+        val printed = check.print(synced.main)
+
+        assertThat(printed).contains("$OTHER\n")
+        assertThat(printed).contains("2:1 Marked")
+        assertThat(printed).doesNotContain(SOURCE)
+        assertThat(printed).doesNotContain("notes.txt")
+        assertThat(check.print(synced.main.resolve("gradle"))).contains("the branch changes no source file here")
     }
 
     @Test
