@@ -7,7 +7,10 @@ import com.github.ajalt.clikt.core.subcommands
 
 /** Runs the regression command specified by [arguments] and exits with 0 if all checks pass. */
 fun main(arguments: Array<String>) =
-    Regression().subcommands(AgainstGradle(), ShellSession(), AgentSession()).main(arguments)
+    regression().main(arguments)
+
+internal fun regression(): CliktCommand =
+    Regression().subcommands(AgainstGradle(), ShellSession(), AgentSession())
 
 private class Regression : CliktCommand(name = "regression") {
     override fun help(context: Context): String =
