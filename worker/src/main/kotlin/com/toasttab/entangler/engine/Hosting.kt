@@ -128,6 +128,7 @@ internal class Shadow(
 
     fun open(relPath: String, content: String) {
         file = root.resolve(relPath)
+        written.remove(relPath)
         file.parent.createDirectories()
         file.writeText(content)
     }

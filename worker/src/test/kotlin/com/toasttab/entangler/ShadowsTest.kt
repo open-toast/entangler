@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 class ShadowsTest {
     private val base = Files.createTempDirectory("shadows")
@@ -53,6 +54,19 @@ class ShadowsTest {
 
         assertThat(root.exists()).isTrue()
         assertThat(file.exists()).isFalse()
+    }
+
+    @Test
+    fun `copies a previously analyzed file again when another file needs it as a neighbor`() {
+        val shadows = shadows(Duration.ofMinutes(1))
+        val source = Files.createTempDirectory("sources").resolve("strings.xml").also { it.writeText("<resources/>") }
+        val mirrored = "app/src/main/res/values-fr/strings.xml"
+        shadows.kept("classpath", "app/src/main/res/values/strings.xml", "<resources/>") { it.mirror(source, mirrored) }
+        shadows.kept("classpath", mirrored, "<resources/>") {}
+
+        val copy = shadows.kept("classpath", "app/src/main/res/values/strings.xml", "<resources/>") { it.mirror(source, mirrored)?.exists() }
+
+        assertThat(copy).isTrue()
     }
 
     @Test
