@@ -98,7 +98,7 @@ internal class LintAnalyzer(
         val findings =
             issues.filter {
                 it.id !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") &&
-                    it.file.endsWith(inputs.target.relPath)
+                    it.file.endsWith(inputs.target.relPath) && it.line > 0
             }
                 .map { Finding(id, it.id, it.message, it.line, it.column) }
         return Verdict(Outcome.OK, findings, cold = report.cold)
