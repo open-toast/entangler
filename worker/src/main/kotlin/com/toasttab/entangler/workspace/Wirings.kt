@@ -65,7 +65,7 @@ internal class Wirings(
         Caffeine.newBuilder().maximumWeight(MODEL_CHARACTERS_KEPT).weigher<Path, Loaded> { _, it -> it.characters }.executor(Runnable::run)
             .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
-    private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
+    private val syncing = Executors.newFixedThreadPool(SYNCS_AT_ONCE, Thread.ofVirtual().name("sync-", 1).factory())
 
     fun of(worktree: Worktree): Wiring =
         views.get(worktree)
@@ -364,7 +364,9 @@ internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): Li
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"
 
-private val SYNC_WORKERS = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(2)
+private const val SYNCS_AT_ONCE = 3
+
+private val SYNC_WORKERS = (Runtime.getRuntime().availableProcessors() / SYNCS_AT_ONCE).coerceAtLeast(2)
 private const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
 private const val STATES = "states"
