@@ -1,8 +1,11 @@
 package com.toasttab.entangler.regression
 
+import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.succeed
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -19,14 +22,83 @@ private fun tree(vararg files: Pair<String, String>): Path {
 private fun sha256(text: String): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
+private fun git(directory: Path, vararg words: String): String =
+    succeed(listOf("git", "-C", directory.toString()) + IDENTITY + words)
+
+private val IDENTITY = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
+
+private fun repository(vararg files: Pair<String, String>): Path {
+    val main = tree(*files).toRealPath()
+    git(main, "init", "--quiet", "--initial-branch", "main")
+    git(main, "add", "--all")
+    git(main, "commit", "--quiet", "--no-verify", "--message", "First")
+    return main
+}
+
+private fun worktree(main: Path): Path {
+    val worktree = Files.createTempDirectory("todo").toRealPath().resolve("work")
+    git(main, "worktree", "add", "--quiet", "-b", "work", worktree.toString())
+    return worktree
+}
+
+private fun todo(): Todo =
+    Todo(Installation(Path.of("/opt/entangler")))
+
 class TodoTest {
     @Test
     fun `locates the app and checkouts under the installation home`() {
-        val todo = Todo(Installation(Path.of("/opt/entangler")))
+        val todo = todo()
 
         assertThat(todo.fixture.toString()).isEqualTo("/opt/entangler/regression/todo")
         assertThat(todo.main.toString()).isEqualTo("/opt/entangler/var/regression/todo")
         assertThat(todo.worktree.toString()).isEqualTo("/opt/entangler/var/regression/todo-work")
+    }
+
+    @Test
+    fun `finds the original checkout from a linked worktree`() {
+        val main = repository("a.txt" to "1")
+
+        assertThat(todo().mainCheckout(worktree(main))).isEqualTo(main)
+        assertThat(todo().mainCheckout(main)).isEqualTo(main)
+    }
+
+    @Test
+    fun `accepts a clean worktree with no scratch file`() {
+        todo().refuseChanged(worktree(repository("a.txt" to "1")))
+    }
+
+    @Test
+    fun `rejects a dirty worktree and shows the changes`() {
+        val worktree = worktree(repository("a.txt" to "1"))
+        worktree.resolve("a.txt").writeText("2")
+        worktree.resolve("b.txt").writeText("3")
+
+        val thrown = assertThrows<PrintMessage> { todo().refuseChanged(worktree) }
+
+        assertThat(thrown).hasMessageThat().isEqualTo("$worktree has changes of its own. Use a worktree with none:\nM a.txt\n?? b.txt")
+        assertThat(thrown.statusCode).isEqualTo(1)
+        assertThat(thrown.printError).isTrue()
+    }
+
+    @Test
+    fun `limits the changes shown for a rejected worktree to the first 400 characters`() {
+        val worktree = worktree(repository("a.txt" to "1"))
+        (10..99).forEach { worktree.resolve("new-$it.txt").writeText("") }
+
+        val thrown = assertThrows<PrintMessage> { todo().refuseChanged(worktree) }
+
+        assertThat(thrown.message?.substringAfter(":\n")).isEqualTo((10..99).joinToString("\n") { "?? new-$it.txt" }.take(400))
+    }
+
+    @Test
+    fun `rejects a scratch file even if git ignores it`() {
+        val worktree = worktree(repository(".gitignore" to "${Scratch.NAME}.kt\n"))
+        worktree.resolve(Scratch.RELATIVE).also { it.parent.createDirectories() }.writeText(Scratch.CLEAN)
+
+        val thrown = assertThrows<PrintMessage> { todo().refuseChanged(worktree) }
+
+        assertThat(thrown).hasMessageThat().isEqualTo("app/src/main/kotlin/com/example/todo/EntanglerRegression.kt exists already")
+        assertThat(thrown.statusCode).isEqualTo(1)
     }
 
     @Test

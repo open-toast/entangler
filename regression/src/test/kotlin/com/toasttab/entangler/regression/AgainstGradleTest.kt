@@ -1,0 +1,342 @@
+package com.toasttab.entangler.regression
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+private const val SOURCES = "app/src/main/kotlin/com/example/todo"
+private const val SCRATCH = "$SOURCES/EntanglerRegression.kt"
+private const val NEIGHBOR = "$SOURCES/TaskFormatter.kt"
+private const val TEST_SCRATCH = "app/src/test/kotlin/com/example/todo/EntanglerRegressionTest.kt"
+private const val SCRIPT = "app/build.gradle.kts"
+private const val GRADLE_PRINTED = "FAILURE: Build failed with an exception.\n3 tasks failed"
+private val UNDOCUMENTED = Finding("UndocumentedPublicClass", 3, 7)
+private val SAFE_CALL = Finding("UnnecessarySafeCall", 6, 42)
+private val NEW_API = Finding("NewApi", 4, 38)
+private val OLD_DEPENDENCY = Finding("GradleDependency", 12, 5)
+private val MAGIC = Finding("MagicNumber", 9, 20)
+private val REPORTS =
+    mapOf(
+        "detekt" to "build/reports/detekt/detekt.xml",
+        "detekt-tr" to "build/reports/detekt/debug.xml",
+        "lint" to "build/reports/lint-results-debug.xml",
+    )
+private val FOUND =
+    mapOf(
+        "detekt" to mapOf(SCRATCH to setOf(UNDOCUMENTED)),
+        "detekt-tr" to mapOf(SCRATCH to setOf(UNDOCUMENTED, SAFE_CALL)),
+        "lint" to mapOf(SCRATCH to setOf(NEW_API), TEST_SCRATCH to setOf(NEW_API), SCRIPT to setOf(OLD_DEPENDENCY)),
+    )
+private val HELD =
+    listOf(
+        "ok    Gradle's detekt wrote its report",
+        "ok    Gradle's detektDebug wrote its report",
+        "ok    Gradle's lintDebug wrote its report",
+        "ok    detekt reports what Gradle's detekt does in each of the module's 2 files",
+        "ok    detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
+        "ok    lint reports what Gradle's lintDebug does in each of the module's 2 files",
+        "ok    lint reports what Gradle's lintDebug does in the module's build script",
+        "ok    and both report UndocumentedPublicClass in the scratch file",
+        "ok    and both report UnnecessarySafeCall in the scratch file",
+        "ok    and both report NewApi in the scratch file",
+        "ok    and both report NewApi in the scratch file among the tests",
+    )
+private const val SCRIPT_FAILED = "FAIL  lint reports what Gradle's lintDebug does in the module's build script"
+private const val FORMAT_HELD = "ok    the format command leaves an unformatted file as Gradle's spotlessApply does"
+private const val FORMAT_FAILED = "FAIL  the format command leaves an unformatted file as Gradle's spotlessApply does"
+
+private typealias Findings = Map<String, Map<String, Set<Finding>>>
+
+private fun Findings.with(analyzer: String, file: String, vararg findings: Finding): Findings =
+    this + (analyzer to getValue(analyzer) + (file to findings.toSet()))
+
+private fun detektXml(worktree: Path, files: Map<String, Set<Finding>>): String =
+    files.entries.joinToString("\n", "<checkstyle version=\"4.3\">\n", "\n</checkstyle>\n") { (file, findings) ->
+        findings.joinToString("\n", "<file name=\"${worktree.resolve(file)}\">\n", "\n</file>") {
+            """<error line="${it.line}" column="${it.column}" severity="error" message="Text." source="detekt.${it.rule}" />"""
+        }
+    }
+
+private fun lintXml(files: Map<String, Set<Finding>>): String =
+    files.entries.joinToString("\n", "<issues format=\"6\">\n", "\n</issues>\n") { (file, findings) ->
+        findings.joinToString("\n") {
+            """<issue id="${it.rule}" severity="Error" message="Text."><location file="${file.removePrefix("app/")}" """ +
+                """line="${it.line}" column="${it.column}"/></issue>"""
+        }
+    }
+
+private fun wrapper(script: String): Path {
+    val worktree = Files.createTempDirectory("gradle")
+    worktree.resolve("gradlew").also { it.writeText("#!/bin/sh\n$script\n") }.toFile().setExecutable(true)
+    return worktree
+}
+
+private class Module {
+    val worktree: Path = Files.createTempDirectory("against").toRealPath()
+    val scratch: Path = worktree.resolve(SCRATCH)
+    val printed = mutableListOf<String>()
+    val launched = mutableListOf<List<String>>()
+    val tasks = mutableListOf<List<String>>()
+    val formatting = mutableListOf<String>()
+    var gradleFound = FOUND
+    var workerFound = FOUND
+    var unwritten = emptySet<String>()
+    var outcomes = emptyMap<String, String>()
+    var unsaid = emptySet<String>()
+    var workerFormats = Scratch.CLEAN
+    var gradleFormats = Scratch.CLEAN
+    val comparison = GradleComparison(Checks(printed::add), worktree, ::launch, ::gradle)
+
+    init {
+        listOf(SCRATCH to Scratch.TYPED_PROBLEMS, NEIGHBOR to "", TEST_SCRATCH to Scratch.PROBLEMS, SCRIPT to "", "$SOURCES/notes.txt" to "")
+            .forEach { (file, content) -> worktree.resolve(file).also { it.parent.createDirectories() }.writeText(content) }
+    }
+
+    fun report(analyzer: String): Path =
+        worktree.resolve("app").resolve(REPORTS.getValue(analyzer))
+
+    fun failed(): List<String> =
+        printed.filter { it.startsWith("FAIL") }
+
+    private fun launch(words: List<String>): String {
+        launched += words
+        if (words.first() == "format") {
+            Path.of(words[1]).writeText(workerFormats)
+            return "formatted ${words[1]}\n"
+        }
+        return words.drop(1).map { worktree.relativize(Path.of(it)).toString() }.filterNot { it in unsaid }.joinToString("") { file ->
+            "$file\n" +
+                REPORTS.keys.joinToString("") { analyzer ->
+                    "  $analyzer ${outcomes[analyzer] ?: "OK"} 1.0 ms \n" +
+                        workerFound.getValue(analyzer)[file].orEmpty().joinToString("") { "    ${it.line}:${it.column} ${it.rule}: Text.\n" }
+                }
+        }
+    }
+
+    private fun gradle(names: List<String>): String {
+        tasks += names
+        if (names == listOf(Scratch.FORMAT_TASK)) {
+            formatting += scratch.readText()
+            scratch.writeText(gradleFormats)
+            return GRADLE_PRINTED
+        }
+        for ((analyzer, files) in gradleFound.filterKeys { it !in unwritten }) {
+            val report = report(analyzer).also { it.parent.createDirectories() }
+            report.writeText(if (analyzer == "lint") lintXml(files) else detektXml(worktree, files))
+        }
+        return GRADLE_PRINTED
+    }
+}
+
+class AgainstGradleTest {
+    @Test
+    fun `passes when worker findings match Gradle in every file`() {
+        val module = Module()
+
+        module.comparison.analyzers()
+
+        assertThat(module.printed).containsExactlyElementsIn(HELD).inOrder()
+    }
+
+    @Test
+    fun `calls Gradle once for three tasks and the worker once for main sources, test file and build script`() {
+        val module = Module()
+
+        module.comparison.analyzers()
+
+        assertThat(module.tasks).containsExactly(listOf("detekt", "detektDebug", "lintDebug"))
+        assertThat(module.launched)
+            .containsExactly(listOf("check") + listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT).map { module.worktree.resolve(it).toString() })
+    }
+
+    @Test
+    fun `ignores stale reports when a task writes no new report`() {
+        val module = Module()
+        module.report("detekt-tr").also { it.parent.createDirectories() }.writeText(detektXml(module.worktree, FOUND.getValue("detekt-tr")))
+        module.unwritten = setOf("detekt-tr")
+
+        module.comparison.analyzers()
+
+        assertThat(module.printed)
+            .containsExactly(
+                HELD[0],
+                "FAIL  Gradle's detektDebug wrote its report",
+                "        FAILURE: Build failed with an exception.",
+                "        3 tasks failed",
+                HELD[2],
+                HELD[3],
+                HELD[5],
+                HELD[6],
+                HELD[7],
+                "FAIL  and both report UnnecessarySafeCall in the scratch file",
+                "        [false, true]",
+                HELD[9],
+                HELD[10],
+            ).inOrder()
+    }
+
+    @Test
+    fun `worker-only findings fail the analyzer and show both results for each differing file`() {
+        val module = Module()
+        module.workerFound = FOUND.with("detekt", NEIGHBOR, MAGIC).with("detekt", SCRATCH, UNDOCUMENTED, MAGIC)
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files")
+        assertThat(module.printed.subList(4, 6))
+            .containsExactly(
+                "        $SCRATCH: the worker: OK [('MagicNumber', 9, 20), $UNDOCUMENTED], Gradle: [$UNDOCUMENTED]",
+                "        $NEIGHBOR: the worker: OK [('MagicNumber', 9, 20)], Gradle: []",
+            ).inOrder()
+    }
+
+    @Test
+    fun `missing or misplaced worker findings fail the analyzer`() {
+        val module = Module()
+        module.gradleFound = FOUND.with("detekt-tr", NEIGHBOR, MAGIC).with("lint", SCRATCH, NEW_API.copy(column = 39))
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed())
+            .containsExactly(
+                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
+                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 2 files",
+            ).inOrder()
+        assertThat(module.printed).contains("        $NEIGHBOR: the worker: OK [], Gradle: [('MagicNumber', 9, 20)]")
+        assertThat(module.printed).contains("        $SCRATCH: the worker: OK [('NewApi', 4, 38)], Gradle: [('NewApi', 4, 39)]")
+    }
+
+    @Test
+    fun `a failed worker analyzer fails the check even if its findings match Gradle`() {
+        val module = Module()
+        module.outcomes = mapOf("detekt" to "STALE")
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files")
+        assertThat(module.printed).contains("        $SCRATCH: the worker: STALE [$UNDOCUMENTED], Gradle: [$UNDOCUMENTED]")
+        assertThat(module.printed).contains("        $NEIGHBOR: the worker: STALE [], Gradle: []")
+    }
+
+    @Test
+    fun `an omitted file counts as missing for every analyzer`() {
+        val module = Module()
+        module.unsaid = setOf(NEIGHBOR)
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed())
+            .containsExactly(
+                "FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files",
+                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
+                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 2 files",
+            ).inOrder()
+        assertThat(module.printed.filter { it == "        $NEIGHBOR: the worker: missing [], Gradle: []" }).hasSize(3)
+    }
+
+    @Test
+    fun `a lint mismatch in the build script fails only that script`() {
+        val differing = listOf(Module().also { it.workerFound = FOUND.with("lint", SCRIPT) }, Module().also { it.unsaid = setOf(SCRIPT) })
+
+        differing.forEach { it.comparison.analyzers() }
+
+        assertThat(differing.flatMap { it.failed() }).containsExactly(SCRIPT_FAILED, SCRIPT_FAILED)
+        assertThat(differing[0].printed).contains("        the worker: OK [], Gradle: [('GradleDependency', 12, 5)]")
+        assertThat(differing[1].printed).contains("        the worker: missing [], Gradle: [('GradleDependency', 12, 5)]")
+    }
+
+    @Test
+    fun `treats a missing build script lint report as an empty set of findings`() {
+        val module = Module()
+        module.unwritten = setOf("lint")
+
+        module.comparison.analyzers()
+
+        assertThat(module.printed).contains(SCRIPT_FAILED)
+        assertThat(module.printed).contains("        the worker: OK [('GradleDependency', 12, 5)], Gradle: []")
+        assertThat(module.printed).doesNotContain(HELD[5])
+    }
+
+    @Test
+    fun `fails if both the worker and Gradle miss the planted problem`() {
+        val module = Module()
+        module.gradleFound = FOUND.with("detekt", SCRATCH).with("lint", TEST_SCRATCH)
+        module.workerFound = module.gradleFound
+
+        module.comparison.analyzers()
+
+        assertThat(module.printed)
+            .containsExactlyElementsIn(
+                HELD.take(7) +
+                    listOf("FAIL  and both report UndocumentedPublicClass in the scratch file", "        [false, false]", HELD[8], HELD[9]) +
+                    listOf("FAIL  and both report NewApi in the scratch file among the tests", "        [false, false]")
+            ).inOrder()
+    }
+
+    @Test
+    fun `shows Gradle first when only Gradle finds the planted problem`() {
+        val module = Module()
+        module.workerFound = FOUND.with("lint", SCRATCH)
+
+        module.comparison.analyzers()
+
+        assertThat(module.printed.takeLast(3))
+            .containsExactly("FAIL  and both report NewApi in the scratch file", "        [true, false]", HELD[10])
+            .inOrder()
+    }
+
+    @Test
+    fun `passes when format and Gradle make the same changes to an unformatted file`() {
+        val module = Module()
+
+        module.comparison.format()
+
+        assertThat(module.printed).containsExactly(FORMAT_HELD)
+        assertThat(module.launched).containsExactly(listOf("format", module.scratch.toString()))
+        assertThat(module.tasks).containsExactly(listOf("spotlessApply"))
+        assertThat(module.formatting).containsExactly(Scratch.UNFORMATTED)
+    }
+
+    @Test
+    fun `shows Gradle output on failure when format and Gradle produce different files`() {
+        val module = Module()
+        module.workerFormats = Scratch.CLEAN + "\n"
+
+        module.comparison.format()
+
+        assertThat(module.printed)
+            .containsExactly(FORMAT_FAILED, "        FAILURE: Build failed with an exception.", "        3 tasks failed")
+            .inOrder()
+    }
+
+    @Test
+    fun `fails if both format and Gradle leave the unformatted file unchanged`() {
+        val module = Module()
+        module.workerFormats = Scratch.UNFORMATTED
+        module.gradleFormats = Scratch.UNFORMATTED
+
+        module.comparison.format()
+
+        assertThat(module.failed()).containsExactly(FORMAT_FAILED)
+    }
+
+    @Test
+    fun `runs module tasks quietly, continues after failures and returns Gradle output`() {
+        val worktree = wrapper("pwd -P\necho \"$@\"\necho errors >&2\nexit 1")
+
+        val printed = gradle(worktree, listOf("detekt", "lintDebug"))
+
+        assertThat(printed).isEqualTo("${worktree.toRealPath()}\n--continue --console=plain -q :app:detekt :app:lintDebug\n")
+    }
+
+    @Test
+    fun `keeps only the end of Gradle output`() {
+        val worktree = wrapper("head -c 5000 /dev/zero | tr '\\0' x\necho end")
+
+        assertThat(gradle(worktree, emptyList())).isEqualTo("x".repeat(3996) + "end\n")
+    }
+}

@@ -4,13 +4,73 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 private const val LAUNCHER = "/opt/entangler (1)/bin/entangle"
 
 private fun reply(json: String): Reply =
     replyOf(Json.parseToJsonElement(json).jsonObject)
 
+private const val DENIED = """{"hookSpecificOutput": {"permissionDecision": "deny"}}"""
+private const val CHANGED = """{"hookSpecificOutput": {"updatedInput": {"command": "true"}, "additionalContext": "Changed."}}"""
+
+private class Asked(
+    private vararg val replies: String
+) {
+    val requests = mutableListOf<String>()
+    val session = HookSession(::ask, "session-1", Path.of("/repositories/todo"))
+
+    private fun ask(request: String): String {
+        requests += request
+        return replies[requests.size - 1]
+    }
+}
+
 class HooksTest {
+    @Test
+    fun `sends a Claude Code hook with the session id and directory`() {
+        val asked = Asked("")
+
+        asked.session.hook("SessionStart")
+
+        assertThat(asked.requests.single().lines().first()).isEqualTo("HOOK claude")
+        assertThat(asked.requests.single().substringAfter("\n"))
+            .isEqualTo("""{"session_id":"session-1","cwd":"/repositories/todo","hook_event_name":"SessionStart"}""")
+    }
+
+    @Test
+    fun `shell events include the tool name and command`() {
+        val asked = Asked("")
+
+        asked.session.hook("PreToolUse", "cd /work && ./gradlew \"detekt\"\n")
+
+        val event = Json.parseToJsonElement(asked.requests.single().substringAfter("\n")).jsonObject
+        assertThat(event.text("hook_event_name")).isEqualTo("PreToolUse")
+        assertThat(event.text("tool_name")).isEqualTo("Bash")
+        assertThat(event.child("tool_input")).hasSize(1)
+        assertThat(event.child("tool_input").text("command")).isEqualTo("cd /work && ./gradlew \"detekt\"\n")
+    }
+
+    @Test
+    fun `parses the worker's hook reply and does nothing on an empty reply`() {
+        val asked = Asked("", """{"decision": "block", "reason": "Findings remain."}""")
+
+        assertThat(asked.session.hook("Stop")).isEqualTo(Reply(Effect.NOTHING, "", emptyList()))
+        assertThat(asked.session.hook("Stop")).isEqualTo(Reply(Effect.BLOCKED, "Findings remain.", emptyList()))
+    }
+
+    @Test
+    fun `records intervention keys from hook replies in order`() {
+        val asked = Asked("{}", DENIED, "{}", CHANGED)
+
+        assertThat(asked.session.intervened).isEmpty()
+        repeat(4) {
+            asked.session.hook("PreToolUse", "true")
+        }
+
+        assertThat(asked.session.intervened).containsExactly("permissionDecision", "updatedInput").inOrder()
+    }
+
     @Test
     fun `an empty reply has no effect`() {
         assertThat(reply("{}")).isEqualTo(Reply(Effect.NOTHING, "", emptyList()))
