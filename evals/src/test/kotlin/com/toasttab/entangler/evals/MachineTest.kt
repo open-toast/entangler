@@ -79,12 +79,12 @@ class MachineTest {
     }
 
     @Test
-    fun `stops at the first event past the limit and keeps only the tail of stderr`() {
-        val script = "printf '%0900d' 0 >&2; echo '{}'; sleep 0.4; echo '{}'; exec sleep 30"
+    fun `kills a silent session at its time limit and keeps only the tail of stderr`() {
+        val script = "printf '%0900d' 0 >&2; echo '{}'; sleep 30; echo '{}'"
 
-        val ended = Host.session(shell(script), Path.of("/"), emptyMap(), Duration.ofMillis(200))
+        val ended = Host.session(shell(script), Path.of("/"), emptyMap(), Duration.ofMillis(400))
 
-        assertThat(ended.events).hasSize(2)
+        assertThat(ended.events).hasSize(1)
         assertThat(ended.exit).isEqualTo(KILLED)
         assertThat(ended.seconds).isLessThan(20.0)
         assertThat(ended.errors).hasLength(800)

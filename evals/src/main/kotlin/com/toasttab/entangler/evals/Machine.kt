@@ -12,6 +12,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal data class Outcome(
@@ -49,10 +50,6 @@ internal interface Machine {
 
     fun timed(command: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Outcome
 
-    /**
-     * The caller checks [limit] only when it reads a line of output. An agent that stops printing can leave the caller
-     * waiting indefinitely.
-     */
     fun session(words: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Ended
 
     fun again(arguments: List<String>, log: Path): () -> Int
@@ -98,21 +95,31 @@ internal object Host : Machine {
         val process = builder(words, directory, environment).redirectInput(NOTHING).start()
         val errors = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().decodeToString() }
         val events = mutableListOf<Timed>()
-        var killed = false
-        process.inputStream.bufferedReader().use { reader ->
-            for (line in reader.lineSequence()) {
-                objects(sequenceOf(line)).forEach { events.add(Timed(since(started), it)) }
-                if (since(started) > limit.toMillis() / MILLIS) {
-                    killed = true
-                    break
+        val killed = AtomicBoolean()
+
+        fun end() {
+            killed.set(true)
+            process.descendants().forEach { it.destroyForcibly() }
+            process.destroyForcibly()
+        }
+        val overdue = CompletableFuture.runAsync(::end, CompletableFuture.delayedExecutor(limit.toMillis(), TimeUnit.MILLISECONDS))
+        try {
+            process.inputStream.bufferedReader().use { reader ->
+                for (line in reader.lineSequence()) {
+                    objects(sequenceOf(line)).forEach { events.add(Timed(since(started), it)) }
+                    if (killed.get()) {
+                        break
+                    }
                 }
             }
+            if (!killed.get() && !process.waitFor(GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
+                end()
+            }
+        } finally {
+            overdue.cancel(false)
         }
-        if (killed || !process.waitFor(GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
-            killed = true
-            process.destroyForcibly().waitFor()
-        }
-        return Ended(events, since(started), if (killed) KILLED else process.exitValue(), errors.get().takeLast(ERRORS_KEPT))
+        process.waitFor()
+        return Ended(events, since(started), if (killed.get()) KILLED else process.exitValue(), errors.get().takeLast(ERRORS_KEPT))
     }
 
     override fun again(arguments: List<String>, log: Path): () -> Int {
