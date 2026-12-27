@@ -21,8 +21,7 @@ class RebuiltJarTest {
     fun `a new setup sees the updated contents of a rebuilt jar`() {
         val directory = Files.createTempDirectory("rebuilt-jar")
         val jar = directory.resolve("lib.jar")
-        val bridge = DetektBridge()
-        try {
+        DetektBridge().use { bridge ->
             write(jar, directory.resolve("first"), "Api" to "public class Api { public static int one() { return 1; } }")
             val first = bridge.analyze(request("first", directory, jar, "package app\n\nfun one(): Int = lib.Api.one()\n"))
             assertThat(first.errors).isEmpty()
@@ -36,8 +35,6 @@ class RebuiltJarTest {
             Files.setLastModifiedTime(jar, FileTime.from(Files.getLastModifiedTime(jar).toInstant() + Duration.ofSeconds(2)))
             val second = bridge.analyze(request("second", directory, jar, "package app\n\nfun two(): Int = lib.Api.two() + lib.Added.three()\n"))
             assertThat(second.errors).isEmpty()
-        } finally {
-            bridge.close()
         }
     }
 }

@@ -4,6 +4,9 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 private const val TRACKED =
     "app/src/main/kotlin/A.kt\napp/src/main/kotlin/B.kt\napp/src/test/kotlin/ATest.kt\nlib/src/main/kotlin/C.kt\nbuild.kt\n"
@@ -18,6 +21,12 @@ private const val PRINTED =
         "  lint       SKIPPED   cached    no lint model for 9 files in 1 modules\n"
 
 class CoverageTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `groups tracked files by source set from the path and skips exclusions`() {
         val tracked = TRACKED.split("\n")
@@ -64,7 +73,7 @@ class CoverageTest {
 
     @Test
     fun `checks a sample from each source set in batches`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt")
         fake.runs = { command -> Ran(0, if (command.first() == "git") TRACKED else PRINTED, "") }
 
@@ -94,7 +103,7 @@ class CoverageTest {
 
     @Test
     fun `the same seed samples the same files`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt")
         fake.runs = { command -> Ran(0, if (command.first() == "git") TRACKED else "", "") }
 

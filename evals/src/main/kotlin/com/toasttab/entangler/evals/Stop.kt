@@ -1,15 +1,10 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
-import com.github.ajalt.clikt.parameters.types.path
 
 internal class Stop(
-    private val machine: Machine
-) : CliktCommand(name = "stop") {
-    private val project by option(help = "The project file").path().required()
+    machine: Machine
+) : ProjectCommand(machine, "stop") {
 
     override fun help(context: Context): String =
         """
@@ -24,7 +19,7 @@ internal class Stop(
         """.trimIndent()
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         val worktrees = project.streams.values.map { project.worktree(it).toString() }
         val homes = project.gradleHomes().map { it.toString() }
         val ended = ending(processes(machine), machine.own, worktrees, homes) { directoryOf(machine, it) }

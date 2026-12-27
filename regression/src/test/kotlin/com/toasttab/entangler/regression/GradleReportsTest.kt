@@ -2,17 +2,23 @@ package com.toasttab.entangler.regression
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
 
-private val WORKTREE: Path = Files.createTempDirectory("reports").toRealPath()
 private const val SOURCE = "app/src/main/kotlin/com/example/todo/EntanglerRegression.kt"
 
-private fun report(content: String): Path =
-    Files.createTempFile(WORKTREE, "report", ".xml").also { it.writeText(content) }
-
 class GradleReportsTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private val worktree: Path
+        get() = temporary.toRealPath()
+
+    private fun report(content: String): Path =
+        Files.createTempFile(worktree, "report", ".xml").also { it.writeText(content) }
+
     @Test
     fun `parses detekt errors by file, rule, line and column`() {
         val report =
@@ -25,7 +31,7 @@ class GradleReportsTest {
                     <error line="6" column="42" severity="error" message="Safe call." source="detekt.UnnecessarySafeCall" />
                     <error line="4" column="9" severity="warning" message="Missing." source="detekt.UndocumentedPublicFunction" />
                 </file>
-                <file name="$WORKTREE/app/src/main/kotlin/Absolute.kt">
+                <file name="$worktree/app/src/main/kotlin/Absolute.kt">
                     <error line="1" column="2" severity="error" message="Long." source="detekt.style.MaxLineLength" />
                 </file>
                 <file name="app/src/main/kotlin/Warned.kt">
@@ -35,7 +41,7 @@ class GradleReportsTest {
                 """.trimIndent()
             )
 
-        assertThat(detektReport(report, WORKTREE))
+        assertThat(detektReport(report, worktree))
             .containsExactly(
                 SOURCE,
                 setOf(Finding("UndocumentedPublicClass", 3, 7), Finding("UnnecessarySafeCall", 6, 42)),
@@ -56,7 +62,7 @@ class GradleReportsTest {
                 """.trimIndent()
             )
 
-        assertThat(detektReport(report, WORKTREE)).containsExactly(SOURCE, setOf(Finding("A", 3, 7), Finding("B", 4, 8)))
+        assertThat(detektReport(report, worktree)).containsExactly(SOURCE, setOf(Finding("A", 3, 7), Finding("B", 4, 8)))
     }
 
     @Test
@@ -70,7 +76,7 @@ class GradleReportsTest {
                         <location file="src/main/kotlin/com/example/todo/EntanglerRegression.kt" line="4" column="38"/>
                     </issue>
                     <issue id="MissingClass" severity="Fatal" message="Class referenced in the manifest was not found">
-                        <location file="$WORKTREE/app/src/main/AndroidManifest.xml" line="5" column="9"/>
+                        <location file="$worktree/app/src/main/AndroidManifest.xml" line="5" column="9"/>
                     </issue>
                     <issue id="GradleDependency" severity="Warning" message="A newer version is available">
                         <location file="build.gradle.kts" line="20" column="5"/>
@@ -83,7 +89,7 @@ class GradleReportsTest {
                 """.trimIndent()
             )
 
-        assertThat(lintReport(report, WORKTREE, "app"))
+        assertThat(lintReport(report, worktree, "app"))
             .containsExactly(
                 SOURCE,
                 setOf(Finding("NewApi", 4, 38)),
@@ -110,12 +116,12 @@ class GradleReportsTest {
                 """.trimIndent()
             )
 
-        assertThat(lintReport(report, WORKTREE, "app")).containsExactly("app/src/main/res/layout/a.xml", setOf(Finding("DuplicateIds", 7, 3)))
+        assertThat(lintReport(report, worktree, "app")).containsExactly("app/src/main/res/layout/a.xml", setOf(Finding("DuplicateIds", 7, 3)))
     }
 
     @Test
     fun `returns nothing for reports without errors`() {
-        assertThat(detektReport(report("<checkstyle version=\"4.3\"></checkstyle>"), WORKTREE)).isEmpty()
-        assertThat(lintReport(report("<issues format=\"6\"></issues>"), WORKTREE, "app")).isEmpty()
+        assertThat(detektReport(report("<checkstyle version=\"4.3\"></checkstyle>"), worktree)).isEmpty()
+        assertThat(lintReport(report("<issues format=\"6\"></issues>"), worktree, "app")).isEmpty()
     }
 }

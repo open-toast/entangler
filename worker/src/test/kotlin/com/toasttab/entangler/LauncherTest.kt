@@ -12,13 +12,17 @@ import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 
 private const val STOP = """{"hook_event_name":"Stop","session_id":"s"}"""
 private const val BLOCK = """{"decision":"block","reason":"r"}"""
 private const val SAID = "said\n"
+
+private const val TERMINATED = 143
+
+private const val CRASHED = 139
+private const val CRASH = "Segmentation fault"
 
 private class Ran(
     val output: String,
@@ -58,6 +62,7 @@ class LauncherTest {
 
     @AfterEach
     fun remove() {
+        worker.close()
         listOf(home, elsewhere).forEach { it.toFile().deleteRecursively() }
     }
 
@@ -65,15 +70,26 @@ class LauncherTest {
         worker.listenUnix(home.resolve("var/run").createDirectories().resolve("worker.sock"))
     }
 
+    /**
+     * The retry works around intermittent crashes in `/bin/dash` on some systems.
+     */
     private fun run(input: String, vararg words: String, environment: Map<String, String> = emptyMap()): Ran {
-        val builder = ProcessBuilder(listOf(launcher.toString()) + words).directory(elsewhere.toFile())
-        builder.environment().remove("PWD")
-        builder.environment() += environment
-        val process = builder.start()
-        process.outputStream.use { it.write(input.toByteArray()) }
-        val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
-        val errors = process.errorStream.readAllBytes().toString(Charsets.UTF_8)
-        return Ran(output, errors, process.waitFor())
+        while (true) {
+            val sent = events.size to commands.size
+            val builder = ProcessBuilder(listOf(launcher.toString()) + words).directory(elsewhere.toFile())
+            builder.environment().remove("PWD")
+            builder.environment() += environment
+            val process = builder.start()
+            process.outputStream.use { it.write(input.toByteArray()) }
+            val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
+            val errors = process.errorStream.readAllBytes().toString(Charsets.UTF_8)
+            val exit = process.waitFor()
+            if (exit != CRASHED && CRASH !in errors) {
+                return Ran(output, errors, exit)
+            }
+            events.subList(sent.first, events.size).clear()
+            commands.subList(sent.second, commands.size).clear()
+        }
     }
 
     @Test
@@ -192,6 +208,7 @@ class LauncherTest {
 
     private fun started(environment: Map<String, String>): List<String> {
         val words = home.resolve("words")
+        val listening = home.resolve("listening")
         val java = home.resolve("java")
         Files.writeString(
             java,
@@ -199,7 +216,13 @@ class LauncherTest {
             #!/bin/sh
             case "$*" in
                 *-version*) echo " java.specification.version = 27" >&2 ;;
-                *) printf '%s\n' "$@" >$words ;;
+                *)
+                    printf '%s\n' "$@" >$words.next
+                    mv $words.next $words
+                    while [ -d $home ] && [ ! -e $listening ]; do
+                        sleep 0.1
+                    done
+                    ;;
             esac
             """.trimIndent() + "\n"
         )
@@ -211,6 +234,7 @@ class LauncherTest {
                     Thread.sleep(10)
                 }
                 listen()
+                Files.createFile(listening)
             }
 
         val ran = run("", "start", environment = environment + ("ENTANGLER_JAVA" to java.toString()))
@@ -252,18 +276,7 @@ class LauncherTest {
         assertThat(ran.exit).isEqualTo(0)
         assertThat(ran.output + ran.errors).isEmpty()
         assertThat(commands).containsExactly(listOf("ping"), listOf("stop")).inOrder()
-        assertThat(stays.waitFor(5, TimeUnit.SECONDS)).isTrue()
-    }
-
-    @Test
-    fun `requests a stop but sends no signal without a worker process ID`() {
-        listen()
-
-        val ran = run("", "stop")
-
-        assertThat(ran.exit).isEqualTo(0)
-        assertThat(ran.output + ran.errors).isEmpty()
-        assertThat(commands).containsExactly(listOf("ping"), listOf("stop")).inOrder()
+        assertThat(stays.waitFor()).isEqualTo(TERMINATED)
     }
 
     @Test

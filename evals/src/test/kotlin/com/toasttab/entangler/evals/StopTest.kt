@@ -4,6 +4,9 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 private const val JAVA = "/jdk/bin/java --enable-native-access=ALL-UNNAMED -classpath /x/evals.jar com.toasttab.entangler.evals.MainKt project"
 
@@ -25,6 +28,12 @@ private fun listing(worktree: String): String =
         "160 1 1:00 3.0 $JAVA stepsister\n"
 
 class StopTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `selects matrix runners, checkout sessions, their descendants and Gradle daemons`() {
         val listing = listed(listing("/work/one"))

@@ -93,8 +93,8 @@ class WiringTest {
     fun `uses the nearest project's detekt task that includes the file`() {
         val wiring = Synced().wiring
 
-        assertThat(wiring.detekt("app/src/main/kotlin/A.kt", false)!!.first.path).isEqualTo(":app")
-        assertThat(wiring.detekt("build-logic/rules/src/main/kotlin/Rule.kt", false)!!.first.path).isEqualTo(":")
+        assertThat(wiring.detekt("app/src/main/kotlin/A.kt", false)!!.first).isSameInstanceAs(wiring.at("app")!!.detekt)
+        assertThat(wiring.detekt("build-logic/rules/src/main/kotlin/Rule.kt", false)!!.first).isSameInstanceAs(wiring.at("")!!.detekt)
         assertThat(wiring.detekt("build-logic/rules/build/generated/Made.kt", false)).isNull()
         assertThat(wiring.detekt("app/src/main/kotlin/A.java", false)).isNull()
         assertThat(wiring.detekt("docs/Sample.kt", false)).isNull()
@@ -155,13 +155,13 @@ class WiringTest {
     @Test
     fun `uses the nearest project that lints the protobuf file's directory to run buf`() {
         val wiring = Synced().wiring
-        val inModule = wiring.buf("app/src/main/proto/acme/v1/item.proto")!!
+        val (inModule, holder) = wiring.buf("app/src/main/proto/acme/v1/item.proto")!!
 
-        assertThat(inModule.dir to inModule.holder("app/src/main/proto/acme/v1/item.proto")).isEqualTo("app" to "app/src/main/proto")
+        assertThat(inModule.dir to holder).isEqualTo("app" to "app/src/main/proto")
         assertThat(inModule.modules.map { it.name to it.linted })
             .containsExactly("src-main-proto" to true, "build-extracted--include--protos-main" to false).inOrder()
-        assertThat(wiring.buf("app/build/extracted-include-protos/main/acme/v1/dependency.proto")!!.dir).isEmpty()
-        assertThat(wiring.buf("schema/acme/v1/item.proto")!!.holder("schema/acme/v1/item.proto")).isEmpty()
+        assertThat(wiring.buf("app/build/extracted-include-protos/main/acme/v1/dependency.proto")!!.first.dir).isEmpty()
+        assertThat(wiring.buf("schema/acme/v1/item.proto")!!.second).isEmpty()
         assertThat(wiring.buf(SOURCE)).isNull()
     }
 
@@ -351,7 +351,7 @@ class WiringTest {
         val bumped = Synced(catalog = mapOf("detekt" to "3.0.0", "agp" to "9.7.0")).wiring
 
         assertThat(bumped.tools()).containsExactly(Tool.DETEKT to "3.0.0", Tool.COMPOSE_DETEKT to "0.7.0", Tool.ANDROID_LINT to "32.7.0")
-        assertThat(bumped.lintVersion(bumped.at("app")!!.lint!!)).isEqualTo("32.7.0")
+        assertThat(bumped.versionOf(bumped.at("app")!!.lint!!)).isEqualTo("32.7.0")
     }
 
     @Test

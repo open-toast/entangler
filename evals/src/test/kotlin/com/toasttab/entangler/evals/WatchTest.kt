@@ -4,6 +4,8 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 private fun listing(directory: Path): String =
@@ -30,6 +32,12 @@ private fun machine(directory: Path): FakeMachine {
 }
 
 class WatchTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `lists each child followed by its descendants`() {
         val children = listed(listing(Path.of("/work"))).groupBy { it.parent }

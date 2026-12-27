@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import com.toasttab.entangler.client.fixed
 
 internal class JfrOwners(
     private val input: () -> Sequence<String>
@@ -53,7 +54,7 @@ internal fun attribute(samples: Sequence<List<String>>, root: Regex, patterns: L
 }
 
 internal fun ownersReport(root: String, counts: Map<String, Int>, rows: Int): List<String> {
-    val total = counts.values.sum().coerceAtLeast(1)
+    val total = counts.values.sum()
     return listOf("samples under $root: $total") +
         counts.mostCommon(rows).map { (name, count) -> "${(PERCENT * count / total).fixed(1).padStart(SHARE_WIDTH)}%  $name" }
 }

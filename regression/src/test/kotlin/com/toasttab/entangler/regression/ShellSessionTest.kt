@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -76,8 +77,9 @@ private class Ticking : Clock() {
         this
 }
 
-private class Session {
-    val worktree: Path = Files.createTempDirectory("shell").toRealPath()
+private class Session(
+    val worktree: Path
+) {
     val path: Path = worktree.resolve(Scratch.RELATIVE)
     val printed = mutableListOf<String>()
     val hooks = mutableListOf<Pair<String, String?>>()
@@ -186,9 +188,15 @@ private class Session {
 }
 
 class ShellSessionTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun session(): Session =
+        Session(Files.createTempDirectory(temporary.toRealPath(), "shell"))
+
     @Test
     fun `all session checks pass when the worker follows its advice`() {
-        val session = Session()
+        val session = session()
 
         session.replay.start()
         session.replay.conflict()
@@ -204,7 +212,7 @@ class ShellSessionTest {
 
     @Test
     fun `starts the session and submits a prompt before shell commands`() {
-        val session = Session()
+        val session = session()
 
         session.replay.start()
 
@@ -213,7 +221,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails with startup advice if it omits tasks or lists commands out of order`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, _ -> told("Skip detekt and spotlessApply.\n" + COMMANDS.lines().reversed().joinToString("\n")) }
 
         session.replay.start()
@@ -228,7 +236,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if the worker gives no startup advice`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, _ -> "" }
 
         session.replay.start()
@@ -238,7 +246,7 @@ class ShellSessionTest {
 
     @Test
     fun `sends hooks before and after the shell write and polls four times 1 s apart after a conflict`() {
-        val session = Session()
+        val session = session()
 
         session.replay.conflict()
 
@@ -253,7 +261,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails and shows any advice about a conflicted file`() {
-        val session = Session()
+        val session = session()
         session.replying = { name, command -> told("NewApi").takeIf { name == "PreToolUse" && "git status" in command.orEmpty() } }
 
         session.replay.conflict()
@@ -264,7 +272,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if Spotless accepts a conflicted file even if hooks stay silent`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, _ -> "" }
 
         session.replay.conflict()
@@ -274,7 +282,7 @@ class ShellSessionTest {
 
     @Test
     fun `stops polling as soon as both problems are reported`() {
-        val session = Session()
+        val session = session()
         var looks = 0
         session.replying = { name, command -> "".takeIf { name == "PostToolUse" && "git status" in command.orEmpty() && ++looks < 3 } }
 
@@ -286,7 +294,7 @@ class ShellSessionTest {
 
     @Test
     fun `polls every second for a minute before failing on missing findings`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, command -> "".takeIf { "git status" in command.orEmpty() } }
 
         session.replay.problems()
@@ -305,7 +313,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if only one of detekt and lint reports findings`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, command -> told("${Scratch.RELATIVE}\n  4:38 NewApi").takeIf { "git status" in command.orEmpty() } }
 
         session.replay.problems()
@@ -315,7 +323,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails with check output if findings are missing or only one of two files is listed`() {
-        val session = Session()
+        val session = session()
         session.printing = { "${Scratch.RELATIVE}\n  lint OK 1.0 ms \n  detekt OK 1.0 ms \n    3:7 UndocumentedPublicClass: Missing.\n" }
 
         session.replay.problems()
@@ -337,7 +345,7 @@ class ShellSessionTest {
 
     @Test
     fun `requests the module's Gradle checks and unit tests in the worktree`() {
-        val session = Session()
+        val session = session()
         session.path.writeText(Scratch.PROBLEMS)
 
         session.replay.gradleTasks()
@@ -349,7 +357,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if Gradle advice includes lint findings or repeats findings`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, _ -> told("spotlessCheck, detekt:\n  3:7 UndocumentedPublicClass\n  4:38 NewApi") }
 
         session.replay.gradleTasks()
@@ -363,8 +371,8 @@ class ShellSessionTest {
 
     @Test
     fun `fails on missing Gradle advice or missing tasks in it`() {
-        val untold = Session().also { it.replying = { _, _ -> "" } }
-        val partial = Session().also { it.replying = { _, _ -> told("detekt:\n  3:7 UndocumentedPublicClass") } }
+        val untold = session().also { it.replying = { _, _ -> "" } }
+        val partial = session().also { it.replying = { _, _ -> told("detekt:\n  3:7 UndocumentedPublicClass") } }
 
         untold.replay.gradleTasks()
         partial.replay.gradleTasks()
@@ -384,8 +392,8 @@ class ShellSessionTest {
 
     @Test
     fun `fails on stale findings for a clean file or advice beyond the check command`() {
-        val told = Session().also { it.replying = { name, _ -> told("detekt:\n  3:7 UndocumentedPublicClass").takeIf { name == "PreToolUse" } } }
-        val advised = Session().also { it.replying = { name, _ -> told("$UNNEEDED\n$COMMANDS").takeIf { name == "PreToolUse" } } }
+        val told = session().also { it.replying = { name, _ -> told("detekt:\n  3:7 UndocumentedPublicClass").takeIf { name == "PreToolUse" } } }
+        val advised = session().also { it.replying = { name, _ -> told("$UNNEEDED\n$COMMANDS").takeIf { name == "PreToolUse" } } }
 
         told.replay.clean()
         advised.replay.clean()
@@ -399,7 +407,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if the clean report has the wrong file count`() {
-        val session = Session()
+        val session = session()
         session.replying = { name, _ -> told(UNNEEDED.replace("the 1 source file", "the 2 source files")).takeIf { name == "PreToolUse" } }
 
         session.replay.clean()
@@ -416,7 +424,7 @@ class ShellSessionTest {
                 "",
             )
 
-        val sessions = printing.map { printed -> Session().also { it.printing = { printed } }.also { it.replay.clean() } }
+        val sessions = printing.map { printed -> session().also { it.printing = { printed } }.also { it.replay.clean() } }
 
         sessions.forEach { assertThat(it.failed()).containsExactly("FAIL  the check command prints no problem in it") }
         assertThat(sessions[1].printed.takeLast(2))
@@ -426,7 +434,7 @@ class ShellSessionTest {
 
     @Test
     fun `polls every second for 30 s before failing on a missing formatting warning`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, command -> "".takeIf { "git status" in command.orEmpty() } }
 
         session.replay.unformatted()
@@ -437,7 +445,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if the formatting warning omits the format command`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, command -> told("${Scratch.RELATIVE}\n$REWRITE").takeIf { "git status" in command.orEmpty() } }
 
         session.replay.unformatted()
@@ -448,7 +456,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if format task advice says an unformatted file is clean`() {
-        val session = Session()
+        val session = session()
         session.replying = { name, command -> told(UNNEEDED).takeIf { name == "PreToolUse" && "spotlessApply" in command.orEmpty() } }
 
         session.replay.unformatted()
@@ -463,7 +471,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if format leaves the file unlike Spotless output and the format task is still needed`() {
-        val session = Session()
+        val session = session()
         session.printing = { "formatted ${Scratch.RELATIVE}\n" }
 
         session.replay.unformatted()
@@ -481,7 +489,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails if format rewrites the file without reporting it`() {
-        val session = Session()
+        val session = session()
         session.printing = { "".also { session.path.writeText(Scratch.CLEAN) } }
 
         session.replay.unformatted()
@@ -491,7 +499,7 @@ class ShellSessionTest {
 
     @Test
     fun `runs the format task between the two requests`() {
-        val session = Session()
+        val session = session()
 
         session.replay.unformatted()
 
@@ -501,7 +509,7 @@ class ShellSessionTest {
 
     @Test
     fun `reports the reason when the worker blocks stop`() {
-        val session = Session()
+        val session = session()
         session.events += List(2) { verdict("nothing found") } + List(3) { verdict("problems found") }
         session.replying = { _, _ -> """{"decision": "block", "reason": "Findings remain."}""" }
 
@@ -515,7 +523,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails at stop with details of any command the worker denied or changed`() {
-        val session = Session()
+        val session = session()
         session.replying = { _, command -> DENIAL.takeIf { "python3" in command.orEmpty() } }
 
         session.replay.conflict()
@@ -532,7 +540,7 @@ class ShellSessionTest {
 
     @Test
     fun `fails with logged verdicts unless two report no findings and three report problems`() {
-        val session = Session()
+        val session = session()
         val asked = JsonObject(mapOf("tasks" to JsonObject(emptyMap())))
         session.events += listOf(verdict("problems found"), FAILED_ANALYSIS, verdict("nothing found"), asked)
 

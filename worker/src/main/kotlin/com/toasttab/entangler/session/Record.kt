@@ -30,11 +30,11 @@ internal class Record {
             buildJsonObject {
                 put("file", relPath)
                 put("analyzer", analyzer)
-                put("outcome", analysis.outcome.name)
+                put("outcome", analysis.verdict.outcome.name)
                 put("micros", analysis.took.toMicros())
                 put("cached", analysis.cached)
-                put("findings", analysis.findings.size)
-                put("note", analysis.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT))
+                put("findings", analysis.verdict.findings.size)
+                put("note", analysis.verdict.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT))
             }
     }
 

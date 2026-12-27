@@ -7,6 +7,9 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.toasttab.entangler.client.Ran
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.tableLines
+import com.toasttab.entangler.client.tableRow
 import java.time.Duration
 
 internal class Git(
@@ -30,13 +33,12 @@ internal class Git(
         val upstream = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").output.trim()
         val base = git("merge-base", "HEAD", upstream).output.trim()
         repeat(WARM_UP) { git("--version") }
-        echo("| Command | Median ms | Fastest ms | Slowest ms |")
-        echo("|---|---|---|---|")
+        tableLines(listOf("Command", "Median ms", "Fastest ms", "Slowest ms"), emptyList()).forEach { echo(it) }
         for (command in commands(upstream, base, batch.joinToString("") { "HEAD:$it\n" })) {
             val samples =
                 List(rounds) {
-                    pause(Duration.ofMillis(pauseMs.toLong()))
-                    timed { git(*command.words.toTypedArray(), input = command.input) }.first
+                    client.time.pause(Duration.ofMillis(pauseMs.toLong()))
+                    client.time.timed { git(*command.words.toTypedArray(), input = command.input) }.first
                 }
             echo(gitRow(command.label, samples))
         }
@@ -81,7 +83,7 @@ internal fun commands(upstream: String, base: String, batch: String): List<GitCo
     )
 
 internal fun gitRow(label: String, samples: List<Double>): String =
-    "| $label | ${median(samples).fixed(0)} | ${samples.min().fixed(0)} | ${samples.max().fixed(0)} |"
+    tableRow(listOf(label, median(samples).fixed(0), samples.min().fixed(0), samples.max().fixed(0)))
 
 private val LOGIC = listOf("build.gradle", "build.gradle.kts", "gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")
 private val SETTINGS = listOf("settings.gradle", "settings.gradle.kts", "*/settings.gradle", "*/settings.gradle.kts")

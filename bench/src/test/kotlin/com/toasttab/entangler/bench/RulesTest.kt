@@ -4,8 +4,17 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 class RulesTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `shows each top rule's sample share and analyzer time and groups the rest in one row`() {
         val counts = linkedMapOf("ApiDetector" to 3, NO_OWNER to 5, "AnnotationHandler" to 1, "KaDiagnosticProviderKt" to 1)
@@ -55,7 +64,7 @@ class RulesTest {
 
     @Test
     fun `profiles the worker during session checks and reports each analyzer with samples`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt")
         fake.answer = { _, _ -> reply(analysis("lint"), analysis("detekt"), analysis("spotless")) }
         fake.runs = { command -> if ("samples" in command) Ran(0, LISTING, "") else machine(command) }
@@ -68,7 +77,7 @@ class RulesTest {
                 "--sessions", "1", "--seconds", "0.1", "--warm-seconds", "0", "--rows", "1"
             )
 
-        val result = Rules(fake.client).test(listOf(worktree.toString()) + arguments + listOf("--name", "trial"))
+        val result = Rules(fake.client, 0.1).test(listOf(worktree.toString()) + arguments + listOf("--name", "trial"))
 
         val lines = result.stdout.lines()
         assertThat(
@@ -101,11 +110,13 @@ class RulesTest {
 
     @Test
     fun `throws if profiling fails to start`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt")
         fake.runs = { command -> if ("start" in command) Ran(1, "", "no worker") else machine(command) }
 
-        val result = runCatching { Rules(fake.client).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString())) }
+        val arguments = listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString())
+
+        val result = runCatching { Rules(fake.client, 0.1).test(arguments) }
 
         assertThat(result.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
         assertThat(fake.checked).hasSize(1)

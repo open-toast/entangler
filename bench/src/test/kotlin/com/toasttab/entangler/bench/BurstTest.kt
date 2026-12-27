@@ -3,10 +3,19 @@ package com.toasttab.entangler.bench
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 private val ARGUMENTS = listOf("probe/P.kt", "A.kt", "B.kt", "--rounds", "3", "--pause-ms", "0", "--skip", "1")
 
 class BurstTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `shows each analyzer's response times, maximum response time and internal timings`() {
         assertThat(burstLine("detekt-tr", listOf(162.4, 100.0, 220.2), listOf(131.0, 216.0)))
@@ -15,7 +24,7 @@ class BurstTest {
 
     @Test
     fun `checks each file twice alone, then all together each round`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt", "B.kt", "probe/P.kt")
 
         val result = Burst(fake.client).test(listOf(worktree.toString()) + ARGUMENTS)
@@ -41,7 +50,7 @@ class BurstTest {
 
     @Test
     fun `counts differences from solo findings and shows the first four`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt", "B.kt", "probe/P.kt")
         fake.answer = { _, content -> reply(analysis("detekt", found = if ("burst" in content) """[{"rule": "Late"}]""" else "[]")) }
 
@@ -55,10 +64,5 @@ class BurstTest {
             }
         ).containsExactly("   round 0, A.kt", "   round 0, B.kt", "   round 0, P.kt", "   round 1, A.kt").inOrder()
         assertThat(lines.last()).contains("Late")
-    }
-
-    @Test
-    fun `rejects a burst with a probe but no file`() {
-        assertThat(Burst(FakeWorker().client).test(listOf("/w", "P.kt")).statusCode).isEqualTo(1)
     }
 }

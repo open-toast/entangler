@@ -2,9 +2,13 @@ package com.toasttab.entangler.evals
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.client.number
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -23,6 +27,12 @@ private val CLAUDE_TAIL =
         listOf("stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd")
 
 class SessionsTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `names runs by task, harness, sanitized model, arm and epoch second`() {
         assertThat(runName("rename", "claude", "m/y:2", "on", Instant.ofEpochSecond(NOW))).isEqualTo("rename-claude-m_y_2-on-1766000000")

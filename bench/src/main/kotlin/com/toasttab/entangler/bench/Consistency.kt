@@ -10,7 +10,6 @@ import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import java.nio.file.Path
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -22,7 +21,7 @@ internal class Consistency(
     private val client: Client
 ) : CliktCommand(name = "consistency") {
     private val worktree by argument(help = "The worktree the files are in").path()
-    private val files by option(help = "A list of files, one a line relative to the worktree, by default the to-do app's").path()
+    private val files by filesOption()
     private val threads by option(help = "Sessions checking at once").int().default(10)
     private val seconds by option(help = "How long they check").double().default(60.0)
 
@@ -38,7 +37,7 @@ internal class Consistency(
         """.trimIndent()
 
     override fun run() {
-        val paths = listed(files ?: client.files, worktree)
+        val paths = client.sources(files, worktree)
         val contents = paths.associateWith { it.readText() }
         client.start()
         val counter = AtomicInteger()
@@ -64,12 +63,12 @@ internal class Consistency(
         var checks = 0
         var analyses = 0
         val differences = mutableListOf<String>()
-        val deadline = Instant.now().plus(seconds(seconds))
+        val deadline = client.time.nanos() + seconds(seconds).toNanos()
         val sessions =
             List(threads) { seed ->
                 thread {
                     val chooser = Random(seed)
-                    while (stable.isNotEmpty() && Instant.now() < deadline) {
+                    while (stable.isNotEmpty() && client.time.nanos() < deadline) {
                         val path = stable.random(chooser)
                         val got = results(path)
                         synchronized(lock) {

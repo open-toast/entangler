@@ -4,6 +4,7 @@ import java.time.Duration
 
 /** The worker's interface to Android lint. Calls using different environments may run concurrently. */
 interface LintProtocol {
+    /** Runs lint on the supplied content. Throws if lint didn't analyze that content because the report would be invalid. */
     fun analyze(request: LintRequest): LintReply
 
     /** Closes compiler environments unused for [idle] and returns the number closed. */
@@ -38,10 +39,8 @@ class LintRequest(
  *
  * @property exit lint's exit code
  * @property reused whether an earlier run built the compiler environment
- * @property served whether lint analyzed the supplied content. Discard the report if false.
  */
 class LintReply(
     val exit: Int,
     val reused: Boolean,
-    val served: Boolean,
 )

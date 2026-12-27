@@ -8,6 +8,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.orFail
+import com.toasttab.entangler.client.tableLines
 import kotlin.random.Random
 
 internal class Coverage(
@@ -30,8 +32,9 @@ internal class Coverage(
         """.trimIndent()
 
     override fun run() {
-        val launcher = client.launcher.toString()
-        val tracked = client.succeed(listOf("git", "-C", worktree.toString(), "ls-files", "*.kt")).split("\n")
+        val launcher = client.installation.launcher.toString()
+        val listing = listOf("git", "-C", worktree.toString(), "ls-files", "*.kt")
+        val tracked = client.run(listing).orFail(listing).split("\n")
         val bySet = bySourceSet(tracked, exclude.filter { it.isNotEmpty() })
         val tally = Tally()
         for (sourceSet in sets) {
@@ -70,14 +73,14 @@ internal class Tally {
             sets.flatMap { sourceSet ->
                 analyzers.mapNotNull { analyzer ->
                     val counts = OUTCOMES.map { outcomes[Triple(sourceSet, analyzer, it)] ?: 0 }
-                    "| $sourceSet | $analyzer | ${counts.joinToString(" | ")} |".takeIf { counts.sum() > 0 }
+                    (listOf(sourceSet, analyzer) + counts).takeIf { counts.sum() > 0 }
                 }
             }
         val why =
             reasons.entries
                 .sortedWith(compareBy({ it.key.sourceSet }, { it.key.analyzer }, { -it.value }))
                 .map { (reason, count) -> "${reason.sourceSet} ${reason.analyzer} ${reason.outcome} x$count: ${reason.text}" }
-        return listOf("| Source set | Analyzer | ${OUTCOMES.joinToString(" | ")} |", "|---|---|---|---|---|---|") + rows + "" + why
+        return tableLines(listOf("Source set", "Analyzer") + OUTCOMES, rows) + "" + why
     }
 }
 

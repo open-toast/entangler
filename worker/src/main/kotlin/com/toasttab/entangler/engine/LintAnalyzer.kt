@@ -2,12 +2,16 @@ package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
+import com.toasttab.entangler.descendants
 import com.toasttab.entangler.parseXml
+import com.toasttab.entangler.workspace.CATALOG
+import com.toasttab.entangler.workspace.KOTLIN
+import com.toasttab.entangler.workspace.LINT
+import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.isValues
-import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
@@ -18,7 +22,7 @@ import kotlin.io.path.listDirectoryEntries
 internal class LintAnalyzer(
     private val host: Host
 ) : Analyzer {
-    override val id = "lint"
+    override val id = LINT
 
     private class Inputs(
         val target: Target,
@@ -29,6 +33,7 @@ internal class LintAnalyzer(
         val baseline: Path?,
         val classpath: ModuleClasspath,
         val kind: Kind,
+        val around: List<String>,
         val beside: List<String>,
     )
 
@@ -62,7 +67,7 @@ internal class LintAnalyzer(
         val disk = host.disk
         val kind =
             when {
-                target.relPath.endsWith(".kt") -> Kind.KOTLIN
+                target.relPath.endsWith(KOTLIN) -> Kind.KOTLIN
                 target.relPath.substringAfterLast('/') in PROJECT_SCRIPTS -> Kind.SCRIPT
                 isValues(target.relPath) -> Kind.VALUES
                 else -> return Plan.NotApplicable
@@ -73,7 +78,7 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
-        val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
+        val version = wiring.versionOf(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
         val checks =
             lint.checks.map { check ->
@@ -91,17 +96,16 @@ internal class LintAnalyzer(
         val toolClasspath = disk.jars(tool) + groovy + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge) + groovy)
         val beside = if (kind == Kind.VALUES) translations(worktree.root, target.relPath) else emptyList()
-        val catalog = worktree.root.resolve(CATALOG).takeIf { kind == Kind.SCRIPT }
+        val around = directoryConfigs(target) + listOfNotNull(CATALOG.takeIf { kind == Kind.SCRIPT })
         val runs =
             classpaths.map { classpath ->
                 val loaded = checks + classpath.checks
-                val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, beside)
-                val settings =
-                    loaded + listOf(config, baseline, catalog) + (directoryConfigs(target) + beside).map { worktree.root.resolve(it) }
+                val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside)
+                val settings = loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) }
                 inputs to listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
             }
         val first = runs.first().first
-        return Plan.Run(runs.joinToString("+") { it.second }, "$id:${environment(first)}", "$id:${first.classpath.origin}") {
+        return Plan.Run(runs.joinToString("+") { it.second }, Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}")) {
             together(runs.map { analyze(it.first) })
         }
     }
@@ -150,7 +154,9 @@ internal class LintAnalyzer(
     private fun analyze(inputs: Inputs): Verdict {
         val report = run(inputs)
         val issues = report.issues ?: return Verdict(Outcome.FAILED, emptyList(), "lint exit ${report.exit} without a report")
-        issues.firstOrNull { it.id == INTERNAL_ERROR }?.let { return Verdict(Outcome.FAILED, emptyList(), it.message.take(300), report.cold) }
+        issues.firstOrNull { it.id == INTERNAL_ERROR }?.let {
+            return Verdict(Outcome.FAILED, emptyList(), it.message.take(NOTE_LENGTH), report.cold)
+        }
         val findings =
             issues.filter {
                 it.id !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") &&
@@ -166,10 +172,7 @@ internal class LintAnalyzer(
             val classpath = inputs.classpath
             val root = target.worktree.root
             val config = inputs.config?.let { shadow.mirror(root.resolve(it), it) }
-            directoryConfigs(target).forEach { shadow.mirror(root.resolve(it), it) }
-            if (inputs.kind == Kind.SCRIPT) {
-                shadow.mirror(root.resolve(CATALOG), CATALOG)
-            }
+            inputs.around.forEach { shadow.mirror(root.resolve(it), it) }
             val beside = inputs.beside.mapNotNull { shadow.mirror(root.resolve(it), it) }
             val report = shadow.root.resolve("lint-report.xml")
             report.deleteIfExists()
@@ -217,15 +220,13 @@ internal class LintAnalyzer(
                     checkTestSources = options.checkTestSources,
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
-            check(reply.served) { "lint did not analyze the in-memory content" }
             Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused)
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {
         val prefix = "${shadow.root}/"
-        val elements = parseXml(report).getElementsByTagName("issue")
-        return (0 until elements.length).map { elements.item(it) as Element }.map { issue ->
-            val location = issue.getElementsByTagName("location").item(0) as? Element
+        return parseXml(report).descendants("issue").map { issue ->
+            val location = issue.descendants("location").firstOrNull()
             Issue(
                 id = issue.getAttribute("id"),
                 severity = issue.getAttribute("severity"),
@@ -280,8 +281,6 @@ internal class LintAnalyzer(
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
-private const val MAIN_SOURCES = "src/main"
-private const val CATALOG = "gradle/libs.versions.toml"
 private const val VALUES = "values"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")

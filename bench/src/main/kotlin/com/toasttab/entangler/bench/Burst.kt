@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.fixed
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -51,18 +52,18 @@ internal class Burst(
         val inside = mutableMapOf<String, MutableList<Double>>()
         val differences = mutableListOf<String>()
         repeat(rounds) { round ->
-            pause(Duration.ofMillis(pauseMs.toLong()))
+            client.time.pause(Duration.ofMillis(pauseMs.toLong()))
             val replies = ConcurrentHashMap<Path, Pair<Double, List<Analysis>>>()
             val threads =
                 every.map { path ->
                     thread(start = false) {
-                        replies[path] = timed { client.check(path, contents.getValue(path) + "\n// burst $salt $round\n") }
+                        replies[path] = client.time.timed { client.check(path, contents.getValue(path) + "\n// burst $salt $round\n") }
                     }
                 }
-            val began = System.nanoTime()
+            val began = client.time.nanos()
             threads.forEach { it.start() }
             threads.dropLast(1).forEach { it.join() }
-            val event = millisSince(began)
+            val event = client.time.millisSince(began)
             threads.last().join()
             for (path in every) {
                 val got = replies.getValue(path).second.verdicts()

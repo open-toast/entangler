@@ -84,7 +84,7 @@ private class LintModel(
 }
 
 private fun ProjectReader.variants(usual: List<String>): List<String> =
-    if (project.extensions.findByName("android") != null) usual.map { it.replaceFirstChar(Char::lowercase) } + "debug" else listOf("")
+    if (android() != null) usual.map { it.replaceFirstChar(Char::lowercase) } + "debug" else listOf("")
 
 private fun ProjectReader.kinds(variants: List<String>): List<String> {
     val held = File(project.projectDir, "src").list().orEmpty()
@@ -102,33 +102,25 @@ private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>,
     if (!stale && kinds.isEmpty()) {
         return null
     }
-    val android = project.extensions.findByName("android") != null
-    val type = if (android) "android-classes-jar" else "jar"
+    val android = android() != null
 
     fun jars(suffix: String): List<String> =
         variants.firstNotNullOfOrNull { project.configurations.findByName((it + suffix).replaceFirstChar(Char::lowercase)) }
             ?.let { configuration ->
                 try {
-                    val projects =
-                        configuration.incoming.resolutionResult.allComponents.mapNotNull { it.id as? ProjectComponentIdentifier }
-                            .filter { it.build.buildPath == ":" && it.projectPath != project.path }
-                            .map { "project:${it.projectPath}" }
-                    val jars =
+                    fun artifacts(type: String): Set<File> =
                         configuration.incoming.artifactView { view ->
                             view.isLenient = true
                             view.componentFilter { it is ModuleComponentIdentifier }
                             view.attributes { it.attribute(ARTIFACT_TYPE, type) }
-                        }.files.files.map { it.path }
-                    val checks =
-                        if (android) {
-                            configuration.incoming.artifactView { view ->
-                                view.isLenient = true
-                                view.componentFilter { it is ModuleComponentIdentifier }
-                                view.attributes { it.attribute(ARTIFACT_TYPE, "android-lint") }
-                            }.files.files.map { "lint:${it.path}" }
-                        } else {
-                            emptyList()
-                        }
+                        }.files.files
+
+                    val projects =
+                        configuration.incoming.resolutionResult.allComponents.mapNotNull { it.id as? ProjectComponentIdentifier }
+                            .filter { it.build.buildPath == ":" && it.projectPath != project.path }
+                            .map { "project:${it.projectPath}" }
+                    val jars = artifacts(if (android) "android-classes-jar" else "jar").map { it.path }
+                    val checks = if (android) artifacts("android-lint").map { "lint:${it.path}" } else emptyList()
                     projects + jars + checks
                 } catch (_: Exception) {
                     null
@@ -169,7 +161,10 @@ private fun ProjectReader.agp(task: String): String? =
     }
 
 private fun ProjectReader.dsl(): Any? =
-    project.extensions.findByName("android")?.readOrNull<Any>("lint") ?: project.extensions.findByName("lint")
+    android()?.readOrNull<Any>("lint") ?: project.extensions.findByName("lint")
+
+private fun ProjectReader.android(): Any? =
+    project.extensions.findByName("android")
 
 private fun ProjectReader.setting(dsl: Any?, name: String): String? =
     try {

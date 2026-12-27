@@ -99,4 +99,3 @@ internal class Stats(
 private const val SIGNIFICANT_DIGITS = 2
 private const val MICROS = " µs"
 private const val MILLIS = " ms"
-private const val MICROS_PER_MILLI = 1_000.0

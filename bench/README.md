@@ -1,6 +1,6 @@
 # Performance record
 
-Measurements and optimization history, with the scripts listed under [Tools](#tools).
+Measurements and optimization history. The `bench` commands that took them are listed under [Tools](#tools).
 
 ## Current numbers
 
@@ -106,7 +106,7 @@ From 1 ms samples of the worker on build `18087ae` (`bench/profile.sh`).
 
 | Operation | Time |
 |---|---|
-| Sync of the large project's root build, about 1,400 Gradle projects | 17 s, or 4 s when Gradle reuses its configuration cache |
+| Sync of the large project's root build, about 1,000 modules | 17 s, or 4 s when Gradle reuses its configuration cache |
 | Sync of each of its three included builds | 1 s, 3 s and 4 s |
 | Update downtime | 0.95 s: stop 0.61 s, swap 0.001 s, start 0.34 s |
 
@@ -116,7 +116,7 @@ These are earlier builds. Rows named ktlint measured the bridge that Spotless re
 
 ### Load
 
-Session *i* checks file *i* of a list of twelve of the large project's files, 81 to 596 lines. Checked alone, the ten files took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
+Session *i* checks file *i* of a list of twelve of the large project's files, 81 to 596 lines. Checked alone, the first ten took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
 
 Sessions sending their next check as soon as the last one returns (`bench load`):
 
@@ -172,7 +172,7 @@ A degraded file used a sibling source file that had not been compiled. A skipped
 | Workload | Limit |
 |---|---|
 | One session with cached sessions | Analyzer work, chiefly lint |
-| Many sessions back to back | Allocation: at 6 sessions a check used 1.4 times its processor time alone; allocating threads retained 0.88 of their speed at 6 threads and 0.71 at 18 in `Cores.java`. |
+| Many sessions back to back | Allocation: at 6 sessions a check used 1.4 times its processor time alone; allocating threads retained 0.88 of their speed at 6 threads and 0.71 at 18. |
 | Paced sessions | Cores slowing during idle gaps |
 | New compiler sessions | Classpath setup and first resolution |
 | Stop | `git status` |
@@ -508,7 +508,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | Process starts in command hooks | 70 to 156 ms for Claude Code's session start and prompt and Codex's session start. About 30 ms of that is the shell the harness starts before the launcher runs | HTTP and MCP hooks start no process, but they cannot start a worker that is not running |
 | Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the bridges and the settings files |
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
-| A stop that looks through the checkout | 195 ms, of which `git status` is 199 ms: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | Every stop in Codex, and in Claude Code a stop after a tool call other than a shell command, an edit or a read. The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
+| A stop that looks through the checkout | 195 ms, nearly all of it `git status`, which takes 199 ms run alone: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | Every stop in Codex, and in Claude Code a stop after a tool call other than a shell command, an edit or a read. The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
 | A file's first checks | Lint takes 66 ms on a file's fourth to ninth checks and 57 ms after 30 more; detekt with type resolution 51 and 44 ms | The JIT compiles the code a file reaches as it runs. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. [Compiling sooner](#tried-and-dropped) did not help |
 | A worker's first checks | 556 ms for lint and 384 ms for detekt with type resolution: the median first check of 12 files right after a start | Classes load, the JIT has compiled nothing yet, and each module's compiler sessions are built. In Claude Code the read hook starts a file's first check before an edit follows |
 | Lint resolution and setup | Earlier profile: first resolution 27%, setup about 6% of lint | Nothing more is reused |
@@ -519,18 +519,7 @@ The large project's `lint.xml` ignores one regular expression under `all`. Lint 
 
 ## Tools
 
-The `bench` module holds the commands. Run one through Gradle:
-
-```sh
-./gradlew -q :bench:run --args="git <worktree>"
-```
-
-Or install the program once and run it from anywhere in the checkout, on JDK 21 or later:
-
-```sh
-./gradlew :bench:installDist
-bench/build/install/bench/bin/bench git <worktree>
-```
+The `bench` module holds the commands. Run one with `./gradlew -q :bench:run --args="git <worktree>"`, or after `./gradlew :bench:installDist` as `bench/build/install/bench/bin/bench git <worktree>`.
 
 In this record `bench` is that program, and `--help` on a command describes it. `profile.sh` and `jvm.sh` run the installed program.
 
@@ -552,11 +541,7 @@ Most commands send content over the worker's socket without editing files. `benc
 | `bench git <worktree>` | What the git commands behind a hook cost in a worktree |
 | `profile.sh`, `bench jfr-tree`, `bench jfr-owners` | JFR call trees per analyzer, and time by the code that owns it |
 | `profile.sh lock-start`, `bench locks` | Time threads spend blocked, by the code that was waiting |
-| `Holders.java` | What keeps instances of a class alive, from a heap dump |
-| `Cores.java`, `Ramp.java`, `bench pulse` | The machine alone: per-thread speed with N threads busy, and speed after idle |
 | `./gradlew :worker:benchmark` | JMH: baseline slices, file facts, short-lived caches, version catalogs and hook parsing |
-
-Each command is a file of its own under `bench/src`. They share `Client.kt`, which holds the socket requests, analyzer discovery and process measurements, `JfrSamples.kt`, which reads `jfr print` listings, and `Statistics.kt`, which holds the percentiles and number formats. Every command reaches the worker and other processes through the functions its `Client` is given, so the tests need no worker.
 
 ## Environment
 

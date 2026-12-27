@@ -17,8 +17,7 @@ private fun file(index: Int, baseline: String? = null): DetektRequest =
 class DetektBridgeTest {
     @Test
     fun `skips rules and reports the error location for syntax or compiler errors`() {
-        val bridge = DetektBridge()
-        try {
+        DetektBridge().use { bridge ->
             val clean = bridge.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n"))
             val markers = bridge.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n<<<<<<< HEAD\n"))
             val unresolved = bridge.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n    missing()\n}\n"))
@@ -29,15 +28,12 @@ class DetektBridgeTest {
             assertThat(markers.issues).isEmpty()
             assertThat(unresolved.errors.map { it.line }).containsExactly(4)
             assertThat(unresolved.issues).isEmpty()
-        } finally {
-            bridge.close()
         }
     }
 
     @Test
     fun `prefers neighboring sources over the classpath and reports errors only in the target file`() {
-        val bridge = DetektBridge()
-        try {
+        DetektBridge().use { bridge ->
             val caller = "package app\n\nfun two(): Int = lib.Api.two() + helper()\n"
             val beside =
                 listOf(
@@ -51,15 +47,12 @@ class DetektBridgeTest {
             assertThat(alone.errors).isNotEmpty()
             assertThat(together.errors).isEmpty()
             assertThat(after.errors).hasSize(alone.errors.size)
-        } finally {
-            bridge.close()
         }
     }
 
     @Test
     fun `falls back to the classpath if the file compiles there but fails with neighboring sources`() {
-        val bridge = DetektBridge()
-        try {
+        DetektBridge().use { bridge ->
             val caller = "package app\n\nfun f() {\n}\n\nfun one(): Any = lib.Api()\n"
             val beside = listOf(DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nclass Api private constructor()\n"))
 
@@ -67,8 +60,6 @@ class DetektBridgeTest {
 
             assertThat(reply.errors).isEmpty()
             assertThat(reply.issues.map { it.rule }).contains("EmptyFunctionBlock")
-        } finally {
-            bridge.close()
         }
     }
 
@@ -90,16 +81,13 @@ class DetektBridgeTest {
 
     @Test
     fun `closes the setup on failure and rebuilds it on the next request`() {
-        val bridge = DetektBridge()
-        try {
+        DetektBridge().use { bridge ->
             bridge.analyze(file(0))
             val broken = Files.writeString(directory.resolve("baseline.xml"), "not a baseline")
 
             assertThat(runCatching { bridge.analyze(file(1, broken.toString())) }.isFailure).isTrue()
             assertThat(bridge.analyze(file(2)).reused).isFalse()
             assertThat(bridge.analyze(file(3)).reused).isTrue()
-        } finally {
-            bridge.close()
         }
     }
 }

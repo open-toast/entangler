@@ -1,7 +1,7 @@
 package com.toasttab.entangler.regression
 
 internal class Checks(
-    private val print: (String) -> Unit
+    val print: (String) -> Unit
 ) {
     private var failed = 0
 

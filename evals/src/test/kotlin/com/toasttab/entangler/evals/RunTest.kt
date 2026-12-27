@@ -5,8 +5,12 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
@@ -37,6 +41,12 @@ private fun machine(home: Path): FakeMachine {
 }
 
 class RunTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `runs in a template copy with a fresh home, then grades, records and prints the session`() {
         val home = temporary()
@@ -151,13 +161,15 @@ class RunTest {
     }
 
     @Test
-    fun `requires a model and either the Claude Code or Codex harness`() {
+    fun `rejects arms other than on and off`() {
         val home = temporary()
-        val program = evals(machine(home), places(home))
+        val machine = machine(home)
 
-        assertThat(program.test(listOf("run", "--model", "a")).stderr).contains("missing option --harness")
-        assertThat(program.test(listOf("run", "--harness", "claude")).stderr).contains("missing option --model")
-        assertThat(program.test(listOf("run", "--harness", "other", "--model", "a")).stderr).contains("invalid choice: other")
+        val result = evals(machine, places(home)).test(listOf("run", "--harness", "claude", "--model", "a", "--arms", "on,both"))
+
+        assertThat(result.statusCode).isEqualTo(1)
+        assertThat(result.stderr).contains("invalid choice: both")
+        assertThat(machine.sessions).isEmpty()
     }
 
     @Test
@@ -180,16 +192,28 @@ class RunTest {
     }
 
     @Test
-    fun `reuses an existing template and requires an Android SDK to create one`() {
+    fun `updates only the SDK path when the to-do template is up to date`() {
         val home = temporary()
         val places = places(home)
         val machine = machine(home)
+        home.file("checkout/regression/todo/app/build/out", "left by a build")
 
         template(machine, places)
-        assertThat(machine.ran).isEmpty()
 
-        places.template.resolve(".git").toFile().delete()
-        assertThat(assertThrows<PrintMessage> { template(machine, places) }).hasMessageThat().contains("set ANDROID_HOME to an Android SDK")
+        assertThat(machine.ran).isEmpty()
+        assertThat(machine.timed).isEmpty()
+        assertThat(places.template.resolve("local.properties").readText()).isEqualTo("sdk.dir=$home/Library/Android/sdk\n")
+    }
+
+    @Test
+    fun `template creation fails without an Android SDK`() {
+        val home = temporary()
+        val places = places(home)
+        home.resolve("Library/Android/sdk").toFile().delete()
+
+        val refused = assertThrows<PrintMessage> { template(machine(home), places) }
+
+        assertThat(refused).hasMessageThat().contains("set ANDROID_HOME to an Android SDK")
     }
 
     @Test
@@ -198,7 +222,7 @@ class RunTest {
         val places = places(home)
         val machine = machine(home)
         places.template.resolve(".git").toFile().delete()
-        home.resolve("Library/Android/sdk").createDirectories()
+        places.template.file("app/Old.kt", "old")
         home.file("checkout/regression/todo/app/Main.kt", "main")
         home.file("checkout/regression/todo/app/build/out", "x")
         home.file("checkout/regression/todo/local.properties", "sdk.dir=/elsewhere")
@@ -206,25 +230,43 @@ class RunTest {
         template(machine, places)
 
         assertThat(places.template.resolve("app/Main.kt").readText()).isEqualTo("main")
-        assertThat(places.template.resolve("app/build").exists()).isFalse()
+        assertThat(listOf("app/build", "app/Old.kt").filter { places.template.resolve(it).exists() }).isEmpty()
         assertThat(places.template.resolve("local.properties").readText()).isEqualTo("sdk.dir=$home/Library/Android/sdk\n")
         assertThat(machine.ran.map { it.drop(7).first() }).containsExactly("init", "add", "commit", "update-ref", "symbolic-ref").inOrder()
         assertThat(machine.timed).containsExactly(listOf("./gradlew", "--console=plain", "-q", "check"))
     }
 
     @Test
-    fun `rejects a template that fails its own check`() {
+    fun `rebuilds the template only once after the to-do app changes`() {
         val home = temporary()
         val places = places(home)
         val machine = machine(home)
-        places.template.resolve(".git").toFile().delete()
-        home.resolve("Library/Android/sdk").createDirectories()
-        home.resolve("checkout/regression/todo").createDirectories()
+        home.file("checkout/regression/todo/app/Main.kt", "changed")
+
+        template(machine, places)
+        places.template.resolve(".git").createDirectories()
+        template(machine, places)
+
+        assertThat(places.template.resolve("app/Main.kt").readText()).isEqualTo("changed")
+        assertThat(machine.ran).hasSize(5)
+        assertThat(machine.timed).hasSize(1)
+    }
+
+    @Test
+    fun `rejects a template that fails its self-check and rebuilds it on the next run`() {
+        val home = temporary()
+        val places = places(home)
+        val machine = machine(home)
+        home.file("checkout/regression/todo/app/Main.kt", "changed")
         machine.outcome = { Outcome(1, "it broke", 1.0) }
 
         val refused = assertThrows<PrintMessage> { template(machine, places) }
+        places.template.resolve(".git").createDirectories()
+        machine.outcome = { Outcome(0, "", 1.0) }
+        template(machine, places)
 
         assertThat(refused).hasMessageThat().isEqualTo("the to-do app does not pass its own check:\nit broke")
+        assertThat(machine.timed).hasSize(2)
     }
 
     @Test

@@ -1,18 +1,25 @@
 package com.toasttab.entangler.evals
 
+import com.toasttab.entangler.client.Headless
+import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.fixed
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.refusal
+import com.toasttab.entangler.client.sessionOf
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
@@ -87,17 +94,69 @@ internal fun harnessHome(directory: Path, harness: String, source: String, arm: 
     return "CODEX_HOME" to directory.toString()
 }
 
-internal fun words(harness: Harness, model: String, prompt: String, repo: String, home: String): List<String> {
-    if (harness.name == "claude") {
-        val goal = harness.goal && prompt.codePointCount(0, prompt.length) <= GOAL_LIMIT
-        return listOf(harness.command ?: "claude", "-p", if (goal) "/goal $prompt" else prompt, "--model", model, "--strict-mcp-config") +
-            listOf("--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep", "--output-format", "stream-json", "--verbose") +
-            listOf("--no-session-persistence", "--max-budget-usd", harness.sessionCap)
+internal fun words(
+    harness: Harness,
+    model: String,
+    prompt: String,
+    repo: String,
+    home: String,
+    tools: String = TOOLS,
+    sandbox: String = WORKSPACE,
+): List<String> {
+    val goal = harness.name == "claude" && harness.goal && prompt.codePointCount(0, prompt.length) <= GOAL_LIMIT
+    val session =
+        Headless(
+            harness = harness.name,
+            command = harness.command,
+            model = model,
+            tools = tools,
+            budget = harness.sessionCap,
+            modelFirst = true,
+            sandbox = sandbox,
+            directory = repo,
+            writable = home.takeIf { sandbox == WORKSPACE },
+        )
+    return session.words(if (goal) "/goal $prompt" else prompt)
+}
+
+internal class Finished(
+    val ended: Ended,
+    val usage: Usage,
+    val cost: Double?,
+) {
+    val took = "${ended.seconds.fixed(0).padStart(SECONDS_WIDTH)} s  ${dollars(cost).padStart(COST_WIDTH)}"
+
+    val gradle = "gradle ${usage.gradle.size} runs ${rounded(usage.gradle.sumOf { it.seconds }, 1).fixed(0)} s"
+}
+
+internal fun refuseSpent(results: Path, cap: Double) {
+    val spent = spent(records(results))
+    if (spent >= cap) {
+        throw refusal("stopped: ${dollars(spent)} is already spent, and the cap is ${dollars(cap)}")
     }
-    val roots = listOf(".gradle", ".android", ".kotlin").joinToString(", ", "[", "]") { JsonPrimitive("$home/$it").toString() }
-    return listOf(harness.command ?: "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "workspace-write", "-m", model) +
-        listOf("-c", "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=$roots") +
-        listOf("-C", repo, prompt)
+}
+
+internal fun attend(
+    machine: Machine,
+    rates: Path,
+    harness: String,
+    model: String,
+    directory: Path,
+    words: List<String>,
+    repo: Path,
+    environment: Map<String, String>,
+    limit: Duration,
+    advice: String,
+): Finished {
+    val home = directory.resolve("home")
+    val given = home.listDirectoryEntries().map { it.name }.toSet()
+    val ended = machine.session(words, repo, environment, limit)
+    if (home.listDirectoryEntries().map { it.name }.toSet() == given) {
+        throw refusal(UNTOUCHED + advice)
+    }
+    writeTranscript(directory.resolve("transcript.jsonl"), ended.events)
+    val usage = usage(harness, ended.events)
+    return Finished(ended, usage, priced(model, usage.tokens, usage.cost, parsed(rates).jsonObject))
 }
 
 internal fun writeTranscript(file: Path, events: List<Timed>) {
@@ -130,6 +189,13 @@ internal fun JsonObjectBuilder.ending(ended: Ended, turns: Int) {
     put("ran", turns > 0)
 }
 
+internal fun hookEvents(places: Places, events: List<Timed>): List<JsonObject> =
+    sessionOf(events.map { it.event })?.let { Worker(places.installed).eventsOf(it) }.orEmpty()
+
+internal fun JsonObjectBuilder.entangler(places: Places, arm: String, events: List<Timed>) {
+    put("entangler", if (arm == "on") inHooks(hookEvents(places, events)) else JsonNull)
+}
+
 internal fun inHooks(events: List<JsonObject>): JsonObject {
     val analyses = events.flatMap { it.items("analyses") }.filterIsInstance<JsonObject>()
     return buildJsonObject {
@@ -143,6 +209,15 @@ internal fun inHooks(events: List<JsonObject>): JsonObject {
     }
 }
 
+internal const val TOOLS = "Bash,Read,Edit,Write,MultiEdit,Glob,Grep"
+
+internal const val WORKSPACE = "workspace-write"
+
+internal const val UNTOUCHED = "the harness left the home it was given untouched, so it ran in another: "
+
+internal const val DEFAULT_CAP = 1000.0
+private const val SECONDS_WIDTH = 6
+private const val COST_WIDTH = 8
 private val SIGN_IN = listOf("env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport")
 private val PREAMBLE = listOf("model_provider =", "model_catalog_json =", "service_tier =")
 private const val GOAL_LIMIT = 8000

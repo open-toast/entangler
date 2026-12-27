@@ -5,6 +5,8 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.default
 import com.github.ajalt.clikt.parameters.types.int
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.tableLines
 
 internal class Locks(
     private val input: () -> Sequence<String>
@@ -66,16 +68,18 @@ internal fun locksReport(events: Sequence<JfrEvent>, thread: Regex, rows: Int): 
             }
         }
     }
-    val kinds = WAITS.values.map { "| $it, all | ${cells(byKind[it] ?: Waits())} |" }
+    val kinds = WAITS.values.map { listOf("$it, all") + cells(byKind[it] ?: Waits()) }
     val sites = bySite.entries.sortedByDescending { it.value.millis }.take(rows)
-    return listOf("| Waiting in | Waits | Total ms | Longest ms |", "|---|---|---|---|") + kinds +
-        "| park with no frame outside the JDK (waiting for work) | ${cells(idle)} |" +
-        listOf("", "| Kind | Waited on | Innermost frame outside the JDK | Waits | Total ms | Longest ms |", "|---|---|---|---|---|---|") +
-        sites.map { (site, waits) -> "| ${site.kind} | ${site.waitedOn} | ${site.frame} | ${cells(waits)} |" }
+    val idling = listOf("park with no frame outside the JDK (waiting for work)") + cells(idle)
+    return tableLines(listOf("Waiting in", "Waits", "Total ms", "Longest ms"), kinds + listOf(idling)) + "" +
+        tableLines(
+            listOf("Kind", "Waited on", "Innermost frame outside the JDK", "Waits", "Total ms", "Longest ms"),
+            sites.map { (site, waits) -> listOf(site.kind, site.waitedOn, site.frame) + cells(waits) },
+        )
 }
 
-private fun cells(waits: Waits): String =
-    "${waits.count} | ${waits.millis.fixed(1)} | ${waits.longest.fixed(2)}"
+private fun cells(waits: Waits): List<Any> =
+    listOf(waits.count, waits.millis.fixed(1), waits.longest.fixed(2))
 
 private const val PARK = "park"
 private val WAITS = linkedMapOf("jdk.JavaMonitorEnter" to "monitor", "jdk.ThreadPark" to PARK)

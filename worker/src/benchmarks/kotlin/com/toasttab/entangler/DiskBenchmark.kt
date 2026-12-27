@@ -14,7 +14,7 @@ private const val CONTENT_LINES = 600
 class DiskBenchmark {
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
-    private val disk = Disk(FRESH, UNUSED)
+    private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
 
     @TearDown

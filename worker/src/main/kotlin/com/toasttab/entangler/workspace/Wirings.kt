@@ -7,6 +7,7 @@ import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.list
 import com.toasttab.entangler.long
+import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.obj
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.sha256
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.tomlj.Toml
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -54,18 +56,25 @@ internal class Wirings(
         val at: Instant,
         val running: Boolean,
         val failed: Boolean,
-        val asked: String
-    )
+        val asked: String,
+        val said: String?
+    ) {
+        fun saidFor(asked: String): String? =
+            said.takeIf { this.asked == asked }
+    }
 
     class Syncing(
         val elapsed: Duration,
         val usual: Duration?
     )
 
-    private class Failure(
-        val asked: String,
-        val said: String
-    )
+    private class Found(
+        val exact: BuildModel?,
+        val newest: BuildModel?,
+        val logic: String?
+    ) {
+        val model = exact ?: newest
+    }
 
     private class Loaded(
         val stamp: String,
@@ -73,12 +82,11 @@ internal class Wirings(
         val model: BuildModel
     )
 
-    private val views = Refreshed<Worktree, Wiring>(VIEW, UNUSED, refresher, ::look)
+    private val views = Refreshed<Worktree, Wiring>(VIEW, UNUSED, refresher, ::monotonic, ::look)
     private val loaded =
         Caffeine.newBuilder().maximumWeight(MODEL_CHARACTERS_KEPT).weigher<Path, Loaded> { _, it -> it.characters }.executor(Runnable::run)
             .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
-    private val failures = ConcurrentHashMap<String, Failure>()
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
@@ -89,8 +97,14 @@ internal class Wirings(
 
     fun need(worktree: Worktree, relPath: String) {
         val module = worktree.moduleOf(relPath)
-        of(worktree).outdated(relPath, module).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
+        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
     }
+
+    fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
+        of(worktree).outdated(relPath, worktree.moduleOf(relPath))
+
+    fun underWay(): Int =
+        attempts.values.count { it.running }
 
     fun prefer(worktree: Worktree, tasks: Collection<String>, files: List<String>) {
         val wiring = of(worktree)
@@ -106,13 +120,13 @@ internal class Wirings(
         preferred[worktree.root].orEmpty()
 
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
-        of(worktree).outdated(relPath, worktree.moduleOf(relPath)).firstNotNullOfOrNull { (build, _) ->
-            val key = "${worktree.root}|$build"
+        outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
+            val key = key(worktree, build)
             attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, Instant.now()), took[key]) }
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
-        val under = of(worktree).outdated(relPath, worktree.moduleOf(relPath)).mapNotNull { (build, _) -> finishing["${worktree.root}|$build"] }
+        val under = outdated(worktree, relPath).mapNotNull { (build, _) -> finishing[key(worktree, build)] }
         for (sync in under) {
             try {
                 sync.get(limit.toMillis(), TimeUnit.MILLISECONDS)
@@ -123,20 +137,22 @@ internal class Wirings(
     }
 
     fun failure(worktree: Worktree, relPath: String): String? {
-        if (failures.isEmpty()) {
+        if (attempts.values.none { it.said != null }) {
             return null
         }
         val build = of(worktree).owner(relPath)?.build.orEmpty()
-        val failure = failures["${worktree.root}|$build"] ?: return null
-        return failure.said.takeIf { failure.asked == asked(worktree, build, worktree.moduleOf(relPath)) }
+        val attempt = attempts[key(worktree, build)]?.takeIf { it.said != null } ?: return null
+        return attempt.saidFor(asked(worktree, build, worktree.moduleOf(relPath)))
     }
+
+    private fun key(worktree: Worktree, build: String): String =
+        "${worktree.root}|$build"
 
     private fun asked(worktree: Worktree, build: String, module: String?): String {
         val root = worktree.root
-        val newest = find(worktree, build).second
-        val logic = logicFiles(root, build, newest?.included.orEmpty())?.let { logic(root, it, newest?.follows.orEmpty()) }
+        val logic = find(worktree, build).logic
         val scripts = BUILD_SCRIPTS.map { root.resolve(listOfNotNull(module, it).joinToString("/")) }
-        val settings = SETTINGS.map { root.resolve(if (build.isEmpty()) it else "$build/$it") }
+        val settings = SETTINGS.map { root.resolve(inBuild(build, it)) }
         val sets = module?.let { runCatching { root.resolve("$it/src").listDirectoryEntries().map { set -> set.name }.sorted() }.getOrNull() }
         return "$logic ${disk.identity(scripts + settings)} $sets"
     }
@@ -151,22 +167,22 @@ internal class Wirings(
 
     fun describe(worktree: Worktree): List<String> =
         builds(worktree.root).map { build ->
-            val model = find(worktree, build).let { (exact, newest) -> exact ?: newest }
+            val model = find(worktree, build).model
             val state = model?.let { "${it.latest().size} projects, synced ${it.synced}" } ?: "not synced"
-            val attempt = attempts["${worktree.root}|$build"]
+            val attempt = attempts[key(worktree, build)]
             val note =
                 when {
                     attempt?.running == true -> ", sync under way"
                     attempt?.failed == true -> ", last sync failed, see ${home.logs.resolve(SYNC_LOG)}"
                     else -> ""
                 }
-            "${build.ifEmpty { "." }}: $state$note"
+            "${shown(build)}: $state$note"
         }
 
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
         val found = builds(worktree.root).associateWith { find(worktree, it) }
-        val models = found.values.mapNotNull { (exact, newest) -> exact ?: newest }
-        val unsynced = found.filterValues { (exact, _) -> exact == null }.keys.toList()
+        val models = found.values.mapNotNull { it.model }
+        val unsynced = found.filterValues { it.exact == null }.keys.toList()
         if (last != null && last.models == models && last.unsynced == unsynced) {
             return last
         }
@@ -180,12 +196,12 @@ internal class Wirings(
         )
     }
 
-    private fun find(worktree: Worktree, build: String): Pair<BuildModel?, BuildModel?> {
+    private fun find(worktree: Worktree, build: String): Found {
         val directory = store(worktree.repo.main, build)
         val files = runCatching { directory.listDirectoryEntries("*.json") }.getOrDefault(emptyList())
         val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
         val logic = logicFiles(worktree.root, build, newest?.included.orEmpty())?.let { logic(worktree.root, it, newest?.follows.orEmpty()) }
-        return logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) } to newest
+        return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic)
     }
 
     private fun load(file: Path, build: String): BuildModel? {
@@ -227,36 +243,39 @@ internal class Wirings(
         }
 
     private fun logicFiles(root: Path, build: String, included: List<String>): List<String>? {
-        val specs = LOGIC.map { if (build.isEmpty()) it else "$build/$it" } + included.filter { !it.startsWith('/') }
+        val specs = LOGIC.map { inBuild(build, it) } + included.filter { !it.startsWith('/') }
         val listed = git(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
         return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
     }
 
     private fun request(worktree: Worktree, build: String, reason: String, asked: String) {
-        val mine = Attempt(Instant.now(), running = true, failed = false, asked)
-        val current =
-            attempts.compute("${worktree.root}|$build") { _, last ->
-                val rest = if (last?.failed == true) FAILED_REST else REST
-                val resting = last != null && (last.running || (last.asked == asked && Duration.between(last.at, mine.at) < rest))
-                if (resting) last else mine
-            }
-        if (current !== mine) {
+        val key = key(worktree, build)
+        val now = Instant.now()
+        var mine = false
+        attempts.compute(key) { _, last ->
+            val rest = if (last?.failed == true) FAILED_REST else REST
+            mine = last == null || !(last.running || (last.asked == asked && Duration.between(last.at, now) < rest))
+            if (mine) Attempt(now, running = true, failed = false, asked, last?.saidFor(asked)) else last
+        }
+        if (!mine) {
             return
         }
-        log("sync of ${worktree.root} ${build.ifEmpty { "." }} asked for: $reason")
-        finishing.computeIfAbsent("${worktree.root}|$build") { CompletableFuture() }
+        log("sync of ${worktree.root} ${shown(build)} asked for: $reason")
+        finishing.computeIfAbsent(key) { CompletableFuture() }
         syncing.execute { run(worktree, build, asked) }
     }
 
     @OptIn(ExperimentalPathApi::class)
     private fun run(worktree: Worktree, build: String, asked: String = ""): String {
         val root = worktree.root
-        val key = "$root|$build"
+        val key = key(worktree, build)
         val started = Instant.now()
-        attempts[key] = Attempt(started, running = true, failed = false, asked)
+        val before = attempts[key]?.saidFor(asked)
+        attempts[key] = Attempt(started, running = true, failed = false, asked, before)
         var failed = true
+        var said = before
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
-        val before = logicFiles(root, build, find(worktree, build).second?.included.orEmpty()).orEmpty()
+        val logic = logicFiles(root, build, find(worktree, build).newest?.included.orEmpty()).orEmpty()
         val result =
             try {
                 out.deleteRecursively()
@@ -264,10 +283,10 @@ internal class Wirings(
                 val offline = gradle(root, build, out, offline = true)
                 val ran = if (offline.exit != 0 && OFFLINE in offline.output) gradle(root, build, out, offline = false) else offline
                 if (ran.exit == 0) {
-                    failures.remove(key)
-                    ingest(worktree, build, out, started, before).also { failed = false }
+                    said = null
+                    ingest(worktree, build, out, started, logic).also { failed = false }
                 } else {
-                    wentWrong(ran.output)?.let { failures[key] = Failure(asked, it) }
+                    said = wentWrong(ran.output) ?: before
                     "Gradle exit ${ran.exit}, see ${home.logs.resolve(SYNC_LOG)}"
                 }
             } catch (failure: Exception) {
@@ -281,7 +300,7 @@ internal class Wirings(
         if (result == null) {
             attempts.remove(key)
         } else {
-            attempts[key] = Attempt(started, running = false, failed = failed, asked)
+            attempts[key] = Attempt(started, running = false, failed = failed, asked, said)
         }
         if (!failed) {
             took[key] = Duration.between(started, Instant.now())
@@ -289,14 +308,14 @@ internal class Wirings(
         views.clear()
         finishing.remove(key)?.complete(Unit)
         val told = result ?: "a build file changed during the sync, so nothing was stored"
-        val line = "${build.ifEmpty { "." }}: $told in ${Duration.between(started, Instant.now()).toSeconds()} s"
+        val line = "${shown(build)}: $told in ${Duration.between(started, Instant.now()).toSeconds()} s"
         log("sync of $root $line")
         return "$line\n"
     }
 
     private fun gradle(root: Path, build: String, out: Path, offline: Boolean): Ran {
         val output = out.resolveSibling("${out.name}.log")
-        val heading = "${Instant.now()} $root ${build.ifEmpty { "." }}${if (offline) " offline" else ""}\n"
+        val heading = "${Instant.now()} $root ${shown(build)}${if (offline) " offline" else ""}\n"
         val command =
             listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
                 syncArguments(home.syncScript, home.syncLogic, out, root) +
@@ -321,9 +340,7 @@ internal class Wirings(
             }
         val printed = runCatching { output.readText() }.getOrDefault("")
         output.deleteIfExists()
-        synchronized(failures) {
-            Files.writeString(home.logs.resolve(SYNC_LOG), heading + printed, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
-        }
+        Files.writeString(home.logs.resolve(SYNC_LOG), heading + printed, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         return Ran(exit, printed)
     }
 
@@ -425,7 +442,7 @@ internal class Wirings(
                 }
         val catalogs =
             catalogs(build).filter { root.resolve(it).exists() }
-                .map { Triple(it, catalogVersions(root.resolve(it)), catalogReferences(root.resolve(it))) }
+                .map { catalog -> Toml.parse(root.resolve(catalog)).let { Triple(catalog, catalogVersions(it), catalogReferences(it)) } }
         return (tools + loaded).mapNotNull { (tool, groups, version) ->
             catalogs.firstNotNullOfOrNull { (catalog, pinned, references) ->
                 val keys = references.filterKeys { it in groups }.values.flatten().distinct().filter { pinned[it] == version }
@@ -435,7 +452,10 @@ internal class Wirings(
     }
 
     private fun catalogs(build: String): List<String> =
-        listOf(if (build.isEmpty()) CATALOG else "$build/$CATALOG", CATALOG).distinct()
+        listOf(inBuild(build, CATALOG), CATALOG).distinct()
+
+    private fun shown(build: String): String =
+        build.ifEmpty { "." }
 
     private fun store(main: Path, build: String): Path =
         home.sync.resolve(
@@ -457,7 +477,7 @@ internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): Li
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"
 
-private const val CATALOG = "gradle/libs.versions.toml"
+internal const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
 private const val STATES = "states"
 
@@ -478,7 +498,6 @@ private val REST = Duration.ofMinutes(30)
 private val FAILED_REST = Duration.ofHours(1)
 private val KEPT = Duration.ofDays(14)
 private val SYNC_LIMIT = Duration.ofMinutes(20)
-private const val TIMED_OUT = -1
 private const val OFFLINE = "offline mode"
 private const val WENT_WRONG = "* What went wrong:"
 private const val TRY = "* Try:"

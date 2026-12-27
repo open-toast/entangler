@@ -8,14 +8,15 @@ import com.toasttab.entangler.sha256
 import com.toasttab.entangler.str
 import com.toasttab.entangler.workspace.BUF
 import com.toasttab.entangler.workspace.BUF_SETTINGS
+import com.toasttab.entangler.workspace.Printed
+import com.toasttab.entangler.workspace.TIMED_OUT
 import com.toasttab.entangler.workspace.Worktree
+import com.toasttab.entangler.workspace.execute
 import com.toasttab.entangler.workspace.git
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -44,18 +45,12 @@ internal class BufAnalyzer(
         val fingerprint: String
     )
 
-    private class Ran(
-        val exit: Int,
-        val output: String,
-        val errors: String
-    )
-
     override val id = BUF
     private val listings = Fresh<Pair<Path, Boolean>, List<Path>>(FRESH)
 
     override fun plan(target: Target): Plan {
         val setup = prepare(target) { return it }
-        return Plan.Run(setup.fingerprint, null, null) { check(setup, target.content) }
+        return Plan.Run(setup.fingerprint, null) { check(setup, target.content) }
     }
 
     fun format(target: Target): Formatting {
@@ -64,7 +59,11 @@ internal class BufAnalyzer(
             return Formatting.NotCovered
         }
         val ran = formatted(setup, target.content)
-        return if (ran.exit == 0) Formatting.Done(ran.output, emptyList()) else Formatting.Unable("buf could not format the file: ${said(ran)}")
+        return if (ran.exit == 0) {
+            Formatting.Done(ran.output.toString(Charsets.UTF_8), emptyList())
+        } else {
+            Formatting.Unable("buf could not format the file: ${said(ran)}")
+        }
     }
 
     private fun check(setup: Setup, content: String): Verdict {
@@ -73,7 +72,7 @@ internal class BufAnalyzer(
             return Verdict(Outcome.FAILED, emptyList(), "buf lint could not run: ${said(ran)}")
         }
         val reported =
-            ran.output.lineSequence().mapNotNull(::parseObject).filter { it.str("path") == setup.name }.map {
+            ran.output.toString(Charsets.UTF_8).lineSequence().mapNotNull(::parseObject).filter { it.str("path") == setup.name }.map {
                 Finding(id, it.str("type").orEmpty(), it.str("message").orEmpty(), it.int("start_line") ?: 0, it.int("start_column") ?: 0)
             }.toList()
         val uncompiled = reported.any { it.rule == COMPILE }
@@ -93,10 +92,10 @@ internal class BufAnalyzer(
         if (rewrite.exit != 0) {
             return Verdict(Outcome.FAILED, emptyList(), "buf format could not run: ${said(rewrite)}")
         }
-        return Verdict(Outcome.OK, reported + listOfNotNull(rewritten(id, "buf", content, rewrite.output)))
+        return Verdict(Outcome.OK, reported + listOfNotNull(rewritten(id, "buf", content, rewrite.output.toString(Charsets.UTF_8))))
     }
 
-    private fun formatted(setup: Setup, content: String): Ran {
+    private fun formatted(setup: Setup, content: String): Printed {
         val alone = setup.name.substringAfterLast('/')
         return run(setup.exe, listOf("format", ARCHIVE), zip(listOf(alone to content.toByteArray())))
     }
@@ -104,13 +103,12 @@ internal class BufAnalyzer(
     private inline fun prepare(target: Target, otherwise: (Plan) -> Nothing): Setup {
         val worktree = target.worktree
         val root = worktree.root
-        val buf = host.wirings.of(worktree).buf(target.relPath) ?: otherwise(Plan.NotApplicable)
+        val (buf, holder) = host.wirings.of(worktree).buf(target.relPath) ?: otherwise(Plan.NotApplicable)
         buf.unable?.let { otherwise(Plan.Skip("sync", "the last sync could not read how the build runs buf: $it")) }
         val exe =
             buf.exe?.let(Path::of)?.takeIf(host.disk::exists)
                 ?: otherwise(Plan.Skip("exe", "the buf that Gradle fetched is gone: run bin/entangle sync"))
         val config = buf.config?.let(root::resolve)
-        val holder = buf.holder(target.relPath) ?: otherwise(Plan.NotApplicable)
         val inside = target.relPath.removePrefix("$holder/")
         val workspace = buf.workspace
         if (workspace != null && config != null && !buf.config.startsWith('/') && host.disk.identity(listOf(config)) != buf.configHash) {
@@ -204,41 +202,22 @@ internal class BufAnalyzer(
         return bytes.toByteArray()
     }
 
-    private fun run(exe: Path, arguments: List<String>, input: ByteArray): Ran {
+    private fun run(exe: Path, arguments: List<String>, input: ByteArray): Printed {
         if (!Files.isExecutable(exe)) {
             exe.toFile().setExecutable(true)
         }
-        val process = ProcessBuilder(listOf(exe.toString()) + arguments).directory(host.home.scratch.toFile()).start()
-        var output = ""
-        var errors = ""
-        val threads =
-            listOf(
-                Thread.ofVirtual().start {
-                    try {
-                        process.outputStream.use { it.write(input) }
-                    } catch (_: IOException) {
-                    }
-                },
-                Thread.ofVirtual().start {
-                    output = runCatching { process.inputStream.readAllBytes().toString(Charsets.UTF_8) }.getOrDefault("")
-                },
-                Thread.ofVirtual().start {
-                    errors = runCatching { process.errorStream.readAllBytes().toString(Charsets.UTF_8) }.getOrDefault("")
-                },
-            )
-        if (!process.waitFor(LIMIT.toSeconds(), TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            return Ran(TIMED_OUT, "", "buf did not finish in ${LIMIT.toSeconds()} s")
-        }
-        threads.forEach { it.join() }
-        return Ran(process.exitValue(), output, errors)
+        return execute(listOf(exe.toString()) + arguments, host.home.scratch, emptyMap(), input, LIMIT, errors = true)
     }
 
     private fun withoutComments(config: String): String =
         config.lineSequence().filterNot(COMMENT::matches).joinToString("\n")
 
-    private fun said(ran: Ran): String =
-        ran.errors.lineSequence().firstOrNull { it.isNotBlank() }?.take(SHOWN_LENGTH) ?: "exit ${ran.exit}"
+    private fun said(ran: Printed): String =
+        if (ran.exit == TIMED_OUT) {
+            "buf did not finish in ${LIMIT.toSeconds()} s"
+        } else {
+            ran.errors.lineSequence().firstOrNull { it.isNotBlank() }?.take(SHOWN_LENGTH) ?: "exit ${ran.exit}"
+        }
 }
 
 private const val ARCHIVE = "-#format=zip"
@@ -247,6 +226,5 @@ private const val PROTO = "proto"
 private const val BUILD = "build"
 private const val COMPILE = "COMPILE"
 private const val VIOLATIONS = 100
-private const val TIMED_OUT = -1
 private val LIMIT = Duration.ofSeconds(60)
 private val COMMENT = Regex("( ?)#.*")

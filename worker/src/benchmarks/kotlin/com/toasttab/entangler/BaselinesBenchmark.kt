@@ -20,7 +20,7 @@ class BaselinesBenchmark {
     private val baseline = directory.resolve("baseline.xml").also { it.writeText(detektBaseline()) }
     private val lintBaseline = directory.resolve("lint-baseline.xml").also { it.writeText(lintBaseline()) }
     private val scratch = directory.resolve("scratch")
-    private val disk = Disk(FRESH, UNUSED)
+    private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val written = Baselines(directory.resolve("written"), disk).also { it.detekt(baseline, "File0.kt") }
     private var unwritten = Baselines(scratch, disk)
     private var next = 0

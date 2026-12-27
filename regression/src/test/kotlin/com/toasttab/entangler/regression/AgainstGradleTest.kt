@@ -2,6 +2,7 @@ package com.toasttab.entangler.regression
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -69,14 +70,14 @@ private fun lintXml(files: Map<String, Set<Finding>>): String =
         }
     }
 
-private fun wrapper(script: String): Path {
-    val worktree = Files.createTempDirectory("gradle")
+private fun wrapper(worktree: Path, script: String): Path {
     worktree.resolve("gradlew").also { it.writeText("#!/bin/sh\n$script\n") }.toFile().setExecutable(true)
     return worktree
 }
 
-private class Module {
-    val worktree: Path = Files.createTempDirectory("against").toRealPath()
+private class Module(
+    val worktree: Path
+) {
     val scratch: Path = worktree.resolve(SCRATCH)
     val printed = mutableListOf<String>()
     val launched = mutableListOf<List<String>>()
@@ -133,9 +134,15 @@ private class Module {
 }
 
 class AgainstGradleTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun module(): Module =
+        Module(Files.createTempDirectory(temporary.toRealPath(), "against"))
+
     @Test
     fun `passes when worker findings match Gradle in every file`() {
-        val module = Module()
+        val module = module()
 
         module.comparison.analyzers()
 
@@ -144,7 +151,7 @@ class AgainstGradleTest {
 
     @Test
     fun `calls Gradle once for three tasks and the worker once for main sources, test file and build script`() {
-        val module = Module()
+        val module = module()
 
         module.comparison.analyzers()
 
@@ -155,7 +162,7 @@ class AgainstGradleTest {
 
     @Test
     fun `ignores stale reports when a task writes no new report`() {
-        val module = Module()
+        val module = module()
         module.report("detekt-tr").also { it.parent.createDirectories() }.writeText(detektXml(module.worktree, FOUND.getValue("detekt-tr")))
         module.unwritten = setOf("detekt-tr")
 
@@ -181,7 +188,7 @@ class AgainstGradleTest {
 
     @Test
     fun `worker-only findings fail the analyzer and show both results for each differing file`() {
-        val module = Module()
+        val module = module()
         module.workerFound = FOUND.with("detekt", NEIGHBOR, MAGIC).with("detekt", SCRATCH, UNDOCUMENTED, MAGIC)
 
         module.comparison.analyzers()
@@ -196,7 +203,7 @@ class AgainstGradleTest {
 
     @Test
     fun `missing or misplaced worker findings fail the analyzer`() {
-        val module = Module()
+        val module = module()
         module.gradleFound = FOUND.with("detekt-tr", NEIGHBOR, MAGIC).with("lint", SCRATCH, NEW_API.copy(column = 39))
 
         module.comparison.analyzers()
@@ -212,7 +219,7 @@ class AgainstGradleTest {
 
     @Test
     fun `a failed worker analyzer fails the check even if its findings match Gradle`() {
-        val module = Module()
+        val module = module()
         module.outcomes = mapOf("detekt" to "STALE")
 
         module.comparison.analyzers()
@@ -224,7 +231,7 @@ class AgainstGradleTest {
 
     @Test
     fun `an omitted file counts as missing for every analyzer`() {
-        val module = Module()
+        val module = module()
         module.unsaid = setOf(NEIGHBOR)
 
         module.comparison.analyzers()
@@ -240,7 +247,7 @@ class AgainstGradleTest {
 
     @Test
     fun `a lint mismatch in the build script fails only that script`() {
-        val differing = listOf(Module().also { it.workerFound = FOUND.with("lint", SCRIPT) }, Module().also { it.unsaid = setOf(SCRIPT) })
+        val differing = listOf(module().also { it.workerFound = FOUND.with("lint", SCRIPT) }, module().also { it.unsaid = setOf(SCRIPT) })
 
         differing.forEach { it.comparison.analyzers() }
 
@@ -251,7 +258,7 @@ class AgainstGradleTest {
 
     @Test
     fun `treats a missing build script lint report as an empty set of findings`() {
-        val module = Module()
+        val module = module()
         module.unwritten = setOf("lint")
 
         module.comparison.analyzers()
@@ -263,7 +270,7 @@ class AgainstGradleTest {
 
     @Test
     fun `fails if both the worker and Gradle miss the planted problem`() {
-        val module = Module()
+        val module = module()
         module.gradleFound = FOUND.with("detekt", SCRATCH).with("lint", TEST_SCRATCH)
         module.workerFound = module.gradleFound
 
@@ -279,7 +286,7 @@ class AgainstGradleTest {
 
     @Test
     fun `shows Gradle first when only Gradle finds the planted problem`() {
-        val module = Module()
+        val module = module()
         module.workerFound = FOUND.with("lint", SCRATCH)
 
         module.comparison.analyzers()
@@ -291,7 +298,7 @@ class AgainstGradleTest {
 
     @Test
     fun `passes when format and Gradle make the same changes to an unformatted file`() {
-        val module = Module()
+        val module = module()
 
         module.comparison.format()
 
@@ -303,7 +310,7 @@ class AgainstGradleTest {
 
     @Test
     fun `shows Gradle output on failure when format and Gradle produce different files`() {
-        val module = Module()
+        val module = module()
         module.workerFormats = Scratch.CLEAN + "\n"
 
         module.comparison.format()
@@ -315,7 +322,7 @@ class AgainstGradleTest {
 
     @Test
     fun `fails if both format and Gradle leave the unformatted file unchanged`() {
-        val module = Module()
+        val module = module()
         module.workerFormats = Scratch.UNFORMATTED
         module.gradleFormats = Scratch.UNFORMATTED
 
@@ -326,7 +333,7 @@ class AgainstGradleTest {
 
     @Test
     fun `runs module tasks quietly, continues after failures and returns Gradle output`() {
-        val worktree = wrapper("pwd -P\necho \"$@\"\necho errors >&2\nexit 1")
+        val worktree = wrapper(temporary, "pwd -P\necho \"$@\"\necho errors >&2\nexit 1")
 
         val printed = gradle(worktree, listOf("detekt", "lintDebug"))
 
@@ -335,7 +342,7 @@ class AgainstGradleTest {
 
     @Test
     fun `keeps only the end of Gradle output`() {
-        val worktree = wrapper("head -c 5000 /dev/zero | tr '\\0' x\necho end")
+        val worktree = wrapper(temporary, "head -c 5000 /dev/zero | tr '\\0' x\necho end")
 
         assertThat(gradle(worktree, emptyList())).isEqualTo("x".repeat(3996) + "end\n")
     }

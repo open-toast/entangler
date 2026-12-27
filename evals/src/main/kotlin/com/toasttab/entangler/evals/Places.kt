@@ -17,6 +17,8 @@ internal class Places(
     val rates: Path by lazy { evals.resolve("rates.json") }
     val acceptance: Path by lazy { evals.resolve("acceptance") }
     val template: Path by lazy { evals.resolve("var/template") }
+
+    val stamp: Path by lazy { evals.resolve("var/template.sha256") }
     val runs: Path by lazy { evals.resolve("var/runs") }
     val results: Path by lazy { evals.resolve("var/results.jsonl") }
 }

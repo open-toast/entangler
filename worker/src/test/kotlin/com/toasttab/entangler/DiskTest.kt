@@ -10,7 +10,7 @@ import kotlin.io.path.writeText
 
 class DiskTest {
     private val directory = Files.createTempDirectory("disk")
-    private val disk = Disk(Duration.ZERO, UNUSED)
+    private val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
 
     @Test
     fun `returns the missing file stamp for an absent file`() {
@@ -37,7 +37,8 @@ class DiskTest {
 
     @Test
     fun `evicts cached file contents after the idle timeout`() {
-        val brief = Disk(Duration.ZERO, Duration.ofMillis(50))
+        var now = Duration.ZERO
+        val brief = Disk(Duration.ZERO, Duration.ofMillis(50)) { now }
         val file = directory.resolve("rules.yml").also { it.writeText("one") }
         val written = Files.getLastModifiedTime(file)
         assertThat(brief.text(file)).isEqualTo("one")
@@ -45,7 +46,7 @@ class DiskTest {
         Files.setLastModifiedTime(file, written)
         assertThat(brief.text(file)).isEqualTo("one")
 
-        Thread.sleep(Duration.ofMillis(150))
+        now += Duration.ofMillis(150)
 
         assertThat(brief.text(file)).isEqualTo("two")
     }

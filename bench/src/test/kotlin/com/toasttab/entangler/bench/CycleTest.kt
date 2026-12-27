@@ -3,8 +3,18 @@ package com.toasttab.entangler.bench
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
 
 class CycleTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `shows each analyzer's median across files and for each file it checked`() {
         val inside =
@@ -25,7 +35,7 @@ class CycleTest {
 
     @Test
     fun `cycles through the files until time runs out`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt", "B.kt")
 
         val result = Cycle(
@@ -33,7 +43,7 @@ class CycleTest {
         ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.2"))
 
         val lines = result.stdout.lines()
-        assertThat(lines[0]).matches("[1-9]\\d* checks in 0 s on 1 thread\\(s\\), wall p50 \\d+ ms")
+        assertThat(lines[0]).isEqualTo("20 checks in 0 s on 1 thread(s), wall p50 10 ms")
         assertThat(lines.drop(1))
             .containsExactly(
                 "| Analyzer | Median ms inside, all files | By file |",
@@ -50,14 +60,15 @@ class CycleTest {
 
     @Test
     fun `each thread starts on a different file`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val worktree = fake.files("A.kt", "B.kt")
+        fake.inStep(2, Duration.ofMillis(50), "// cycle ")
 
         val result = Cycle(
             fake.client
         ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.1", "--threads", "2"))
 
-        assertThat(result.stdout).contains(" on 2 thread(s), ")
+        assertThat(result.stdout).startsWith("4 checks in 0 s on 2 thread(s), wall p50 50 ms\n")
         assertThat(
             fake.checked.map {
                 it.second

@@ -3,6 +3,7 @@ package com.toasttab.entangler.evals
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.JsonObject
 
@@ -37,43 +38,43 @@ private abstract class Reading {
     var cost: Double? = null
     var turns = 0
     val shells = mutableListOf<Shell>()
-    private val opened = mutableMapOf<String, Pair<Double, String>>()
+    private val opened = mutableMapOf<String, Opened>()
 
     abstract fun read(at: Double, event: JsonObject)
 
-    fun open(id: String?, at: Double, command: String?) {
-        opened[id.orEmpty()] = at to command.orEmpty()
+    fun open(id: String?, at: Double, command: String?, behind: Boolean = false) {
+        opened[id.orEmpty()] = Opened(at, command.orEmpty(), behind)
     }
 
-    fun isOpen(id: String?): Boolean =
-        id.orEmpty() in opened
-
-    fun close(id: String?, at: Double) {
-        opened.remove(id.orEmpty())?.let { (began, command) -> shells.add(Shell(command, at - began)) }
+    fun close(id: String?, at: Double, started: Boolean = false) {
+        val open = opened[id.orEmpty()]
+        if (open != null && !(open.behind && started)) {
+            opened.remove(id.orEmpty())
+            shells.add(Shell(open.command, at - open.at))
+        }
     }
 }
 
-private class Claude : Reading() {
-    private val behind = mutableSetOf<String?>()
+private class Opened(
+    val at: Double,
+    val command: String,
+    val behind: Boolean,
+)
 
+private class Claude : Reading() {
     override fun read(at: Double, event: JsonObject) {
         val blocks = event.child("message").items("content").filterIsInstance<JsonObject>()
         when (event.text("type")) {
             "assistant" ->
                 blocks.filter { it.text("type") == "tool_use" && it.text("name") == "Bash" }.forEach { block ->
-                    open(block.text("id"), at, block.child("input").text("command"))
-                    if (block.child("input").has("run_in_background")) {
-                        behind.add(block.text("id"))
-                    }
+                    open(block.text("id"), at, block.child("input").text("command"), block.child("input").has("run_in_background"))
                 }
 
             "user" ->
-                blocks
-                    .filter { it.text("type") == "tool_result" && isOpen(it.text("tool_use_id")) && it.text("tool_use_id") !in behind }
-                    .forEach { close(it.text("tool_use_id"), at) }
+                blocks.filter { it.text("type") == "tool_result" }.forEach { close(it.text("tool_use_id"), at, started = true) }
 
             "system" ->
-                if (event.text("subtype") == "task_notification" && isOpen(event.text("tool_use_id"))) {
+                if (event.text("subtype") == "task_notification") {
                     close(event.text("tool_use_id"), at)
                 }
 
@@ -93,7 +94,7 @@ private class Codex : Reading() {
         val kind = event.text("type")
         if (kind == "item.started" && item.text("type") == "command_execution") {
             open(item.text("id"), at, item.text("command"))
-        } else if (kind == "item.completed" && isOpen(item.text("id"))) {
+        } else if (kind == "item.completed") {
             close(item.text("id"), at)
         } else if (kind == "turn.completed") {
             val spent = event.child("usage")

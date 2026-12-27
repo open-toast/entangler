@@ -1,15 +1,13 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.int
-import com.github.ajalt.clikt.parameters.types.path
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.refusal
 import java.time.Duration
 import kotlin.io.path.createDirectories
 
@@ -20,10 +18,33 @@ internal data class Step(
     val arm: String,
 )
 
+internal data class StepNote(
+    val at: Long,
+    val step: Int,
+    val arm: String,
+    val edge: String,
+    val task: String,
+    val repeat: Int?,
+) {
+    override fun toString(): String =
+        listOfNotNull(at, "step", step, arm, edge, task, repeat).joinToString(" ")
+
+    companion object {
+        fun parse(line: String): StepNote? {
+            val words = line.trim().split(Regex("\\s+"))
+            val at = words.first().toLongOrNull()
+            val step = words.getOrNull(STEP)?.toIntOrNull()
+            if (words.size < STEP_WORDS || at == null || step == null) {
+                return null
+            }
+            return StepNote(at, step, words[ARM], words[EDGE], words[TASK], words.getOrNull(REPEAT)?.toIntOrNull())
+        }
+    }
+}
+
 internal class Steps(
-    private val machine: Machine
-) : CliktCommand(name = "steps") {
-    private val project by option(help = "The project file").path().required()
+    machine: Machine
+) : ProjectCommand(machine, "steps") {
     private val first by option(help = "The first step to run").int().default(1)
     private val last by option(help = "The last step to run").int().default(Int.MAX_VALUE)
 
@@ -42,18 +63,18 @@ internal class Steps(
         """.trimIndent()
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         project.variable.createDirectories()
         project.streams.values.forEach { reset(machine, project.worktree(it), project.base) }
         daemons(processes(machine), project.gradleHomes().map { it.toString() }).forEach { machine.run(listOf("kill", it), null) }
         machine.pause(SETTLING)
         val sampling =
-            machine.every(SAMPLED) { add(project.variable.resolve("load.log"), "${machine.now().epochSecond} ${fixed(machine.load(), 2)}") }
+            machine.every(SAMPLED) { record(project.variable.resolve("load.log"), "${machine.now().epochSecond} ${machine.load().fixed(2)}") }
         sampling.use {
             for (step in steps(project).filter { it.number in first..last }) {
                 val note = { edge: String ->
-                    val words = listOf(machine.now().epochSecond, "step", step.number, step.arm, edge, step.task, step.repeat)
-                    add(project.variable.resolve("steps.log"), words.joinToString(" "))
+                    val at = machine.now().epochSecond
+                    record(project.variable.resolve("steps.log"), StepNote(at, step.number, step.arm, edge, step.task, step.repeat))
                 }
                 note("start")
                 val exits = together(project, listOf("--tasks", step.task, "--arms", step.arm, "--defer-grading"))
@@ -84,10 +105,12 @@ internal fun steps(project: ProjectFile): List<Step> {
     return each.mapIndexed { index, (repeat, task, arm) -> Step(index + 1, repeat, task, arm) }
 }
 
-private fun add(file: Path, line: String) {
-    Files.writeString(file, "$line\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
-}
-
 private val ARMS = listOf("off", "on")
 private val SETTLING = Duration.ofSeconds(3)
 private val SAMPLED = Duration.ofSeconds(30)
+private const val STEP_WORDS = 6
+private const val STEP = 2
+private const val ARM = 3
+private const val EDGE = 4
+private const val TASK = 5
+private const val REPEAT = 6

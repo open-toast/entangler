@@ -1,17 +1,22 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
+import com.github.ajalt.clikt.parameters.options.split
+import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
-import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.GRADLE
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.client.texts
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -27,19 +32,19 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 internal class ProjectRun(
-    private val machine: Machine,
+    machine: Machine,
     private val places: Places
-) : CliktCommand(name = "run") {
-    private val project by option(help = "The project file").path().required()
+) : ProjectCommand(machine, "run") {
     private val stream by option(help = "The stream whose checkout, harness and model to use").required()
-    private val tasks by option(help = "Only the tasks with these ids, separated by commas")
-    private val arms by option(help = "The arms to run, separated by commas: off, and on with entangler's hooks").default("off,on")
+    private val tasks by option(help = "Only the tasks with these ids, separated by commas").split(",")
+    private val arms by option(help = "The arms to run, separated by commas: off, and on with entangler's hooks")
+        .choice("off", "on")
+        .split(",")
+        .default(listOf("off", "on"))
     private val repeats by option(help = "How many times to run the tasks").int().default(1)
     private val gradeOnly by option(help = "Grade the project's commit for each task, with no session").flag()
     private val deferGrading by option(help = "Save each session's change to grade later").flag()
@@ -60,11 +65,11 @@ internal class ProjectRun(
         """.trimIndent()
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         val stream = project.stream(stream)
         val worktree = project.worktree(stream)
         val environment = machine.environment + project.gradle(stream)
-        val wanted = project.tasks.filter { tasks?.split(",")?.contains(it.need("id")) != false }
+        val wanted = project.tasks.filter { tasks?.contains(it.need("id")) != false }
         project.runs.createDirectories()
         if (gradePending) {
             gradePending(machine, project, stream, worktree, environment, ::echo)
@@ -81,11 +86,8 @@ internal class ProjectRun(
         val cap = project.settings.number("cap") ?: DEFAULT_CAP
         repeat(repeats) {
             for (task in wanted) {
-                for (arm in arms.split(",")) {
-                    val spent = spent(records(project.results))
-                    if (spent >= cap) {
-                        throw refusal("stopped: ${dollars(spent)} is already spent, and the cap is ${dollars(cap)}")
-                    }
+                for (arm in arms) {
+                    refuseSpent(project.results, cap)
                     session(project, stream, worktree, task, arm)
                 }
             }
@@ -105,21 +107,18 @@ internal class ProjectRun(
         val given = machine.environment + project.gradle(stream) + offline(directory) +
             harnessHome(home, harness.name, source(harness.name, stream.text("home"), machine.home), arm)
         val environment = given - (WITHHELD + project.settings.texts("withheld_environment")).toSet()
-        val untouched = home.listDirectoryEntries().map { it.name }.toSet()
-        val words =
-            projectWords(words(harness, model, task.need("prompt") + project.closing, worktree.toString(), machine.home), harness.name, project)
+        val full = project.settings["codex_full_access"] == null || project.settings.has("codex_full_access")
+        val sandbox = if (full) "danger-full-access" else WORKSPACE
+        val words = words(harness, model, task.need("prompt") + project.closing, worktree.toString(), machine.home, PROJECT_TOOLS, sandbox)
         val limit = Duration.ofSeconds(project.settings.number("timeout")?.toLong() ?: DEFAULT_TIMEOUT)
-        val ended = machine.session(words, worktree, environment, limit)
-        if (home.listDirectoryEntries().map { it.name }.toSet() == untouched) {
-            throw refusal(UNTOUCHED + "name its own executable as the stream's command")
-        }
-        writeTranscript(directory.resolve("transcript.jsonl"), ended.events)
+        val advice = "name its own executable as the stream's command"
+        val finished = attend(machine, places.rates, harness.name, model, directory, words, worktree, environment, limit, advice)
+        val ended = finished.ended
+        val usage = finished.usage
         machine.run(listOf("git", "-C", worktree.toString(), "add", "--all", "--intent-to-add"), null)
         directory.resolve(
             "change.diff"
         ).writeText(machine.run(listOf("git", "-C", worktree.toString(), "diff", "--binary", project.base), null).output)
-        val usage = usage(harness.name, ended.events)
-        val cost = priced(model, usage.tokens, usage.cost, parsed(places.rates).jsonObject)
         val grade = if (deferGrading) null else grade(machine, project, worktree, environment, task, before)
         val row =
             buildJsonObject {
@@ -131,7 +130,7 @@ internal class ProjectRun(
                 put("harness", harness.name)
                 put("model", model)
                 put("arm", arm)
-                measures(ended.seconds, cost, usage)
+                measures(ended.seconds, finished.cost, usage)
                 put("gradle_commands", JsonArray(usage.gradle.map { JsonPrimitive(it.command.takeLast(COMMAND_KEPT)) }))
                 ending(ended, usage.turns)
                 if (grade == null) {
@@ -140,27 +139,17 @@ internal class ProjectRun(
                 } else {
                     grade.forEach { (key, value) -> put(key, value) }
                 }
-                put("entangler", if (arm == "on") inHooks(hookEvents(places, ended.events)) else JsonNull)
+                entangler(places, arm, ended.events)
             }
         record(project.results, row)
-        val took = "${fixed(ended.seconds, 0).padStart(SECONDS_WIDTH)} s  ${dollars(cost).padStart(COST_WIDTH)}"
-        val gradle = "gradle ${usage.gradle.size} runs ${fixed(row.number("gradle_seconds") ?: 0.0, 0)} s"
-        echo("${name.padEnd(NAME_WIDTH)} $took  $gradle  ${if (grade == null) "to grade" else verdict(grade)}")
+        echo("${name.padEnd(NAME_WIDTH)} ${finished.took}  ${finished.gradle}  ${if (grade == null) "to grade" else verdict(grade)}")
     }
-}
-
-internal fun projectWords(words: List<String>, harness: String, project: ProjectFile): List<String> {
-    val tools = words.map { if (it.startsWith("Bash,Read")) "$it,Skill,Agent,TodoWrite" else it }
-    if (harness != "codex" || (project.settings["codex_full_access"] != null && !project.settings.has("codex_full_access"))) {
-        return tools
-    }
-    val at = tools.indexOf("workspace-write")
-    return tools.take(at) + "danger-full-access" + tools.subList(at + 1, at + MODEL_WORDS + 1) + tools.drop(at + MODEL_WORDS + SANDBOX_WORDS + 1)
 }
 
 internal fun reset(machine: Machine, worktree: Path, base: String) {
     listOf(listOf("reset", "--quiet", "--hard", base), listOf("clean", "--quiet", "-fd")).forEach {
-        machine.succeed(listOf("git", "-C", worktree.toString()) + it, null)
+        val command = listOf("git", "-C", worktree.toString()) + it
+        machine.run(command, null).orFail(command)
     }
 }
 
@@ -294,11 +283,9 @@ private val SOURCES = setOf("kt", "java")
 private val GRADLE_LIMIT = Duration.ofHours(2)
 private val BEFORE_AGAIN = Duration.ofSeconds(20)
 private const val TOO_SOON = 5
-private const val DEFAULT_CAP = 1000.0
 private const val DEFAULT_TIMEOUT = 3600L
 private const val NAME_WIDTH = 70
-private const val MODEL_WORDS = 2
-private const val SANDBOX_WORDS = 4
+private const val PROJECT_TOOLS = "$TOOLS,Skill,Agent,TodoWrite"
 private const val COMMAND_KEPT = 300
 private const val NOTE_KEPT = 1500
 private const val BRIEF_NOTE = 300

@@ -26,18 +26,21 @@ internal class Refreshed<K : Any, V : Any>(
     interval: Duration,
     unused: Duration,
     refresher: Executor,
+    now: () -> Duration,
     read: (K, V?) -> V
 ) {
     private val answers =
-        Caffeine.newBuilder().refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1))).expireAfterAccess(unused).executor(refresher).build(
-            object : CacheLoader<K, V> {
-                override fun load(key: K): V =
-                    read(key, null)
+        Caffeine.newBuilder().refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1))).expireAfterAccess(unused).executor(refresher)
+            .ticker { now().toNanos() }
+            .build(
+                object : CacheLoader<K, V> {
+                    override fun load(key: K): V =
+                        read(key, null)
 
-                override fun reload(key: K, oldValue: V): V =
-                    read(key, oldValue)
-            }
-        )
+                    override fun reload(key: K, oldValue: V): V =
+                        read(key, oldValue)
+                }
+            )
 
     fun get(key: K): V =
         answers.get(key)

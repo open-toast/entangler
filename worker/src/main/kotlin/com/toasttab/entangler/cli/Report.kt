@@ -1,5 +1,6 @@
 package com.toasttab.entangler.cli
 
+import com.toasttab.entangler.MICROS_PER_MILLI
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.int
 import com.toasttab.entangler.list
@@ -28,7 +29,7 @@ internal object Report {
             append("events ${events.size}, sessions $sessions\n")
             append("\nhook time by event (ms)\n")
             events.groupBy { "${it.str("harness")} ${it.str("event")}" }.toSortedMap().forEach { (name, group) ->
-                val millis = group.map { (it.int("micros") ?: 0) / 1000.0 }.sorted()
+                val millis = group.map { (it.int("micros") ?: 0) / MICROS_PER_MILLI }.sorted()
                 append(
                     "  %-28s n=%-5d p50=%-8.1f p90=%-8.1f max=%.1f\n".format(
                         name,
@@ -41,7 +42,7 @@ internal object Report {
             }
             append("\nanalyzer runs (ms)\n")
             analyses.groupBy { it.str("analyzer").orEmpty() }.toSortedMap().forEach { (name, group) ->
-                val fresh = group.filterNot { it.bool("cached") }.map { (it.int("micros") ?: 0) / 1000.0 }.sorted()
+                val fresh = group.filterNot { it.bool("cached") }.map { (it.int("micros") ?: 0) / MICROS_PER_MILLI }.sorted()
                 val outcomes = group.groupingBy { it.str("outcome").orEmpty() }.eachCount().toSortedMap()
                 append(
                     "  %-11s n=%-5d cached=%-5d p50=%-7.1f p90=%-7.1f %s\n".format(

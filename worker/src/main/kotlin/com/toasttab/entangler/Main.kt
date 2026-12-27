@@ -58,10 +58,10 @@ internal class Worker(
     private val log = WorkerLog(home.logs.resolve("worker.log"))
     private val worktrees = Worktrees()
     private val settings = Settings(home, System.getenv())
-    private val toolchain = Toolchain(home, log::line)
-    private val disk = Disk(FRESH, UNUSED)
+    private val toolchain = Toolchain(home, FRESH, log::line)
+    private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = Baselines(home.scratch, disk)
-    private val shadows = Shadows(home.scratch, disk, settings.sessionIdle)
+    private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
     private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
     private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk)
@@ -84,11 +84,12 @@ internal class Worker(
             warmUpRuns = settings.warmUpRuns,
             stats = stats,
             history = SessionHistory(settings.sessionIdle, InstantSource.system()),
+            now = ::monotonic,
             onError = log::failure,
         )
     private val events = Journal(home.logs, "events")
-    private val sessions = Sessions(SESSION_KEPT)
-    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher)
+    private val sessions = Sessions(SESSION_KEPT, ::monotonic)
+    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
     private val updates =
         Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, home.launcher, InstantSource.system()) { mainCommit(home.root) }
     private val check = Check(worktrees, wirings, scheduler)
@@ -101,7 +102,7 @@ internal class Worker(
             events,
             worktrees,
             wirings,
-            Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
+            Status(settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
             check,
             Format(worktrees, wirings, listOf(spotless::format, buf::format)),
             HARNESSES,
@@ -183,13 +184,16 @@ internal class Worker(
 
 private const val RESULTS_IN_MEMORY = 4_000
 private const val PORT_ADVICE = "Stop that, or name another port in var/port."
-private const val MEGABYTE = 1024 * 1024
+internal const val MEGABYTE = 1024 * 1024
 private val HOUSEKEEPING = Duration.ofSeconds(30)
 
 private val RUN_LIMIT = Duration.ofMinutes(5)
 private val STATS_EVERY = Duration.ofMinutes(10)
 private val ACTIVE = Duration.ofMinutes(1)
 private val SESSION_KEPT = Duration.ofHours(12)
+
+// Keep this below five seconds, the shortest timeout a harness gives a hook.
+private val HEARD_WITHIN = Duration.ofSeconds(4)
 private val MODULE_LAYOUT = Duration.ofMinutes(10)
 private val SESSION_OPENERS = setOf(Moment.SESSION_START, Moment.PROMPT)
 

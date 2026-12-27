@@ -4,6 +4,9 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 private val RESULTS =
     listOf(
@@ -41,6 +44,12 @@ private val REPORT =
     """.trimIndent()
 
 class ReportTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `reports each task, model and arm, entangler's impact and results by level`() {
         assertThat(report(ran(RESULTS.map { json(it) }))).isEqualTo(REPORT)

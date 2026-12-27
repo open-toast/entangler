@@ -10,9 +10,10 @@ private val INTERVAL = Duration.ofMillis(20)
 class RefreshedTest {
     private val later = mutableListOf<Runnable>()
     private val reads = mutableListOf<Pair<String, Int?>>()
+    private var now = Duration.ZERO
 
     private fun counting(refresher: Executor): Refreshed<String, Int> =
-        Refreshed(INTERVAL, UNUSED, refresher) { key, last ->
+        Refreshed(INTERVAL, UNUSED, refresher, { now }) { key, last ->
             reads += key to last
             (last ?: 0) + 1
         }
@@ -32,7 +33,7 @@ class RefreshedTest {
     fun `returns the old value while refreshing after the interval and the new value on the next request`() {
         val refreshed = counting(later::add)
         refreshed.get("a")
-        Thread.sleep(INTERVAL.multipliedBy(2))
+        now += INTERVAL.multipliedBy(2)
 
         val stale = refreshed.get("a")
         val again = refreshed.get("a")
@@ -48,7 +49,7 @@ class RefreshedTest {
     fun `returns the fresh value when the refresh runs inline after the interval`() {
         val refreshed = counting(Runnable::run)
         refreshed.get("a")
-        Thread.sleep(INTERVAL.multipliedBy(2))
+        now += INTERVAL.multipliedBy(2)
 
         assertThat(refreshed.get("a")).isEqualTo(2)
     }
@@ -56,12 +57,12 @@ class RefreshedTest {
     @Test
     fun `next request reads from scratch after the cached value expires from disuse`() {
         val refreshed =
-            Refreshed<String, Int>(Duration.ofMinutes(1), INTERVAL, Runnable::run) { key, last ->
+            Refreshed<String, Int>(Duration.ofMinutes(1), INTERVAL, Runnable::run, { now }) { key, last ->
                 reads += key to last
                 (last ?: 0) + 1
             }
         refreshed.get("a")
-        Thread.sleep(INTERVAL.multipliedBy(3))
+        now += INTERVAL.multipliedBy(3)
 
         assertThat(refreshed.get("a")).isEqualTo(1)
         assertThat(reads).containsExactly("a" to null, "a" to null).inOrder()
@@ -71,17 +72,17 @@ class RefreshedTest {
     fun `keeps the last value when a refresh fails`() {
         var failing = false
         val refreshed =
-            Refreshed<String, Int>(INTERVAL, UNUSED, Runnable::run) { _, last ->
+            Refreshed<String, Int>(INTERVAL, UNUSED, Runnable::run, { now }) { _, last ->
                 check(!failing) { "cannot be read" }
                 (last ?: 0) + 1
             }
         refreshed.get("a")
-        Thread.sleep(INTERVAL.multipliedBy(2))
+        now += INTERVAL.multipliedBy(2)
         failing = true
 
         assertThat(refreshed.get("a")).isEqualTo(1)
         failing = false
-        Thread.sleep(INTERVAL.multipliedBy(2))
+        now += INTERVAL.multipliedBy(2)
         assertThat(refreshed.get("a")).isEqualTo(2)
     }
 

@@ -1,5 +1,6 @@
 package com.toasttab.entangler.cli
 
+import com.toasttab.entangler.MICROS_PER_MILLI
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.monotonic
@@ -40,9 +41,10 @@ internal class Check(
             append(relPath).append('\n')
             for ((analyzer, future) in analyses) {
                 val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
+                val verdict = analysis.verdict
                 val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.took.toMicros() / MICROS_PER_MILLI)
-                append("  %-10s %-9s %-9s %s\n".format(analyzer, analysis.outcome, source, analysis.note.orEmpty()))
-                analysis.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
+                append("  %-10s %-9s %-9s %s\n".format(analyzer, verdict.outcome, source, verdict.note.orEmpty()))
+                verdict.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }
         }
     }
@@ -68,12 +70,12 @@ internal class Check(
                     val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
                     addJsonObject {
                         put("analyzer", analyzer)
-                        put("outcome", analysis.outcome.name)
+                        put("outcome", analysis.verdict.outcome.name)
                         put("cached", analysis.cached)
                         put("runMicros", analysis.took.toMicros())
                         put("totalMicros", ((finished[analyzer] ?: monotonic()) - start).toMicros())
-                        put("note", analysis.note)
-                        putJsonArray("found") { analysis.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
+                        put("note", analysis.verdict.note)
+                        putJsonArray("found") { analysis.verdict.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
                     }
                 }
             }
@@ -82,4 +84,3 @@ internal class Check(
 }
 
 private val LIMIT = Duration.ofMinutes(5)
-private const val MICROS_PER_MILLI = 1_000.0

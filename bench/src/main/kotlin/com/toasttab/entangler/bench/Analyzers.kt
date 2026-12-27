@@ -8,6 +8,8 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.tableLines
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.exists
@@ -47,21 +49,13 @@ internal class Analyzers(
         val responses = mutableMapOf<Series, MutableList<Double>>()
         var unexpected = 0
         var number = 0
-        val phases =
-            listOf(
-                Phase(first, 1, Duration.ZERO),
-                Phase(mutableMapOf(), warmUp, Duration.ZERO),
-                Phase(responses, paused, Duration.ofMillis(pauseMs.toLong())),
-            )
-        for (phase in phases) {
-            if (phase.into === responses) {
-                client.settle()
-            }
+
+        fun checkEach(times: Int, pause: Duration, into: MutableMap<Series, MutableList<Double>>?) {
             for (path in paths) {
                 val original = path.readText()
                 val mark = if (path.name.endsWith(".toml")) "#" else "//"
-                repeat(phase.checks) {
-                    pause(phase.pause)
+                repeat(times) {
+                    client.time.pause(pause)
                     number++
                     for (analysis in client.check(path, "$original\n$mark bench ${ProcessHandle.current().pid()} $number\n")) {
                         if (analysis.outcome != "OK" || analysis.cached) {
@@ -69,13 +63,18 @@ internal class Analyzers(
                             if (unexpected <= UNEXPECTED_SHOWN) {
                                 echo("unexpected: $path $analysis", err = true)
                             }
-                        } else {
-                            phase.into.getOrPut(Series(kindOf(path), analysis.analyzer)) { mutableListOf() } += analysis.inside
+                        } else if (into != null) {
+                            into.getOrPut(Series(kindOf(path), analysis.analyzer)) { mutableListOf() } += analysis.inside
                         }
                     }
                 }
             }
         }
+
+        checkEach(1, Duration.ZERO, first)
+        checkEach(warmUp, Duration.ZERO, null)
+        client.settle()
+        checkEach(paused, Duration.ofMillis(pauseMs.toLong()), responses)
         analyzerTable(kinds, first, responses).forEach { echo(it) }
         if (unexpected > 0) {
             echo("\n$unexpected analyses were not a fresh OK")
@@ -96,22 +95,18 @@ internal data class Series(
     val analyzer: String,
 )
 
-private class Phase(
-    val into: MutableMap<Series, MutableList<Double>>,
-    val checks: Int,
-    val pause: Duration,
-)
-
 internal fun repository(path: Path): String =
     generateSequence(path.parent) { it.parent }.firstOrNull { it.resolve(".git").exists() }?.name.orEmpty()
 
 internal fun analyzerTable(kinds: Map<Kind, Int>, first: Map<Series, List<Double>>, responses: Map<Series, List<Double>>): List<String> =
-    listOf("| Project, kind of file | Analyzer | First check | Response time (p50 / p90) |", "|---|---|---|---|") +
+    tableLines(
+        listOf("Project, kind of file", "Analyzer", "First check", "Response time (p50 / p90)"),
         kinds.flatMap { (kind, files) ->
             ANALYZERS.map { Series(kind, it) }.filter { it in responses }.map { series ->
-                val start = "| ${kind.project} `${kind.extension}`, $files files | ${series.analyzer}"
-                "$start | ${median(first[series].orEmpty()).fixed(0)} ms | ${spread(responses.getValue(series), 1)} ms |"
+                val of = "${kind.project} `${kind.extension}`, $files files"
+                listOf(of, series.analyzer, "${median(first[series].orEmpty()).fixed(0)} ms", "${spread(responses.getValue(series), 1)} ms")
             }
-        }
+        },
+    )
 
 private const val UNEXPECTED_SHOWN = 5

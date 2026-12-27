@@ -3,6 +3,7 @@ package com.toasttab.entangler.client
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,15 +13,14 @@ import kotlin.io.path.isExecutable
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
-
-private fun tree(vararg files: Pair<String, String>): Path {
-    val root = Files.createTempDirectory("files").toRealPath()
-    files.forEach { (name, content) -> root.resolve(name).also { it.parent.createDirectories() }.writeText(content) }
-    return root
-}
 
 class FilesTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun tree(vararg files: Pair<String, String>): Path =
+        tree(Files.createTempDirectory(temporary.toRealPath(), "files"), *files)
+
     @Test
     fun `copies every file and directory in the tree`() {
         val from = tree("a.txt" to "1", "app/src/Main.kt" to "2")

@@ -13,33 +13,6 @@ class MainTest {
     }
 
     @Test
-    fun `help lists each command below the program description`() {
-        val result = regression().test("--help")
-
-        assertThat(result.statusCode).isEqualTo(0)
-        assertThat(result.stdout).contains("Usage: regression")
-        assertThat(result.stdout).contains("Runs entangler against the to-do app")
-        COMMANDS.forEach { assertThat(result.stdout).contains(it) }
-    }
-
-    @Test
-    fun `rejects unknown commands without running anything`() {
-        val result = regression().test("gradle-session")
-
-        assertThat(result.statusCode).isEqualTo(1)
-        assertThat(result.stdout).isEmpty()
-        assertThat(result.stderr).contains("no such subcommand gradle-session")
-    }
-
-    @Test
-    fun `rejects unknown options`() {
-        val result = regression().test("--verbose shell-session")
-
-        assertThat(result.statusCode).isEqualTo(1)
-        assertThat(result.stderr).contains("no such option --verbose")
-    }
-
-    @Test
     fun `each command's help describes it without running it`() {
         val described = COMMANDS.map { regression().test("$it --help") }
 

@@ -7,6 +7,9 @@ import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.BranchChanges
+import com.toasttab.entangler.workspace.COMPILING
+import com.toasttab.entangler.workspace.DETEKT_TYPED
+import com.toasttab.entangler.workspace.LINT
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
@@ -45,8 +48,7 @@ internal class GradleAdvice(
         val findings: List<Told>?,
         val older: Int,
         val answered: List<String>,
-        val syncing: Wirings.Syncing? = null,
-        val waiting: Path? = null
+        val syncing: Wirings.Syncing? = null
     )
 
     fun advise(session: Session, event: Event): Advice? {
@@ -74,7 +76,7 @@ internal class GradleAdvice(
             }
         stats.record("gradle tasks|${verdict.substringBefore(',')}", 1)
         if (findings == null && review.syncing != null) {
-            return Advice(wording.syncing(covered.keys.toList(), review.syncing, review.waiting ?: worktree.root), emptyList(), record)
+            return Advice(wording.syncing(covered.keys.toList(), review.syncing, worktree.root), emptyList(), record)
         }
         if (findings == null || (findings.isEmpty() && review.older > 0)) {
             return Advice(null, emptyList(), record)
@@ -113,15 +115,15 @@ internal class GradleAdvice(
             return unchecked(unable.values.firstNotNullOf { it }, sources.size)
         }
         val asked = able.values.flatten().distinct()
-        val started = asked + SPOTLESS + listOfNotNull("detekt-tr".takeIf { "lint" in asked })
+        val started = asked + SPOTLESS + listOfNotNull(DETEKT_TYPED.takeIf { LINT in asked })
         val before =
             readCommitted(root, changes.base, sources) ?: return unchecked("git could not read the commit the branch started from", sources.size)
         val wiring = wirings.of(worktree)
-        val unsynced = sources.filter { wiring.outdated(it, worktree.moduleOf(it)).isNotEmpty() }
+        val unsynced = sources.filter { wirings.outdated(worktree, it).isNotEmpty() }
         if (unsynced.isNotEmpty()) {
             unsynced.forEach { wirings.need(worktree, it) }
             unsynced.firstNotNullOfOrNull { wirings.syncing(worktree, it) }?.let { syncing ->
-                return Review(NOT_SYNCED, sources.size, null, 0, emptyList(), syncing, root)
+                return Review(NOT_SYNCED, sources.size, null, 0, emptyList(), syncing)
             }
             return unchecked(NOT_SYNCED, sources.size)
         }
@@ -133,7 +135,7 @@ internal class GradleAdvice(
             }
         val deadline = monotonic() + settings.taskWait
         val failed = mutableMapOf<String, String>()
-        val findings = mutableListOf<Told>()
+        val findings = mutableListOf<Pair<String, Told>>()
         val older = mutableMapOf<String, Int>()
         for ((relPath, now, then) in runs) {
             for (analyzer in asked.filter { it in now.analyses && it !in failed }) {
@@ -143,8 +145,9 @@ internal class GradleAdvice(
                     is Reading.Unreliable -> failed[analyzer] = "$analyzer could not check $relPath"
 
                     is Reading.Findings -> {
-                        findings += reading.list.map { Told(relPath, root.resolve(relPath), it) }
-                        older.merge(analyzer, now.analyses.getValue(analyzer).join().findings.size - reading.list.size, Int::plus)
+                        findings += reading.list.map { analyzer to Told(relPath, root.resolve(relPath), it) }
+                        val all = now.analyses.getValue(analyzer).join().verdict.findings.size
+                        older.merge(analyzer, (all - reading.list.size).coerceAtLeast(0), Int::plus)
                     }
                 }
             }
@@ -157,9 +160,7 @@ internal class GradleAdvice(
         return Review(
             "",
             sources.size,
-            findings.filter {
-                it.finding.analyzer in answering
-            },
+            findings.filter { (analyzer, _) -> analyzer in answering }.map { it.second },
             answering.sumOf { older[it] ?: 0 },
             answered.keys.toList()
         )
@@ -181,5 +182,3 @@ internal class GradleAdvice(
 private const val NOT_SYNCED = "a build is not synced as the checkout is now"
 private const val MAX_REVIEWED = 400
 private const val MAX_REVIEWED_COMPILING = 40
-private val COMPILING = setOf("detekt-tr", "lint")
-private const val LINT = "lint"

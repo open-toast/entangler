@@ -1,0 +1,82 @@
+package com.toasttab.entangler.client
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+private val CLAUDE = Headless("claude", null, null, tools = "Bash", budget = "1.00")
+private val CODEX = Headless("codex", null, null, tools = "Bash", budget = "1.00")
+private const val ROOTS = "[\"/home/dev/.gradle\", \"/home/dev/.android\", \"/home/dev/.kotlin\"]"
+
+class AgentsTest {
+    @Test
+    fun `runs Claude Code headless on haiku with its tools and budget and streams events`() {
+        assertThat(CLAUDE.words("Do it."))
+            .containsExactly(
+                "claude", "-p", "Do it.", "--strict-mcp-config", "--model", "haiku", "--allowedTools", "Bash", "--output-format", "stream-json",
+                "--verbose", "--no-session-persistence", "--max-budget-usd", "1.00",
+            ).inOrder()
+    }
+
+    @Test
+    fun `runs the specified Claude Code executable and model with the model first when requested`() {
+        val named = CLAUDE.copy(command = "claude-alt", model = "sonnet", tools = "Bash,Read", budget = "15", modelFirst = true)
+
+        assertThat(named.words("Do it."))
+            .containsExactly(
+                "claude-alt", "-p", "Do it.", "--model", "sonnet", "--strict-mcp-config", "--allowedTools", "Bash,Read", "--output-format",
+                "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "15",
+            ).inOrder()
+    }
+
+    @Test
+    fun `omits sandbox, directory and write access options for Claude Code`() {
+        val elsewhere = CLAUDE.copy(sandbox = "danger-full-access", directory = "/work/repo", writable = "/home/dev")
+
+        assertThat(elsewhere.words("Do it.")).isEqualTo(CLAUDE.words("Do it."))
+    }
+
+    @Test
+    fun `runs Codex headless with its default model, workspace-only writes and the prompt last`() {
+        assertThat(CODEX.words("Do it.")).containsExactly("codex", "exec", "--json", "--ephemeral", "-s", "workspace-write", "Do it.").inOrder()
+    }
+
+    @Test
+    fun `runs Codex with the specified executable and model`() {
+        assertThat(CODEX.copy(command = "codex-alt", model = "gpt-5").words("Do it."))
+            .containsExactly("codex-alt", "exec", "--json", "--ephemeral", "-s", "workspace-write", "-m", "gpt-5", "Do it.")
+            .inOrder()
+    }
+
+    @Test
+    fun `allows Codex outside a Git repo with network access and writable build caches in directory mode`() {
+        val session = CODEX.copy(model = "m-1", directory = "/work/repo", writable = "/home/dev")
+
+        assertThat(session.words("Do it."))
+            .containsExactly(
+                "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "workspace-write", "-m", "m-1", "-c",
+                "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=$ROOTS", "-C", "/work/repo",
+                "Do it.",
+            ).inOrder()
+    }
+
+    @Test
+    fun `full-access Codex gets only the sandbox setting for permissions`() {
+        val session = CODEX.copy(model = "m-1", sandbox = "danger-full-access", directory = "/work/repo")
+
+        assertThat(session.words("Do it."))
+            .containsExactly(
+                "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "danger-full-access", "-m", "m-1", "-C", "/work/repo",
+                "Do it.",
+            ).inOrder()
+    }
+
+    @Test
+    fun `hook events include the session, directory, event name and shell command when applicable`() {
+        assertThat(hookEvent("session-1", "/repositories/todo", "SessionStart").toString())
+            .isEqualTo("""{"session_id":"session-1","cwd":"/repositories/todo","hook_event_name":"SessionStart"}""")
+        assertThat(hookEvent("s", "/w", "PreToolUse", "git status").toString())
+            .isEqualTo(
+                """{"session_id":"s","cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"""
+            )
+    }
+}

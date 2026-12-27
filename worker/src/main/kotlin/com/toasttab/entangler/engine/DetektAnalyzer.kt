@@ -4,6 +4,10 @@ import com.toasttab.entangler.bridge.protocol.DetektProtocol
 import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.bridge.protocol.DetektSource
 import com.toasttab.entangler.sha256
+import com.toasttab.entangler.workspace.DETEKT
+import com.toasttab.entangler.workspace.DETEKT_TYPED
+import com.toasttab.entangler.workspace.KOTLIN
+import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.composeDetektVersion
@@ -28,19 +32,18 @@ internal class DetektAnalyzer(
         val buildUponDefaultConfig: Boolean,
         val classpath: ModuleClasspath?,
         val beside: List<DetektSource>,
-        val vouching: Vouching?,
+        val generating: Boolean?,
         val jvmTarget: String?,
         val setup: String,
     )
 
-    override val id = if (full) "detekt-tr" else "detekt"
+    override val id = if (full) DETEKT_TYPED else DETEKT
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
         val disk = host.disk
         val wiring = host.wirings.of(worktree)
-        val (project, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
-        val detekt = project.detekt ?: return Plan.NotApplicable
+        val (detekt, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
         val version = detekt.version ?: return Plan.Skip("tool", "the build does not say which detekt ${task.name} runs")
         val tool =
             host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
@@ -81,7 +84,7 @@ internal class DetektAnalyzer(
             )
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
         val beside = behind.take(MAX_BESIDE).sortedBy { it.relPath }
-        val vouching = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { vouching(target, it) }
+        val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
         val inputs =
             Inputs(
                 target,
@@ -93,13 +96,13 @@ internal class DetektAnalyzer(
                 task.buildUponDefaultConfig,
                 classpath,
                 beside,
-                vouching,
+                generating,
                 task.jvmTarget,
                 setup,
             )
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
-        val fingerprint = listOf(toolStamp, setup, disk.identity(listOf(baseline)), written, vouching?.generating).joinToString("#")
-        return Plan.Run(fingerprint, classpath?.let { "detekt:$setup" }, classpath?.let { "$id:${it.origin}" }) { bridge(inputs) }
+        val fingerprint = listOf(toolStamp, setup, disk.identity(listOf(baseline)), written, generating).joinToString("#")
+        return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}") }) { bridge(inputs) }
     }
 
     override fun trim(idle: Duration) {
@@ -121,7 +124,7 @@ internal class DetektAnalyzer(
             }
         val used =
             host.differing(target.worktree)
-                .filter { file -> file.endsWith(".kt") && MAIN_SOURCES in file && classpath.uses.any { file.startsWith("$it/") } }
+                .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && classpath.uses.any { file.startsWith("$it/") } }
                 .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
         val newest = (beside + used).distinctBy { it.first }.sortedByDescending { it.second }.map { it.first }
         return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
@@ -130,24 +133,19 @@ internal class DetektAnalyzer(
             .mapNotNull { file -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
     }
 
-    private class Vouching(
-        val generating: Boolean
-    )
-
-    private fun vouching(target: Target, classpath: ModuleClasspath): Vouching? {
+    private fun generating(target: Target, classpath: ModuleClasspath): Boolean? {
         val worktree = target.worktree
-        val synced = host.wirings.of(worktree).outdated(target.relPath, worktree.moduleOf(target.relPath)).isEmpty()
-        if (!synced || !classpath.modeled) {
+        if (host.wirings.outdated(worktree, target.relPath).isNotEmpty() || !classpath.modeled) {
             return null
         }
         val modules = classpath.uses + classpath.module
         val read = modules.map { "$it/" }
         val changed = host.differing(worktree).any { file -> !file.endsWith(KOTLIN) && read.any(file::startsWith) }
-        return Vouching(changed || modules.any { host.generatedFrom(worktree.root.resolve(it)) > classpath.compiled })
+        return changed || modules.any { host.generatedFrom(worktree.root.resolve(it)) > classpath.compiled }
     }
 
     private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
-        facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(".kt")
+        facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
 
     private fun bridge(inputs: Inputs): Verdict {
         val target = inputs.target
@@ -171,27 +169,20 @@ internal class DetektAnalyzer(
                 baseline = inputs.baseline?.let { host.baselines.detekt(it, target.relPath.substringAfterLast('/')).toString() },
             )
         val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
-        val findings =
-            reply.issues.filter { it.severity == "Error" && !it.suppressed }
-                .map { Finding(id, it.rule, it.message, it.line, it.column) }
-                .sortedWith(FINDING_ORDER)
+        val findings = reply.issues.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
         if (reply.errors.isEmpty()) {
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
         }
         val shown =
             reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
-                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(BREAKS, " ").take(ERROR_LENGTH)}" }
+                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
         val steady = classpath != null && host.steady(target, classpath)
-        val told = inputs.vouching?.takeIf { steady }?.let { compilerFindings(reply.errors, it.generating) }.orEmpty()
+        val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
     }
 }
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
-private const val KOTLIN = ".kt"
 private const val ERRORS_SHOWN = 3
-private const val ERROR_LENGTH = 240
-private val BREAKS = Regex("\\s*\\R\\s*")
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24
-private const val MAIN_SOURCES = "/src/main/"

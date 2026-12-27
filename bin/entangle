@@ -13,6 +13,10 @@ send() {
     nc -U "$socket" 2>/dev/null
 }
 
+running() {
+    printf 'CMD ping\n' | send >/dev/null
+}
+
 start_worker() {
     if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
         echo "entangler: not built yet. Run: $home/bin/entangle build" >&2
@@ -53,7 +57,7 @@ start_worker() {
     worker=$!
     tries=0
     while [ "$tries" -lt 150 ]; do
-        if printf 'CMD ping\n' | send >/dev/null; then
+        if running; then
             return 0
         fi
         # A process that is gone either found another worker running, which answers shortly, or could not start.
@@ -83,13 +87,6 @@ gone() {
 stop_worker() {
     pid=$(printf 'CMD ping\n' | send) || return 0
     printf 'CMD stop\n' | send >/dev/null
-    case "$pid" in
-        '' | *[!0-9]*)
-            # A worker from before ping named its process. It ends within a moment of being asked.
-            sleep 2
-            return 0
-            ;;
-    esac
     gone 50 || { kill "$pid" 2>/dev/null; gone 50; } || kill -9 "$pid" 2>/dev/null
 }
 
@@ -102,7 +99,7 @@ case "${1:-}" in
         printf '%s\n' "$reply"
         ;;
     start)
-        printf 'CMD ping\n' | send >/dev/null || start_worker
+        running || start_worker
         ;;
     stop)
         stop_worker
@@ -110,13 +107,13 @@ case "${1:-}" in
     build)
         # A running worker loads classes from its jars as it goes, so the build goes beside them and is swapped in with the
         # worker stopped.
-        printf 'CMD ping\n' | send >/dev/null && running=1
+        running && was_running=1
         (cd "$home" && ./gradlew -q :worker:dist :tools:fetch -Pdist=build/dist.next) || exit 1
         stop_worker
         mkdir -p "$home/build/dist"
         mv "$home/build/dist" "$home/build/dist.old" && mv "$home/build/dist.next" "$home/build/dist" &&
             mv "$home/build/dist.old" "$home/build/dist.next" || exit 1
-        [ -z "${running:-}" ] || start_worker
+        [ -z "${was_running:-}" ] || start_worker
         ;;
     update)
         git -C "$home" pull --ff-only || exit 1

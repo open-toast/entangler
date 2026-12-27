@@ -10,6 +10,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.readText
 
 internal class TreeState(
@@ -204,44 +205,73 @@ private fun run(root: Path, arguments: List<String>, environment: Map<String, St
     output(listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments, environment, input, GIT_LIMIT)
 
 internal fun output(command: List<String>, environment: Map<String, String>, input: ByteArray?, limit: Duration): ByteArray? =
-    runCatching {
-        val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
-        if (input == null) {
-            builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
-        }
-        builder.environment() += environment
-        val deadline = monotonic() + limit
-        val process = builder.start()
-        try {
-            if (input != null) {
-                PIPES.execute {
-                    try {
-                        process.outputStream.use { it.write(input) }
-                    } catch (_: IOException) {
-                    }
+    runCatching { execute(command, null, environment, input, limit, errors = false).takeIf { it.exit == 0 }?.output }.getOrNull()
+
+internal class Printed(
+    val exit: Int,
+    val output: ByteArray,
+    val errors: String
+)
+
+internal fun execute(
+    command: List<String>,
+    directory: Path?,
+    environment: Map<String, String>,
+    input: ByteArray?,
+    limit: Duration,
+    errors: Boolean,
+): Printed {
+    val builder = ProcessBuilder(command).directory(directory?.toFile())
+    if (!errors) {
+        builder.redirectError(ProcessBuilder.Redirect.DISCARD)
+    }
+    if (input == null) {
+        builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
+    }
+    builder.environment() += environment
+    val deadline = monotonic() + limit
+    val process = builder.start()
+    try {
+        if (input != null) {
+            PIPES.execute {
+                try {
+                    process.outputStream.use { it.write(input) }
+                } catch (_: IOException) {
                 }
             }
-            val printed = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES).get(limit.toNanos(), TimeUnit.NANOSECONDS)
-            printed.takeIf { process.waitFor((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS) && process.exitValue() == 0 }
-        } finally {
-            if (process.isAlive) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly)
-                process.destroyForcibly()
-            }
         }
-    }.getOrNull()
+        val said = if (errors) CompletableFuture.supplyAsync({ process.errorStream.readAllBytes() }, PIPES) else null
+        val printed = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES).get(limit.toNanos(), TimeUnit.NANOSECONDS)
+        if (!process.waitFor((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS)) {
+            return Printed(TIMED_OUT, printed, "")
+        }
+        val told = said?.get((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS)?.toString(Charsets.UTF_8).orEmpty()
+        return Printed(process.exitValue(), printed, told)
+    } catch (_: TimeoutException) {
+        return Printed(TIMED_OUT, ByteArray(0), "")
+    } finally {
+        if (process.isAlive) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly)
+            process.destroyForcibly()
+        }
+    }
+}
 
 internal val NOTHING = File("/dev/null")
 private val PIPES = Executors.newVirtualThreadPerTaskExecutor()
 private val GIT_LIMIT = Duration.ofSeconds(10)
 
+internal const val TIMED_OUT = -1
+
 internal const val NUL = '\u0000'
+
+internal const val KOTLIN = ".kt"
 private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val MAX_DISCOVERED = 40
 private const val MAX_FILE_BYTES = 1_000_000L
 private val VALUES_FILE = Regex("""(^|/)src/[^/]+/res/values[^/]*/[^/]+\.xml$""")
-private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java", ".proto", ".toml", ".gradle")
+private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "
 private const val GIT_DIRECTORY = "gitdir: "

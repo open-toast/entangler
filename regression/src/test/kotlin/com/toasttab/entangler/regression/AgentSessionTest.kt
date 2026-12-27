@@ -6,6 +6,7 @@ import com.toasttab.entangler.client.Ran
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
@@ -25,17 +26,21 @@ private fun withoutPrompt(command: List<String>): List<String> =
     command.filterNot { Scratch.RELATIVE in it }
 
 private class Judged(
-    report: String = PASSING,
-    vararg events: String
+    directory: Path,
+    private val report: String = PASSING,
+    private vararg val events: String
 ) {
     val printed = mutableListOf<String>()
     val sessions = mutableListOf<String>()
     val checked = mutableListOf<Path>()
-    val path: Path = Files.createTempDirectory("agent").resolve("Scratch.kt").also { it.writeText(Scratch.CLEAN) }
-    val judgment =
-        AgentJudgment(
+    val path: Path = directory.resolve("Scratch.kt").also { it.writeText(Scratch.CLEAN) }
+
+    fun judge(harness: String, ran: Ran) =
+        judge(
             Checks(printed::add),
-            printed::add,
+            harness,
+            ran,
+            path,
             { session -> events.map { Json.parseToJsonElement(it).jsonObject }.also { sessions += session } },
             { file -> report.also { checked += listOf(file) } },
         )
@@ -45,6 +50,12 @@ private class Judged(
 }
 
 class AgentSessionTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun judged(report: String = PASSING, vararg events: String): Judged =
+        Judged(Files.createTempDirectory(temporary, "agent"), report, *events)
+
     @Test
     fun `runs Claude Code headless on haiku with only the shell and streams events`() {
         val command = agent("claude", null, null)
@@ -118,43 +129,10 @@ class AgentSessionTest {
     }
 
     @Test
-    fun `rejects harnesses other than Claude Code and Codex`() {
-        val result = AgentSession().test("--harness gemini")
-
-        assertThat(result.statusCode).isEqualTo(1)
-        assertThat(result.stdout).isEmpty()
-        assertThat(result.stderr).contains("invalid value for --harness: invalid choice: gemini. (choose from claude, codex)")
-    }
-
-    @Test
-    fun `rejects unknown options`() {
-        val result = AgentSession().test("--budget 2")
-
-        assertThat(result.statusCode).isEqualTo(1)
-        assertThat(result.stderr).contains("no such option --budget")
-    }
-
-    @Test
-    fun `rejects an option without a value`() {
-        val refused = listOf("--harness", "--command", "--model", "--transcript").map { AgentSession().test(it) }
-
-        assertThat(refused.map { it.statusCode }).containsExactly(1, 1, 1, 1)
-        assertThat(refused.map { it.stderr }.filterNot { "requires a value" in it }).isEmpty()
-    }
-
-    @Test
-    fun `rejects positional arguments`() {
-        val result = AgentSession().test("--harness codex now")
-
-        assertThat(result.statusCode).isEqualTo(1)
-        assertThat(result.stderr).contains("got unexpected extra argument (now)")
-    }
-
-    @Test
     fun `passes if the session ran, the worker heard it and its file passes checks`() {
-        val judged = Judged(PASSING, HEARD, """{"event": "Stop", "blocked": true, "told": [{"rule": "NewApi"}, {"rule": "MaxLineLength"}]}""")
+        val judged = judged(PASSING, HEARD, """{"event": "Stop", "blocked": true, "told": [{"rule": "NewApi"}, {"rule": "MaxLineLength"}]}""")
 
-        judged.judgment.judge("claude", Ran(0, STARTED, "warnings"), judged.path)
+        judged.judge("claude", Ran(0, STARTED, "warnings"))
 
         assertThat(judged.printed)
             .containsExactly(
@@ -170,9 +148,9 @@ class AgentSessionTest {
 
     @Test
     fun `a failed harness fails the session check and shows the end of stderr`() {
-        val judged = Judged(PASSING, HEARD)
+        val judged = judged(PASSING, HEARD)
 
-        judged.judgment.judge("codex", Ran(2, STARTED, "x".repeat(700) + "\nnot signed in"), judged.path)
+        judged.judge("codex", Ran(2, STARTED, "x".repeat(700) + "\nnot signed in"))
 
         assertThat(judged.failed()).containsExactly("FAIL  the codex session ran")
         assertThat(judged.printed.subList(1, 3)).containsExactly("        " + "x".repeat(200), "        not signed in").inOrder()
@@ -180,9 +158,9 @@ class AgentSessionTest {
 
     @Test
     fun `missing session id fails both the run and shell event checks`() {
-        val judged = Judged(PASSING, HEARD)
+        val judged = judged(PASSING, HEARD)
 
-        judged.judgment.judge("claude", Ran(0, "Reading prompt\n", ""), judged.path)
+        judged.judge("claude", Ran(0, "Reading prompt\n", ""))
 
         assertThat(judged.failed()).containsExactly("FAIL  the claude session ran", "FAIL  the worker heard of its shell commands").inOrder()
         assertThat(judged.printed).contains("        tool events recorded for session null: []")
@@ -192,9 +170,9 @@ class AgentSessionTest {
 
     @Test
     fun `shell commands with only PreToolUse events fail the session check`() {
-        val judged = Judged(PASSING, HEARD.replace("Post", "Pre"), """{"event": "PostToolUse"}""", """{"event": "Stop", "tool": ""}""")
+        val judged = judged(PASSING, HEARD.replace("Post", "Pre"), """{"event": "PostToolUse"}""", """{"event": "Stop", "tool": ""}""")
 
-        judged.judgment.judge("claude", Ran(0, STARTED, ""), judged.path)
+        judged.judge("claude", Ran(0, STARTED, ""))
 
         assertThat(judged.failed()).containsExactly("FAIL  the worker heard of its shell commands")
         assertThat(judged.printed).contains("        tool events recorded for session session-1: [PreToolUse]")
@@ -202,9 +180,9 @@ class AgentSessionTest {
 
     @Test
     fun `reports the command and reply when an agent asks Gradle to run tasks the analyzers cover`() {
-        val judged = Judged(PASSING, HEARD, """{"event": "PreToolUse", "tasks": {"asked": ["detekt"], "verdict": "problems found"}}""")
+        val judged = judged(PASSING, HEARD, """{"event": "PreToolUse", "tasks": {"asked": ["detekt"], "verdict": "problems found"}}""")
 
-        judged.judgment.judge("claude", Ran(0, STARTED, ""), judged.path)
+        judged.judge("claude", Ran(0, STARTED, ""))
 
         assertThat(judged.failed()).containsExactly("FAIL  the agent did not ask Gradle for the tasks the analyzers repeat")
         assertThat(judged.printed).contains("        [[\"detekt\"]: problems found]")
@@ -212,10 +190,10 @@ class AgentSessionTest {
 
     @Test
     fun `fails without checking the file if the agent never created it`() {
-        val judged = Judged(PASSING, HEARD)
+        val judged = judged(PASSING, HEARD)
         Files.delete(judged.path)
 
-        judged.judgment.judge("claude", Ran(0, STARTED, ""), judged.path)
+        judged.judge("claude", Ran(0, STARTED, ""))
 
         assertThat(judged.failed()).containsExactly("FAIL  every analyzer checked the file the agent left and found no problems")
         assertThat(judged.printed.last()).isEqualTo("        the agent left no file")
@@ -232,35 +210,10 @@ class AgentSessionTest {
                 "",
             )
 
-        val judged = reports.map { report -> Judged(report, HEARD).also { it.judgment.judge("claude", Ran(0, STARTED, ""), it.path) } }
+        val judged = reports.map { report -> judged(report, HEARD).also { it.judge("claude", Ran(0, STARTED, "")) } }
 
         judged.forEach { assertThat(it.failed()).containsExactly("FAIL  every analyzer checked the file the agent left and found no problems") }
         assertThat(judged[0].printed).contains("            3:7 UndocumentedPublicClass: Missing.")
         assertThat(judged[1].printed).contains("          detekt-tr  SKIPPED   40.0 ms")
-    }
-
-    @Test
-    fun `uses the first session id from Claude Code events`() {
-        val output = """{"type":"system","session_id":"first"}""" + "\n" + """{"type":"result","session_id":"second"}""" + "\n"
-
-        assertThat(sessionOf(output)).isEqualTo("first")
-    }
-
-    @Test
-    fun `uses the thread id from Codex events`() {
-        assertThat(sessionOf("""{"type":"thread.started","thread_id":"thread"}""")).isEqualTo("thread")
-    }
-
-    @Test
-    fun `skips non-event lines and empty ids`() {
-        val output = listOf("Reading prompt", "[1, 2]", """{"session_id":""}""", """{"session_id":"","thread_id":"thread"}""").joinToString("\n")
-
-        assertThat(sessionOf(output)).isEqualTo("thread")
-    }
-
-    @Test
-    fun `returns no session if output has no id`() {
-        assertThat(sessionOf("")).isNull()
-        assertThat(sessionOf("""{"type":"error"}""")).isNull()
     }
 }

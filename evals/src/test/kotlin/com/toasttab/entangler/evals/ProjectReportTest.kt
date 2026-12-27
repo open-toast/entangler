@@ -3,6 +3,8 @@ package com.toasttab.entangler.evals
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 private val RESULTS =
@@ -68,6 +70,12 @@ private fun recorded(variable: Path) {
 }
 
 class ProjectReportTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `reports models, levels, failed checks, entangler's contribution and step details`() {
         val variable = temporary()

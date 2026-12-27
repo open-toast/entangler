@@ -45,7 +45,7 @@ class JfrOwnersTest {
             .containsExactly("samples under LintBridge.analyze: 8", " 87.5%  (none)", " 12.5%  ApiDetector")
             .inOrder()
         assertThat(ownersReport("x", linkedMapOf("A" to 1, "B" to 3), 1)).containsExactly("samples under x: 4", " 75.0%  B").inOrder()
-        assertThat(ownersReport("x", emptyMap(), 30)).containsExactly("samples under x: 1")
+        assertThat(ownersReport("x", emptyMap(), 30)).containsExactly("samples under x: 0")
     }
 
     @Test

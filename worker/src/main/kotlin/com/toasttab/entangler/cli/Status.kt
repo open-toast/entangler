@@ -1,6 +1,7 @@
 package com.toasttab.entangler.cli
 
-import com.toasttab.entangler.Home
+import com.toasttab.entangler.MEGABYTE
+import com.toasttab.entangler.SHORT_COMMIT
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Updates
 import com.toasttab.entangler.engine.ResultCache
@@ -18,7 +19,6 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 
 internal class Status(
-    private val home: Home,
     private val settings: Settings,
     private val updates: Updates,
     private val sessions: Sessions,
@@ -77,6 +77,3 @@ internal class Status(
             file.readText().lineSequence().firstNotNullOfOrNull { line -> line.substringAfter("toolchainVersion=", "").trim().toIntOrNull() }
         }
 }
-
-private const val MEGABYTE = 1024 * 1024
-private const val SHORT_COMMIT = 7

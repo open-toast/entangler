@@ -4,6 +4,8 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.readText
@@ -13,6 +15,12 @@ private fun daemons(directory: Path): String =
         "301 1 01:00 3.0 java GradleDaemon\n"
 
 class StepsTest {
+    @TempDir
+    lateinit var given: Path
+
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
+
     @Test
     fun `runs tasks without entangler then with it on each repeat`() {
         val steps = steps(project(temporary(), ", \"repeats\": 2"))

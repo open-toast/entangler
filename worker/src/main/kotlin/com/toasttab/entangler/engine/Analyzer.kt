@@ -22,16 +22,14 @@ internal enum class Outcome {
 }
 
 internal class Analysis(
-    val outcome: Outcome,
-    val findings: List<Finding>,
-    val note: String?,
+    val verdict: Verdict,
     val took: Duration,
-    val cached: Boolean,
-    val cold: Boolean = false,
-    val errors: List<Finding> = emptyList()
+    val cached: Boolean
 ) {
+    val cold = verdict.cold && !cached
+
     fun asCached(): Analysis =
-        Analysis(outcome, findings, note, took, true, errors = errors)
+        Analysis(verdict, took, true)
 }
 
 internal class Target(
@@ -39,7 +37,16 @@ internal class Target(
     val relPath: String,
     val content: String
 ) {
-    val hash: String = sha256(content)
+    val hash: String
+
+    /** The size of [content] in bytes when encoded as UTF-8. */
+    val bytes: Int
+
+    init {
+        val encoded = content.toByteArray()
+        hash = sha256(encoded)
+        bytes = encoded.size
+    }
 }
 
 internal sealed interface Plan {
@@ -51,10 +58,14 @@ internal sealed interface Plan {
         val reason: String
     ) : Plan
 
+    class Session(
+        val name: String,
+        val purpose: String
+    )
+
     class Run(
         val fingerprint: String,
-        val session: String?,
-        val purpose: String?,
+        val session: Session?,
         val body: () -> Verdict
     ) : Plan
 }
@@ -80,3 +91,5 @@ internal class Verdict(
     val cold: Boolean = false,
     val errors: List<Finding> = emptyList()
 )
+
+internal const val NOTE_LENGTH = 300

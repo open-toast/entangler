@@ -1,12 +1,13 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
-import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.fixed
 import com.toasttab.entangler.client.has
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.refusal
+import com.toasttab.entangler.client.table
 import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -15,15 +16,14 @@ import kotlin.io.path.exists
 import kotlin.io.path.readLines
 
 internal class ProjectReport(
-    private val machine: Machine
-) : CliktCommand(name = "report") {
-    private val project by option(help = "The project file").path().required()
+    machine: Machine
+) : ProjectCommand(machine, "report") {
 
     override fun help(context: Context): String =
         "Tables from a project's results: per model and level with and without entangler, the graded checks, and each step."
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         if (!project.results.exists()) {
             throw refusal("no results at ${project.results}")
         }
@@ -40,7 +40,7 @@ internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, var
         models.flatMap { model -> LEVELS.map { model to it } }.mapNotNull { (model, level) ->
             val pair = ARMS.map { cells[Triple(model, level, it.first)].orEmpty() }
             val both = { places: Int, unit: String, key: (Session) -> Double? ->
-                pair.joinToString(" / ") { group -> middle(group, key)?.let { fixed(it, places) + unit } ?: "n/a" }
+                pair.joinToString(" / ") { group -> middle(group, key)?.let { it.fixed(places) + unit } ?: "n/a" }
             }
             listOf(
                 short(model),
@@ -73,10 +73,10 @@ internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, var
                 listOf(
                     short(model),
                     level,
-                    fixed(of("hook_seconds"), 1) + " s",
-                    "${fixed(of("analyses"), 0)} (${fixed(of("analyses_cached"), 0)})",
-                    fixed(of("findings_told"), 0),
-                    fixed(of("stops_held"), 0),
+                    of("hook_seconds").fixed(1) + " s",
+                    "${of("analyses").fixed(0)} (${of("analyses_cached").fixed(0)})",
+                    of("findings_told").fixed(0),
+                    of("stops_held").fixed(0),
                 )
             }
         }
@@ -130,11 +130,7 @@ private class Session(
 }
 
 private fun steps(sessions: List<Session>, log: List<String>, samples: List<String>): List<List<Any>> {
-    val begun =
-        log
-            .map { it.trim().split(Regex("\\s+")) }
-            .filter { it.size >= STEP_WORDS && it[EDGE] == "start" }
-            .associate { it[STEP].toInt() to Begun(it[ARM], it[TASK], it[AT].toLong()) }
+    val begun = log.mapNotNull { StepNote.parse(it) }.filter { it.edge == "start" }.associateBy { it.step }
     val load = samples.map { it.trim().split(Regex("\\s+")) }.map { it[0].toLong() to it[1].toDouble() }
     return begun.toSortedMap().mapNotNull { (step, start) ->
         val again = begun.filter { (number, other) -> number > step && other.arm == start.arm && other.task == start.task }.values.map { it.at }
@@ -150,22 +146,16 @@ private fun steps(sessions: List<Session>, log: List<String>, samples: List<Stri
                 start.task,
                 ARMS.toMap().getValue(start.arm),
                 inside.size,
-                fixed((ended - start.at) / MINUTE, 1) + " min",
-                fixed(inside.sumOf { it.seconds } / MINUTE, 0) + " min",
-                fixed(inside.sumOf { it.gradleSeconds } / MINUTE, 0) + " min",
+                ((ended - start.at) / MINUTE).fixed(1) + " min",
+                (inside.sumOf { it.seconds } / MINUTE).fixed(0) + " min",
+                (inside.sumOf { it.gradleSeconds } / MINUTE).fixed(0) + " min",
                 dollars(inside.sumOf { it.row.number("cost_usd") ?: 0.0 }),
-                if (during.isEmpty()) "n/a" else fixed(during.average(), 0),
+                if (during.isEmpty()) "n/a" else during.average().fixed(0),
                 clean(inside),
             )
         }
     }
 }
-
-private data class Begun(
-    val arm: String,
-    val task: String,
-    val at: Long,
-)
 
 private fun lines(file: Path): List<String> =
     if (file.exists()) file.toFile().readLines(Charsets.ISO_8859_1) else emptyList()
@@ -192,9 +182,3 @@ private val STEPS =
 private const val MINUTE = 60.0
 private const val MILLION = 1e6
 private const val THOUSAND = 1e3
-private const val STEP_WORDS = 6
-private const val AT = 0
-private const val STEP = 2
-private const val ARM = 3
-private const val EDGE = 4
-private const val TASK = 5

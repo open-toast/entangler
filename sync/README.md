@@ -15,6 +15,7 @@ The wrapper is invoked as:
 ./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel \
   -Dentangler.classpath=<entangler>/build/dist/sync/sync.jar \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
+  -Dentangler.stamp=<hash of the init script and jar> \
   --no-scan --console=plain -q --offline
 ```
 
@@ -93,7 +94,7 @@ The matching model answers, otherwise the newest does. Each model keeps up to th
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 
-Background syncs run one at a time, at most once every 30 minutes per build and worktree, or an hour after failure. A sync that discards its model because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `var/log/sync.log`.
+Background syncs run one at a time, at most once every 30 minutes per build and worktree, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that discards its model because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `var/log/sync.log`.
 
 ## Changing the plugin
 

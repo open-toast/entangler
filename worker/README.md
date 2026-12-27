@@ -48,7 +48,8 @@ At a Claude Code stop, another scan is needed only after a tool call other than 
 - An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.
 - A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
 - A reply holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies. Stops and Gradle advice put newly reported findings first.
-- An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
+- An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
+- Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
 - A stop lists outstanding findings and holds only once. Findings gone at a later stop are forgotten, so they can be reported if they return.
 
 `Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note. A session is forgotten after 12 idle hours.
@@ -131,18 +132,18 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 | `sessions built` by analyzer and reason | `first use`, `inputs changed`, `closed idle` or `evicted` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the edit reply |
 | `gap before a check µs`, `jobs under way at a check` | Idle time and concurrency |
-| `sessions active within a minute`, `content bytes` | Load |
+| `sessions active within a minute`, `content bytes` | Load. The bytes are the analyzed content's as UTF-8 |
 | `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
 | `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
 | `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
 
 ## Limits
 
-- Shell scans take in `.kt`, `.kts`, `.java`, `.proto` and `.toml`. They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
+- Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the values XML resources of a source set. They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
-- Uncompiled sibling sources are not passed to analyzers. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
-- A lint detector that reads the module directory sees a one-file project. Lint here does not cover Java or XML resources; compilation and tests are outside entangler.
+- Type-resolution detekt is given up to 24 of the Kotlin files its module's classes may be behind, and tries the file alone when it does not compile beside them. Lint is given none. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
+- A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and its values resource files, each of those with the files of its name for other configurations. It does not cover Java or other XML resources; compilation and tests are outside entangler.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
 [Sync](../sync/README.md#limits) documents the remaining wiring limits. The [performance record](../bench/README.md#what-is-left) records the remaining costs.

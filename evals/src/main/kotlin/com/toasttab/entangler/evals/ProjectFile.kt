@@ -3,7 +3,10 @@ package com.toasttab.entangler.evals
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.refusal
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.client.texts
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray

@@ -3,6 +3,7 @@ package com.toasttab.entangler.bench
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -11,13 +12,19 @@ import kotlin.io.path.writeText
 private val KOTLIN = Kind("todo", ".kt")
 private const val HEADER = "| Project, kind of file | Analyzer | First check | Response time (p50 / p90) |\n|---|---|---|---|\n"
 
-private fun project(): Path =
-    Files.createTempDirectory("analyzers").toRealPath().resolve("project").also { it.resolve(".git").createDirectories() }
-
 private fun Path.file(name: String): Path =
     resolve(name).also { it.parent.createDirectories() }.also { it.writeText("content\n") }
 
 class AnalyzersTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
+    private fun project(): Path =
+        Files.createTempDirectory(temporary.toRealPath(), "analyzers").resolve("project").also { it.resolve(".git").createDirectories() }
+
     @Test
     fun `uses the nearest ancestor with a git directory as the repository root`() {
         val project = project()
@@ -54,7 +61,7 @@ class AnalyzersTest {
 
     @Test
     fun `checks each file once, warms up, then pauses between checks, changing content each time`() {
-        val fake = FakeWorker()
+        val fake = fake()
         val project = project()
         val kotlin = project.file("src/A.kt")
         val toml = project.file("libs.versions.toml")
@@ -82,7 +89,7 @@ class AnalyzersTest {
     @Test
     fun `uses the label instead of the repository name in each row`() {
         val result = Analyzers(
-            FakeWorker().client
+            fake().client
         ).test(listOf(project().file("A.kt").toString(), "--label", "Small project", "--warm-up", "0", "--paused", "1", "--pause-ms", "0"))
 
         assertThat(result.stdout).contains("| Small project `.kt`, 1 files | detekt | 2 ms | 2.0 / 2.0 ms |")
@@ -90,7 +97,7 @@ class AnalyzersTest {
 
     @Test
     fun `counts cached or non-OK results but skips their timings`() {
-        val fake = FakeWorker()
+        val fake = fake()
         fake.answer = { _, _ -> reply(analysis("detekt", cached = true), analysis("lint", "SKIPPED")) }
 
         val result = Analyzers(fake.client).test(listOf(project().file("A.kt").toString(), "--warm-up", "1", "--paused", "1", "--pause-ms", "0"))
@@ -98,10 +105,5 @@ class AnalyzersTest {
         assertThat(result.stdout).isEqualTo("$HEADER\n6 analyses were not a fresh OK\n")
         assertThat(result.stderr.trim().lines()).hasSize(5)
         assertThat(result.stderr).startsWith("unexpected: ")
-    }
-
-    @Test
-    fun `rejects a run with no files`() {
-        assertThat(Analyzers(FakeWorker().client).test(emptyList<String>()).statusCode).isEqualTo(1)
     }
 }

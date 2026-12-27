@@ -10,9 +10,9 @@ import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
+import com.toasttab.entangler.client.hookEvent
+import com.toasttab.entangler.client.tableLines
+import com.toasttab.entangler.client.tableRow
 import java.time.Duration
 import kotlin.io.path.readText
 
@@ -53,10 +53,10 @@ internal class Idle(
             val checks =
                 paths.mapIndexed { index, path ->
                     if (index > 0) {
-                        pause(between)
+                        client.time.pause(between)
                     }
                     counter++
-                    timed { client.check(path, originals.getValue(path) + "\n// idle ${ProcessHandle.current().pid()} $counter\n") }
+                    client.time.timed { client.check(path, originals.getValue(path) + "\n// idle ${ProcessHandle.current().pid()} $counter\n") }
                 }
             return checks.map { it.first } to checks.flatMap { it.second }.groupBy({ it.analyzer }, { it.inside })
         }
@@ -64,26 +64,25 @@ internal class Idle(
         fun act(action: Action) {
             when (action) {
                 Action.COLLECT -> client.run(listOf(jcmd, pid, "GC.run"))
-                Action.SHELL -> client.post(shellEvent(worktree))
+                Action.SHELL -> client.post(hookEvent("bench-idle-${ProcessHandle.current().pid()}", worktree, "PostToolUse", "ls"))
             }
         }
 
         repeat(warm) { sweep(Duration.ZERO) }
         client.settle()
         val analyzers = client.analyzers(paths.first(), originals.getValue(paths.first()))
-        echo("| Idle before the checks | Wall ms (p50 / p90) | ${analyzers.joinToString(" | ")} | Compiled code |")
-        echo("|---|---|" + "---|".repeat(analyzers.size + 1))
+        tableLines(listOf("Idle before the checks", "Wall ms (p50 / p90)") + analyzers + "Compiled code", emptyList()).forEach { echo(it) }
         for (gap in gaps.map { it.toDouble() }) {
             val walls = mutableListOf<Double>()
             val inside = mutableMapOf<String, MutableList<Double>>()
             var code = 0
             repeat(rounds) {
-                val began = System.nanoTime()
+                val began = client.time.nanos()
                 for ((at, action) in moments(gap, collections, hooks)) {
-                    pause(seconds(at).minusNanos(System.nanoTime() - began))
+                    client.time.pause(seconds(at).minusNanos(client.time.nanos() - began))
                     act(action)
                 }
-                pause(seconds(gap).minusNanos(System.nanoTime() - began))
+                client.time.pause(seconds(gap).minusNanos(client.time.nanos() - began))
                 code = compiledMegabytes(client.run(listOf(jcmd, pid, "Compiler.codecache")).output)
                 val (measured, run) = sweep(BETWEEN_CHECKS)
                 walls += measured
@@ -92,22 +91,13 @@ internal class Idle(
             }
             echo(idleRow(gap, walls, inside, analyzers, code))
         }
-        val memory = client.memory()
+        val memory = memoryOf(client.status())
         echo("")
         echo(
             "Analyzers: ms inside the analyzer, p50 / p90. " +
                 "Heap ${memory.used} MB used of ${memory.committed} MB committed, resident ${client.resident()} MB."
         )
     }
-
-    private fun shellEvent(worktree: String) =
-        buildJsonObject {
-            put("hook_event_name", "PostToolUse")
-            put("tool_name", "Bash")
-            putJsonObject("tool_input") { put("command", "ls") }
-            put("session_id", "bench-idle-${ProcessHandle.current().pid()}")
-            put("cwd", worktree)
-        }
 }
 
 internal enum class Action { COLLECT, SHELL }
@@ -124,9 +114,8 @@ internal fun compiledMegabytes(printed: String): Int =
 internal fun idleRow(gap: Double, walls: List<Double>, inside: Map<String, List<Double>>, analyzers: List<String>, code: Int): String {
     val idle = if (gap == gap.toLong().toDouble()) gap.toLong().toString() else gap.toString()
     val cells = listOf("$idle s", spread(walls)) + analyzers.map { spread(inside[it] ?: listOf(0.0)) } + "$code MB"
-    return "| ${cells.joinToString(" | ")} |"
+    return tableRow(cells)
 }
 
 private val CODE_CACHE = Regex("CodeCache: size=\\d+Kb, used=(\\d+)Kb")
 private val BETWEEN_CHECKS = Duration.ofSeconds(2)
-private const val KB_PER_MB = 1024

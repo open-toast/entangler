@@ -1,5 +1,6 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.workspace.KOTLIN
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -22,4 +23,3 @@ private fun built(name: String, outputs: List<Path>): Boolean =
     outputs.any { it.resolve("$name.class").exists() || it.resolve("${name}Kt.class").exists() }
 
 private val IMPORT = Regex("""(?m)^import\s+([\w.]+)""")
-private const val KOTLIN = ".kt"

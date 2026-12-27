@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.catalogReferences
 import com.toasttab.entangler.workspace.catalogVersions
 import org.junit.jupiter.api.Test
+import org.tomlj.Toml
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
@@ -51,8 +52,9 @@ class CatalogTest {
     fun `reads version keys for a group's libraries and a plugin`() {
         val references =
             catalogReferences(
-                catalog(
-                    """
+                Toml.parse(
+                    catalog(
+                        """
                     [versions]
                     ktlint = "1.8.0"
                     monitor = "1.8.0"
@@ -66,7 +68,8 @@ class CatalogTest {
 
                     [plugins]
                     detekt = { id = "dev.detekt", version.ref = "detekt" }
-                    """.trimIndent()
+                        """.trimIndent()
+                    )
                 )
             )
 

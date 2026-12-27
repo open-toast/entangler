@@ -1,32 +1,19 @@
 package com.toasttab.entangler.evals
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.client.need
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.readText
 
-private val ROW = json("""{"count": 2, "cost": 0.5, "name": "n", "digits": "7", "flag": true, "none": null, "list": ["a", 1, "b"]}""")
-
 class RowsTest {
-    @Test
-    fun `accepts only numeric values as numbers`() {
-        assertThat(ROW.number("count")).isEqualTo(2.0)
-        assertThat(ROW.number("cost")).isEqualTo(0.5)
-        assertThat(listOf("digits", "flag", "none", "list", "absent").mapNotNull { ROW.number(it) }).isEmpty()
-    }
+    @TempDir
+    lateinit var given: Path
 
-    @Test
-    fun `extracts only strings from an array`() {
-        assertThat(ROW.texts("list")).containsExactly("a", "b").inOrder()
-        assertThat(ROW.texts("absent")).isEmpty()
-    }
-
-    @Test
-    fun `names the missing key when a required string is absent`() {
-        assertThat(ROW.need("name")).isEqualTo("n")
-        assertThat(assertThrows<IllegalStateException> { ROW.need("absent") }).hasMessageThat().contains("\"absent\"")
-    }
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
 
     @Test
     fun `writes one row per line and skips non-object lines when reading rows back`() {
@@ -72,14 +59,5 @@ class RowsTest {
 
         assertThat(real(link.resolve("not/there/../yet"))).isEqualTo(directory.resolve("real/not/yet"))
         assertThat(real(link)).isEqualTo(directory.resolve("real"))
-    }
-
-    @Test
-    fun `reports refusals on stderr and exits with status 1`() {
-        val refusal = refusal("no")
-
-        assertThat(refusal.message).isEqualTo("no")
-        assertThat(refusal.statusCode).isEqualTo(1)
-        assertThat(refusal.printError).isTrue()
     }
 }

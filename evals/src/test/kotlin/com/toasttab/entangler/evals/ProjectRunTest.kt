@@ -5,13 +5,17 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.texts
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
-private const val ROOTS = "[\"/home/dev/.gradle\", \"/home/dev/.android\", \"/home/dev/.kotlin\"]"
 private const val PASSED = "{\"passes\":true,\"seconds\":2.0,\"failed\":[],\"note\":\"\"}"
 private const val RUN = "a-claude-claude_m-on-$NOW"
 
@@ -35,26 +39,37 @@ private fun changed(directory: Path) {
 }
 
 class ProjectRunTest {
-    @Test
-    fun `allows extra tools in project sessions with Claude Code`() {
-        val words = words(Harness("claude", null, true, "40"), "m-1", "Do it.\n\nClose.", "/work/wt", "/home/dev")
+    @TempDir
+    lateinit var given: Path
 
-        val given = projectWords(words, "claude", project(temporary(), ""))
-
-        assertThat(given[7]).isEqualTo("Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite")
-        assertThat(given.filterIndexed { index, _ -> index != 7 }).isEqualTo(words.filterIndexed { index, _ -> index != 7 })
-    }
+    private fun temporary(): Path =
+        Files.createTempDirectory(given.toRealPath(), "evals")
 
     @Test
     fun `gives Codex full access unless the project overrides it`() {
-        val words = words(Harness("codex", null, true, "40"), "m-1", "Do it.\n\nClose.", "/work/wt", "/home/dev")
+        val directory = temporary()
+        val machine = machine(directory)
+        machine.tick = 1
+        directory.file(".codex/config.toml", "")
+        directory.file(".codex/auth.json", "{}")
+        val start = listOf("/opt/codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s")
+        val end = listOf("-C", "$directory/two", "Do B.\n\nClose.")
+        val roots = listOf(".gradle", ".android", ".kotlin").joinToString(", ", "[", "]") { "\"$directory/$it\"" }
 
-        assertThat(projectWords(words, "codex", project(temporary(), ""))).containsExactly(
-            "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "danger-full-access", "-m", "m-1", "-C", "/work/wt",
-            "Do it.\n\nClose.",
-        ).inOrder()
-        assertThat(projectWords(words, "codex", project(temporary(), ", \"codex_full_access\": false"))).isEqualTo(words)
-        assertThat(words).contains("sandbox_workspace_write.writable_roots=$ROOTS")
+        for (more in listOf("", ", \"codex_full_access\": false")) {
+            val project = project(directory, more)
+            val words = listOf("project", "run", "--project", project.file.toString(), "--stream", "two", "--tasks", "b", "--arms", "off")
+            assertThat(evals(machine, places(directory)).test(words + "--defer-grading").stderr).isEmpty()
+        }
+
+        assertThat(machine.sessions[0].words)
+            .containsExactlyElementsIn(start + listOf("danger-full-access", "-m", "openai.gpt-6.1-sol") + end)
+            .inOrder()
+        assertThat(machine.sessions[1].words)
+            .containsExactlyElementsIn(
+                start + listOf("workspace-write", "-m", "openai.gpt-6.1-sol", "-c", "sandbox_workspace_write.network_access=true", "-c") +
+                    "sandbox_workspace_write.writable_roots=$roots" + end
+            ).inOrder()
     }
 
     @Test
@@ -179,8 +194,11 @@ class ProjectRunTest {
         )
         val session = machine.sessions.single()
         assertThat(session.words.take(3)).containsExactly("claude", "-p", "/goal Do A.\n\nClose.").inOrder()
-        assertThat(session.words).contains("Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite")
-        assertThat(session.words.last()).isEqualTo("40")
+        assertThat(session.words.drop(3))
+            .containsExactly(
+                "--model", "claude-m", "--strict-mcp-config", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite",
+                "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "40",
+            ).inOrder()
         assertThat(session.directory).isEqualTo(directory.resolve("one"))
         assertThat(session.limit).isEqualTo(Duration.ofSeconds(120))
         assertThat(session.environment).containsAtLeast(

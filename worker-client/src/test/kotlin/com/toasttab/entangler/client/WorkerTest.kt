@@ -2,18 +2,15 @@ package com.toasttab.entangler.client
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -21,20 +18,11 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-private val EVENT: JsonObject =
-    Json
-        .parseToJsonElement(
-            """
-            {"event": "PreToolUse", "tool": "Bash", "blocked": false, "took": 0, "note": null, "empty": "", "none": [], "bare": {},
-             "tasks": {"asked": ["detekt"], "verdict": "problems found"}, "told": [{"rule": "NewApi"}, {"rule": "MaxLineLength"}], "count": 2}
-            """
-        ).jsonObject
-
 private fun brief(directory: Path): Path =
     listOf(directory.toAbsolutePath(), Path.of("").toAbsolutePath().relativize(directory.toAbsolutePath())).minBy { it.toString().length }
 
-private fun installation(launcher: String = ""): Installation {
-    val home = brief(Files.createTempDirectory("w"))
+private fun installation(directory: Path, launcher: String = ""): Installation {
+    val home = brief(directory)
     listOf("bin", "var/run", "var/log").forEach { home.resolve(it).createDirectories() }
     home.resolve("bin/entangle").also { it.writeText("#!/bin/sh\necho \"$1\" >> \"$0.asked\"\n$launcher\n") }.toFile().setExecutable(true)
     return Installation(home)
@@ -60,6 +48,12 @@ private fun answering(socket: Path, reply: String): CompletableFuture<String> {
 }
 
 class WorkerTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun installation(launcher: String = ""): Installation =
+        installation(temporary, launcher)
+
     @Test
     fun `sends the full request and reads the full reply over the worker socket`() {
         val installation = installation()
@@ -139,7 +133,7 @@ class WorkerTest {
     }
 
     @Test
-    fun `returns only the session's logged events in chronological order`() {
+    fun `returns session log objects oldest first and excludes other sessions that mention the id`() {
         val installation = installation()
         val lines =
             listOf(
@@ -155,22 +149,13 @@ class WorkerTest {
 
         val events = Worker(installation).eventsOf("one")
 
-        assertThat(events.map { it.text("session") to (it.text("event") ?: it.text("note")) })
-            .containsExactly("one" to "SessionStart", "one" to "PreToolUse", "three" to "after one")
-            .inOrder()
+        assertThat(events.map { it.text("event") }).containsExactly("SessionStart", "PreToolUse").inOrder()
         assertThat(Worker(installation).eventsOf("four")).isEmpty()
     }
 
     @Test
     fun `a worker without a log returns no session events`() {
         assertThat(Worker(installation()).eventsOf("one")).isEmpty()
-    }
-
-    @Test
-    fun `keeps only lines that parse as JSON objects`() {
-        val lines = sequenceOf("Reading prompt", "[1, 2]", "", """{"type":"result"}""", """{"type":"err""", """{"type":"error"}""")
-
-        assertThat(objects(lines).map { it.text("type") }).containsExactly("result", "error").inOrder()
     }
 
     @Test
@@ -188,35 +173,5 @@ class WorkerTest {
         assertThat(sessionOf(events)).isEqualTo("thread")
         assertThat(sessionOf(events.take(2))).isNull()
         assertThat(sessionOf(emptyList())).isNull()
-    }
-
-    @Test
-    fun `text returns only string values`() {
-        assertThat(EVENT.text("event")).isEqualTo("PreToolUse")
-        assertThat(EVENT.text("empty")).isEmpty()
-        assertThat(EVENT.text("count")).isNull()
-        assertThat(EVENT.text("note")).isNull()
-        assertThat(EVENT.text("tasks")).isNull()
-        assertThat(EVENT.text("absent")).isNull()
-    }
-
-    @Test
-    fun `child returns an object or an empty object if missing`() {
-        assertThat(EVENT.child("tasks").text("verdict")).isEqualTo("problems found")
-        assertThat(EVENT.child("told")).isEmpty()
-        assertThat(EVENT.child("absent")).isEmpty()
-    }
-
-    @Test
-    fun `items returns array elements or an empty list for non-arrays`() {
-        assertThat(EVENT.items("told")).hasSize(2)
-        assertThat(EVENT.items("tasks")).isEmpty()
-        assertThat(EVENT.items("absent")).isEmpty()
-    }
-
-    @Test
-    fun `has rejects null, false, zero and empty values`() {
-        assertThat(listOf("event", "tasks", "told", "count").filterNot { EVENT.has(it) }).isEmpty()
-        assertThat(listOf("blocked", "took", "note", "empty", "none", "bare", "absent").filter { EVENT.has(it) }).isEmpty()
     }
 }

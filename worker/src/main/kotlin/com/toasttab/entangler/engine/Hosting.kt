@@ -62,7 +62,7 @@ internal class Loaders<B : Any>(
     private val loaders = ConcurrentHashMap<String, Hosted<B>>()
     private val requests = AtomicLong()
 
-    fun borrow(name: String, classpath: List<Path>): Hosted<B> {
+    private fun borrow(name: String, classpath: List<Path>): Hosted<B> {
         val request = requests.incrementAndGet()
         return loaders.compute(name) { _, kept ->
             (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ProtocolParent), protocol, className))
@@ -73,7 +73,7 @@ internal class Loaders<B : Any>(
         }!!
     }
 
-    fun release(hosted: Hosted<B>) {
+    private fun release(hosted: Hosted<B>) {
         hosted.users.decrementAndGet()
         val excess = loaders.size - LOADER_LIMIT
         if (excess <= 0) {
@@ -182,11 +182,12 @@ internal class Shadow(
 internal class Shadows(
     private val base: Path,
     private val disk: Disk,
-    idle: Duration
+    idle: Duration,
+    now: () -> Duration
 ) {
     private val counter = AtomicLong()
     private val kept =
-        Caffeine.newBuilder().expireAfterAccess(idle).executor(Runnable::run)
+        Caffeine.newBuilder().expireAfterAccess(idle).ticker { now().toNanos() }.executor(Runnable::run)
             .removalListener<String, Shadow> { _, shadow, _ -> shadow?.discard() }.build<String, Shadow>()
 
     /**

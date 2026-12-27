@@ -6,18 +6,22 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
+import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.options.varargValues
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
-import com.toasttab.entangler.client.Worker
-import com.toasttab.entangler.client.androidSdk
-import com.toasttab.entangler.client.copyTree
+import com.toasttab.entangler.client.GRADLE
 import com.toasttab.entangler.client.deleteTree
 import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.sessionOf
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.orFail
+import com.toasttab.entangler.client.refusal
+import com.toasttab.entangler.client.remade
+import com.toasttab.entangler.client.texts
+import com.toasttab.entangler.client.todoRepository
+import com.toasttab.entangler.client.todoSdk
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -30,9 +34,6 @@ import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
-import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -42,9 +43,12 @@ internal class Run(
 ) : CliktCommand(name = "run") {
     private val harness by option(help = "The harness to run").choice("claude", "codex").required()
     private val model by option(help = "The models to run each task on").varargValues().required()
-    private val tasks by option(help = "Only the tasks with these ids, separated by commas")
-    private val levels by option(help = "Only the tasks of these levels, separated by commas: easy, medium, heavy")
-    private val arms by option(help = "The arms to run, separated by commas: on, with entangler's hooks, and off").default("on,off")
+    private val tasks by option(help = "Only the tasks with these ids, separated by commas").split(",")
+    private val levels by option(help = "Only the tasks of these levels, separated by commas: easy, medium, heavy").split(",")
+    private val arms by option(help = "The arms to run, separated by commas: on, with entangler's hooks, and off")
+        .choice("on", "off")
+        .split(",")
+        .default(listOf("on", "off"))
     private val repeats by option(help = "Sessions per task, model and arm").int().default(1)
     private val home by option(help = "The harness home to take the sign-in from, by default ~/.claude or ~/.codex")
     private val command by option(help = "The harness's own executable, by default the harness's name")
@@ -73,16 +77,13 @@ internal class Run(
             parsed(places.tasks)
                 .jsonArray
                 .map { it.jsonObject }
-                .filter { tasks?.split(",")?.contains(it.need("id")) != false && levels?.split(",")?.contains(it.need("level")) != false }
+                .filter { tasks?.contains(it.need("id")) != false && levels?.contains(it.need("level")) != false }
         template(machine, places)
         repeat(repeats) {
             for (task in wanted) {
                 for (model in model) {
-                    for (arm in arms.split(",")) {
-                        val spent = spent(records(places.results))
-                        if (spent >= cap) {
-                            throw refusal("stopped: ${dollars(spent)} is already spent, and the cap is ${dollars(cap)}")
-                        }
+                    for (arm in arms) {
+                        refuseSpent(places.results, cap)
                         session(asked, source, task, model, arm)
                     }
                 }
@@ -95,22 +96,19 @@ internal class Run(
         val directory = places.runs.resolve(name).createDirectories()
         val repo = directory.resolve("repo")
         val launcher = places.installed.launcher.toString()
-        machine.succeed(listOf("cp", "-R", places.template.toString(), repo.toString()), null)
-        machine.succeed(GRADLE + "check", repo)
-        val home = directory.resolve("home")
-        val environment = machine.environment + harnessHome(home, harness, source, arm)
+        val copy = listOf("cp", "-R", places.template.toString(), repo.toString())
+        machine.run(copy, null).orFail(copy)
+        machine.run(GRADLE + "check", repo).orFail(GRADLE + "check")
+        val environment = machine.environment + harnessHome(directory.resolve("home"), harness, source, arm)
         if (arm == "on") {
             machine.run(listOf(launcher, "sync", repo.toString()), null)
         }
-        val given = home.listDirectoryEntries().map { it.name }.toSet()
         val words = words(asked, model, task.need("prompt") + CLOSING, repo.toString(), machine.home)
-        val ended = machine.session(words, repo, environment, Duration.ofSeconds(timeout.toLong()))
-        if (home.listDirectoryEntries().map { it.name }.toSet() == given) {
-            throw refusal(UNTOUCHED + "name its own executable with --command, not a wrapper that sets a home")
-        }
-        writeTranscript(directory.resolve("transcript.jsonl"), ended.events)
-        val usage = usage(harness, ended.events)
-        val cost = priced(model, usage.tokens, usage.cost, parsed(places.rates).jsonObject)
+        val advice = "name its own executable with --command, not a wrapper that sets a home"
+        val limit = Duration.ofSeconds(timeout.toLong())
+        val finished = attend(machine, places.rates, harness, model, directory, words, repo, environment, limit, advice)
+        val ended = finished.ended
+        val usage = finished.usage
         val grade = grade(machine, places, repo, task)
         val row =
             buildJsonObject {
@@ -120,44 +118,33 @@ internal class Run(
                 put("harness", harness)
                 put("model", model)
                 put("arm", arm)
-                measures(ended.seconds, cost, usage)
+                measures(ended.seconds, finished.cost, usage)
                 ending(ended, usage.turns)
                 grade.forEach { (key, value) -> put(key, value) }
-                put("entangler", if (arm == "on") inHooks(hookEvents(places, ended.events)) else JsonNull)
+                entangler(places, arm, ended.events)
             }
         record(places.results, row)
         val check = if (row.has("check_passes")) "ok" else "FAIL"
         val accepted = if (row.has("accepted")) "True" else "False"
-        val took = "${fixed(ended.seconds, 0).padStart(SECONDS_WIDTH)} s  ${dollars(cost).padStart(COST_WIDTH)}"
-        val gradle = "gradle ${usage.gradle.size} runs ${fixed(row.number("gradle_seconds") ?: 0.0, 0)} s"
-        echo("${name.padEnd(NAME_WIDTH)} $took  check ${check.padEnd(CHECK_WIDTH)} accepted ${accepted.padEnd(ACCEPTED_WIDTH)} $gradle")
+        val graded = "check ${check.padEnd(CHECK_WIDTH)} accepted ${accepted.padEnd(ACCEPTED_WIDTH)}"
+        echo("${name.padEnd(NAME_WIDTH)} ${finished.took}  $graded ${finished.gradle}")
         deleteTree(repo.resolve("app/build"))
     }
 }
 
-internal fun hookEvents(places: Places, events: List<Timed>): List<JsonObject> =
-    sessionOf(events.map { it.event })?.let { Worker(places.installed).eventsOf(it) }.orEmpty()
-
 internal fun template(machine: Machine, places: Places) {
     val template = places.template
-    if (template.resolve(".git").exists()) {
-        return
+    val sdk = todoSdk(machine.environment, machine.home)
+    remade(places.fixture, places.stamp, template.resolve(".git")) {
+        todoRepository(places.fixture, template, sdk) { git(machine, template, *it.toTypedArray()) }
+        val built = machine.timed(GRADLE + "check", template, machine.environment, GRADLE_LIMIT)
+        if (built.code != 0) {
+            throw refusal("the to-do app does not pass its own check:\n" + built.output.takeLast(BUILD_OUTPUT_KEPT))
+        }
     }
-    val sdk = androidSdk(machine.environment, machine.home)
-    if (!Path.of(sdk).isDirectory()) {
-        throw refusal("the to-do app is an Android app: set ANDROID_HOME to an Android SDK")
-    }
-    deleteTree(template)
-    copyTree(places.fixture, template, UNCOPIED)
-    template.resolve("local.properties").writeText("sdk.dir=$sdk\n")
-    git(machine, template, "init", "--quiet", "--initial-branch", "main")
-    git(machine, template, "add", "--all")
-    git(machine, template, "commit", "--quiet", "--message", "The to-do app")
-    git(machine, template, "update-ref", "refs/remotes/origin/main", "HEAD")
-    git(machine, template, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    val built = machine.timed(GRADLE + "check", template, machine.environment, GRADLE_LIMIT)
-    if (built.code != 0) {
-        throw refusal("the to-do app does not pass its own check:\n" + built.output.takeLast(BUILD_OUTPUT_KEPT))
+    val properties = template.resolve("local.properties")
+    if (!properties.exists() || properties.readText() != "sdk.dir=$sdk\n") {
+        properties.writeText("sdk.dir=$sdk\n")
     }
 }
 
@@ -196,28 +183,21 @@ internal fun failed(output: String): List<String> =
 private fun tests(source: String): Int =
     TEST.findAll(source).count()
 
-private fun git(machine: Machine, directory: Path, vararg words: String): String =
-    machine.succeed(listOf("git", "-C", directory.toString(), "-c", "user.name=eval", "-c", "user.email=eval@example.com", *words), null)
+private fun git(machine: Machine, directory: Path, vararg words: String): String {
+    val command = listOf("git", "-C", directory.toString(), "-c", "user.name=eval", "-c", "user.email=eval@example.com", *words)
+    return machine.run(command, null).orFail(command)
+}
 
-internal val GRADLE = listOf("./gradlew", "--console=plain", "-q")
-
-internal const val UNTOUCHED = "the harness left the home it was given untouched, so it ran in another: "
 private const val CLOSING = "\n\nWrite unit tests for what you add. The work is done when `./gradlew check` passes."
 private val TEST = Regex("^\\s*@Test\\b", RegexOption.MULTILINE)
 private val FAILED = Regex("Execution failed for task '([^']+)'")
 private val FINDING = Regex("^\\s{4}\\d+:\\d+ ")
-private val UNCOPIED = setOf("build", ".gradle", ".kotlin", "local.properties")
 private val GRADLE_LIMIT = Duration.ofHours(1)
-private const val DEFAULT_CAP = 1000.0
 private const val DEFAULT_SESSION_CAP = "15"
 private const val DEFAULT_TIMEOUT = 2700
 private const val NAME_WIDTH = 52
 private const val CHECK_WIDTH = 4
 private const val ACCEPTED_WIDTH = 5
-
-internal const val SECONDS_WIDTH = 6
-
-internal const val COST_WIDTH = 8
 private const val STATUS_WIDTH = 3
 private const val BUILD_OUTPUT_KEPT = 2000
 private const val NOTE_KEPT = 600

@@ -8,12 +8,16 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.orFail
+import com.toasttab.entangler.client.tableLines
 
 internal class Rules(
-    private val client: Client
+    private val client: Client,
+    private val aloneSeconds: Double,
 ) : CliktCommand(name = "rules") {
     private val worktree by argument(help = "The worktree the files are in").path()
-    private val files by option(help = "A list of files, one a line relative to the worktree, by default the to-do app's").path()
+    private val files by filesOption()
     private val sessions by option(help = "Sessions checking at once").int().default(10)
     private val seconds by option(help = "How long they check").double().default(30.0)
     private val warmSeconds by option(help = "How long the warm-up runs").double().default(15.0)
@@ -32,13 +36,13 @@ internal class Rules(
         """.trimIndent()
 
     override fun run() {
-        val profile = client.home.resolve("bench/profile.sh").toString()
-        val load = Sessions(client, listed(files ?: client.files, worktree))
-        client.succeed(listOf(profile, "start", name))
-        val stage = load.measure(listOf(sessions), seconds, 0.0, warmSeconds, 1.0) {}.getValue(sessions)
-        client.succeed(listOf(profile, "stop", name))
+        val load = Sessions(client, client.sources(files, worktree))
+        profile("start")
+        load.prepare(sessions, warmSeconds, aloneSeconds)
+        val stage = load.stage(List(sessions) { it }, seconds(seconds), 0.0)
+        profile("stop")
         val cells = loadCells(sessions, stage, emptyMap(), emptyMap(), emptyList())
-        val samples = stacks(client.succeed(listOf(profile, "samples", name)).lineSequence(), ANALYSIS_THREADS).toList()
+        val samples = stacks(profile("samples").lineSequence(), ANALYSIS_THREADS).toList()
         echo(
             "$sessions sessions, ${seconds.fixed(
                 0
@@ -48,6 +52,11 @@ internal class Rules(
             val counts = attribute(samples.asSequence(), analyzer.root, analyzer.owners, analyzer.without)
             rulesSection(analyzer.name, median(stage.inside[analyzer.name].orEmpty()), counts, rows).forEach { echo(it) }
         }
+    }
+
+    private fun profile(action: String): String {
+        val command = listOf(client.installation.home.resolve("bench/profile.sh").toString(), action, name)
+        return client.run(command).orFail(command)
     }
 }
 
@@ -64,13 +73,16 @@ internal fun rulesSection(analyzer: String, inside: Double, counts: Map<String, 
         return emptyList()
     }
 
-    fun row(label: String, count: Int): String =
-        "| $label | ${(PERCENT * count / total).fixed(1)}% | ${(inside * count / total).fixed(2)} |"
+    fun row(label: String, count: Int): List<String> =
+        listOf(label, "${(PERCENT * count / total).fixed(1)}%", (inside * count / total).fixed(2))
 
     val rest = counts.mostCommon().drop(rows).sumOf { it.second }
-    return listOf("### $analyzer: ${inside.fixed(0)} ms per check, $total samples\n", "| Rule | Share | ms per check |", "|---|---|---|") +
+    val listed =
         counts.mostCommon(rows).map { (name, count) -> row(LABELS[name] ?: name, count) } +
-        listOfNotNull(row("(${counts.size - rows} more)", rest).takeIf { rest > 0 }, "")
+            listOfNotNull(row("(${counts.size - rows} more)", rest).takeIf { rest > 0 })
+    return listOf("### $analyzer: ${inside.fixed(0)} ms per check, $total samples\n") +
+        tableLines(listOf("Rule", "Share", "ms per check"), listed) +
+        ""
 }
 
 internal val PROFILED =

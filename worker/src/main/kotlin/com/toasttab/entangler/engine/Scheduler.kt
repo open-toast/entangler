@@ -1,8 +1,8 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.Stats
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.sha256
+import com.toasttab.entangler.workspace.KOTLIN
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -15,24 +15,27 @@ internal class Scheduler(
     private val warmUpRuns: Int,
     private val stats: Stats,
     private val history: SessionHistory,
+    private val now: () -> Duration,
     private val onError: (String, Throwable) -> Unit,
 ) {
     private class Started(
         val what: String,
         @Volatile var at: Duration
-    )
+    ) {
+        val ended = CompletableFuture<Unit>()
+    }
 
     private val executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory())
-    private val lastCheck = AtomicReference(monotonic())
+    private val lastCheck = AtomicReference(now())
     private val unfinished = ConcurrentHashMap.newKeySet<Started>()
     private val warmed = ConcurrentHashMap.newKeySet<String>()
 
     val ids: List<String> = analyzers.map { it.id }
 
     fun submit(target: Target, only: Collection<String> = ids): Map<String, CompletableFuture<Analysis>> {
-        stats.record("content bytes", target.content.length.toLong())
-        val now = monotonic()
-        stats.record("gap before a check µs", now - lastCheck.getAndSet(now))
+        stats.record("content bytes", target.bytes.toLong())
+        val asked = now()
+        stats.record("gap before a check µs", asked - lastCheck.getAndSet(asked))
         stats.record("jobs under way at a check", unfinished.size.toLong())
         return analyzers.filter {
             it.id in only
@@ -43,7 +46,11 @@ internal class Scheduler(
         unfinished.size
 
     fun stalled(limit: Duration): String? =
-        unfinished.firstOrNull { monotonic() - it.at > limit }?.what
+        unfinished.firstOrNull { now() - it.at > limit }?.what
+
+    fun settle() {
+        unfinished.forEach { it.ended.join() }
+    }
 
     fun trim(idle: Duration) {
         for (analyzer in analyzers) {
@@ -59,7 +66,7 @@ internal class Scheduler(
         analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
     private fun submit(analyzer: Analyzer, target: Target): CompletableFuture<Analysis>? {
-        val asked = monotonic()
+        val asked = now()
         val plan =
             try {
                 analyzer.plan(target)
@@ -67,14 +74,14 @@ internal class Scheduler(
                 onError("${analyzer.id} plan", failure)
                 Plan.Skip("plan", "plan failed: ${failure.message}")
             }
-        stats.record("plan µs|${analyzer.id}", monotonic() - asked)
+        stats.record("plan µs|${analyzer.id}", now() - asked)
         return when (plan) {
             Plan.NotApplicable -> null
 
             is Plan.Skip -> answered(
                 analyzer,
                 "skipped, ${plan.code}",
-                CompletableFuture.completedFuture(Analysis(Outcome.SKIPPED, emptyList(), plan.reason, Duration.ZERO, false))
+                CompletableFuture.completedFuture(Analysis(Verdict(Outcome.SKIPPED, emptyList(), plan.reason), Duration.ZERO, false))
             )
 
             is Plan.Run -> run(analyzer, target, plan)
@@ -91,19 +98,19 @@ internal class Scheduler(
 
     private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
         val flight = CompletableFuture<Analysis>()
-        val started = Started("${analyzer.id} on ${target.relPath}", monotonic())
+        val started = Started("${analyzer.id} on ${target.relPath}", now())
         unfinished += started
         executor.execute {
             try {
-                stats.record("wait for a thread µs|${analyzer.id}", monotonic() - started.at)
+                stats.record("wait for a thread µs|${analyzer.id}", now() - started.at)
                 val analysis = analyze(analyzer, target, plan)
                 try {
                     stats.record(
-                        "analysis µs|${analyzer.id}|${analysis.outcome}|${if (analysis.cold) "new session" else "kept session"}",
+                        "analysis µs|${analyzer.id}|${analysis.verdict.outcome}|${if (analysis.cold) "new session" else "kept session"}",
                         analysis.took
                     )
-                    if (plan.session != null && plan.purpose != null) {
-                        history.note(plan.session, plan.purpose, analysis.cold)?.let { why ->
+                    plan.session?.let { session ->
+                        history.note(session.name, session.purpose, analysis.cold)?.let { why ->
                             stats.record("sessions built|${analyzer.id}|$why", 1)
                         }
                     }
@@ -111,29 +118,30 @@ internal class Scheduler(
                 } finally {
                     flight.complete(analysis)
                 }
-                if (warmUpRuns > 0 && analysis.outcome == Outcome.OK && target.relPath.endsWith(".kt") && warmed.add(analyzer.id)) {
+                if (warmUpRuns > 0 && analysis.verdict.outcome == Outcome.OK && target.relPath.endsWith(KOTLIN) && warmed.add(analyzer.id)) {
                     repeat(warmUpRuns) {
-                        started.at = monotonic()
+                        started.at = now()
                         attempt(plan.body)
                     }
                 }
             } finally {
                 unfinished -= started
+                started.ended.complete(Unit)
             }
         }
         return flight
     }
 
     private fun analyze(analyzer: Analyzer, target: Target, plan: Plan.Run): Analysis {
-        val started = monotonic()
+        val started = now()
         val verdict =
             try {
                 plan.body()
             } catch (failure: Throwable) {
                 attempt { onError("${analyzer.id} on ${target.relPath}", failure) }
-                Verdict(Outcome.FAILED, emptyList(), failure.toString().take(300))
+                Verdict(Outcome.FAILED, emptyList(), failure.toString().take(NOTE_LENGTH))
             }
-        return Analysis(verdict.outcome, verdict.findings, verdict.note, monotonic() - started, false, verdict.cold, verdict.errors)
+        return Analysis(verdict, now() - started, false)
     }
 
     /** If [block] throws past this point, the scheduler can wait forever for the run's thread to mark it finished. */

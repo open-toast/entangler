@@ -1,6 +1,5 @@
 package com.toasttab.entangler.workspace
 
-import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import org.tomlj.Toml
@@ -32,6 +31,7 @@ internal fun lintVersion(agp: String): String? =
 
 internal class Toolchain(
     private val home: Home,
+    fresh: Duration,
     private val log: (String) -> Unit
 ) {
     private class Versions(
@@ -40,9 +40,9 @@ internal class Toolchain(
     )
 
     private val versions = ConcurrentHashMap<Path, Versions>()
-    private val catalogs = Fresh<Path, Versions?>(FRESH)
-    private val directories = Fresh<Path, Boolean>(FRESH)
-    private val artifacts = Fresh<Pair<Path, String>, Path?>(FRESH)
+    private val catalogs = Fresh<Path, Versions?>(fresh)
+    private val directories = Fresh<Path, Boolean>(fresh)
+    private val artifacts = Fresh<Pair<Path, String>, Path?>(fresh)
     private val fetching = ConcurrentHashMap.newKeySet<String>()
     private val failed = ConcurrentHashMap<String, Instant>()
 
@@ -67,17 +67,17 @@ internal class Toolchain(
         if (!resting && fetching.add(name)) {
             log("fetching ${tool.key} $version")
             Thread.ofVirtual().start {
-                val command = listOf(home.root.resolve("gradlew").toString(), "-q", ":tools:fetch", "-P${tool.key}.version=$version")
+                val command = listOf(home.root.resolve(WRAPPER).toString(), "-q", ":tools:fetch", "-P${tool.key}.version=$version")
                 val output = ProcessBuilder.Redirect.appendTo(home.logs.resolve("fetch.log").toFile())
                 val exit =
                     runCatching {
                         ProcessBuilder(command).directory(home.root.toFile()).redirectErrorStream(true).redirectOutput(output).start().waitFor()
                     }.getOrDefault(-1)
-                log("fetch ${tool.key} $version exit=$exit")
                 if (!directory.isDirectory()) {
                     failed[name] = Instant.now()
                 }
                 fetching.remove(name)
+                log("fetch ${tool.key} $version exit=$exit")
             }
         }
         return null
@@ -91,8 +91,11 @@ internal class Toolchain(
         }
 }
 
-internal fun catalogVersions(catalog: Path): Map<String, String> {
-    val versions = Toml.parse(catalog).getTable("versions") ?: return emptyMap()
+internal fun catalogVersions(catalog: Path): Map<String, String> =
+    catalogVersions(Toml.parse(catalog))
+
+internal fun catalogVersions(toml: TomlTable): Map<String, String> {
+    val versions = toml.getTable("versions") ?: return emptyMap()
     return versions.keySet().mapNotNull { name ->
         when (val value = versions.get(listOf(name))) {
             is String -> name to value
@@ -102,8 +105,7 @@ internal fun catalogVersions(catalog: Path): Map<String, String> {
     }.toMap()
 }
 
-internal fun catalogReferences(catalog: Path): Map<String, Set<String>> {
-    val toml = Toml.parse(catalog)
+internal fun catalogReferences(toml: TomlTable): Map<String, Set<String>> {
     val references = mutableMapOf<String, MutableSet<String>>()
     for ((section, owner) in listOf(
         "libraries" to { entry: TomlTable -> entry.getString("module")?.substringBefore(':') ?: entry.getString("group") },

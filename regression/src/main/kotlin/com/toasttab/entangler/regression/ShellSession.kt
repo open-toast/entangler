@@ -3,8 +3,6 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
-import com.toasttab.entangler.client.Installation
-import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
@@ -14,7 +12,6 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import kotlin.io.path.deleteIfExists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -47,38 +44,30 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
         """.trimIndent()
 
     override fun run() {
-        val installation = Installation.current()
-        val worker = Worker(installation)
-        val todo = Todo(installation)
-        val worktree = todo.prepare()
-        val path = worktree.resolve(Scratch.RELATIVE)
-        worker.requireTelling()
-        todo.refuseChanged(worktree)
-        val id = "regression-${Instant.now().toEpochMilli()}"
-        val checks = Checks(::println)
-        val replay =
-            Replay(
-                checks = checks,
-                session = HookSession(worker::ask, id, todo.mainCheckout(worktree)),
-                launcher = installation.launcher.toString(),
-                worktree = worktree,
-                launch = { worker.launcher(*it.toTypedArray()) },
-                events = { worker.eventsOf(id) },
-                clock = Clock.systemUTC(),
-                pause = { Thread.sleep(it) },
-            )
-        try {
-            replay.start()
-            replay.conflict()
-            replay.problems()
-            replay.gradleTasks()
-            replay.clean()
-            replay.unformatted()
-            replay.stop()
-        } finally {
-            path.deleteIfExists()
-        }
-        throw ProgramResult(checks.finish())
+        val status =
+            withTodo(telling = true, scratch = listOf(Scratch.RELATIVE)) { prepared ->
+                val worker = prepared.worker
+                val id = "regression-${Instant.now().toEpochMilli()}"
+                val replay =
+                    Replay(
+                        checks = prepared.checks,
+                        session = HookSession(worker::ask, id, prepared.todo.main.toRealPath()),
+                        launcher = prepared.installation.launcher.toString(),
+                        worktree = prepared.worktree,
+                        launch = { worker.launcher(*it.toTypedArray()) },
+                        events = { worker.eventsOf(id) },
+                        clock = Clock.systemUTC(),
+                        pause = { Thread.sleep(it) },
+                    )
+                replay.start()
+                replay.conflict()
+                replay.problems()
+                replay.gradleTasks()
+                replay.clean()
+                replay.unformatted()
+                replay.stop()
+            }
+        throw ProgramResult(status)
     }
 }
 

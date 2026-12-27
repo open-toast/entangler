@@ -14,7 +14,9 @@ Sessions cost model usage. `run` stops before a session once `--cap` dollars (de
 | Harness home | Empty except for the sign-in: no agent instructions, memories, skills or settings |
 | Entangler | Its hooks in the `on` arm, nothing in the `off` arm |
 | Prompt | The task, then "Write unit tests for what you add. The work is done when `./gradlew check` passes." It names no analyzer and is the same in both arms |
-| Goal | Claude Code runs the prompt under `/goal`, so a session does not stop before the work is done |
+| Goal | Claude Code runs the prompt under `/goal` when the whole prompt fits in 8,000 characters, so a session does not stop before the work is done. The `planner` prompt is longer and is given as it is |
+
+A Codex session in the `on` arm copies the trust that the named home already records for entangler's hooks into the session's own home, because Codex runs no hook it was not told to trust.
 
 ## Tasks
 
@@ -33,30 +35,9 @@ The levels are sized by cost. On the largest models a session without entangler 
 
 ## Running
 
-Install entangler first, and set `ANDROID_HOME`. The `evals` module is the program. Install it once and run it from anywhere in the checkout, on JDK 21 or later:
+Install entangler first, and set `ANDROID_HOME`. `./gradlew :evals:installDist` makes `evals/build/install/evals/bin/evals`: `evals run --harness claude --model <model>...` runs the sessions and `evals report` prints the tables. `--help` on a command lists its options.
 
-```sh
-./gradlew :evals:installDist
-evals/build/install/evals/bin/evals run --harness claude --model <model>...
-evals/build/install/evals/bin/evals run --harness codex --model <model>... --command <codex's own executable>
-evals/build/install/evals/bin/evals report
-```
-
-Or run a command through Gradle: `./gradlew -q :evals:run --args="report"`. `--help` on a command describes it.
-
-`report` takes another results file as its argument.
-
-| Option | Meaning |
-|---|---|
-| `--tasks rename,sync` | Only these tasks |
-| `--levels heavy` | Only tasks of these levels |
-| `--arms on,off` | Which arms to run |
-| `--repeats 3` | Sessions per task, model and arm |
-| `--home <directory>` | The harness home to take the sign-in from, and for the `on` arm entangler's hooks. Default `~/.claude` or `~/.codex` |
-| `--command <executable>` | The harness's own executable. A wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` would put the session back in a real home, and the run stops when it sees that |
-| `--timeout 2700` | Seconds before a session is ended |
-| `--session-cap 15` | Dollars one Claude Code session may spend |
-| `--no-goal` | Give Claude Code the prompt as it is, not under `/goal` |
+For Codex, give `--command` the harness's own executable. A wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` would put the session back in a real home, and the run stops when it sees that.
 
 Results go to `evals/var/results.jsonl`, one line a session, and each session's transcript and workspace stay under `evals/var/runs`.
 
@@ -70,16 +51,3 @@ Results go to `evals/var/results.jsonl`, one line a session, and each session's 
 | `check` passes | `./gradlew check` on the workspace after the session |
 | Hidden test passes | The task's acceptance test against what the agent wrote |
 | Tests added | `@Test` functions the session added |
-
-## Sources
-
-| File | What it holds |
-|---|---|
-| `Run.kt`, `Report.kt` | The two commands, the template and the grading of a session's copy |
-| `Sessions.kt`, `Usage.kt` | A session's home and command line, and its tokens, cost and shell commands from what the harness printed |
-| `Machine.kt` | The clock, the load and every process the commands start, which tests replace |
-| `Rows.kt`, `Format.kt`, `Places.kt` | Results files, number formats and tables, and where the checkout's files are |
-| `Machine.kt` aside, the process runner, the worker's event log and the tree copy | In the [worker-client](../worker-client/README.md) module |
-| `Project*.kt`, `Homes.kt`, `Steps.kt`, `Stop.kt`, `Watch.kt`, `Listing.kt` | The [project](project/README.md) commands |
-
-A Codex session in the `on` arm copies the trust that the named home already records for entangler's hooks into the session's own home, because Codex runs no hook it was not told to trust.

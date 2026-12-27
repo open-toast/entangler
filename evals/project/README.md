@@ -41,6 +41,9 @@ The closing text states the bar, for example that the work must pass detekt with
 | `main_checkout` | A checkout sessions must stay out of |
 | `session_cap`, `cap`, `timeout` | Dollars one Claude Code session may spend, dollars after which no session starts, and seconds before a session is ended |
 | `flags` | Extra patterns, each with a note, for commands the watcher should mark |
+| `goal` | Whether Claude Code runs a prompt under `/goal` when the whole prompt fits in 8,000 characters. Default `true` |
+| `codex_full_access` | Whether a Codex session has the whole machine. Default `true`. With `false` it may write only its checkout and the build tools' directories under the home, with the network |
+| `withheld_environment` | Names of environment variables that no session is given, besides the GitHub tokens, which are always withheld |
 
 ### Tasks
 

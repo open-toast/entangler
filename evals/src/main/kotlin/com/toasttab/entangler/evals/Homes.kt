@@ -1,11 +1,10 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
-import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.refusal
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -16,9 +15,8 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
 internal class Homes(
-    private val machine: Machine
-) : CliktCommand(name = "homes") {
-    private val project by option(help = "The project file").path().required()
+    machine: Machine
+) : ProjectCommand(machine, "homes") {
     private val from by option(help = "The Gradle user home to copy from").default("~/.gradle")
 
     override fun help(context: Context): String =
@@ -34,7 +32,7 @@ internal class Homes(
         """.trimIndent()
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         val source = real(Path.of(expand(from, machine.home)))
         val cache = project.path(project.settings.need("dependency_cache")).createDirectories()
         val modules =

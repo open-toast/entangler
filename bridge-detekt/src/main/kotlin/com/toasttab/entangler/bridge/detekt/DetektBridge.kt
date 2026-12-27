@@ -107,7 +107,7 @@ class DetektBridge :
                 }
             }
             val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
-            return DetektReply(kept.map(::describe), errors, reused)
+            return DetektReply(kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map(::describe), errors, reused)
         } catch (failure: Throwable) {
             if (turn == null) {
                 slots.drop(slot)
@@ -199,14 +199,7 @@ class DetektBridge :
     }
 
     private fun describe(issue: Issue): DetektIssue =
-        DetektIssue(
-            issue.ruleInstance.id,
-            issue.message,
-            issue.location.source.line,
-            issue.location.source.column,
-            issue.severity.name,
-            issue.suppressReasons.isNotEmpty(),
-        )
+        DetektIssue(issue.ruleInstance.id, issue.message, issue.location.source.line, issue.location.source.column)
 }
 
 /**
@@ -317,3 +310,5 @@ private val ENVIRONMENT =
 
 /** Analyzing one file against its module's compiled classes can make a sealed class and its subclass appear to belong to different modules. */
 private val ONE_FILE_ERRORS = setOf("SEALED_INHERITOR_IN_DIFFERENT_MODULE")
+
+private const val ERROR = "Error"

@@ -1,25 +1,24 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.engine.Hosted
 import com.toasttab.entangler.engine.Loaders
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
 
 private const val THREADS = 8
 
 class LoadersTest {
     private val directory = Files.createTempDirectory("loaders")
-    private val loaders = Loaders(Runnable::class.java, "no bridge is asked for")
+    private val loaders = Loaders(Runnable::class.java, "java.lang.Thread")
 
-    private fun used(name: String, jars: List<Path> = listOf(jar(name))): Hosted<Runnable> =
-        loaders.borrow(name, jars).also(loaders::release)
+    private fun used(name: String, jars: List<Path> = listOf(jar(name))): Runnable =
+        loaders.ask(name, jars) { it }
 
     @Test
     fun `creates a new loader for the same jars under a different name`() {
@@ -42,14 +41,15 @@ class LoadersTest {
 
     @Test
     fun `keeps a loader open until its caller finishes even if others are requested`() {
-        val held = loaders.borrow("a", listOf(jar("a")))
-        val b = used("b")
-        used("c")
+        val held =
+            loaders.ask("a", listOf(jar("a"))) { inUse ->
+                val b = used("b")
+                used("c")
 
-        assertThat(used("a")).isSameInstanceAs(held)
-        assertThat(used("b")).isNotSameInstanceAs(b)
-
-        loaders.release(held)
+                assertThat(used("a")).isSameInstanceAs(inUse)
+                assertThat(used("b")).isNotSameInstanceAs(b)
+                inUse
+            }
         used("c")
         used("d")
 
@@ -57,14 +57,16 @@ class LoadersTest {
     }
 
     @Test
-    fun `creates the bridge only on the first request for it`() {
+    fun `creates the bridge on first use and skips loaders that never created one`() {
         val lists = Loaders(MutableList::class.java, "java.util.ArrayList")
+        val none = Loaders(Runnable::class.java, "no such bridge")
         val jars = listOf(jar("a"))
-        lists.release(lists.borrow("a", jars))
 
         assertThat(lists.askCreated { it.size }).isEmpty()
         assertThat(lists.ask("a", jars) { it.size }).isEqualTo(0)
         assertThat(lists.askCreated { it.size }).containsExactly(0)
+        assertThrows<ClassNotFoundException> { none.ask("a", jars) {} }
+        assertThat(none.askCreated { it }).isEmpty()
     }
 
     @Test
@@ -103,9 +105,8 @@ class LoadersTest {
             }
         together.countDown()
 
-        assertThat(found.map { it.get(10, TimeUnit.SECONDS) }.toSet().size).isEqualTo(1)
-        pool.shutdown()
-        assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
+        assertThat(found.map { it.get() }.toSet().size).isEqualTo(1)
+        pool.close()
     }
 
     private fun jar(name: String): Path =

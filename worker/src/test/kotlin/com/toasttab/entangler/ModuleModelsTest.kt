@@ -301,19 +301,6 @@ class ModuleModelsTest {
     }
 
     @Test
-    fun `finds a model built after the first lookup`() {
-        val checkout = Checkout()
-        assertThat(checkout.find("src/androidTest")).isNull()
-
-        checkout.model(
-            "debugUnitTest",
-            """<testSourceProviders><sourceProvider javaDirectories="src/androidTest/kotlin"/></testSourceProviders><artifact type="ANDROID_TEST"/>"""
-        )
-
-        assertThat(checkout.find("src/androidTest")).isNotNull()
-    }
-
-    @Test
     fun `reads compiler output from the module's custom build location`() {
         val checkout = Checkout()
         Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))

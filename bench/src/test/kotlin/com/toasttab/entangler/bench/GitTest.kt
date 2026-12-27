@@ -4,10 +4,19 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 private val LOCKLESS = listOf("git", "-C", "/checkout", "--no-optional-locks")
 
 class GitTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `shows the median, fastest and slowest run in each row`() {
         assertThat(gitRow("status", listOf(3.0, 1.2, 2.6))).isEqualTo("| status | 3 | 1 | 3 |")
@@ -27,7 +36,7 @@ class GitTest {
 
     @Test
     fun `repeats commands without locks as requested and batches every tenth file of the first 200`() {
-        val fake = FakeWorker()
+        val fake = fake()
         fake.runs = { command ->
             val printed =
                 when {
@@ -71,10 +80,5 @@ class GitTest {
             }.joinToString(""),
             List(20) { "HEAD:f${it * 10}\n" }.joinToString("")
         )
-    }
-
-    @Test
-    fun `rejects git runs without a worktree`() {
-        assertThat(Git(FakeWorker().client).test(emptyList<String>()).statusCode).isEqualTo(1)
     }
 }

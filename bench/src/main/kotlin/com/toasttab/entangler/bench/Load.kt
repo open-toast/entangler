@@ -9,11 +9,13 @@ import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.tableLines
+import com.toasttab.entangler.client.tableRow
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.io.path.readText
 import kotlin.random.Random
@@ -22,7 +24,7 @@ internal class Load(
     private val client: Client
 ) : CliktCommand(name = "load") {
     private val worktree by argument(help = "The worktree the files are in").path()
-    private val files by option(help = "A list of files, one a line relative to the worktree, by default the to-do app's").path()
+    private val files by filesOption()
     private val sessions by option(
         help = "Session counts, separated by commas, one row each"
     ).int().split(",").default(listOf(1, 2, 4, 6, 8, 10))
@@ -52,8 +54,21 @@ internal class Load(
         """.trimIndent()
 
     override fun run() {
-        val load = Sessions(client, listed(files ?: client.files, worktree))
-        load.measure(sessions, seconds, thinkMs, warmSeconds, aloneSeconds) { echo(it) }
+        val load = Sessions(client, client.sources(files, worktree))
+        val alone = load.prepare(sessions.max(), warmSeconds, aloneSeconds)
+        if (aloneSeconds > 0) {
+            echo("Alone, median wall ms per file: " + alone.wall.values.joinToString(", ") { it.fixed(0) })
+            echo("Alone, processor ms per check: " + alone.processor.values.joinToString(", ") { (it * MILLIS_PER_SECOND).fixed(0) } + "\n")
+        }
+        tableLines(LEADING_COLUMNS + load.analyzers + TRAILING_COLUMNS, emptyList()).forEach { echo(it) }
+        for (count in sessions) {
+            val stage = load.stage(List(count) { it }, seconds(seconds), thinkMs)
+            val memory = memoryOf(client.status())
+            val cells = loadCells(count, stage, alone.wall, alone.processor, load.analyzers)
+            echo(tableRow(cells + "${memory.used} / ${memory.metaspace} / ${client.resident()}"))
+            stage.problems.mostCommon(PROBLEMS_SHOWN).forEach { (problem, times) -> echo("<!-- $times x $problem -->") }
+        }
+        echo("\nPer analyzer: p50 / p90 ms from request to result, with the p50 inside the analyzer in parentheses.")
     }
 }
 
@@ -65,6 +80,11 @@ internal data class Stage(
     val inside: Map<String, List<Double>>,
     val total: Map<String, List<Double>>,
     val problems: Map<String, Int>,
+)
+
+internal class Alone(
+    val wall: Map<Int, Double>,
+    val processor: Map<Int, Double>,
 )
 
 internal class Sessions(
@@ -79,7 +99,7 @@ internal class Sessions(
     init {
         client.start()
         pid = client.pid()
-        val wired = paths.flatMap { client.analyzers(it, contents.getValue(it)) }
+        val wired = paths.flatMap { path -> client.check(path, contents.getValue(path)).map { it.analyzer } }
         analyzers = ANALYZERS.filter { it in wired }
     }
 
@@ -91,7 +111,7 @@ internal class Sessions(
         val total = mutableMapOf<String, MutableList<Double>>()
         val problems = mutableMapOf<String, Int>()
         val gate = CountDownLatch(1)
-        val deadline = AtomicReference(Instant.MAX)
+        val deadline = AtomicLong(Long.MAX_VALUE)
         for (index in indexes) {
             val path = paths[index % paths.size]
             client.check(path, contents.getValue(path) + "\n// warm $salt\n")
@@ -104,11 +124,12 @@ internal class Sessions(
                     var round = 0
                     gate.await()
                     if (thinkMs > 0) {
-                        pause(millis(pace.nextDouble() * thinkMs))
+                        client.time.pause(millis(pace.nextDouble() * thinkMs))
                     }
-                    while (Instant.now() < deadline.get()) {
+                    while (client.time.nanos() < deadline.get()) {
                         round++
-                        val (elapsed, analyses) = timed { client.check(path, contents.getValue(path) + "\n// load $salt $index $round\n") }
+                        val content = contents.getValue(path) + "\n// load $salt $index $round\n"
+                        val (elapsed, analyses) = client.time.timed { client.check(path, content) }
                         synchronized(lock) {
                             wall.getValue(index) += elapsed
                             for (analysis in analyses) {
@@ -120,68 +141,44 @@ internal class Sessions(
                             }
                         }
                         if (thinkMs > 0) {
-                            pause(millis((THINK_LEAST + pace.nextDouble()) * thinkMs))
+                            client.time.pause(millis((THINK_LEAST + pace.nextDouble()) * thinkMs))
                         }
                     }
                 }
             }
-        val collecting = client.collectionMillis()
+        val collecting = collectionMillisOf(client.status())
         val used = processorSeconds()
-        val began = System.nanoTime()
-        deadline.set(Instant.now().plus(time))
+        val began = client.time.nanos()
+        deadline.set(began + time.toNanos())
         gate.countDown()
         threads.forEach { it.join() }
-        val elapsed = millisSince(began) / MILLIS_PER_SECOND
+        val elapsed = client.time.millisSince(began) / MILLIS_PER_SECOND
         return Stage(
             wall = wall,
             elapsed = elapsed,
             cores = (processorSeconds() - used) / elapsed,
-            collecting = (client.collectionMillis() - collecting) / (elapsed * MILLIS_PER_PERCENT_OF_SECOND),
+            collecting = (collectionMillisOf(client.status()) - collecting) / (elapsed * MILLIS_PER_PERCENT_OF_SECOND),
             inside = inside,
             total = total,
             problems = problems,
         )
     }
 
-    fun measure(
-        counts: List<Int>,
-        seconds: Double,
-        thinkMs: Double,
-        warmSeconds: Double,
-        aloneSeconds: Double,
-        say: (String) -> Unit,
-    ): Map<Int, Stage> {
-        val most = counts.max()
+    fun prepare(most: Int, warmSeconds: Double, aloneSeconds: Double): Alone {
         if (warmSeconds > 0) {
             stage(List(most) { it }, seconds(warmSeconds), 0.0)
         }
-        val alone = mutableMapOf<Int, Double>()
-        val aloneProcessor = mutableMapOf<Int, Double>()
+        val wall = mutableMapOf<Int, Double>()
+        val processor = mutableMapOf<Int, Double>()
         if (aloneSeconds > 0) {
             for (index in 0 until most) {
                 val stage = stage(listOf(index), seconds(aloneSeconds), 0.0)
                 val checks = stage.wall.getValue(index)
-                alone[index] = median(checks)
-                aloneProcessor[index] = if (checks.isEmpty()) 0.0 else stage.cores * stage.elapsed / checks.size
+                wall[index] = median(checks)
+                processor[index] = if (checks.isEmpty()) 0.0 else stage.cores * stage.elapsed / checks.size
             }
-            say("Alone, median wall ms per file: " + alone.values.joinToString(", ") { it.fixed(0) })
-            say("Alone, processor ms per check: " + aloneProcessor.values.joinToString(", ") { (it * MILLIS_PER_SECOND).fixed(0) } + "\n")
         }
-        val columns = LEADING_COLUMNS + analyzers + TRAILING_COLUMNS
-        say("| ${columns.joinToString(" | ")} |")
-        say("|" + "---|".repeat(columns.size))
-        val stages =
-            counts.associateWith { count ->
-                val stage = stage(List(count) { it }, seconds(seconds), thinkMs)
-                val memory = client.memory()
-                val cells =
-                    loadCells(count, stage, alone, aloneProcessor, analyzers) + "${memory.used} / ${memory.metaspace} / ${client.resident()}"
-                say("| ${cells.joinToString(" | ")} |")
-                stage.problems.mostCommon(PROBLEMS_SHOWN).forEach { (problem, times) -> say("<!-- $times x $problem -->") }
-                stage
-            }
-        say("\nPer analyzer: p50 / p90 ms from request to result, with the p50 inside the analyzer in parentheses.")
-        return stages
+        return Alone(wall, processor)
     }
 
     private fun processorSeconds(): Double =

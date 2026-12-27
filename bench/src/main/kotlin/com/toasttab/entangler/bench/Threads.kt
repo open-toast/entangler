@@ -6,7 +6,11 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.deleteTree
+import com.toasttab.entangler.client.fixed
+import com.toasttab.entangler.client.tableLines
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.readText
 
 internal class Threads(
@@ -26,7 +30,20 @@ internal class Threads(
         """.trimIndent()
 
     override fun run() {
-        val target = keep ?: Files.createTempDirectory("sample").resolve("sample.txt")
+        val kept = keep
+        if (kept != null) {
+            report(kept)
+            return
+        }
+        val directory = Files.createTempDirectory("sample")
+        try {
+            report(directory.resolve("sample.txt"))
+        } finally {
+            deleteTree(directory)
+        }
+    }
+
+    private fun report(target: Path) {
         client.run(listOf("sample", client.pid(), seconds.toString(), "1", "-file", target.toString()))
         threadsReport(target.readText().split("\n")).forEach { echo(it) }
     }
@@ -81,10 +98,11 @@ internal fun threadsReport(lines: List<String>): List<String> {
     }
     val each = threads.maxOf { it.total }.toDouble()
     val virtual = (running[VIRTUAL] ?: 0).toDouble()
-    return listOf("| Threads | Cores in use |", "|---|---|") +
-        running.mostCommon().map { (label, count) -> "| $label | ${(count / each).fixed(2)} |" } +
-        listOf("| all | ${(running.values.sum() / each).fixed(2)} |", "", "| Virtual threads were in | Share |", "|---|---|") +
-        where.mostCommon(PLACES_SHOWN).map { (label, count) -> "| $label | ${(PERCENT * count / virtual).fixed(1)}% |" } +
+    val cores = running.mostCommon().map { (label, count) -> listOf(label, (count / each).fixed(2)) }
+    val places = where.mostCommon(PLACES_SHOWN).map { (label, count) -> listOf(label, "${(PERCENT * count / virtual).fixed(1)}%") }
+    return tableLines(listOf("Threads", "Cores in use"), cores + listOf(listOf("all", (running.values.sum() / each).fixed(2)))) +
+        "" +
+        tableLines(listOf("Virtual threads were in", "Share"), places) +
         "" +
         callers.entries.sortedByDescending { it.value.values.sum() }.take(CALLS_SHOWN).flatMap { (symbol, paths) ->
             paths.mostCommon(CALLERS_SHOWN).map { (path, count) -> "$symbol, ${(PERCENT * count / virtual).fixed(1)}%: $path" }

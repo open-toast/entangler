@@ -109,7 +109,7 @@ Measured 2026-12-25 on an Apple M5 Max with JDK 27. The large project has about 
 
 ## Architecture
 
-Hooks reach one background process per machine, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket.
+Hooks reach one background process per installation, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket.
 
 ```mermaid
 flowchart TB
@@ -123,7 +123,7 @@ flowchart TB
         CLI["entangle<br/>commands and command hooks,<br/>starts the worker"]
     end
 
-    subgraph WORKER["Worker: one JVM per machine"]
+    subgraph WORKER["Worker: one JVM per installation"]
         SOCK["Unix socket"]
         HTTP["Loopback HTTP"]
         GUIDE["Guidance<br/>per session: each file before its first change,<br/>what has been reported, what to say now"]

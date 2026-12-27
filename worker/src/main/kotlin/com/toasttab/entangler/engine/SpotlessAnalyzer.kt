@@ -7,6 +7,7 @@ import com.toasttab.entangler.bridge.protocol.SpotlessUnreadable
 import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.SpotlessFormat
 import com.toasttab.entangler.workspace.StepState
+import com.toasttab.entangler.workspace.Wiring
 import java.nio.file.Path
 import kotlin.io.path.name
 
@@ -17,7 +18,7 @@ internal class SpotlessAnalyzer(
         val name: String,
         val id: String,
         val state: StepState,
-        val local: Map<String, String>
+        val local: Map<String, Path>
     )
 
     private class Format(
@@ -44,7 +45,7 @@ internal class SpotlessAnalyzer(
 
     override fun plan(target: Target): Plan {
         val setup = prepare(target) { return it }
-        return Plan.Run("${setup.loader}#${setup.settings}", null, null) {
+        return Plan.Run("${setup.loader}#${setup.settings}", null) {
             val results = setup.formats.map { run(setup, it, target, target.content) }
             val failed = results.firstNotNullOfOrNull { it.failed }
             if (failed == null) Verdict(Outcome.OK, results.flatMap { it.findings }) else Verdict(Outcome.FAILED, emptyList(), failed)
@@ -83,14 +84,14 @@ internal class SpotlessAnalyzer(
         }
         val lib = spotless.lib.map { fetched(worktree.root, it) ?: otherwise(gone(it)) }
         val formats = covering.map { format ->
-            Format(format.name, endingOf(format), format.steps.map { step(target, it.name, it.state) ?: otherwise(missing(it.state)) })
+            Format(format.name, endingOf(format), format.steps.map { step(target, wiring, it.name, it.state) ?: otherwise(missing(it.state)) })
         }
         val steps = formats.flatMap { it.steps }
         steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { otherwise(gone(it)) }
-        steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(Path.of(file)) }?.let {
+        steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(file) }?.let {
             otherwise(Plan.Skip("rules", "no worktree has built ${it.key}"))
         }
-        val local = steps.flatMap { it.local.values }.distinct().map(Path::of)
+        val local = steps.flatMap { it.local.values }.distinct()
         val named =
             formats.joinToString(",") { format -> "${format.name}:${format.ending.map(Char::code)}:${format.steps.joinToString("+") { it.id }}" }
         return Setup(
@@ -101,14 +102,14 @@ internal class SpotlessAnalyzer(
         )
     }
 
-    private fun step(target: Target, name: String, id: String): Step? {
-        val state = host.wirings.of(target.worktree).state(id) ?: return null
+    private fun step(target: Target, wiring: Wiring, name: String, id: String): Step? {
+        val state = wiring.state(id) ?: return null
         val root = target.worktree.root
         val local =
             state.local.associateWith { inside ->
                 (if (inside.endsWith(JAR)) host.toolchain.built(target.worktree, inside) else null) ?: root.resolve(inside)
             }
-        return Step(name, id, state, local.mapValues { it.value.toString() })
+        return Step(name, id, state, local)
     }
 
     private fun run(setup: Setup, format: Format, target: Target, content: String): Result =
@@ -127,7 +128,8 @@ internal class SpotlessAnalyzer(
                 ending = format.ending,
                 steps =
                 format.steps.map {
-                    SpotlessRequest.Step(it.name, it.id, it.state.bytes, it.local, copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString())
+                    val local = it.local.mapValues { (_, file) -> file.toString() }
+                    SpotlessRequest.Step(it.name, it.id, it.state.bytes, local, copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString())
                 },
             )
         val reply =

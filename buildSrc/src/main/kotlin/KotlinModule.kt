@@ -15,19 +15,13 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 fun Project.kotlinModule() {
     pluginManager.apply("org.jetbrains.kotlin.jvm")
 
-    val bytecode = catalog.version("java-target")
-
     configure<KotlinJvmProjectExtension> {
         jvmToolchain(catalog.version("java-toolchain").toInt())
         compilerOptions {
-            jvmTarget.set(JvmTarget.fromTarget(bytecode))
             allWarningsAsErrors.set(true)
         }
     }
-
-    tasks.withType<JavaCompile>().configureEach {
-        options.release.set(bytecode.toInt())
-    }
+    bytecode(catalog.version("java-target"))
 
     dependencies {
         "testImplementation"(catalog.library("junit-jupiter"))
@@ -41,6 +35,18 @@ fun Project.kotlinModule() {
     }
     mutation()
     testJvm("--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED")
+}
+
+internal fun Project.bytecode(version: String) {
+    configure<KotlinJvmProjectExtension> {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.fromTarget(version))
+        }
+    }
+
+    tasks.withType<JavaCompile>().configureEach {
+        options.release.set(version.toInt())
+    }
 }
 
 /** Compiles the main Kotlin sources in [directory] alongside the project's own sources. The path is relative to the build root. */

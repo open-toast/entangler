@@ -1,9 +1,6 @@
 import org.gradle.api.Project
-import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
-import org.gradle.kotlin.dsl.withType
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
@@ -15,17 +12,12 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
  * Opens `java.lang` in the test JVM so Gradle can define classes there when tests build projects in the same JVM.
  */
 fun Project.gradleLogic() {
-    val bytecode = catalog.version("gradle-jvm")
+    bytecode(catalog.version("gradle-jvm"))
 
     configure<KotlinJvmProjectExtension> {
         compilerOptions {
-            jvmTarget.set(JvmTarget.fromTarget(bytecode))
             apiVersion.set(KotlinVersion.fromVersion(catalog.version("gradle-kotlin")))
         }
-    }
-
-    tasks.withType<JavaCompile>().configureEach {
-        options.release.set(bytecode.toInt())
     }
 
     dependencies {

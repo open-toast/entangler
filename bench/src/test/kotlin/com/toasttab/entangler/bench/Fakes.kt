@@ -1,9 +1,15 @@
 package com.toasttab.entangler.bench
 
+import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
+import com.toasttab.entangler.client.Worker
+import com.toasttab.entangler.client.refusal
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.Collections
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -77,18 +83,56 @@ internal class FakeExchange : Exchange {
     }
 }
 
-internal class FakeWorker {
-    val home: Path = Files.createTempDirectory("bench").toRealPath()
+internal class FakeTime : Time {
+    private val now = AtomicLong()
+    val pauses: MutableList<Duration> = Collections.synchronizedList(mutableListOf())
+    var paused: (Duration) -> Unit = {}
+
+    override fun nanos(): Long =
+        now.get()
+
+    override fun pause(time: Duration) {
+        if (time.isPositive) {
+            pauses += time
+            pass(time)
+            paused(time)
+        }
+    }
+
+    fun pass(time: Duration) {
+        now.addAndGet(time.toNanos())
+    }
+}
+
+internal class FakeWorker(
+    val home: Path
+) {
     val checked: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
     val ran: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
     val inputs: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val posted: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val exchange = FakeExchange()
+    val time = FakeTime()
     var started = 0
+    var telling = true
+    var checkTakes: Duration = Duration.ofMillis(10)
+
+    @Volatile
     var status = STATUS
     var answer: (path: String, content: String) -> String = { _, _ -> reply(analysis("detekt"), analysis("spotless")) }
     var runs: (List<String>) -> Ran = ::machine
-    val client = Client(home, ::ask, { started++ }, ::run, { _, body -> posted += body }, { exchange })
+    val client =
+        Client(
+            installation = Installation(home),
+            time = time,
+            ask = ::ask,
+            start = { started++ },
+            requireTelling = ::requireTelling,
+            eventsOf = Worker(Installation(home))::eventsOf,
+            runner = ::run,
+            http = { _, body -> posted += body },
+            connect = { exchange },
+        )
 
     init {
         home.resolve("var/log").createDirectories().resolve("events.jsonl").writeText("")
@@ -102,6 +146,25 @@ internal class FakeWorker {
         return worktree
     }
 
+    fun inStep(sessions: Int, each: Duration, mark: String) {
+        val together = CyclicBarrier(sessions) { time.pass(each) }
+        val answering = answer
+        checkTakes = Duration.ZERO
+        answer = { path, content ->
+            if (mark in content) {
+                together.await()
+            }
+            answering(path, content)
+        }
+    }
+
+    private fun requireTelling() {
+        started++
+        if (!telling) {
+            throw refusal("the worker's mode is 'off': run `bin/entangle mode on` first")
+        }
+    }
+
     private fun ask(request: String): String {
         if (request.startsWith("CMD status")) {
             return status
@@ -111,7 +174,9 @@ internal class FakeWorker {
         val content = request.substringAfter("\n")
         check(header[1].toInt() == content.toByteArray().size) { "the request's length is not its content's" }
         checked += header[2] to content
-        return answer(header[2], content)
+        val reply = answer(header[2], content)
+        time.pass(checkTakes)
+        return reply
     }
 
     private fun run(command: List<String>, directory: Path?, input: String): Ran {

@@ -58,6 +58,7 @@ class DetektSource(
 /**
  * The results of running detekt on one file.
  *
+ * @property issues unsuppressed findings that rules report as errors
  * @property errors the file's syntax error or all its compiler errors. With type resolution enabled, detekt returns no issues if
  *     it finds any of these errors.
  * @property reused whether an earlier request built the setup
@@ -73,8 +74,6 @@ data class DetektIssue(
     val message: String,
     val line: Int,
     val column: Int,
-    val severity: String,
-    val suppressed: Boolean,
 )
 
 /**

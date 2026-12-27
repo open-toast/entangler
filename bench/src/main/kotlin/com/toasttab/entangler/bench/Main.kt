@@ -24,8 +24,7 @@ internal fun bench(client: Client, input: () -> Sequence<String>): CliktCommand 
         JfrTree(input),
         Load(client),
         Locks(input),
-        Pulse { true },
-        Rules(client),
+        Rules(client, ALONE_SECONDS),
         Threads(client),
     )
 
@@ -36,3 +35,5 @@ private class Bench : CliktCommand(name = "bench") {
     override fun run() =
         Unit
 }
+
+private const val ALONE_SECONDS = 1.0

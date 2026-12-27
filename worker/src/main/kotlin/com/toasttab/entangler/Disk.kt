@@ -17,7 +17,8 @@ import kotlin.io.path.listDirectoryEntries
 
 internal class Disk(
     fresh: Duration,
-    unused: Duration
+    unused: Duration,
+    now: () -> Duration
 ) {
     private class Read<V>(
         val stamp: String,
@@ -25,12 +26,12 @@ internal class Disk(
     )
 
     private val stamps = Fresh<Path, String>(fresh)
-    private val listings = Caffeine.newBuilder().expireAfterAccess(unused).build<Path, Read<List<Path>>>()
-    private val hashes = Caffeine.newBuilder().expireAfterAccess(unused).build<Path, Read<String>>()
-    private val texts = Caffeine.newBuilder().expireAfterAccess(unused).build<Path, Read<String>>()
+    private val listings = kept<List<Path>>(unused, now)
+    private val hashes = kept<String>(unused, now)
+    private val texts = kept<String>(unused, now)
 
     fun stamp(files: List<Path?>): String =
-        files.joinToString("|") { if (it == null) MISSING else stamps.get(it, ::stampOf) }
+        files.joinToString("|", transform = ::stamp)
 
     fun stamp(file: Path?): String =
         if (file == null) MISSING else stamps.get(file, ::stampOf)
@@ -55,6 +56,9 @@ internal class Disk(
             if (directory.isDirectory()) directory.listDirectoryEntries("*.jar").sorted() else emptyList()
         }
 
+    private fun <V : Any> kept(unused: Duration, now: () -> Duration): Cache<Path, Read<V>> =
+        Caffeine.newBuilder().expireAfterAccess(unused).ticker { now().toNanos() }.build()
+
     private fun <V : Any> remembered(known: Cache<Path, Read<V>>, file: Path, stamp: String, read: () -> V): V {
         known.getIfPresent(file)?.takeIf { it.stamp == stamp }?.let { return it.value }
         return read().also { known.put(file, Read(stamp, it)) }
@@ -73,7 +77,10 @@ internal class Disk(
 private const val MISSING = "-"
 
 internal fun sha256(text: String): String =
-    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+    sha256(text.toByteArray())
+
+internal fun sha256(bytes: ByteArray): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 internal fun sha256(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")

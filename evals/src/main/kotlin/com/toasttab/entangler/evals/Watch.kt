@@ -1,12 +1,11 @@
 package com.toasttab.entangler.evals
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
-import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.fixed
 import com.toasttab.entangler.client.items
+import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
@@ -14,9 +13,8 @@ import kotlin.io.path.exists
 import kotlin.io.path.readLines
 
 internal class Watch(
-    private val machine: Machine
-) : CliktCommand(name = "watch") {
-    private val project by option(help = "The project file").path().required()
+    machine: Machine
+) : ProjectCommand(machine, "watch") {
     private val brief by option(help = "Print only the first line and the marked commands").flag()
 
     override fun help(context: Context): String =
@@ -31,7 +29,7 @@ internal class Watch(
         """.trimIndent()
 
     override fun run() {
-        val project = ProjectFile(project, machine.home)
+        val project = project()
         echo(standing(project, machine.load()))
         val listing = processes(machine)
         val children = listing.groupBy { it.parent }
@@ -81,11 +79,11 @@ internal fun notes(project: ProjectFile, home: String, worktree: String, text: S
 
 internal fun standing(project: ProjectFile, load: Double): String {
     val log = project.variable.resolve("steps.log")
-    val last = if (log.exists()) log.readLines().lastOrNull()?.trim()?.split(Regex("\\s+")) else null
+    val last = if (log.exists()) log.readLines().lastOrNull()?.let { StepNote.parse(it) } else null
     val rows = records(project.results)
-    val step = if (last == null) "not started" else "step ${last[STEP]} ${last[ARM]} ${last[TASK]} (${last[EDGE]})"
+    val step = if (last == null) "not started" else "step ${last.step} ${last.arm} ${last.task} (${last.edge})"
     val graded = if (project.grades.exists()) project.grades.readLines().size else 0
-    return "$step: ${rows.size} sessions recorded, $graded graded, load ${fixed(load, 1)}, ${dollars(spent(rows))} spent"
+    return "$step: ${rows.size} sessions recorded, $graded graded, load ${load.fixed(1)}, ${dollars(spent(rows))} spent"
 }
 
 private val FLAGS =
@@ -104,7 +102,3 @@ private val WRAPPER = Regex("-jar (\\S+)/gradle/wrapper/gradle-wrapper\\.jar")
 private val JAVA = Regex("^\\S*/java\\b")
 private const val LEAVES = 4
 private const val SHOWN = 150
-private const val STEP = 2
-private const val ARM = 3
-private const val EDGE = 4
-private const val TASK = 5

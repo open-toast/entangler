@@ -5,7 +5,10 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
 private val SAMPLE =
@@ -58,6 +61,12 @@ private fun FakeWorker.sampling(): FakeWorker {
 }
 
 class ThreadsTest {
+    @TempDir
+    lateinit var temporary: Path
+
+    private fun fake(): FakeWorker =
+        FakeWorker(Files.createTempDirectory(temporary.toRealPath(), "bench"))
+
     @Test
     fun `counts self samples by thread type and skips waiting frames`() {
         assertThat(threadsReport(SAMPLE.lines())).containsExactlyElementsIn(REPORT.lines()).inOrder()
@@ -70,23 +79,25 @@ class ThreadsTest {
 
     @Test
     fun `samples the worker for the requested duration in the given file`() {
-        val fake = FakeWorker().sampling()
+        val fake = fake().sampling()
         val kept = fake.home.resolve("kept.txt")
 
         val result = Threads(fake.client).test(listOf("--seconds", "2", "--keep", kept.toString()))
 
         assertThat(result.stdout).isEqualTo(REPORT + "\n")
         assertThat(fake.ran).containsExactly(listOf("sample", "4242", "2", "1", "-file", kept.toString()))
+        assertThat(kept.exists()).isTrue()
     }
 
     @Test
-    fun `samples for five seconds in a temporary file by default`() {
-        val fake = FakeWorker().sampling()
+    fun `samples for 5 seconds and deletes the temporary file unless the sample is kept`() {
+        val fake = fake().sampling()
 
         val result = Threads(fake.client).test(emptyList<String>())
 
         assertThat(result.stdout).isEqualTo(REPORT + "\n")
         assertThat(fake.ran.single().take(5)).containsExactly("sample", "4242", "5", "1", "-file").inOrder()
         assertThat(fake.ran.single().last()).endsWith("/sample.txt")
+        assertThat(Path.of(fake.ran.single().last()).parent.exists()).isFalse()
     }
 }

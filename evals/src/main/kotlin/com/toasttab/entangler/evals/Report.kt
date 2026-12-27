@@ -6,7 +6,12 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.fixed
 import com.toasttab.entangler.client.has
+import com.toasttab.entangler.client.need
+import com.toasttab.entangler.client.number
+import com.toasttab.entangler.client.refusal
+import com.toasttab.entangler.client.table
 import kotlinx.serialization.json.JsonObject
 import kotlin.io.path.exists
 
@@ -37,13 +42,13 @@ internal fun report(rows: List<JsonObject>): String {
                 cell.task,
                 "${cell.harness}, ${cell.model}",
                 cell.arm,
-                fixed(middle(group, "seconds"), 0) + " s",
+                middle(group, "seconds").fixed(0) + " s",
                 dollars(cost(group)),
-                fixed(middle(group, "gradle_runs"), 0),
-                fixed(middle(group, "gradle_seconds"), 0) + " s",
+                middle(group, "gradle_runs").fixed(0),
+                middle(group, "gradle_seconds").fixed(0) + " s",
                 "${group.count { it.has("check_passes") }} of ${group.size}",
                 "${group.count { it.has("accepted") }} of ${group.size}",
-                fixed(middle(group, "tests_added"), 0),
+                middle(group, "tests_added").fixed(0),
                 group.size,
             )
         }
@@ -54,13 +59,13 @@ internal fun report(rows: List<JsonObject>): String {
                 listOf(
                     cell.task,
                     "${cell.harness}, ${cell.model}",
-                    "${fixed(middle(group, "seconds"), 0)} / ${fixed(middle(other, "seconds"), 0)} s",
+                    "${middle(group, "seconds").fixed(0)} / ${middle(other, "seconds").fixed(0)} s",
                     "${dollars(cost(group))} / ${dollars(cost(other))}",
-                    "${fixed(middle(group, "gradle_seconds"), 0)} / ${fixed(middle(other, "gradle_seconds"), 0)} s",
-                    fixed(inside("hook_seconds"), 1) + " s",
-                    "${fixed(inside("analyses"), 0)} (${fixed(inside("analyses_cached"), 0)})",
-                    fixed(inside("findings_told"), 0),
-                    fixed(inside("stops_held"), 0),
+                    "${middle(group, "gradle_seconds").fixed(0)} / ${middle(other, "gradle_seconds").fixed(0)} s",
+                    inside("hook_seconds").fixed(1) + " s",
+                    "${inside("analyses").fixed(0)} (${inside("analyses_cached").fixed(0)})",
+                    inside("findings_told").fixed(0),
+                    inside("stops_held").fixed(0),
                 )
             }
         }
@@ -74,9 +79,9 @@ internal fun report(rows: List<JsonObject>): String {
                 listOf(
                     level.second,
                     level.third,
-                    fixed(groups.sumOf { middle(it, "seconds") }, 0) + " s",
+                    groups.sumOf { middle(it, "seconds") }.fixed(0) + " s",
                     dollars(groups.mapNotNull { cost(it) }.sum()),
-                    fixed(groups.sumOf { middle(it, "gradle_seconds") }, 0) + " s",
+                    groups.sumOf { middle(it, "gradle_seconds") }.fixed(0) + " s",
                     "${every.count { it.has("check_passes") }} of ${every.size}",
                     "${every.count { it.has("accepted") }} of ${every.size}",
                 )
@@ -103,7 +108,7 @@ private fun middle(group: List<JsonObject>, key: String): Double =
 private fun cost(group: List<JsonObject>): Double? =
     group.map { it.number("cost_usd") }.takeIf { null !in it }?.let { median(it.filterNotNull()) }
 
-private val LEVELS = mapOf("easy" to 0, "simple" to 0, "medium" to 1, "complex" to 2, "heavy" to 3, "part" to 4)
+private val LEVELS = mapOf("easy" to 0, "medium" to 1, "heavy" to 2)
 private val EACH =
     listOf("Level", "Task", "Model", "Entangler", "Runtime", "Cost", "Gradle runs", "In Gradle", "`check` passes", "Hidden test passes") +
         listOf("Tests added", "Sessions")

@@ -99,7 +99,7 @@ class FrontsTest {
             onError = { _, failure -> throw failure },
         )
     private val directories = mutableListOf<Path>()
-    private val port by lazy { fronts.listenHttp(0) }
+    private val port by lazy { fronts.also { it.listenHttp(0) }.httpPort!! }
     private val socket by lazy { socketPath().also(fronts::listenUnix) }
 
     /** Use `/tmp` because a path under the test's temporary directory can be too long for a Unix socket address. */
@@ -108,6 +108,7 @@ class FrontsTest {
 
     @AfterEach
     fun remove() {
+        fronts.close()
         directories.forEach { it.toFile().deleteRecursively() }
     }
 
@@ -126,10 +127,10 @@ class FrontsTest {
         assertThat(fronts.httpPort).isNull()
         val listened = port
         assertThat(fronts.httpPort).isEqualTo(listened)
-        val second = Fronts(HARNESSES, { Answer() }, { DONE }, { _, _ -> TIMINGS }) { _, failure -> throw failure }
-
-        assertThrows<BindException> { second.listenHttp(port) }
-        assertThat(second.httpPort).isNull()
+        Fronts(HARNESSES, { Answer() }, { DONE }, { _, _ -> TIMINGS }) { _, failure -> throw failure }.use { second ->
+            assertThrows<BindException> { second.listenHttp(port) }
+            assertThat(second.httpPort).isNull()
+        }
     }
 
     @Test
@@ -204,9 +205,10 @@ class FrontsTest {
     @Test
     fun `returns an empty reply when a hook fails`() {
         val failures = CopyOnWriteArrayList<String>()
-        val failing = Fronts(HARNESSES, { error("broken") }, { "" }, { _, _ -> "" }) { what, _ -> failures += what }
+        Fronts(HARNESSES, { error("broken") }, { "" }, { _, _ -> "" }) { what, _ -> failures += what }.use { failing ->
+            assertThat(ask(socketPath().also(failing::listenUnix), "HOOK poster\n$EVENT")).isEqualTo(NOTHING)
+        }
 
-        assertThat(ask(socketPath().also(failing::listenUnix), "HOOK poster\n$EVENT")).isEqualTo(NOTHING)
         assertThat(failures).containsExactly("hook")
     }
 

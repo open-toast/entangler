@@ -1,0 +1,148 @@
+package com.toasttab.entangler.workspace
+
+import com.toasttab.entangler.bool
+import com.toasttab.entangler.list
+import com.toasttab.entangler.lists
+import com.toasttab.entangler.long
+import com.toasttab.entangler.obj
+import com.toasttab.entangler.str
+import com.toasttab.entangler.strings
+import kotlinx.serialization.json.JsonObject
+import java.time.Instant
+import java.util.Base64
+
+internal class WiringReader {
+    private val strings = HashMap<String, String>()
+    private val patterns = HashMap<Pair<List<String>, List<String>>, Patterns>()
+    private val sets = HashMap<List<String>, Set<String>>()
+
+    fun build(build: String, source: JsonObject): BuildModel {
+        val follows =
+            source.list("follows").filterIsInstance<JsonObject>().mapNotNull { follow ->
+                Follow(
+                    follow.str("tool") ?: return@mapNotNull null,
+                    follow.str("version").orEmpty(),
+                    follow.str("catalog").orEmpty(),
+                    follow.str("key").orEmpty()
+                )
+            }
+        val states =
+            source.obj("states")?.entries?.mapNotNull { (id, state) ->
+                (state as? JsonObject)?.let {
+                    id to
+                        StepState(Base64.getDecoder().decode(it.str("bytes").orEmpty()), it.strings("local"), it.strings("fetched"))
+                }
+            }.orEmpty().toMap()
+        return BuildModel(
+            follows,
+            states,
+            source.list("projects").filterIsInstance<JsonObject>().map {
+                project(build, it)
+            }
+        )
+    }
+
+    fun project(build: String, source: JsonObject): ProjectWiring =
+        ProjectWiring(
+            build = build,
+            path = source.str("path").orEmpty(),
+            dir = shared(source.str("dir").orEmpty()),
+            script = source.str("script"),
+            scriptHash = source.str("scriptHash") ?: NO_SCRIPT,
+            sets = if ("sets" in source) shared(source.strings("sets")) else null,
+            synced = Instant.ofEpochMilli(source.long("synced") ?: 0),
+            included = source.strings("included"),
+            detekt = source.obj("detekt")?.let(::detekt),
+            lint = source.obj("lint")?.let(::lint),
+            spotless = source.obj("spotless")?.let(::spotless),
+            buf = source.obj("buf")?.let(::buf),
+            offers = source.lists("offers"),
+            classes = source.strings("classes"),
+            tasks = source.obj("tasks")?.let { tasks -> tasks.keys.associate { shared(it) to sharedSet(tasks.strings(it)) } }.orEmpty(),
+            umbrellas = sharedSet(source.strings("umbrellas")),
+        )
+
+    private fun detekt(source: JsonObject): DetektWiring =
+        DetektWiring(
+            version = source.str("version"),
+            plugins = shared(source.strings("plugins")),
+            tasks =
+            source.list("tasks").filterIsInstance<JsonObject>().map { task ->
+                DetektTask(
+                    name = shared(task.str("name").orEmpty()),
+                    typed = task.bool("typed"),
+                    checked = task.bool("checked"),
+                    configs = shared(task.strings("configs")),
+                    baseline = task.str("baseline")?.let(::shared),
+                    buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
+                    jvmTarget = task.str("jvmTarget")?.let(::shared),
+                    sources = trees(task, "sources"),
+                    patterns = patterns(task),
+                )
+            },
+        )
+
+    private fun lint(source: JsonObject): LintWiring =
+        LintWiring(
+            agp = source.str("agp")?.let(::shared),
+            version = source.str("version")?.let(::shared),
+            checks = shared(source.strings("checks")),
+            config = source.str("config")?.let(::shared),
+            baseline = source.str("baseline")?.let(::shared),
+            models = source.strings("models"),
+            libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
+            variants = source.obj("variants")?.let { reported -> reported.keys.associateWith { shared(reported.strings(it)) } }.orEmpty(),
+            groovy = shared(source.strings("groovy")),
+        )
+
+    private fun spotless(source: JsonObject): SpotlessWiring =
+        SpotlessWiring(
+            lib = shared(source.strings("lib")),
+            formats =
+            source.list("formats").filterIsInstance<JsonObject>().map { format ->
+                SpotlessFormat(
+                    name = shared(format.str("name").orEmpty()),
+                    ending = shared(format.str("ending").orEmpty()),
+                    encoding = shared(format.str("encoding").orEmpty()),
+                    targets = trees(format, "targets"),
+                    excluded = trees(format, "excluded"),
+                    steps = format.list("steps").filterIsInstance<JsonObject>().map {
+                        SpotlessStep(shared(it.str("name").orEmpty()), shared(it.str("state").orEmpty()))
+                    },
+                    unable = format.str("unable"),
+                )
+            },
+        )
+
+    private fun buf(source: JsonObject): BufWiring =
+        BufWiring(
+            dir = shared(source.str("dir").orEmpty()),
+            exe = source.str("exe"),
+            config = source.str("config"),
+            configHash = source.str("configHash"),
+            formats = source.bool("format"),
+            workspaceFile = source.bool("workspaceFile"),
+            modules = source.list("modules").filterIsInstance<JsonObject>().map {
+                BufModule(shared(it.str("dir").orEmpty()), shared(it.str("name").orEmpty()), it.bool("linted"))
+            },
+            workspace = source.str("workspace"),
+            unable = source.str("unable"),
+        )
+
+    private fun trees(source: JsonObject, key: String): List<Tree> =
+        source.list(key).filterIsInstance<JsonObject>().map { Tree(shared(it.str("path").orEmpty()), patterns(it)) }
+
+    private fun patterns(source: JsonObject): Patterns =
+        patterns.getOrPut(source.strings("includes") to source.strings("excludes")) {
+            Patterns(source.strings("includes"), source.strings("excludes"))
+        }
+
+    private fun shared(text: String): String =
+        strings.getOrPut(text) { text }
+
+    private fun shared(texts: List<String>): List<String> =
+        texts.map(::shared)
+
+    private fun sharedSet(names: List<String>): Set<String> =
+        sets.getOrPut(names.sorted()) { names.mapTo(mutableSetOf(), ::shared) }
+}

@@ -13,6 +13,8 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
+private const val SOURCE = "app/src/main/kotlin/A.kt"
+private val SYNC_LIMIT = Duration.ofMinutes(2)
 private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
 private const val STATE = """{"bytes": "AAEC", "local": [], "fetched": ["$FETCHED_LIB"]}"""
 private const val FORMATTED_ROOT =
@@ -68,12 +70,13 @@ class WiringsTest {
 
         assertThat(synced.agp(wirings)).isEqualTo("9.5.1")
         assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
-        Thread.sleep(300)
+        assertThat(wirings.underWay()).isEqualTo(0)
         assertThat(synced.runs(synced.main)).isEqualTo(1)
 
-        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
-        synced.await(2)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
 
+        assertThat(synced.models()).hasSize(2)
         assertThat(synced.agp(synced.wirings())).isEqualTo("9.6.0")
         assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
@@ -101,56 +104,57 @@ class WiringsTest {
         val synced = SyncedRepository()
         val wirings = synced.wirings()
         val script = synced.main.resolve("app/build.gradle")
-        val source = "app/src/main/kotlin/A.kt"
         wirings.sync(synced.worktree)
 
         script.writeText("// changed once\n")
-        wirings.need(synced.worktree, source)
-        await { synced.runs(synced.main) == 2 && wirings.of(synced.worktree).outdated(source, "app").isEmpty() }
-        wirings.need(synced.worktree, source)
-        Thread.sleep(300)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+        wirings.need(synced.worktree, SOURCE)
+        assertThat(wirings.underWay()).isEqualTo(0)
         assertThat(synced.runs(synced.main)).isEqualTo(2)
 
         script.writeText("// changed twice\n")
-        wirings.need(synced.worktree, source)
-        await { synced.runs(synced.main) == 3 }
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        assertThat(synced.runs(synced.main)).isEqualTo(3)
     }
 
     @Test
     fun `caches sync errors until inputs change and skips the online retry`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()
-        val source = "app/src/main/kotlin/A.kt"
         synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
 
         assertThat(wirings.sync(synced.worktree)).startsWith(".: Gradle exit 1, see ")
-        wirings.need(synced.worktree, source)
-        await { wirings.failure(synced.worktree, source) != null }
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
 
-        assertThat(wirings.failure(synced.worktree, source)).isEqualTo("A problem occurred configuring project ':app'.\n> Not allowed here")
+        assertThat(wirings.failure(synced.worktree, SOURCE)).isEqualTo("A problem occurred configuring project ':app'.\n> Not allowed here")
         assertThat(synced.runs(synced.main)).isEqualTo(2)
         assertThat(synced.home.logs.resolve("sync.log").readText()).contains("> Not allowed here")
         synced.main.resolve("app/build.gradle").writeText("// allowed\n")
-        assertThat(wirings.failure(synced.worktree, source)).isNull()
+        assertThat(wirings.failure(synced.worktree, SOURCE)).isNull()
     }
 
     @Test
     fun `waits for the file's build to finish syncing and returns immediately if no sync is running`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()
-        val source = "app/src/main/kotlin/A.kt"
+        val go = synced.base.resolve("go")
         wirings.sync(synced.worktree)
-        assertThat(wirings.settle(synced.worktree, source, Duration.ofSeconds(20))).isFalse()
+        assertThat(wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)).isFalse()
 
-        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN.replace("echo run", "sleep 0.3; echo run"))
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN.replace("echo run", "while [ ! -e \"$go\" ]; do sleep 0.05; done; echo run"))
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
-        wirings.need(synced.worktree, source)
+        wirings.need(synced.worktree, SOURCE)
 
-        assertThat(wirings.syncing(synced.worktree, source)).isNotNull()
-        assertThat(wirings.settle(synced.worktree, source, Duration.ofSeconds(20))).isTrue()
+        assertThat(wirings.syncing(synced.worktree, SOURCE)).isNotNull()
+        go.writeText("")
+        assertThat(wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)).isTrue()
         assertThat(synced.runs(synced.main)).isEqualTo(2)
-        assertThat(wirings.of(synced.worktree).outdated(source, "app")).isEmpty()
-        assertThat(wirings.syncing(synced.worktree, source)).isNull()
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+        assertThat(wirings.syncing(synced.worktree, SOURCE)).isNull()
     }
 
     @Test
@@ -160,12 +164,13 @@ class WiringsTest {
 
         assertThat(synced.agp(wirings)).isNull()
         assertThat(wirings.describe(synced.worktree)).containsExactly(".: not synced")
-        Thread.sleep(300)
+        assertThat(wirings.underWay()).isEqualTo(0)
         assertThat(synced.runs(synced.main)).isEqualTo(0)
 
-        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
-        synced.await(1)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
 
+        assertThat(synced.models()).hasSize(1)
         assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
         assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
@@ -298,8 +303,9 @@ class WiringsTest {
         assertThat(synced.models()).isEmpty()
 
         standIn(synced.main)
-        wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
-        synced.await(1)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        assertThat(synced.models()).hasSize(1)
         assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 
@@ -345,15 +351,16 @@ class WiringsTest {
             (1..16).map {
                 Thread.ofPlatform().start {
                     together.await()
-                    wirings.need(synced.worktree, "app/src/main/kotlin/A.kt")
+                    wirings.need(synced.worktree, SOURCE)
                 }
             }
 
         together.countDown()
         asking.forEach { it.join() }
-        synced.await(1)
-        Thread.sleep(300)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
 
+        assertThat(wirings.underWay()).isEqualTo(0)
+        assertThat(synced.models()).hasSize(1)
         assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 

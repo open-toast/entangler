@@ -56,8 +56,8 @@ internal class Updates(
             return null
         }
         return "entangler on main (${latest.take(
-            SHORT
-        )}) differs from this installation (${installed.take(SHORT)}). To update, run: $launcher update"
+            SHORT_COMMIT
+        )}) differs from this installation (${installed.take(SHORT_COMMIT)}). To update, run: $launcher update"
     }
 
     fun tell(session: String): String? =
@@ -101,4 +101,5 @@ internal fun mainCommit(checkout: Path): String? =
 
 private val COMMIT = Regex("[a-f0-9]{40}")
 private val REFRESH = Duration.ofHours(1)
-private const val SHORT = 7
+
+internal const val SHORT_COMMIT = 7

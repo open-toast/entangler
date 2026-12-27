@@ -3,8 +3,9 @@ package com.toasttab.entangler.client
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
+import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -20,10 +21,9 @@ fun copyTree(from: Path, to: Path, skipping: Set<String> = emptySet()) {
 }
 
 /** Deletes [directory] and its contents if it exists. */
+@OptIn(ExperimentalPathApi::class)
 fun deleteTree(directory: Path) {
-    if (directory.exists()) {
-        Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
-    }
+    directory.deleteRecursively()
 }
 
 /**

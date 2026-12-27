@@ -3,8 +3,6 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
-import com.toasttab.entangler.client.Installation
-import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.run
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,28 +31,20 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         """.trimIndent()
 
     override fun run() {
-        val installation = Installation.current()
-        val worker = Worker(installation)
-        val todo = Todo(installation)
-        val worktree = todo.prepare()
-        val path = worktree.resolve(Scratch.RELATIVE)
-        val testPath = worktree.resolve(TEST_RELATIVE)
-        worker.start()
-        todo.refuseChanged(worktree)
-        val checks = Checks(::println)
-        val comparison = GradleComparison(checks, worktree, { worker.launcher(*it.toTypedArray()) }, { gradle(worktree, it) })
-        try {
-            path.writeText(Scratch.TYPED_PROBLEMS)
-            testPath.parent.createDirectories()
-            testPath.writeText(Scratch.PROBLEMS.replace(Scratch.NAME, TEST_NAME))
-            comparison.analyzers()
-            testPath.deleteExisting()
-            comparison.format()
-        } finally {
-            path.deleteIfExists()
-            testPath.deleteIfExists()
-        }
-        throw ProgramResult(checks.finish())
+        val status =
+            withTodo(telling = false, scratch = listOf(Scratch.RELATIVE, TEST_RELATIVE)) { prepared ->
+                val worktree = prepared.worktree
+                val testPath = worktree.resolve(TEST_RELATIVE)
+                val launch = { words: List<String> -> prepared.worker.launcher(*words.toTypedArray()) }
+                val comparison = GradleComparison(prepared.checks, worktree, launch, { gradle(worktree, it) })
+                worktree.resolve(Scratch.RELATIVE).writeText(Scratch.TYPED_PROBLEMS)
+                testPath.parent.createDirectories()
+                testPath.writeText(Scratch.PROBLEMS.replace(Scratch.NAME, TEST_NAME))
+                comparison.analyzers()
+                testPath.deleteExisting()
+                comparison.format()
+            }
+        throw ProgramResult(status)
     }
 }
 
