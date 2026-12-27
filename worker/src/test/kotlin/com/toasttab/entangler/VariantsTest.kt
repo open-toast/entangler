@@ -65,14 +65,11 @@ class VariantsTest {
     }
 
     @Test
-    fun `uses a lint model no older than the build script and at most 20 minutes older than the usual model`() {
-        val sameBuild = Duration.ofMinutes(20).toMillis()
-
-        assertThat(current(WRITTEN, usual = WRITTEN + MINUTE, script = WRITTEN - MINUTE)).isTrue()
-        assertThat(current(WRITTEN, usual = WRITTEN - 60 * MINUTE, script = WRITTEN)).isTrue()
-        assertThat(current(WRITTEN, usual = WRITTEN + sameBuild, script = 0)).isTrue()
-        assertThat(current(WRITTEN, usual = WRITTEN + sameBuild + 1, script = 0)).isFalse()
-        assertThat(current(WRITTEN, usual = WRITTEN, script = WRITTEN + 1)).isFalse()
+    fun `uses a variant's lint model only if neither the build script nor build logic is newer`() {
+        assertThat(current(WRITTEN, script = WRITTEN - MINUTE, logic = WRITTEN - MINUTE)).isTrue()
+        assertThat(current(WRITTEN, script = WRITTEN, logic = 0)).isTrue()
+        assertThat(current(WRITTEN, script = WRITTEN + 1, logic = 0)).isFalse()
+        assertThat(current(WRITTEN, script = 0, logic = WRITTEN + 1)).isFalse()
     }
 
     @Test

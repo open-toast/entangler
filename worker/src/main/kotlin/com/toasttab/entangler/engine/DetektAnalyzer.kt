@@ -127,8 +127,8 @@ internal class DetektAnalyzer(
             .mapNotNull { variant -> host.models.of(worktree, usual.module, sources, variant)?.let { variant to it } }
             .distinctBy { (_, classpath) -> classpath.origin }
             .filter { (_, classpath) ->
-                current(classpath.written, usual.written, script) &&
-                    names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages)
+                names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages) &&
+                    current(classpath.written, script, host.wirings.logicWritten(worktree, owner.build))
             }
     }
 
