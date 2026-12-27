@@ -49,7 +49,6 @@ internal fun ProjectReader.lint(): Lint? {
         }
     val variants = variants(usual)
     val kinds = kinds(variants)
-    val unread = kinds.filter { kind -> lintTypes.keys.none { it.contains(kind, ignoreCase = true) } }
     val dsl = dsl()
     val directories = models.sortedWith(compareBy({ it.unusual }, { it.kind }, { it.task })).map { it.directory }.distinct()
     return Lint(
@@ -61,7 +60,6 @@ internal fun ProjectReader.lint(): Lint? {
             "baseline" to setting(dsl, "baseline"),
             "models" to directories,
             "libraries" to libraries(variants, kinds, directories),
-            "unread" to unread,
             "groovy" to GROOVY
         ),
         usual

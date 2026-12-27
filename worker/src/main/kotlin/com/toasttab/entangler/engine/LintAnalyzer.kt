@@ -7,7 +7,6 @@ import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
 import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.isValues
-import com.toasttab.entangler.workspace.sourceSet
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
@@ -74,10 +73,6 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
-        val unread = sourceSet(target.relPath, owner.dir)?.let { set -> lint.unread.any(set::startsWith) } == true
-        if (kind == Kind.KOTLIN && unread && !host.classpath(target) { return Plan.NotApplicable }.modeled) {
-            return Plan.NotApplicable
-        }
         val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
         val checks =
