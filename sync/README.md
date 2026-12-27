@@ -5,7 +5,7 @@ A sync asks Gradle which analyzers cover which files and with which inputs. The 
 ## What a sync does
 
 1. Find each tracked settings script in a checkout with a root `gradlew`. Leave nested builds with their own wrapper alone.
-2. Run that wrapper for each build, first offline and again online if that fails for want of something offline. Up to three builds are synced at once.
+2. Run that wrapper for each build, first offline and again online if that fails for want of something offline. One build is synced at a time: Gradle uses every core to configure a build, so syncs side by side each take as much longer.
 3. Apply `model.init.gradle`, which registers `entanglerModel` in every project to report its analyzer wiring.
 4. Store the model in `var/sync/<repository>/<build>/<logic>.json`.
 
@@ -15,7 +15,7 @@ The wrapper is invoked as:
 ./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel \
   -Dentangler.classpath=<entangler>/build/dist/sync/sync.jar \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
-  --no-scan --max-workers=<n> --console=plain -q --offline
+  --no-scan --console=plain -q --offline
 ```
 
 The tasks resolve Spotless's dependencies and buf's executable and configuration, without compiling project sources. Configuring the build can compile an out-of-date included build. Each attempt has a 20-minute limit.
