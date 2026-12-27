@@ -4,7 +4,7 @@ Real agent sessions do coding tasks on the [to-do app](../regression/todo), once
 
 For the same comparison in a large project of your own, see [project](project/README.md).
 
-Sessions cost model usage. `run.py` stops before a session once `--cap` dollars (default 1000) are recorded in the results file.
+Sessions cost model usage. `run` stops before a session once `--cap` dollars (default 1000) are recorded in the results file.
 
 ## What a session gets
 
@@ -33,13 +33,18 @@ The levels are sized by cost. On the largest models a session without entangler 
 
 ## Running
 
-Install entangler first, and set `ANDROID_HOME`.
+Install entangler first, and set `ANDROID_HOME`. The `evals` module is the program. Install it once and run it from anywhere in the checkout, on JDK 21 or later:
 
 ```sh
-python3 evals/run.py --harness claude --model <model>...
-python3 evals/run.py --harness codex --model <model>... --command <codex's own executable>
-python3 evals/report.py
+./gradlew :evals:installDist
+evals/build/install/evals/bin/evals run --harness claude --model <model>...
+evals/build/install/evals/bin/evals run --harness codex --model <model>... --command <codex's own executable>
+evals/build/install/evals/bin/evals report
 ```
+
+Or run a command through Gradle: `./gradlew -q :evals:run --args="report"`. `--help` on a command describes it.
+
+`report` takes another results file as its argument.
 
 | Option | Meaning |
 |---|---|
@@ -51,6 +56,7 @@ python3 evals/report.py
 | `--command <executable>` | The harness's own executable. A wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` would put the session back in a real home, and the run stops when it sees that |
 | `--timeout 2700` | Seconds before a session is ended |
 | `--session-cap 15` | Dollars one Claude Code session may spend |
+| `--no-goal` | Give Claude Code the prompt as it is, not under `/goal` |
 
 Results go to `evals/var/results.jsonl`, one line a session, and each session's transcript and workspace stay under `evals/var/runs`.
 
@@ -64,5 +70,15 @@ Results go to `evals/var/results.jsonl`, one line a session, and each session's 
 | `check` passes | `./gradlew check` on the workspace after the session |
 | Hidden test passes | The task's acceptance test against what the agent wrote |
 | Tests added | `@Test` functions the session added |
+
+## Sources
+
+| File | What it holds |
+|---|---|
+| `Run.kt`, `Report.kt` | The two commands, the template and the grading of a session's copy |
+| `Sessions.kt`, `Usage.kt` | A session's home and command line, and its tokens, cost and shell commands from what the harness printed |
+| `Machine.kt` | The clock, the load and every process the commands start, which tests replace |
+| `Rows.kt`, `Format.kt`, `Places.kt` | Results files, number formats and tables, and where the checkout's files are |
+| `Project*.kt`, `Homes.kt`, `Steps.kt`, `Stop.kt`, `Watch.kt`, `Listing.kt` | The [project](project/README.md) commands |
 
 A Codex session in the `on` arm copies the trust that the named home already records for entangler's hooks into the session's own home, because Codex runs no hook it was not told to trust.

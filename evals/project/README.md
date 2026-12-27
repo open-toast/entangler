@@ -20,8 +20,10 @@ The closing text states the bar, for example that the work must pass detekt with
 1. Install entangler and sync it with the project.
 2. Give each stream (one harness and model) its own checkout of the project at the same commit, built once so Gradle's outputs are warm.
 3. Copy [project.example.json](project.example.json) and [tasks.example.json](tasks.example.json) somewhere outside this repository and fill them in.
-4. Run `python3 evals/project/homes.py --project <project.json>` to give each stream its own Gradle user home.
-5. Check that the unchanged commit passes: `python3 evals/project/run.py --project <project.json> --stream <name> --grade-only`, one stream at a time.
+4. Run `evals project homes --project <project.json>` to give each stream its own Gradle user home.
+5. Check that the unchanged commit passes: `evals project run --project <project.json> --stream <name> --grade-only`, one stream at a time.
+
+`evals` is `evals/build/install/evals/bin/evals`, which `./gradlew :evals:installDist` makes. `--help` on a command describes it.
 
 ### Project file
 
@@ -55,22 +57,22 @@ The closing text states the bar, for example that the work must pass detekt with
 ## Running
 
 ```sh
-python3 evals/project/steps.py --project <project.json>
-python3 evals/project/watch.py --project <project.json> --brief
-python3 evals/project/report.py --project <project.json>
+evals project steps --project <project.json>
+evals project watch --project <project.json> --brief
+evals project report --project <project.json>
 ```
 
-`steps.py` goes breadth first: a task without entangler on every stream at once, then the same task with it, then the next task. `--first` and `--last` pick a range of steps.
+`steps` goes breadth first: a task without entangler on every stream at once, then the same task with it, then the next task. `--first` and `--last` pick a range of steps.
 
 A step's sessions run side by side. Grading starts when the last of them has ended, and the next step when grading has. Nothing else should use Gradle on the machine while a step's sessions run: the report compares steps by the load their own sessions make.
 
-To stop a matrix, run `python3 evals/project/stop.py --project <project.json>`. Ending `steps.py` alone leaves its agent sessions running in the checkouts, where they would overlap the next run's sessions.
+To stop a matrix, run `evals project stop --project <project.json>`. Ending `steps` alone leaves its agent sessions running in the checkouts, where they would overlap the next run's sessions.
 
 Run it outside any sandbox. A Gradle daemon started inside one cannot be used by another checkout's build, which then fails within a second.
 
 ## Keeping sessions representative
 
-`watch.py` lists what each live session is running and marks a command that:
+`watch` lists what each live session is running and marks a command that:
 
 - searches or lists the Gradle user home
 - touches a lint or detekt baseline

@@ -197,5 +197,5 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
 - [evals](evals/README.md): real agent sessions on coding tasks with and without entangler, graded and priced.
-- [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.
+- [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's. `client` is what it shares with the evals: the checkout's paths, a process runner and JSON accessors.
 - [buildSrc](buildSrc/README.md): how the build is set up.
