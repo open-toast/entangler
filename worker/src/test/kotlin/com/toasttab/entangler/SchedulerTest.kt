@@ -2,6 +2,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Analyzer
+import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.ResultCache
@@ -24,6 +25,8 @@ private const val WARM_UP_RUNS = 3
 
 private val RUN = Duration.ofMillis(2)
 private val LIMIT = Duration.ofMillis(50)
+
+private const val HOLDERS = 8
 
 private class Counting : Analyzer {
     val runs = AtomicInteger()
@@ -59,6 +62,8 @@ class SchedulerTest {
         clock.updateAndGet { it + RUN }
     }
 
+    private val keeping = Keeping()
+
     private fun scheduler(warmUpRuns: Int, onError: (String, Throwable) -> Unit): Scheduler =
         Scheduler(
             listOf(counting),
@@ -66,9 +71,25 @@ class SchedulerTest {
             warmUpRuns,
             stats,
             SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+            Holders(HOLDERS),
             clock::get,
             onError,
         )
+
+    private fun keeping(limit: Int): Scheduler =
+        Scheduler(
+            listOf(keeping),
+            ResultCache(10),
+            0,
+            stats,
+            SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+            Holders(limit),
+            clock::get,
+        ) { _, failure -> throw failure }
+
+    private fun ask(scheduler: Scheduler, holder: String?, module: String, name: String) {
+        scheduler.submit(target("class $name", "$module/$name.kt"), holder = holder).getValue("keeping").join()
+    }
 
     private fun target(content: String, relPath: String = "src/A.kt"): Target =
         Target(worktree, relPath, content)
@@ -83,6 +104,47 @@ class SchedulerTest {
         assertThat(counting.runs.get()).isEqualTo(1)
         assertThat(first.cached).isFalse()
         assertThat(second.cached).isTrue()
+    }
+
+    @Test
+    fun `releasing an agent session closes its compiler sessions unless another session holds them`() {
+        val scheduler = keeping(HOLDERS)
+        ask(scheduler, "one", "app", "A")
+        ask(scheduler, "one", "lib", "B")
+        ask(scheduler, "two", "app", "C")
+
+        val first = scheduler.released("one")
+        val again = scheduler.released("one")
+        val second = scheduler.released("two")
+
+        assertThat(listOf(first, again, second)).containsExactly(1, 0, 1).inOrder()
+        assertThat(keeping.closed).containsExactly("lib", "app").inOrder()
+        assertThat(scheduler.holding()).isEqualTo(0 to 0)
+    }
+
+    @Test
+    fun `over the limit, the session with the oldest last request releases its compiler sessions`() {
+        val scheduler = keeping(2)
+        ask(scheduler, "one", "app", "A")
+        ask(scheduler, "two", "lib", "B")
+        ask(scheduler, "one", "app", "C")
+
+        ask(scheduler, "three", "core", "D")
+
+        assertThat(keeping.closed).containsExactly("lib")
+        assertThat(scheduler.holding()).isEqualTo(2 to 1)
+        assertThat(keeping.kept()).isEqualTo("2 sessions")
+    }
+
+    @Test
+    fun `analysis without an agent session retains no compiler session`() {
+        val scheduler = keeping(1)
+
+        ask(scheduler, null, "app", "A")
+        ask(scheduler, "one", "lib", "B")
+
+        assertThat(scheduler.holding()).isEqualTo(1 to 0)
+        assertThat(keeping.closed).isEmpty()
     }
 
     @Test

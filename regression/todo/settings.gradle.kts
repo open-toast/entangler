@@ -18,3 +18,4 @@ rootProject.name = "todo"
 
 include("app")
 include("core")
+include("debugtools")

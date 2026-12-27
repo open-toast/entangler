@@ -92,7 +92,7 @@ internal fun linkedTo(main: Path): Worktree {
 internal class SyncedRepository {
     val base: Path = Files.createTempDirectory("wirings").toRealPath()
     val main: Path = base.resolve("repo").createDirectories()
-    val home = Home(base.resolve("tool"))
+    val home = homeAt(base.resolve("tool"))
     val worktree = Worktree(main, Repo(main))
 
     init {
@@ -129,7 +129,7 @@ internal class SyncedRepository {
     }
 
     fun wirings(): Wirings =
-        Wirings(home, Disk(Duration.ZERO, UNUSED, ::monotonic), Toolchain(home, Duration.ZERO) {}, Runnable::run) {}
+        Wirings(home, Disk(Duration.ZERO, UNUSED, ::monotonic), Toolchain(Duration.ZERO), Runnable::run) {}
 
     fun runs(root: Path): Int =
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0

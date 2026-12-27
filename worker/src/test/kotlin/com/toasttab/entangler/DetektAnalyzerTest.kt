@@ -6,21 +6,26 @@ import com.toasttab.entangler.engine.DetektAnalyzer
 import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.Plan
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 
-private fun app(configs: String): String =
-    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "detekt": {"version": "2.0.0", "plugins": [], "tasks": [
+private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
+private val CLI = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText("") }
+private const val RULE_JAR = "rules/build/libs/rules.jar"
+
+private fun app(configs: String, resolved: String = """"classpath": ["$CLI"]"""): String =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "detekt": {"version": "2.0.0", "plugins": [], $resolved, "tasks": [
         {"name": "detekt", "typed": false, "checked": true, "configs": [$configs], "sources": [{"path": "app/src/main/kotlin"}]}
     ]}}"""
 
 class DetektAnalyzerTest {
-    private fun plan(configs: String, present: List<String>): Plan {
-        val engine = SyncedEngine(ROOT_PROJECT, app(configs))
-        engine.host.home.tools.resolve("detekt-2.0.0").createDirectories()
+    private fun plan(configs: String, present: List<String>, resolved: String = """"classpath": ["$CLI"]"""): Plan {
+        val engine = SyncedEngine(ROOT_PROJECT, app(configs, resolved))
         present.forEach { engine.synced.main.resolve(it).also { file -> file.parent.createDirectories() }.writeText("") }
         val loaders = Loaders(DetektProtocol::class.java, "no bridge is asked for")
         return DetektAnalyzer(false, engine.host, loaders).plan(engine.target(SOURCE, "class A\n"))
@@ -36,6 +41,32 @@ class DetektAnalyzerTest {
         val both = listOf("config/detekt.yml", "config/more.yml")
 
         assertThat(plan(""""config/detekt.yml", "config/more.yml"""", both)).isInstanceOf(Plan.Run::class.java)
+    }
+
+    @Test
+    fun `runs detekt from build-resolved jars and rules from worktree builds or Gradle downloads`() {
+        val resolved = """"classpath": ["$CLI"], "pluginClasspath": ["$RULE_JAR", "$CLI"]"""
+
+        val built = plan("", listOf(RULE_JAR), resolved)
+        val unbuilt = plan("", emptyList(), resolved) as Plan.Skip
+
+        assertThat(built).isInstanceOf(Plan.Run::class.java)
+        assertThat(unbuilt.reason).isEqualTo("no worktree has built $RULE_JAR")
+    }
+
+    @Test
+    fun `explains why detekt was skipped if a resolved jar is missing or Gradle resolved none`() {
+        val gone = fetched.resolve("gone.jar")
+
+        val missing = plan("", emptyList(), """"classpath": ["$CLI", "$gone"]""") as Plan.Skip
+        val rules = plan("", emptyList(), """"classpath": ["$CLI"], "pluginClasspath": ["$gone"]""") as Plan.Skip
+        val unable = plan("", emptyList(), """"unable": "Could not find dev.detekt:detekt-cli:2.0.0."""") as Plan.Skip
+        val unreported = plan("", emptyList(), """"classpath": []""") as Plan.Skip
+
+        assertThat(missing.reason).isEqualTo("$gone is gone, a jar of detekt: sync again")
+        assertThat(rules.reason).isEqualTo("$gone is gone, a jar of detekt's rules: sync again")
+        assertThat(unable.reason).isEqualTo("Gradle could not resolve detekt's jars: Could not find dev.detekt:detekt-cli:2.0.0.")
+        assertThat(unreported.reason).isEqualTo("the build was synced before a sync reported detekt's jars: sync again")
     }
 
     @Test

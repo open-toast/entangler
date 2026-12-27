@@ -3,7 +3,57 @@
 directory=${0%/*}
 [ "$directory" != "$0" ] || directory=.
 home=$(cd "$directory/.." && pwd -P)
-socket="$home/var/run/worker.sock"
+# An installation is a distribution, with the worker's jars in lib beside this script's directory, or a source checkout, which
+# builds that distribution into build/install/worker and may name its port in var/port.
+if [ -f "$home/lib/worker.jar" ]; then
+    dist=$home
+    source=
+else
+    dist="$home/build/install/worker"
+    source=1
+fi
+case "${ENTANGLER_PORT:-}" in
+    '')
+        port=
+        if [ -n "$source" ] && [ -r "$home/var/port" ]; then
+            read -r port <"$home/var/port"
+        fi
+        case "$port" in
+            '' | *[!0-9]*) port=47912 ;;
+        esac
+        ;;
+    *[!0-9]*)
+        echo "entangler: ENTANGLER_PORT is not a port: $ENTANGLER_PORT" >&2
+        exit 2
+        ;;
+    *) port=$ENTANGLER_PORT ;;
+esac
+# The longest path a Unix socket can have on every system this runs on, in bytes.
+socket_limit=103
+
+fits() {
+    [ "${#1}" -le "$socket_limit" ]
+}
+
+# The socket and the lock go where only the person can read them. A directory whose name leaves the socket's no room gives way
+# to one under /tmp.
+runtime=${ENTANGLER_RUNTIME:-}
+if [ -z "$runtime" ]; then
+    user=
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        runtime="$XDG_RUNTIME_DIR/entangler/$port"
+    else
+        user=$(id -u)
+        temporary=${TMPDIR:-/tmp}
+        runtime="${temporary%/}/entangler-$user/$port"
+    fi
+    fits "$runtime/worker.sock" || runtime="/tmp/entangler-${user:-$(id -u)}/$port"
+fi
+socket="$runtime/worker.sock"
+if ! fits "$socket"; then
+    echo "entangler: a Unix socket's path can have $socket_limit bytes, and $socket has more. Name a shorter directory in ENTANGLER_RUNTIME." >&2
+    exit 1
+fi
 # Paths are sent after tabs, so that the worker takes one with a space in it as one word.
 tab=$(printf '\t')
 newline='
@@ -26,13 +76,38 @@ netcat() {
     return 1
 }
 
+# Where the worker's logs, caches and settings go: the platform's place for each, by the port, which tells installations apart.
+directories() {
+    case "$(uname -s)" in
+        Darwin)
+            logs="$HOME/Library/Logs/entangler/$port"
+            cache="$HOME/Library/Caches/entangler/$port"
+            config="$HOME/Library/Application Support/entangler/$port"
+            ;;
+        *)
+            logs="${XDG_STATE_HOME:-$HOME/.local/state}/entangler/$port"
+            cache="${XDG_CACHE_HOME:-$HOME/.cache}/entangler/$port"
+            config="${XDG_CONFIG_HOME:-$HOME/.config}/entangler/$port"
+            ;;
+    esac
+    logs=${ENTANGLER_LOGS:-$logs}
+    cache=${ENTANGLER_CACHE:-$cache}
+    config=${ENTANGLER_CONFIG:-$config}
+}
+
 start_worker() {
     netcat || return 1
-    if [ ! -f "$home/build/install/worker/lib/worker.jar" ]; then
+    if [ ! -f "$dist/lib/worker.jar" ]; then
         echo "entangler: not built yet. Run: $home/bin/entangle build" >&2
         return 1
     fi
-    mkdir -p "$home/var/run" "$home/var/log"
+    directories
+    (umask 077 && mkdir -p "$runtime") && mkdir -p "$logs" || return 1
+    out="$logs/worker.out"
+    # What the JVM prints is kept from growing without end: past 8 MB it is moved aside, in place of what was moved aside before.
+    if [ -f "$out" ] && [ "$(($(wc -c <"$out")))" -gt 8388608 ]; then
+        mv -f "$out" "$logs/worker.1.out"
+    fi
     java_bin=${ENTANGLER_JAVA:-}
     if [ -z "$java_bin" ]; then
         java_bin=java
@@ -64,11 +139,12 @@ start_worker() {
     # starts at a fixed 70%. The heap starts at its limit, because one that shrinks to fit stays that full and marks without
     # pause as well. The analysis API's caches hand their upkeep to the common pool, which otherwise wakes a thread per core.
     # No collection runs on a timer: each one ages the compiled code, and a worker that analyzes nothing for a while loses it.
-    DEFAULT_JVM_OPTS="-Xms2g -Xmx2g -XX:MaxMetaspaceSize=1g $marking -XX:-G1UseAdaptiveIHOP \
+    DEFAULT_JVM_OPTS="-Xms4g -Xmx4g -XX:MaxMetaspaceSize=1g $marking -XX:-G1UseAdaptiveIHOP \
         -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true $access"
-    GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
-        -cp "$home/build/install/worker/lib/*" com.toasttab.entangler.MainKt serve "$home" \
-        >>"$home/var/log/worker.out" 2>&1 </dev/null &
+    ENTANGLER_PORT="$port" ENTANGLER_LOGS="$logs" ENTANGLER_CACHE="$cache" ENTANGLER_RUNTIME="$runtime" ENTANGLER_CONFIG="$config" \
+        GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
+        -cp "$dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
+        >>"$out" 2>&1 </dev/null &
     worker=$!
     tries=0
     while [ "$tries" -lt 150 ]; do
@@ -80,7 +156,7 @@ start_worker() {
         tries=$((tries + 1))
         sleep 0.1
     done
-    echo "entangler: worker did not start; see $home/var/log/worker.out" >&2
+    echo "entangler: worker did not start; see $out" >&2
     return 1
 }
 
@@ -119,12 +195,24 @@ case "${1:-}" in
     stop)
         stop_worker
         ;;
+    where)
+        directories
+        printf 'port %s\nlogs %s\ncache %s\nruntime %s\nconfig %s\nsocket %s\n' "$port" "$logs" "$cache" "$runtime" "$config" "$socket"
+        ;;
+    mcp)
+        running || start_worker >/dev/null 2>&1
+        exec nc -U "$socket"
+        ;;
     build)
+        if [ -z "$source" ]; then
+            echo "entangler: this installation has no source to build. It is updated by installing a newer release in its place." >&2
+            exit 1
+        fi
         # A running worker loads classes from its jars as it goes, so the build goes beside them and is swapped in with the
         # worker stopped.
         running && was_running=1
         rm -rf "$home/build/install/worker.next"
-        (cd "$home" && ./gradlew -q :worker:installDist :tools:fetch -Pdist=build/install/worker.next) || exit 1
+        (cd "$home" && ./gradlew -q :worker:installDist -Pdist=build/install/worker.next) || exit 1
         stop_worker
         install="$home/build/install"
         mkdir -p "$install/worker"
@@ -133,11 +221,15 @@ case "${1:-}" in
         [ -z "${was_running:-}" ] || start_worker
         ;;
     update)
+        if [ -z "$source" ] || [ ! -e "$home/.git" ]; then
+            echo "entangler: this installation is not a git checkout. It is updated by installing a newer release in its place." >&2
+            exit 1
+        fi
         git -C "$home" pull --ff-only || exit 1
         "$0" build && "$0" start && "$0" reinstall
         ;;
     install)
-        if [ ! -f "$home/build/install/worker/lib/worker.jar" ]; then
+        if [ ! -f "$dist/lib/worker.jar" ]; then
             "$0" build || exit 1
         fi
         ask "CMD $*"

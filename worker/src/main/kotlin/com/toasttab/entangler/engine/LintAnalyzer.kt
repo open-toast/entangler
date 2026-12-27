@@ -4,13 +4,13 @@ import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.parseXml
+import com.toasttab.entangler.sha256
 import com.toasttab.entangler.workspace.CATALOG
 import com.toasttab.entangler.workspace.KOTLIN
 import com.toasttab.entangler.workspace.LINT
 import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
-import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.isResource
 import java.nio.file.Path
 import java.time.Duration
@@ -79,8 +79,11 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
-        val version = wiring.versionOf(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
-        val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
+        if (lint.classpath.isEmpty()) {
+            return Plan.Skip("tool", lint.unable?.let { "Gradle could not resolve lint's jars: $it" } ?: UNREPORTED)
+        }
+        val tool = host.jars(worktree, lint.classpath)
+        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of lint: sync again") }
         val checks =
             lint.checks.map { check ->
                 if (!check.endsWith(".jar")) {
@@ -94,8 +97,8 @@ internal class LintAnalyzer(
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
-        val toolClasspath = disk.jars(tool) + groovy + listOf(bridge)
-        val toolStamp = disk.stamp(listOf(tool, bridge) + groovy)
+        val toolClasspath = tool.files + groovy + listOf(bridge)
+        val toolStamp = sha256("${tool.stamp}|${disk.stamp(listOf(bridge) + groovy)}")
         val beside = if (kind == Kind.RESOURCE) resourcesBeside(worktree.root, target.relPath) else emptyList()
         val around = directoryConfigs(target) + listOfNotNull(CATALOG.takeIf { kind == Kind.SCRIPT })
         val runs =
@@ -106,9 +109,8 @@ internal class LintAnalyzer(
                 inputs to listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
             }
         val first = runs.first().first
-        return Plan.Run(runs.joinToString("+") { it.second }, Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}")) {
-            together(runs.map { analyze(it.first) })
-        }
+        val kept = Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}", runs.map { environment(it.first) })
+        return Plan.Run(runs.joinToString("+") { it.second }, kept) { together(runs.map { analyze(it.first) }) }
     }
 
     private fun together(verdicts: List<Verdict>): Verdict =
@@ -132,6 +134,12 @@ internal class LintAnalyzer(
     override fun trim(idle: Duration) {
         loaders.askCreated { it.trim(idle) }
         host.shadows.trim()
+    }
+
+    override fun release(environments: Collection<String>): Int {
+        val closed = loaders.askCreated { it.release(environments.toList()) }.sum()
+        environments.forEach(host.shadows::release)
+        return closed
     }
 
     override fun kept(): String =
@@ -322,6 +330,7 @@ private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", 
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
 private const val XML = ".xml"
+private const val UNREPORTED = "the build was synced before a sync reported lint's jars: sync again"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")
 

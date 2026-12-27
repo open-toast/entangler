@@ -2,7 +2,6 @@ package com.toasttab.entangler.evals
 
 import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
-import com.toasttab.entangler.client.hash
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,17 +36,14 @@ internal fun events(text: String): List<Timed> =
 internal fun Path.file(name: String, content: String): Path =
     resolve(name).also { it.parent.createDirectories() }.also { it.writeText(content) }
 
+private fun installation(at: Path, home: Path): Installation =
+    Installation(at, home.resolve("run/worker.sock"), home.resolve("logs/events.jsonl"), 47912)
+
 internal fun places(home: Path): Places {
     val checkout = home.resolve("checkout")
-    checkout.file("evals/tasks.json", """[{"id": "rename", "level": "easy", "accept": ["RenameAcceptanceTest"], "prompt": "Rename it."}]""")
     checkout.file("evals/rates.json", RATES)
-    checkout.file("evals/acceptance/RenameAcceptanceTest.kt", "class RenameAcceptanceTest")
-    checkout.file("regression/todo/settings.gradle.kts", "")
-    checkout.resolve("evals/var/template/.git").createDirectories()
-    checkout.file("evals/var/template.sha256", hash(checkout.resolve("regression/todo")))
-    home.resolve("Library/Android/sdk").createDirectories()
     home.file(".claude/settings.json", SETTINGS)
-    return Places(home.toString()) { Installation(checkout) }
+    return Places({ installation(home.resolve(".entangler"), home) }) { installation(checkout, home) }
 }
 
 internal fun project(directory: Path, more: String): ProjectFile {

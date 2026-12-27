@@ -67,6 +67,10 @@ class Places<P : Place>(
         return unused().filter { Duration.between(it.usedAt, time) > idle }.count { evict(it.place) }
     }
 
+    /** Disposes of unused places for [keys] and returns the number disposed of. */
+    fun release(keys: Collection<String>): Int =
+        keys.mapNotNull(places::get).count { it.users.get() == 0 && evict(it) }
+
     fun all(): Collection<P> =
         places.values
 

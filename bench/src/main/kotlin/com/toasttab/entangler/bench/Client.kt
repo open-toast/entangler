@@ -19,7 +19,6 @@ import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.readLines
-import kotlin.io.path.readText
 
 internal data class Analysis(
     val analyzer: String,
@@ -59,7 +58,7 @@ internal class Client(
 ) {
     val files: Path = installation.home.resolve("bench/todo-files.txt")
 
-    val hookUrl: URI by lazy { URI("http://127.0.0.1:${installation.port.readText().trim()}/hook/claude") }
+    val hookUrl: URI by lazy { URI("http://127.0.0.1:${installation.port}/hook/claude") }
 
     fun status(): String =
         ask("CMD status\n")

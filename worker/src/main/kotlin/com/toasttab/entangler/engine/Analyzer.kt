@@ -60,7 +60,8 @@ internal sealed interface Plan {
 
     class Session(
         val name: String,
-        val purpose: String
+        val purpose: String,
+        val environments: List<String>
     )
 
     class Run(
@@ -78,6 +79,10 @@ internal interface Analyzer {
     /** Closes resources the analyzer keeps between requests if they've been unused for at least [idle]. */
     fun trim(idle: Duration) {
     }
+
+    /** Closes unused compiler sessions named in [environments] and returns the number closed. Skips sessions in use by a run. */
+    fun release(environments: Collection<String>): Int =
+        0
 
     /** Returns a description of the resources the analyzer keeps between requests, or null if it keeps none. */
     fun kept(): String? =

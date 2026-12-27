@@ -22,7 +22,7 @@ internal class Rules(
     private val seconds by option(help = "How long they check").double().default(30.0)
     private val warmSeconds by option(help = "How long the warm-up runs").double().default(15.0)
     private val rows by option(help = "Rules to list for each analyzer").int().default(20)
-    private val name by option(help = "The name of the recording under var/tmp").default("rules")
+    private val name by option(help = "The name of the recording in the worker's scratch directory").default("rules")
 
     override fun help(context: Context): String =
         """

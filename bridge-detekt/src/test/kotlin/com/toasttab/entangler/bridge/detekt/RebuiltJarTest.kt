@@ -49,11 +49,13 @@ internal fun request(
     relPath: String = "src/main/kotlin/app/File.kt",
     baseline: String? = null,
     beside: List<DetektSource> = emptyList(),
+    errorsOnly: Boolean = false,
 ): DetektRequest =
     DetektRequest(
         setup = setup,
         limit = 4,
         full = true,
+        errorsOnly = errorsOnly,
         basePath = base.toString(),
         relPath = relPath,
         content = content,

@@ -9,6 +9,7 @@ import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -103,6 +104,24 @@ class ShadowsTest {
                 it.write("settings.xml", "<lint/>").readText()
             }
         ).isEqualTo("<lint/>")
+    }
+
+    @Test
+    fun `release deletes a kept tree unless a run is using it`() {
+        val shadows = shadows(Duration.ofMinutes(1))
+
+        val during =
+            shadows.kept("classpath", "app/src/A.kt", "class A\n") { shadow ->
+                val settings = shadow.write("settings.xml", "<lint/>")
+                thread { shadows.release("classpath") }.join()
+                settings.exists()
+            }
+        val root = shadows.kept("classpath", "app/src/A.kt", "class A\n") { it.root }
+        shadows.release("classpath")
+        shadows.release("absent")
+
+        assertThat(during).isTrue()
+        assertThat(root.exists()).isFalse()
     }
 
     @Test

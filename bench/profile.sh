@@ -1,7 +1,7 @@
 #!/bin/sh
 # Records a JFR profile of the running worker and prints call trees.
 #   bench/profile.sh start <name>     1 ms Java and native samples, deep stacks
-#   bench/profile.sh stop <name>      writes var/tmp/<name>.jfr
+#   bench/profile.sh stop <name>      writes tmp/<name>.jfr in the worker's cache, which the worker deletes after a day
 #   bench/profile.sh samples <name>   every sample with its stack, the input of `bench jfr-tree` and `bench jfr-owners`
 #   bench/profile.sh threads <name>   sample counts per thread
 #   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth] [cut class regex]
@@ -11,7 +11,7 @@
 # threads, tree and locks run the bench program: ./gradlew :bench:installDist
 home=$(cd "$(dirname "$0")/.." && pwd)
 bench="$home/bench/build/install/bench/bin/bench"
-file="$home/var/tmp/$2.jfr"
+file="$("$home/bin/entangle" where | sed -n 's/^cache //p')/tmp/$2.jfr"
 pid=$("$home/bin/entangle" status | sed -n 's/^pid \([0-9]*\).*/\1/p')
 tools=$(dirname "$(ps -o comm= -p "$pid")")
 samples() {

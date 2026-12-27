@@ -68,6 +68,18 @@ internal val ktlintRepository: Path by lazy {
     repository
 }
 
+internal val DETEKT_VERSION: String = System.getProperty("entangler.detekt")
+
+internal val detektRepository: Path by lazy {
+    val repository = Files.createTempDirectory("detekt-repository").toRealPath()
+    val jars = System.getProperty("entangler.detektJars").split(File.pathSeparator).map(Path::of)
+    val cli = jars.first { it.name == "detekt-cli-$DETEKT_VERSION.jar" }
+    val others = jars - cli
+    others.forEachIndexed { index, jar -> publish(repository, "fetched.detekt", "jar$index", "1", jar, emptyList()) }
+    publish(repository, "dev.detekt", "detekt-cli", DETEKT_VERSION, cli, others.indices.map { "fetched.detekt:jar$it:1" })
+    repository
+}
+
 internal class FormattedBuild(
     ruleSet: String
 ) {
@@ -87,6 +99,7 @@ internal class FormattedBuild(
 
             repositories {
                 maven { url = uri('$ktlintRepository') }
+                maven { url = uri('$detektRepository') }
                 maven { url = uri('built') }
             }
 

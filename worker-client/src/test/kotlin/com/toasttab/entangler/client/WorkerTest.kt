@@ -23,9 +23,9 @@ private fun brief(directory: Path): Path =
 
 private fun installation(directory: Path, launcher: String = ""): Installation {
     val home = brief(directory)
-    listOf("bin", "var/run", "var/log").forEach { home.resolve(it).createDirectories() }
+    listOf("bin", "run", "logs").forEach { home.resolve(it).createDirectories() }
     home.resolve("bin/entangle").also { it.writeText("#!/bin/sh\necho \"$1\" >> \"$0.asked\"\n$launcher\n") }.toFile().setExecutable(true)
-    return Installation(home)
+    return Installation(home, home.resolve("run/worker.sock"), home.resolve("logs/events.jsonl"), 47912)
 }
 
 private fun asked(installation: Installation): List<String> =

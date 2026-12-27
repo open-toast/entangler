@@ -76,6 +76,21 @@ private const val SCRIPT_FAILED = "FAIL  lint reports what Gradle's lintDebug do
 private const val FORMAT_HELD = "ok    the format command leaves an unformatted file as Gradle's spotlessApply does"
 private const val FORMAT_FAILED = "FAIL  the format command leaves an unformatted file as Gradle's spotlessApply does"
 
+private const val VARIANT = "$SOURCES/EntanglerRegressionVariant.kt"
+private const val VARIANT_HELD =
+    "ok    the worker says the file that uses what only debug has does not compile for release, as Gradle's compileReleaseKotlin does"
+private val VARIANT_FAILED = VARIANT_HELD.replace("ok  ", "FAIL")
+
+private const val TOLD =
+    "$VARIANT\n  detekt-tr  OK        31.0 ms   \n" +
+        "    3:25 UNRESOLVED_REFERENCE: does not compile for release: Unresolved reference 'debugtools'.\n" +
+        "    8:26 UNRESOLVED_REFERENCE: does not compile for release: Unresolved reference 'Probe'.\n" +
+        "  detekt     OK        2.0 ms    \n"
+
+private const val FAILED =
+    "e: file://FILE:3:25 Unresolved reference 'debugtools'.\ne: file://FILE:8:26 Unresolved reference 'Probe'.\n" +
+        "e: file:///elsewhere/Other.kt:1:1 Unresolved reference 'other'.\n\nFAILURE: Build failed with an exception.\n"
+
 private typealias Findings = Map<String, Map<String, Set<Finding>>>
 
 private fun Findings.with(analyzer: String, file: String, vararg findings: Finding): Findings =
@@ -116,7 +131,9 @@ private class Module(
     var unsaid = emptySet<String>()
     var workerFormats = Scratch.CLEAN
     var gradleFormats = Scratch.CLEAN
-    val comparison = GradleComparison(Checks(printed::add), worktree, ::launch, ::gradle)
+    var workerTells = TOLD
+    var gradleFails = FAILED
+    val comparison = GradleComparison(Checks(printed::add), worktree, ::launch, ::gradle, ::fail)
 
     init {
         val layouts = Scratch.LAYOUTS.toList() + ("app/src/main/res/drawable-hdpi/icon.png" to "")
@@ -139,8 +156,16 @@ private class Module(
     fun failed(): List<String> =
         printed.filter { it.startsWith("FAIL") }
 
+    private fun fail(names: List<String>): String {
+        tasks += names
+        return gradleFails.replace("FILE", worktree.resolve(VARIANT).toString())
+    }
+
     private fun launch(words: List<String>): String {
         launched += words
+        if (words.last().endsWith(VARIANT)) {
+            return workerTells
+        }
         if (words.first() == "format") {
             Path.of(words[1]).writeText(workerFormats)
             return "formatted ${words[1]}\n"
@@ -403,6 +428,44 @@ class AgainstGradleTest {
         module.comparison.format()
 
         assertThat(module.failed()).containsExactly(FORMAT_FAILED)
+    }
+
+    @Test
+    fun `passes when the worker reports the same release compilation errors as Gradle`() {
+        val module = module()
+
+        module.comparison.variant()
+
+        assertThat(module.printed).containsExactly(VARIANT_HELD)
+        assertThat(module.launched).containsExactly(listOf("check", module.worktree.resolve(VARIANT).toString()))
+        assertThat(module.tasks).containsExactly(listOf("compileReleaseKotlin"))
+    }
+
+    @Test
+    fun `fails and shows both results if the worker skips the other variant or disagrees on error location`() {
+        val silent = module()
+        silent.workerTells = "$VARIANT\n  detekt-tr  OK        31.0 ms   \n"
+        val elsewhere = module()
+        elsewhere.workerTells = TOLD.replace("8:26", "8:27")
+        val compiling = module()
+        compiling.gradleFails = ""
+
+        listOf(silent, elsewhere, compiling).forEach { it.comparison.variant() }
+
+        assertThat(silent.printed.take(2)).containsExactly(
+            VARIANT_FAILED,
+            "        the worker: [], Gradle: [3:25 Unresolved reference 'debugtools'., 8:26 Unresolved reference 'Probe'.]"
+        ).inOrder()
+        assertThat(elsewhere.printed.first()).isEqualTo(VARIANT_FAILED)
+        assertThat(compiling.printed.first()).isEqualTo(VARIANT_FAILED)
+    }
+
+    @Test
+    fun `returns Gradle stderr for the requested tasks`() {
+        val worktree = wrapper(temporary, "echo printed\necho \"e: $@\" >&2\nexit 1")
+
+        assertThat(gradleErrors(worktree, listOf("compileReleaseKotlin")))
+            .isEqualTo("e: --continue --console=plain -q :app:compileReleaseKotlin\n")
     }
 
     @Test

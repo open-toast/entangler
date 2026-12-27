@@ -15,6 +15,7 @@ internal class Scheduler(
     private val warmUpRuns: Int,
     private val stats: Stats,
     private val history: SessionHistory,
+    private val holders: Holders,
     private val now: () -> Duration,
     private val onError: (String, Throwable) -> Unit,
 ) {
@@ -32,15 +33,31 @@ internal class Scheduler(
 
     val ids: List<String> = analyzers.map { it.id }
 
-    fun submit(target: Target, only: Collection<String> = ids): Map<String, CompletableFuture<Analysis>> {
+    fun submit(target: Target, only: Collection<String> = ids, holder: String? = null): Map<String, CompletableFuture<Analysis>> {
         stats.record("content bytes", target.bytes.toLong())
         val asked = now()
         stats.record("gap before a check µs", asked - lastCheck.getAndSet(asked))
         stats.record("jobs under way at a check", unfinished.size.toLong())
         return analyzers.filter {
             it.id in only
-        }.mapNotNull { analyzer -> submit(analyzer, target)?.let { analyzer.id to it } }.toMap()
+        }.mapNotNull { analyzer -> submit(analyzer, target, holder)?.let { analyzer.id to it } }.toMap()
     }
+
+    fun released(holder: String): Int =
+        close(holders.release(holder))
+
+    fun holding(): Pair<Int, Int> =
+        holders.size to holders.displaced
+
+    private fun close(freed: Set<Holders.Held>): Int =
+        freed.groupBy({ it.analyzer }, { it.environment }).entries.sumOf { (id, environments) ->
+            try {
+                analyzers.first { it.id == id }.release(environments)
+            } catch (failure: Exception) {
+                onError("$id release", failure)
+                0
+            }
+        }
 
     fun underWay(): Int =
         unfinished.size
@@ -65,7 +82,7 @@ internal class Scheduler(
     fun kept(): List<String> =
         analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
-    private fun submit(analyzer: Analyzer, target: Target): CompletableFuture<Analysis>? {
+    private fun submit(analyzer: Analyzer, target: Target, holder: String?): CompletableFuture<Analysis>? {
         val asked = now()
         val plan =
             try {
@@ -75,6 +92,10 @@ internal class Scheduler(
                 Plan.Skip("plan", "plan failed: ${failure.message}")
             }
         stats.record("plan µs|${analyzer.id}", now() - asked)
+        val kept = (plan as? Plan.Run)?.session
+        if (holder != null && kept != null) {
+            close(holders.hold(holder, analyzer.id, kept.environments))
+        }
         return when (plan) {
             Plan.NotApplicable -> null
 

@@ -73,7 +73,7 @@ internal class Commands(
     }
 
     private fun installer(): Install =
-        Install(home, home.httpPort(), USER_HOME, harnesses)
+        Install(home, home.port, USER_HOME, harnesses)
 
     private fun install(words: List<String>): String {
         val install = installer()

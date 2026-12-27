@@ -1,0 +1,75 @@
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.cli.Status
+import com.toasttab.entangler.engine.Holders
+import com.toasttab.entangler.engine.ResultCache
+import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.SessionHistory
+import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.harness.Answer
+import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.transport.Fronts
+import com.toasttab.entangler.workspace.Toolchain
+import com.toasttab.entangler.workspace.Worktrees
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.InstantSource
+
+class StatusTest {
+    private val synced = SyncedRepository()
+    private val home = synced.home
+    private val settings = Settings(home, mapOf("ENTANGLER_AGENT_SESSIONS" to "2"))
+    private val keeping = Keeping()
+    private val cache = ResultCache(100)
+    private var now = Duration.ZERO
+    private val scheduler =
+        Scheduler(
+            analyzers = listOf(keeping),
+            cache = cache,
+            warmUpRuns = 0,
+            stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, _ -> },
+            history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+            holders = Holders(settings.agentLimit),
+            now = { now },
+            onError = { _, failure -> throw failure },
+        )
+    private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, scheduler::released)
+    private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }) { _, failure -> throw failure }
+    private val status =
+        Status(
+            home,
+            settings,
+            Updates(null, home.update, home.launcher, InstantSource.system()) { null },
+            sessions,
+            fronts,
+            scheduler,
+            cache,
+            Worktrees(),
+            synced.wirings(),
+            Toolchain(Duration.ZERO),
+        )
+
+    private fun works(id: String, module: String) {
+        sessions.get(id)
+        scheduler.submit(Target(synced.worktree, "$module/$id.kt", "class A"), holder = id).getValue("keeping").join()
+    }
+
+    @Test
+    fun `status shows log paths, what is in memory, how many sessions use it and what was released`() {
+        works("one", "app")
+        works("two", "lib")
+        now += Duration.ofMinutes(21)
+        works("three", "app")
+        sessions.rest()
+
+        val said = status.render().lines()
+
+        assertThat(said).contains("logs ${home.logs}, cache ${home.cache}, runtime ${home.run}")
+        assertThat(said).contains("sessions 3, MCP connections 0, analyzers [keeping], 0 jobs under way")
+        assertThat(said).contains("kept: keeping 1 sessions, held by 1 of at most 2 agent sessions, 3 results in memory (0 evicted)")
+        assertThat(said).contains(
+            "released: 2 sessions resting, 2 rests after 20 idle minutes closed 1 compiler sessions, 1 sessions gave theirs up to the limit"
+        )
+    }
+}

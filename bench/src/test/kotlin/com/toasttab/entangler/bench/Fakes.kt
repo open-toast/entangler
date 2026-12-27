@@ -17,7 +17,7 @@ internal const val STATUS =
     "pid 4242, up 1 s, port 47915, mode ON, build b14a2e9\n" +
         "java 27, G1 Young Generation 3 collections 12 ms, G1 Concurrent GC 0 collections 0 ms, G1 Old Generation 1 collections 30 ms\n" +
         "sessions 0, MCP connections 0, analyzers [lint, detekt-tr, detekt, buf, spotless], 0 jobs under way\n" +
-        "heap 23 MB used of 2048 MB committed, metaspace 7 MB, threads 0\n"
+        "heap 23 MB used of 4096 MB committed, metaspace 7 MB, threads 0\n"
 
 internal val LISTING =
     """
@@ -121,22 +121,22 @@ internal class FakeWorker(
     var status = STATUS
     var answer: (path: String, content: String) -> String = { _, _ -> reply(analysis("detekt"), analysis("spotless")) }
     var runs: (List<String>) -> Ran = ::machine
+    private val installation = Installation(home, home.resolve("run/worker.sock"), home.resolve("logs/events.jsonl"), 47915)
     val client =
         Client(
-            installation = Installation(home),
+            installation = installation,
             time = time,
             ask = ::ask,
             start = { started++ },
             requireTelling = ::requireTelling,
-            eventsOf = Worker(Installation(home))::eventsOf,
+            eventsOf = Worker(installation)::eventsOf,
             runner = ::run,
             http = { _, body -> posted += body },
             connect = { exchange },
         )
 
     init {
-        home.resolve("var/log").createDirectories().resolve("events.jsonl").writeText("")
-        home.resolve("var/port").writeText("47915\n")
+        installation.events.parent.createDirectories().resolve("events.jsonl").writeText("")
     }
 
     fun files(vararg names: String): Path {

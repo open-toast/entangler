@@ -60,7 +60,7 @@ internal class GradleAdvice(
         val worktree = event.cwd?.let { worktrees.ranIn(command, it) } ?: return null
         val table = wirings.of(worktree).tasks
         val covered = asked.distinct().filter { it in table.covered }.associateWith(table.covered::getValue).ifEmpty { return null }
-        val review = review(worktree, table, covered)
+        val review = review(session, worktree, table, covered)
         val findings = review.findings
         val verdict =
             when {
@@ -93,7 +93,7 @@ internal class GradleAdvice(
         return Advice(wording.found(review.answered, shown, untold.size - shown.size).takeIf { shown.isNotEmpty() }, shown, record)
     }
 
-    private fun review(worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>): Review {
+    private fun review(session: Session, worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>): Review {
         val root = worktree.root
         if (operationUnderWay(root)) {
             return unchecked("a merge or rebase is unfinished", 0)
@@ -133,14 +133,15 @@ internal class GradleAdvice(
         val changed =
             sources.map { relPath ->
                 val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
-                val then = before[relPath]?.let { Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started)) }
-                Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started)), then)
+                val then = before[relPath]?.let { Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started, session.id)) }
+                Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started, session.id)), then)
             }
         val left =
             if (LINT in asked) {
                 leftBehind(root, changes).filter { it !in sources }.map { relPath ->
                     val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
-                    Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), listOf(LINT))), null)
+                    val linted = scheduler.submit(Target(worktree, relPath, content), listOf(LINT), session.id)
+                    Triple(relPath, Snapshot(content, wiring, linted), null)
                 }
             } else {
                 emptyList()

@@ -16,6 +16,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
 
+internal class Jars(
+    val files: List<Path>,
+    val stamp: String,
+    val missing: String?
+)
+
 internal class Host(
     val home: Home,
     val settings: Settings,
@@ -28,6 +34,13 @@ internal class Host(
 ) {
     private val differing = Fresh<Path, List<String>>(FRESH)
     private val written = Fresh<Path, Long>(FRESH)
+    private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
+
+    fun jars(worktree: Worktree, paths: List<String>): Jars =
+        reported.get(worktree to paths) {
+            val files = paths.map { if (it.startsWith('/')) Path.of(it) else toolchain.built(worktree, it) ?: worktree.root.resolve(it) }
+            Jars(files, disk.stamp(files), paths.zip(files).firstOrNull { (_, file) -> !disk.exists(file) }?.first)
+        }
 
     fun differing(worktree: Worktree): List<String> =
         differing.get(worktree.root) { readTreeState(it)?.present.orEmpty() }
@@ -62,6 +75,10 @@ internal class Host(
 
     fun steady(target: Target, classpath: ModuleClasspath): Boolean =
         classpath.entries.all(disk::exists) && classpath(target) { return false }.stamp == classpath.stamp
+
+    fun steady(target: Target, classpath: ModuleClasspath, variant: String): Boolean =
+        classpath.entries.all(disk::exists) &&
+            models.of(target.worktree, classpath.module, sourcesOf(target.relPath, classpath.module), variant)?.stamp == classpath.stamp
 
     inline fun classpaths(target: Target, otherwise: (Plan.Skip) -> Nothing): List<ModuleClasspath> {
         val usual = classpath(target, otherwise)

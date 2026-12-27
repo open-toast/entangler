@@ -10,4 +10,4 @@ The detekt and lint bridges compile these sources against their own compiler lib
 | `RebuiltJars` | Drop cached jar listings after a jar changes |
 | `EventThread` | Register a retired thread as IntelliJ's dispatch thread to avoid AWT lock checks |
 
-Some `Leftovers` caches are reached by private field name. A compiler version without one produces a warning once in `var/log/worker.out`; that cache is left for garbage collection.
+Some `Leftovers` caches are reached by private field name. A compiler version without one produces a warning once in `worker.out`, in the [log directory](../bin/README.md#state-on-disk); that cache is left for garbage collection.

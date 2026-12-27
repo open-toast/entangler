@@ -8,6 +8,7 @@ import com.toasttab.entangler.cli.Status
 import com.toasttab.entangler.engine.Baselines
 import com.toasttab.entangler.engine.BufAnalyzer
 import com.toasttab.entangler.engine.DetektAnalyzer
+import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.Host
 import com.toasttab.entangler.engine.LintAnalyzer
 import com.toasttab.entangler.engine.Loaders
@@ -27,12 +28,14 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.gitDirectory
 import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
@@ -42,12 +45,12 @@ import kotlin.io.path.deleteIfExists
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
-    if (args.size == 2 && args[0] == "serve") {
-        Worker(Home(Path.of(args[1]).toAbsolutePath().normalize())).serve()
-    } else {
-        System.err.println("usage: serve <home directory>")
+    val home = args.takeIf { it.size == 2 && it[0] == "serve" }?.let { homeOf(Path.of(it[1]).toAbsolutePath().normalize(), System.getenv()) }
+    if (home == null) {
+        System.err.println("usage: serve <installation>, started by bin/entangle, which names the port and the directories")
         exitProcess(2)
     }
+    Worker(home).serve()
 }
 
 internal class Worker(
@@ -56,7 +59,7 @@ internal class Worker(
     private val log = WorkerLog(home.logs.resolve("worker.log"))
     private val worktrees = Worktrees()
     private val settings = Settings(home, System.getenv())
-    private val toolchain = Toolchain(home, FRESH, log::line)
+    private val toolchain = Toolchain(FRESH)
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = Baselines(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
@@ -82,14 +85,17 @@ internal class Worker(
             warmUpRuns = settings.warmUpRuns,
             stats = stats,
             history = SessionHistory(settings.sessionIdle, InstantSource.system()),
+            holders = Holders(settings.agentLimit),
             now = ::monotonic,
             onError = log::failure,
         )
     private val events = Journal(home.logs, "events")
-    private val sessions = Sessions(SESSION_KEPT, ::monotonic)
+    private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, scheduler::released)
     private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
     private val updates =
-        Updates(BuildConfig.COMMIT.ifEmpty { null }, home.update, home.launcher, InstantSource.system()) { mainCommit(home.root) }
+        Updates(BuildConfig.COMMIT.ifEmpty { null }, home.update, home.launcher, InstantSource.system()) {
+            if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null
+        }
     private val check = Check(worktrees, wirings, scheduler)
     private val fronts: Fronts = Fronts(HARNESSES, ::hook, { commands.run(it) }, check::timings, log::failure)
     private val commands =
@@ -100,19 +106,21 @@ internal class Worker(
             events,
             worktrees,
             wirings,
-            Status(settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
+            Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
             check,
             Format(worktrees, wirings, listOf(spotless::format, buf::format)),
             HARNESSES,
         )
     private var collected = Duration.ZERO
     private var statsWritten = Instant.now()
+    private var swept = Instant.EPOCH
 
     /** Keep a strong reference to the lock while the worker runs. Otherwise garbage collection can close its channel and release the lock. */
     private var lock: FileLock? = null
 
     fun serve() {
-        listOf(home.run, home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
+        home.run.createDirectories(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(OWNER_ONLY)))
+        listOf(home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
         lock = FileChannel.open(home.lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
         if (lock == null) {
             exitProcess(0)
@@ -128,10 +136,10 @@ internal class Worker(
             }
         )
         try {
-            fronts.listenHttp(home.httpPort())
+            fronts.listenHttp(home.port)
         } catch (failure: IOException) {
             log.failure("http listener", failure)
-            System.err.println("entangler: port ${home.httpPort()} is taken, perhaps by another installation's worker. $PORT_ADVICE")
+            System.err.println("entangler: port ${home.port} is taken, perhaps by another installation's worker. $PORT_ADVICE")
             exitProcess(1)
         }
         fronts.listenUnix(home.socket)
@@ -147,8 +155,18 @@ internal class Worker(
                 log.line("idle exit")
                 exitProcess(0)
             }
+            sessions.rest()
             scheduler.trim(settings.sessionIdle)
+            tidy()
             measure()
+        }
+    }
+
+    private fun tidy() {
+        val time = Instant.now()
+        if (Duration.between(swept, time) >= SWEEP_EVERY) {
+            swept = time
+            sweep(home.scratch, SCRATCH_OWNED, SCRATCH_KEPT, InstantSource.system()).forEach { log.line("deleted $it, unused for a day") }
         }
     }
 
@@ -181,7 +199,12 @@ internal class Worker(
 }
 
 private const val RESULTS_IN_MEMORY = 4_000
-private const val PORT_ADVICE = "Stop that, or name another port in var/port."
+private const val PORT_ADVICE = "Stop that, or name another port in ENTANGLER_PORT."
+private const val OWNER_ONLY = "rwx------"
+
+private val SCRATCH_OWNED = setOf("shadow", "baseline", "empty")
+private val SCRATCH_KEPT = Duration.ofDays(1)
+private val SWEEP_EVERY = Duration.ofHours(1)
 internal const val MEGABYTE = 1024 * 1024
 private val HOUSEKEEPING = Duration.ofSeconds(30)
 

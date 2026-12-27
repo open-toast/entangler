@@ -12,6 +12,12 @@ interface DetektProtocol {
      */
     fun trim(full: Boolean, idle: Duration): Int
 
+    /**
+     * Closes the setups in [setups] that no request is using and returns the number closed. Set `full` to true for setups with
+     * type resolution or false for those without it.
+     */
+    fun release(full: Boolean, setups: List<String>): Int
+
     /** Returns the number of open setups with type resolution if `full` is true, or without it otherwise. */
     fun count(full: Boolean): Int
 }
@@ -19,13 +25,14 @@ interface DetektProtocol {
 /**
  * A request for detekt to analyze one file.
  *
- * @property setup cache key for the configuration, rule jars and classpath. Requests with the same key share the
- *     setup once built.
+ * @property setup cache key for the configuration, rule jars and classpath. Requests with the same key share the setup
+ *     once built.
  * @property limit maximum number of setups of this kind to keep
  * @property full whether to enable type resolution
+ * @property errorsOnly whether to skip all rules and report only syntax and compiler errors. Requires type resolution.
  * @property basePath checkout root
- * @property beside current sources of other files in the module. detekt resolves references against these before
- *     searching the classpath.
+ * @property beside current sources of other files in the module. detekt resolves references against these before searching
+ *     the classpath.
  * @property plugins rule jars
  * @property pluginsName identifier for the contents of the rule jars
  * @property jvmTarget JVM target, or null to use detekt's default
@@ -35,6 +42,7 @@ class DetektRequest(
     val setup: String,
     val limit: Int,
     val full: Boolean,
+    val errorsOnly: Boolean,
     val basePath: String,
     val relPath: String,
     val content: String,

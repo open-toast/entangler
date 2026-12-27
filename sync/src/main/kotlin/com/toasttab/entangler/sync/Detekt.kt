@@ -24,9 +24,19 @@ internal fun ProjectReader.detektTasks(): List<Entry> =
         )
     }.filter { (it["sources"] as List<*>).isNotEmpty() }
 
-internal fun ProjectReader.detekt(tasks: List<Entry>): Entry =
-    entry(
-        "version" to project.extensions.findByName("detekt")?.read<Provider<String>?>("toolVersion")?.orNull,
-        "plugins" to declared(project.configurations.findByName("detektPlugins")),
-        "tasks" to tasks
-    )
+internal fun ProjectReader.detekt(tasks: List<Entry>): Entry {
+    val detekt =
+        entry(
+            "version" to project.extensions.findByName("detekt")?.read<Provider<String>?>("toolVersion")?.orNull,
+            "plugins" to declared(project.configurations.findByName("detektPlugins")),
+            "tasks" to tasks
+        )
+    try {
+        val first = task(tasks.first()["name"] as String)
+        detekt["classpath"] = first.read<FileCollection>("detektClasspath").files.map(::rel)
+        detekt["pluginClasspath"] = first.read<FileCollection>("pluginClasspath").files.map(::rel)
+    } catch (failure: Exception) {
+        detekt["unable"] = unable(failure)
+    }
+    return detekt
+}

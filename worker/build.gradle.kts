@@ -23,6 +23,7 @@ val syncPlugins =
     }
 
 val ktlintFixture = toolClasspath("ktlintFixture")
+val detektFixture = toolClasspath("detektFixture")
 val bufFixture = bufExecutable("bufFixture")
 
 dependencies {
@@ -51,6 +52,7 @@ dependencies {
     syncPlugins(libs.spotless.gradlePlugin)
 
     ktlintFixture(libs.ktlint.cli)
+    detektFixture(libs.detekt.cli)
 
     bridges(libs.kotlin.stdlib)
     bridges(libs.slf4j.api)
@@ -68,6 +70,8 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val bridgeJars: FileCollection = bridges
     val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
+    val detektJars: FileCollection = detektFixture
+    val detekt = libs.versions.detekt.get()
     val bufExe: FileCollection = bufFixture
     val buf = libs.versions.buf.asProvider().get()
     inputs.file(launcher).withPropertyName("launcher").withPathSensitivity(PathSensitivity.NONE)
@@ -77,6 +81,8 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
     inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
     inputs.property("ktlint", ktlint)
+    inputs.files(detektJars).withPropertyName("detektFixture").withNormalizer(ClasspathNormalizer::class)
+    inputs.property("detekt", detekt)
     inputs.files(bufExe).withPropertyName("bufExe").withPathSensitivity(PathSensitivity.NONE)
     inputs.property("buf", buf)
     arguments.add(
@@ -89,6 +95,8 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
                 "-Dentangler.bridges=${bridgeJars.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",
                 "-Dentangler.ktlint=$ktlint",
+                "-Dentangler.detektJars=${detektJars.asPath}",
+                "-Dentangler.detekt=$detekt",
                 "-Dentangler.bufExe=${bufExe.singleFile}",
                 "-Dentangler.buf=$buf",
             )
@@ -124,7 +132,14 @@ tasks.startScripts {
 }
 
 distributions.main {
+    distributionBaseName.set("entangler")
     contents {
+        into("bin") {
+            from(layout.settingsDirectory.dir("bin")) {
+                include("entangle", "entangle-mcp")
+                filePermissions { unix("rwxr-xr-x") }
+            }
+        }
         into("bridges") {
             from(bridges)
         }
@@ -136,6 +151,12 @@ distributions.main {
 }
 
 tasks.installDist {
-    description = "Installs the worker, its analyzer bridges and the sync under the root build/install/worker, or the directory -Pdist names."
+    description =
+        "Installs the launchers, the worker, its bridges and the sync under the root build/install/worker, or the directory -Pdist names."
     into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/install/worker")))
+}
+
+tasks.distTar {
+    compression = Compression.GZIP
+    archiveExtension.set("tar.gz")
 }

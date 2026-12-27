@@ -286,11 +286,13 @@ One session, 40 s measured after 90 s of the same work, fresh worker per row unl
 | One thread busy (`ENTANGLER_KEEP_WARM_SECONDS=30`, since removed) | 883 | 41 ms | 40.6 | 116, 2 | |
 | Young generation floor of 40% | 867 | 41 ms | 40.5 | 162, 14 | |
 | Heap kept 35 to 50% free | 860 | 40 ms | 39.3 | 150, 12 | 2.2 GB |
-| `-Xms2g`, now default, no free-ratio flags | 983 and 999 | 28 ms | 27.5 | 54, 0 | 3.0 to 3.1 GB |
+| `-Xms2g`, the default then, no free-ratio flags | 983 and 999 | 28 ms | 27.5 | 54, 0 | 3.0 to 3.1 GB |
 | Default plus `-XX:+AlwaysPreTouch` | 997 | 28 ms | 27.2 | 54, 0 | 2.2 GB at start, 3.0 GB |
 | ZGC, 2 GB | 716 | 50 ms | 49.3 | Cycles ran without pause | 3.1 GB |
 
 Ten sessions for 30 s: 3,272 and 2,809 checks with the default, 3,286 with pretouch, 1,362 with ZGC at 2 GB. ZGC at 3 GB was not measured on this build. Worker start to ready is 0.47 s, or 0.65 s with pretouch. Pretouch was not adopted.
+
+Every row here is on a 2 GB heap, as is the fixed marking threshold of 70%. The default is now 4 GB, so that the compiler sessions of several agent sessions fit: it was chosen for memory and not measured for speed, and marking now starts at 2.8 GB instead of 1.4 GB.
 
 ## Rule costs
 
@@ -468,7 +470,7 @@ Alternating fresh workers on `911cd61` and `d5041d6` gave equal paced latency: 5
 | Serial GC and early JVM flags | Avoid AppKit and numerous GC threads, bound memory | Serial GC was proposed early and never measured. Headless mode and the heap bounds stayed, on G1. | |
 | Aggressive soft-reference expiry | Reduce retained compiler state and GC work | At 1 ms/MB ten sessions improved 100.2 to 112.3 checks/s in the early matrix, but the first check after idle rose from 340 to 731 ms. Kept the default. | |
 | Soft-reference expiry at 50 ms/MB | Check an intermediate policy | Early ten-session throughput 92.9 checks/s, wall 97 / 161 / 301 ms, pauses 7.8%. Kept the default. | |
-| Larger heap before request-cache release | Relieve old-generation pressure | Early 3 GB: 109.9 checks/s versus 100.2 at 2 GB; 4 GB with aggressive soft refs 119.1, resident 5178 MB. Later 3 GB gave no gain, so 2 GB stays. | |
+| Larger heap before request-cache release | Relieve old-generation pressure | Early 3 GB: 109.9 checks/s versus 100.2 at 2 GB; 4 GB with aggressive soft refs 119.1, resident 5178 MB. Later 3 GB gave no gain, so 2 GB stayed until a worker with dozens of sessions ran out of memory on it. The default is now 4 GB. | |
 | Forced young generation and survivor sizing | Reduce collection overhead | Early ten-session 50 to 70% young: 92.4 checks/s; survivors one third: 85.6 and 16.2% pauses. Worse than default G1 sizing. Later young-generation floor also gave no gain. | |
 | ZGC | Try concurrent collection | Early 3 GB ZGC: 33.3 checks/s, wall 219 / 560 / 1307 ms at ten sessions. Dropped. | |
 | Parallel GC | Try a throughput collector | Early 2 GB: 59.3 checks/s, wall 99 / 364 / 830 ms, pauses 39.7%. Dropped. | |
@@ -523,7 +525,7 @@ The `bench` module holds the commands. Run one with `./gradlew -q :bench:run --a
 
 In this record `bench` is that program, and `--help` on a command describes it. `profile.sh` and `jvm.sh` run the installed program.
 
-Most commands send content over the worker's socket without editing files. `bench hooks` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `var/tmp/`.
+Most commands send content over the worker's socket without editing files. `bench hooks` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `tmp/` in the worker's [cache directory](../bin/README.md#state-on-disk), where one that is a day old is deleted.
 
 | Command | Answers |
 |---|---|

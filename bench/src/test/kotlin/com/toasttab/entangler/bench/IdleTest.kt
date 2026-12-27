@@ -62,7 +62,7 @@ class IdleTest {
                 "| 0 s | 10 / 10 | 2 / 2 | 2 / 2 | 113 MB |",
                 "| 0.05 s | 10 / 10 | 2 / 2 | 2 / 2 | 113 MB |",
                 "",
-                "Analyzers: ms inside the analyzer, p50 / p90. Heap 23 MB used of 2048 MB committed, resident 2 MB.",
+                "Analyzers: ms inside the analyzer, p50 / p90. Heap 23 MB used of 4096 MB committed, resident 2 MB.",
                 "",
             ).inOrder()
         assertThat(fake.started).isEqualTo(1)

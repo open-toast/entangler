@@ -19,6 +19,7 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
 internal sealed interface Reading {
@@ -91,7 +92,8 @@ private fun Snapshot.uncompiled(baseline: Snapshot?, deadline: Duration): Readin
 
 internal class FileState(
     val worktree: Worktree,
-    val relPath: String
+    val relPath: String,
+    val holder: String
 ) {
     var baseline: Snapshot? = null
     var baselineKnown = false
@@ -123,8 +125,15 @@ internal class Checkout(
     var commandEnded: Duration? = null
 }
 
-internal class Session {
+internal class Session(
+    val id: String
+) {
     val turn = ReentrantLock()
+
+    @Volatile
+    var heard: Duration = Duration.ZERO
+
+    var resting = false
 
     val files = mutableMapOf<Path, FileState>()
 
@@ -142,17 +151,35 @@ internal class Session {
     var greeted = false
 
     val unconfigured = mutableSetOf<String>()
+
+    fun rest() {
+        resting = true
+        files.values.removeIf { !it.edited }
+        for (state in files.values) {
+            state.baseline = null
+            state.baselineKnown = false
+            state.current = null
+        }
+        for (checkout in checkouts.values) {
+            checkout.survey = null
+            checkout.looked = false
+        }
+    }
 }
 
 internal class Sessions(
-    idleLimit: Duration,
-    now: () -> Duration
+    kept: Duration,
+    private val idle: Duration,
+    private val now: () -> Duration,
+    private val release: (String) -> Int
 ) {
     private val editors = ConcurrentHashMap<Path, Session>()
     private val sessions =
-        Caffeine.newBuilder().expireAfterAccess(idleLimit).ticker { now().toNanos() }.executor(Runnable::run)
+        Caffeine.newBuilder().expireAfterAccess(kept).ticker { now().toNanos() }.executor(Runnable::run)
             .removalListener<String, Session> { _, session, _ -> editors.values.removeIf { it === session } }
             .build<String, Session>()
+    private val rests = AtomicInteger()
+    private val closed = AtomicInteger()
 
     val size: Int
         get() {
@@ -160,8 +187,38 @@ internal class Sessions(
             return sessions.estimatedSize().toInt()
         }
 
+    val resting: Int
+        get() = sessions.asMap().values.count { it.resting }
+
+    val rested: Pair<Int, Int>
+        get() = rests.get() to closed.get()
+
     fun get(id: String): Session =
-        sessions.get(id) { Session() }.also { it.lastEvent = Instant.now() }
+        sessions.get(id) { Session(id) }.also {
+            it.lastEvent = Instant.now()
+            it.heard = now()
+        }
+
+    fun rest(): Int {
+        val quiet = now() - idle
+        var rested = 0
+        for (session in sessions.asMap().values) {
+            if (session.resting || session.heard > quiet || !session.turn.tryLock()) {
+                continue
+            }
+            try {
+                if (session.heard <= quiet) {
+                    session.rest()
+                    closed.addAndGet(release(session.id))
+                    rested++
+                }
+            } finally {
+                session.turn.unlock()
+            }
+        }
+        rests.addAndGet(rested)
+        return rested
+    }
 
     fun edits(session: Session, file: Path) {
         editors[file] = session

@@ -75,6 +75,9 @@ internal class DetektTask(
 internal class DetektWiring(
     val version: String?,
     val plugins: List<String>,
+    val classpath: List<String>,
+    val pluginClasspath: List<String>,
+    val unable: String?,
     tasks: List<DetektTask>
 ) {
     private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
@@ -104,7 +107,18 @@ internal class LintWiring(
     val models: List<String>,
     val libraries: Map<String, List<String>>,
     val variants: Map<String, List<String>>,
-    val groovy: List<String>
+    val groovy: List<String>,
+    val classpath: List<String>,
+    val unable: String?
+) {
+    val runs: String? = version ?: agp?.let(::lintVersion)
+}
+
+internal data class ResolvedTool(
+    val name: String,
+    val version: String?,
+    val jars: List<String>,
+    val unable: String?
 )
 
 internal class SpotlessStep(
@@ -215,7 +229,6 @@ internal class Wiring(
     val models: List<BuildModel>,
     val unsynced: List<String>,
     private val scriptHash: (String) -> String,
-    private val versions: (String) -> Map<String, String>,
     private val modified: (String) -> Instant,
 ) {
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
@@ -272,26 +285,15 @@ internal class Wiring(
     fun at(dir: String): ProjectWiring? =
         models.firstNotNullOfOrNull { current(it, dir) }
 
-    fun version(tool: Tool, synced: String): String =
-        models.asSequence().flatMap {
-            it.follows
-        }.firstOrNull { it.tool == tool.key && it.version == synced }?.let { versions(it.catalog)[it.key] }
-            ?: synced
-
-    fun versionOf(lint: LintWiring): String? =
-        lint.version ?: lint.agp?.let { lintVersion(version(Tool.ANDROID_LINT, it)) }
-
-    fun tools(): Set<Pair<Tool, String>> =
-        projects.flatMapTo(sortedSetOf(compareBy({ it.first }, { it.second }))) { project ->
+    fun tools(): List<ResolvedTool> =
+        projects.flatMap { project ->
+            val detekt = project.detekt
             listOfNotNull(
-                project.detekt?.version?.let { Tool.DETEKT to version(Tool.DETEKT, it) },
-                project.lint?.let(::versionOf)?.let { Tool.ANDROID_LINT to it },
-            ) +
-                project.detekt?.plugins.orEmpty().mapNotNull(::composeDetektVersion).map {
-                    Tool.COMPOSE_DETEKT to
-                        version(Tool.COMPOSE_DETEKT, it)
-                }
-        }
+                detekt?.let { ResolvedTool(DETEKT, it.version, it.classpath, it.unable) },
+                detekt?.pluginClasspath?.takeIf { it.isNotEmpty() }?.let { ResolvedTool(DETEKT_RULES, null, it, null) },
+                project.lint?.let { ResolvedTool(LINT, it.runs, it.classpath, it.unable) },
+            )
+        }.distinct().sortedWith(compareBy({ it.name }, { it.version.orEmpty() }))
 
     fun artifacts(): Set<String> =
         (
@@ -326,6 +328,8 @@ internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
 internal val PROJECT_SCRIPTS = BUILD_SCRIPTS + SETTINGS
 internal const val SPOTLESS = "spotless"
 internal const val DETEKT = "detekt"
+
+internal const val DETEKT_RULES = "detekt rules"
 
 internal const val DETEKT_TYPED = "detekt-tr"
 internal const val LINT = "lint"

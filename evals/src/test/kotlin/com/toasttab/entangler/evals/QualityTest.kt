@@ -5,7 +5,6 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
@@ -19,7 +18,6 @@ import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
-import com.toasttab.entangler.client.run as execute
 
 private const val SCORES =
     """{"correctness": 4, "completeness": 5, "idiom": 3, "scope": 5, "tests": 2, "overall": 4, "suppressions": 1, "defect": "d", "reason": "r"}"""
@@ -62,9 +60,9 @@ private val TABLE =
 
     | Model | Entangler | Quality | Correctness | Completeness | Idiom | Scope | Tests | Overall | Sessions graded | Suppressions added |
     |---|---|---|---|---|---|---|---|---|---|---|
-    | claude, m | with | 75.0 | 4.00 | 4.00 | 4.00 | 4.00 | 4.00 | 4.00 | 2 | 2 |
-    | claude, m | without | 50.0 | 1.00 | 2.00 | 3.00 | 4.00 | 5.00 | 2.00 | 1 | 1 |
-    | codex, n | with | 80.0 | 4.00 | 4.00 | 4.00 | 4.00 | 5.00 | 4.00 | 1 | 0 |
+    | m | with | 75.0 | 4.00 | 4.00 | 4.00 | 4.00 | 4.00 | 4.00 | 2 | 2 |
+    | m | without | 50.0 | 1.00 | 2.00 | 3.00 | 4.00 | 5.00 | 2.00 | 1 | 1 |
+    | n | with | 80.0 | 4.00 | 4.00 | 4.00 | 4.00 | 5.00 | 4.00 | 1 | 0 |
 
     """.trimIndent()
 private const val DISAGREEMENT =
@@ -82,9 +80,6 @@ private fun reply(result: String): Ran {
 private fun session(run: String, task: String): String =
     """{"run":"$run","task":"$task","harness":"claude","model":"$TOLD-model","arm":"on","turns":3,"passes":false,"accepted":false,""" +
         """"checks":{"lint":{"passes":false,"note":"CHECK-NOTE"}}}"""
-
-private fun label(row: JsonObject): String =
-    "${row.need("harness")}, ${row.need("model")}"
 
 private fun recorded(directory: Path, vararg runs: String): ProjectFile {
     val project = project(directory, "")
@@ -160,97 +155,13 @@ class QualityTest {
         val directory = temporary()
         val project = recorded(directory, "a-claude-${TOLD}_model-on-1")
         project.runs.file("a-claude-${TOLD}_model-on-1/change.diff", "+val x = 1\n")
-        val home = temporary()
-        val places = places(home)
-        home.file("checkout/evals/var/results.jsonl", session("rename-claude-${TOLD}_model-on-1", "rename"))
-        home.file("checkout/evals/var/runs/rename-claude-${TOLD}_model-on-1/repo/.git/HEAD", "")
-        val machines = listOf(FakeMachine(directory.toString()), FakeMachine(home.toString()))
-        machines.forEach { machine -> machine.answer = { Ran(0, if ("diff" in it) "+val x = 1\n" else "abc\n", "") } }
+        val machine = FakeMachine(directory.toString())
 
-        judged(machines[0], project, "--checkout", directory.resolve("one").toString())
-        evals(machines[1], places).test(listOf("quality", "--judge", "judge-1"))
-
-        val told = machines.map { it.fed.single() }.flatMap { it.command + it.input + it.directory.toString() + it.environment.values }
-        SECRETS.forEach { secret -> assertThat(told.filter { secret in it }).isEmpty() }
-    }
-
-    @Test
-    fun `judges a to-do change in a copy of the session workspace with a neutral name`() {
-        val home = temporary()
-        val places = places(home)
-        val run = "rename-claude-m-on-1"
-        val repo = places.runs.resolve("$run/repo")
-        home.file("checkout/evals/var/results.jsonl", session(run, "rename") + "\n" + session("rename-claude-m-off-2", "rename"))
-        repo.file(".git/HEAD", "")
-        val machine = FakeMachine(home.toString())
-        machine.answer = { Ran(0, if ("diff" in it) "+val x\n" else "abc\n", "") }
-        machine.reply = { reply(SCORES) }
-
-        val result = evals(machine, places).test(listOf("quality", "--judge", "judge-1", "--command", "/opt/claude", "--threads", "1"))
+        judged(machine, project, "--checkout", directory.resolve("one").toString())
 
         val fed = machine.fed.single()
-        assertThat(result.stderr).isEmpty()
-        assertThat(fed.command).containsExactlyElementsIn(listOf("/opt/claude") + JUDGE.drop(1)).inOrder()
-        assertThat(fed.input).isEqualTo("TASK\nRename it.\n\nDIFF\n+val x\n")
-        assertThat(fed.directory.name).isEqualTo("todo")
-        assertThat(fed.directory.toString()).doesNotContain(run)
-        assertThat(fed.directory.parent.parent.exists()).isFalse()
-        assertThat(machine.ran.first()).containsExactly("cp", "-R", repo.toString(), fed.directory.toString()).inOrder()
-        assertThat(machine.ran.drop(1).map { it.take(3) + it.drop(7) }).containsExactly(
-            listOf("git", "-C", repo.toString(), "rev-list", "--max-parents=0", "HEAD"),
-            listOf("git", "-C", repo.toString(), "add", "--all"),
-            listOf("git", "-C", repo.toString(), "diff", "--cached", "abc"),
-        ).inOrder()
-        val graded = GRADED.replace("\"diff_bytes\": 8", "\"diff_bytes\": 7")
-        assertThat(records(places.quality).single()).isEqualTo(json("{\"run\": \"$run\", $graded}"))
-    }
-
-    @Test
-    fun `judges to-do changes with one judge per thread and a separate directory for each judge`() {
-        val home = temporary()
-        val places = places(home)
-        val runs = listOf("r1", "r2", "r3")
-        home.file("checkout/evals/var/results.jsonl", runs.joinToString("\n") { session(it, "rename") })
-        runs.forEach { places.runs.file("$it/repo/.git/HEAD", "") }
-        val machine = FakeMachine(home.toString())
-        machine.answer = { Ran(0, if ("diff" in it) Path.of(it[2]).parent.name else "abc\n", "") }
-        machine.reply = { reply(SCORES) }
-
-        evals(machine, places).test(listOf("quality", "--judge", "judge-1", "--threads", "2"))
-
-        val seats = machine.fed.groupBy({ it.directory.parent.name }, { it.input.substringAfter("DIFF\n") })
-        assertThat(seats).containsExactly("0", listOf("r1", "r3"), "1", listOf("r2"))
-        assertThat(records(places.quality).map { it.need("run") }).containsExactlyElementsIn(runs)
-    }
-
-    @Test
-    fun `diffs the to-do workspace against its first commit and includes files added by the session`() {
-        val repo = temporary().resolve("repo")
-        val machine = FakeMachine(repo.toString())
-        machine.answer = { execute(it, null) }
-        val git = { words: List<String> ->
-            val command =
-                listOf("git", "-C", repo.toString(), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false") + words
-            check(execute(command, null).status == 0) { command }
-        }
-        repo.file(".gitignore", "build/\n")
-        repo.file("Old.kt", "val a = 1\n")
-        git(listOf("init", "--quiet", "--initial-branch", "main"))
-        git(listOf("add", "--all"))
-        git(listOf("commit", "--quiet", "--message", "first"))
-        repo.file("Old.kt", "val a = 2\n")
-        git(listOf("commit", "--quiet", "--all", "--message", "the session's own"))
-        repo.file("src/New.kt", "val b = 1\n")
-        repo.file("build/out", "built\n")
-
-        val diff = change(machine, repo)
-
-        assertThat(diff).contains("-val a = 1\n+val a = 2\n")
-        assertThat(diff).contains("new file mode")
-        assertThat(diff).contains("src/New.kt")
-        assertThat(diff).contains("+val b = 1\n")
-        assertThat(diff).doesNotContain("build/out")
-        assertThat(repo.resolve("src/New.kt").readText()).isEqualTo("val b = 1\n")
+        val told = fed.command + fed.input + fed.directory.toString() + fed.environment.values
+        SECRETS.forEach { secret -> assertThat(told.filter { secret in it }).isEmpty() }
     }
 
     @Test
@@ -421,44 +332,37 @@ class QualityTest {
 
     @Test
     fun `groups first-pass quality scores by model with one row per arm for each model`() {
-        val report = qualityReport(SESSIONS.map { json(it) }, GRADES.map { json(it) }, ::label)
+        val report = qualityReport(SESSIONS.map { json(it) }, GRADES.map { json(it) })
 
         assertThat(report).isEqualTo(TABLE)
     }
 
     @Test
     fun `reports disagreement between passes for sessions graded twice`() {
-        val report = qualityReport(SESSIONS.map { json(it) }, (GRADES + AGAIN).map { json(it) }, ::label)
+        val report = qualityReport(SESSIONS.map { json(it) }, (GRADES + AGAIN).map { json(it) })
 
         assertThat(report).isEqualTo(TABLE + DISAGREEMENT)
     }
 
     @Test
     fun `omits the quality table if there are no first-pass grades`() {
-        assertThat(qualityReport(SESSIONS.map { json(it) }, AGAIN.map { json(it) }, ::label)).isEmpty()
-        assertThat(qualityReport(SESSIONS.map { json(it) }, emptyList(), ::label)).isEmpty()
+        assertThat(qualityReport(SESSIONS.map { json(it) }, AGAIN.map { json(it) })).isEmpty()
+        assertThat(qualityReport(SESSIONS.map { json(it) }, emptyList())).isEmpty()
     }
 
     @Test
-    fun `appends the quality table to reports when grades accompany the results`() {
+    fun `the report ends with the quality table when results include grades`() {
         val home = temporary()
         val row =
             """{"run":"r1","task":"rename","level":"easy","harness":"claude","model":"claude-m","arm":"on","seconds":100.5,"cost_usd":0.125,""" +
-                """"tokens":{},"turns":3,"gradle_runs":1,"gradle_seconds":20.5,"check_passes":true,"accepted":true,"tests_added":2}"""
-        val table = "| with | 100.0 | 5.00 | 5.00 | 5.00 | 5.00 | 5.00 | 5.00 | 1 | 0 |\n"
-        home.file("checkout/evals/var/results.jsonl", row)
-        home.file("checkout/evals/var/quality.jsonl", GRADES.first())
+                """"tokens":{},"turns":3,"gradle_runs":1,"gradle_seconds":20.5}"""
         val project = project(home, "")
         project.variable.file("results.jsonl", row.replace("r1", "r-1"))
         project.variable.file("quality.jsonl", GRADES.first().replace("r1", "r-1"))
-        val program = evals(FakeMachine(home.toString()), places(home))
 
-        val todo = program.test(listOf("report"))
-        val large = program.test(listOf("project", "report", "--project", project.file.toString()))
+        val report = evals(FakeMachine(home.toString()), places(home)).test(listOf("project", "report", "--project", project.file.toString()))
 
-        assertThat(todo.stdout).contains("1 sessions, \$0.12 in all where the cost is known.\n\nQuality of each change")
-        assertThat(todo.stdout).endsWith("| claude, claude-m $table")
-        assertThat(large.stdout).contains("1 sessions, \$0.12 in all.\n\nQuality of each change")
-        assertThat(large.stdout).endsWith("| m $table")
+        assertThat(report.stdout).contains("1 sessions, \$0.12 in all.\n\nQuality of each change")
+        assertThat(report.stdout).endsWith("| m | with | 100.0 | 5.00 | 5.00 | 5.00 | 5.00 | 5.00 | 5.00 | 1 | 0 |\n")
     }
 }

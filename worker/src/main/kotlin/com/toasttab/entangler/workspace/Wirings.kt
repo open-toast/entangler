@@ -191,7 +191,6 @@ internal class Wirings(
             models,
             unsynced,
             { disk.identity(listOf(root.resolve(it))) },
-            { toolchain.versions(root.resolve(it)) },
             { Instant.ofEpochMilli(root.resolve(it).toFile().lastModified()) },
         )
     }
@@ -230,7 +229,7 @@ internal class Wirings(
     private fun logic(root: Path, files: List<String>, follows: List<Follow>): String {
         val contents = files.joinToString("\n") { "$it ${named(root.resolve(it))}" }
         val pinned =
-            follows.filter { it.tool in HELD }.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
+            follows.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
                 .distinct().sorted().joinToString("\n")
         return sha256("$contents\n${disk.identity(listOf(home.syncScript, home.syncLogic))}\n$pinned").take(NAME_LENGTH)
     }
@@ -480,8 +479,6 @@ private const val TASK = "entanglerModel"
 internal const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
 private const val STATES = "states"
-
-private val HELD = setOf(SPOTLESS, BUF)
 
 private val FETCHED = Regex("/modules-2/files-2\\.1/([^/]+)/[^/]+/([^/]+)/[0-9a-f]+/[^/]+$")
 private const val ROOT_BUILD = "root"

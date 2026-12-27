@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.DetektExtension
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 
 class DetektTest {
     private val checkout = Checkout()
@@ -69,6 +70,34 @@ class DetektTest {
         assertThat(
             reported.at("tasks")
         ).containsExactly("detekt", listOf("detekt"), "detektMain", listOf("detekt-tr"), "check", listOf("detekt-tr"))
+    }
+
+    @Test
+    fun `lists detekt and plugin jars resolved by the task with checkout-relative paths for local jars`() {
+        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("detekt-cli-2.0.0.jar").toFile()
+        project.tasks.named("detekt", Detekt::class.java) {
+            it.detektClasspath.from(fetched)
+            it.pluginClasspath.from(fetched.resolveSibling("rules-0.7.0.jar"), project.file("build/libs/rules.jar"))
+        }
+
+        val detekt = checkout.reported().at("detekt")
+
+        assertThat(detekt["classpath"]).isEqualTo(listOf(fetched.path))
+        assertThat(detekt["pluginClasspath"]).isEqualTo(listOf(fetched.resolveSibling("rules-0.7.0.jar").path, "build/libs/rules.jar"))
+        assertThat(detekt["unable"]).isNull()
+    }
+
+    @Test
+    fun `reports Gradle's jar resolution error alongside the rest of the detekt settings`() {
+        project.tasks.named("detekt", Detekt::class.java) {
+            it.detektClasspath.from(project.provider<Any> { error("Could not find dev.detekt:detekt-cli:2.0.0.\nSearched nowhere") })
+        }
+
+        val detekt = checkout.reported().at("detekt")
+
+        assertThat(detekt["unable"] as String).endsWith("Could not find dev.detekt:detekt-cli:2.0.0.")
+        assertThat(detekt["classpath"]).isNull()
+        assertThat(detekt.all("tasks").map { it["name"] }).containsExactly("detekt")
     }
 
     @Test

@@ -40,7 +40,7 @@ private class Checkout(
     val model =
         MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
-    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
+    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     var preferred = emptyList<String>()
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
@@ -61,13 +61,17 @@ private class Checkout(
         file("extra/build/libs/extra.jar", COMPILED + 1_000)
     }
 
-    fun model(name: String, variant: String, module: String = "app") {
+    fun model(
+        name: String,
+        variant: String,
+        module: String = "app",
+        of: String = "debug",
+        roots: String = ":@@:lib::debug,:@@:plain::debug,external"
+    ) {
         val model = root.resolve("$module/build/model/$name").createDirectories()
         model.resolve("module.xml").writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
-        model.resolve(
-            "debug-artifact-dependencies.xml"
-        ).writeText("""<dependencies><compile roots=":@@:lib::debug,:@@:plain::debug,external"/></dependencies>""")
-        model.resolve("debug-artifact-libraries.xml").writeText(
+        model.resolve("$of-artifact-dependencies.xml").writeText("""<dependencies><compile roots="$roots"/></dependencies>""")
+        model.resolve("$of-artifact-libraries.xml").writeText(
             """<libraries>
               <library name=":@@:lib::debug" project=":lib"/>
               <library name=":@@:plain::debug" project=":plain"/>
@@ -77,7 +81,7 @@ private class Checkout(
               <library name="ships none" folder="${root.resolve("external/plain")}" lintJar="lint.jar"/>
             </libraries>"""
         )
-        model.resolve("debug.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36">$variant</variant>""")
+        model.resolve("$of.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36">$variant</variant>""")
     }
 
     fun file(relPath: String, modified: Long): Path =
@@ -250,6 +254,29 @@ class ModuleModelsTest {
         assertThat(asked("Debug", "Release", "Staging")).containsExactly(models.resolve("debug"), models.resolve("release")).inOrder()
         assertThat(asked()).isEmpty()
         assertThat(checkout.find().origin).isEqualTo(models.resolve("debug"))
+    }
+
+    @Test
+    fun `uses the variant's lint model for its classpath and returns none without a model`() {
+        val checkout = Checkout()
+        val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin:src/release/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>"""
+
+        fun of(sources: String): ModuleClasspath? =
+            checkout.models.of(checkout.worktree, "app", sources, "Release")
+        val unwritten = of("src/main")
+        checkout.model("release", main, of = "release", roots = ":@@:lib::debug,external")
+        val written = of("src/main")!!
+
+        assertThat(unwritten).isNull()
+        assertThat(checkout.models.of(checkout.worktree, "app", "src/main", "Staging")).isNull()
+        assertThat(written.variant).isEqualTo("release")
+        assertThat(written.origin).isEqualTo(checkout.root.resolve("app/build/model/release"))
+        assertThat(written.written).isEqualTo(written.origin.resolve("module.xml").toFile().lastModified())
+        assertThat((checkout.find().entries - written.entries.toSet()).map { checkout.root.relativize(it).toString() })
+            .containsExactly("plain/build/libs/plain.jar")
+        assertThat(of("src/debug")).isNull()
+        assertThat(checkout.find().variant).isEqualTo("debug")
     }
 
     @Test

@@ -7,19 +7,19 @@ A sync asks Gradle which analyzers cover which files and with which inputs. The 
 1. Find each tracked settings script in a checkout with a root `gradlew`. Leave nested builds with their own wrapper alone.
 2. Run that wrapper for each build, first offline and again online if that fails for want of something offline. One build is synced at a time: Gradle uses every core to configure a build, so syncs side by side each take as much longer.
 3. Apply `model.init.gradle`, which registers `entanglerModel` in every project to report its analyzer wiring.
-4. Store the model in `var/sync/<repository>/<build>/<logic>.json`.
+4. Store the model in `sync/<repository>/<build>/<logic>.json` in the [cache directory](../bin/README.md#state-on-disk).
 
 The wrapper is invoked as:
 
 ```sh
-./gradlew -p <build> -I <entangler>/build/install/worker/sync/model.init.gradle entanglerModel \
-  -Dentangler.classpath=<entangler>/build/install/worker/sync/sync.jar \
+./gradlew -p <build> -I <distribution>/sync/model.init.gradle entanglerModel \
+  -Dentangler.classpath=<distribution>/sync/sync.jar \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
   -Dentangler.stamp=<hash of the init script and jar> \
   --no-scan --console=plain -q --offline
 ```
 
-The tasks resolve Spotless's dependencies and buf's executable and configuration, without compiling project sources. Configuring the build can compile an out-of-date included build. Each attempt has a 20-minute limit.
+`<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve the jars detekt, its rules and lint run from, Spotless's dependencies and buf's executable and configuration, without compiling project sources. A project that never ran an analyzer has Gradle download its jars on the online attempt. Configuring the build can compile an out-of-date included build. Each attempt has a 20-minute limit.
 
 A build is synced again as soon as what a sync reads changes again. When Gradle cannot configure the build, a session that changed a file of it is told once what Gradle said went wrong.
 
@@ -30,14 +30,16 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 | Per project | Source |
 |---|---|
 | detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt`, the `detekt` extension and `detektPlugins` |
+| The jars detekt runs from, and those of its rules | `detektClasspath` and `pluginClasspath` of the project's first detekt task, which the plugin fills from the `detekt` and `detektPlugins` configurations |
 | Lint version, config, baseline, custom checks and lint-model locations | Android lint tasks, DSL and `lintChecks` |
+| The jars lint runs from | `lintTool.classpath` of the project's first task that runs lint, which the Android Gradle plugin fills from its `androidLintTool` configuration (`com.android.tools.lint:lint-gradle`). Without such a task, that configuration |
 | Libraries and the lint checks they ship, for a build script newer than the lint model | The compile classpaths |
 | Spotless formats, encoding, line endings, targets, exclusions, steps and libraries | Spotless's extension and format tasks |
 | buf executable, config, formatting requirement and generated workspace | `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` |
 | Published jars and main class directories | API-element configurations and the `main` source set |
 | Analyzer tasks, umbrella tasks and detekt tasks reached by `check` | Task dependencies |
 
-Paths inside the checkout are relative; paths outside it stay absolute. The stored model has `projects`, `states` for serialized Spotless steps and `follows` for catalog versions. There is no `build` key: the storage directory identifies the build. Each project's `umbrellas` is a list of task names.
+Paths inside the checkout are relative; paths outside it stay absolute. Jars Gradle cannot resolve are reported as `unable` with what it said, and fail an offline attempt so that the online one follows. The stored model has `projects`, `states` for serialized Spotless steps and `follows` for catalog versions. There is no `build` key: the storage directory identifies the build. Each project's `umbrellas` is a list of task names.
 
 Trees are represented by paths and include/exclude patterns. A source directory set carries its own patterns and its filter's. A predicate, or simultaneous include patterns in both, makes the tree `inexact`; a Spotless format covering such a tree is reported as unread.
 
@@ -78,10 +80,10 @@ When the build enforces formatting, the buf analyzer also runs `buf format` on t
 |---|---|
 | Build logic | Content of root build and settings scripts, `gradle.properties`, script plugins under `gradle/`, `buildSrc`, and included builds inside the checkout |
 | Sync implementation | Sync script and jar |
-| Pinned tools | Catalog versions used for Spotless's loaded dependencies and the buf executable |
+| Pinned tools | Catalog versions of detekt, the Compose rules and the Android Gradle plugin, and those used for Spotless's loaded dependencies and the buf executable |
 | Project variant | Content of the project's build script |
 
-Build logic includes tracked and untracked files, leaving ignored files out. Settings scripts count without lines that include projects. Included builds and pinned catalog keys come from the newest stored model; a build included from outside the checkout does not count. detekt, Compose rules and lint follow their worktree catalog versions at check time when the sync identified the supplying key.
+Build logic includes tracked and untracked files, leaving ignored files out. Settings scripts count without lines that include projects. Included builds and pinned catalog keys come from the newest stored model; a build included from outside the checkout does not count. A model holds the analyzers' jars as Gradle resolved them, so a worktree whose catalog pins another version needs a model of its own.
 
 The matching model answers, otherwise the newest does. Each model keeps up to three variants of a project by build-script content. A model nothing was synced into for 14 days is deleted when another model is stored for the same build.
 
@@ -94,11 +96,11 @@ The matching model answers, otherwise the newest does. Each model keeps up to th
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 
-Background syncs run one at a time, at most once every 30 minutes per build and worktree, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that discards its model because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `var/log/sync.log`.
+Background syncs run one at a time, at most once every 30 minutes per build and worktree, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that discards its model because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
 
 ## Changing the plugin
 
-The init script and jar ship under `build/install/worker/sync/`; nothing is published. The plugin compiles against Gradle for JVM 17 and Kotlin API 2.3. It uses names and reflection to read plugins in class loaders it cannot see.
+The init script and jar ship in the distribution's `sync/`; nothing is published. The plugin compiles against Gradle for JVM 17 and Kotlin API 2.3. It uses names and reflection to read plugins in class loaders it cannot see.
 
 | Tests | Coverage |
 |---|---|
@@ -110,7 +112,8 @@ Tests run on the wrapper's Gradle only.
 ## Limits
 
 - detekt 1.x tasks are not recognized.
-- Rule jars declared as `project:<path>` are not resolved; analysis is skipped with a note. Maven rule dependencies are not fetched except Compose detekt rules.
+- A rule jar a project of the build makes is used as a worktree built it; until one has, analysis is skipped with a note.
+- The lint tool's classpath is read from a property of the Android Gradle plugin's lint tasks and from a configuration it names, neither of which is public API. Both are as in Android Gradle plugin 9.4 and 9.5.
 - Spotless supports UTF-8 here. Git-derived line endings become `\n`, and `ratchetFrom` is ignored.
 - With the protobuf plugin, buf before 1.32.0 has an unsupported workspace layout.
 - Lint task recognition does not depend on whether a repository runs the task in its PR build.

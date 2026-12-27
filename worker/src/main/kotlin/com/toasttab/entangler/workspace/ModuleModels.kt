@@ -49,6 +49,8 @@ internal class ModuleClasspath(
     val uses: List<String>,
     val modeled: Boolean,
     val checks: List<Path>,
+    val variant: String,
+    val written: Long,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
@@ -150,6 +152,9 @@ internal class ModuleModels(
 
     fun asked(worktree: Worktree, module: String, sources: String): List<ModuleClasspath> =
         preferred(worktree).mapNotNull { find(worktree, module, sources, it) }.distinctBy { it.origin }
+
+    fun of(worktree: Worktree, module: String, sources: String, variant: String): ModuleClasspath? =
+        find(worktree, module, sources, variant)?.takeIf { it.modeled && it.variant.equals(variant, ignoreCase = true) }
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
         val project = wiring(sources.worktree).at(sources.module)
@@ -336,6 +341,8 @@ internal class ModuleModels(
             (known + added).toList(),
             beyond == null,
             checks,
+            place.coverage.variant,
+            place.coverage.stamp,
         )
     }
 

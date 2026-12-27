@@ -1,5 +1,6 @@
 package com.toasttab.entangler.cli
 
+import com.toasttab.entangler.Home
 import com.toasttab.entangler.MEGABYTE
 import com.toasttab.entangler.SHORT_COMMIT
 import com.toasttab.entangler.Settings
@@ -19,6 +20,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 
 internal class Status(
+    private val home: Home,
     private val settings: Settings,
     private val updates: Updates,
     private val sessions: Sessions,
@@ -37,10 +39,11 @@ internal class Status(
             append("pid ${ProcessHandle.current().pid()}, up $up s, port ${fronts.httpPort}, mode ${settings.mode()}, ")
             append("build ${updates.installed?.take(SHORT_COMMIT) ?: "unknown"}\n")
             updates.difference()?.let { append("$it\n") }
+            append("logs ${home.logs}, cache ${home.cache}, runtime ${home.run}\n")
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, MCP connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${scheduler.underWay()} jobs under way\n")
-            append("kept: ${scheduler.kept().joinToString(", ")}, ${cache.inMemory()}\n")
+            append(kept())
             append(
                 "heap ${(runtime.totalMemory() - runtime.freeMemory()) / MEGABYTE} MB used of ${runtime.totalMemory() / MEGABYTE} MB committed, "
             )
@@ -56,8 +59,16 @@ internal class Status(
                 val worktree = worktrees.at(repo.main) ?: continue
                 wirings.describe(worktree).forEach { append("  build $it\n") }
                 val wiring = wirings.of(worktree)
-                wiring.tools().forEach { (tool, version) ->
-                    append("  tool ${tool.key} $version: ${if (toolchain.tool(tool, version) != null) "ready" else "missing"}\n")
+                wiring.tools().forEach { tool ->
+                    val missing =
+                        tool.jars.count { jar -> if (jar.startsWith('/')) !Path.of(jar).exists() else toolchain.built(worktree, jar) == null }
+                    val state =
+                        when {
+                            tool.jars.isEmpty() -> "not resolved${tool.unable?.let { ": $it" }.orEmpty()}"
+                            missing > 0 -> "$missing of ${tool.jars.size} jars are gone"
+                            else -> "${tool.jars.size} jars"
+                        }
+                    append("  tool ${listOfNotNull(tool.name, tool.version).joinToString(" ")}: $state\n")
                 }
                 wiring.artifacts().forEach { artifact ->
                     val built = toolchain.built(worktree, artifact)?.let { "$it (${Files.getLastModifiedTime(it).toInstant()})" }
@@ -65,6 +76,15 @@ internal class Status(
                 }
             }
         }
+    }
+
+    private fun kept(): String {
+        val (holding, displaced) = scheduler.holding()
+        val (rests, closed) = sessions.rested
+        return "kept: ${scheduler.kept().joinToString(", ")}, held by $holding of at most ${settings.agentLimit} agent sessions, " +
+            "${cache.inMemory()}\n" +
+            "released: ${sessions.resting} sessions resting, $rests rests after ${settings.agentIdle.toMinutes()} idle minutes closed " +
+            "$closed compiler sessions, $displaced sessions gave theirs up to the limit\n"
     }
 
     private fun gc(): String =

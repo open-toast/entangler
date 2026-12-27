@@ -14,7 +14,7 @@ Requires macOS or Linux, and JDK 27. On Linux, JDK 27 must be `java` on the path
 bin/entangle install
 ```
 
-The first run builds entangler. After that it works in every git checkout with a Gradle wrapper at its root. Claude Code needs no additional setup. Codex asks whether to trust the new hooks the next time it opens: choose `Trust all and continue`.
+In a source checkout the first run builds entangler. After that it works in every git checkout with a Gradle wrapper at its root. Claude Code needs no additional setup. Codex asks whether to trust the new hooks the next time it opens: choose `Trust all and continue`.
 
 `bin/entangle report` shows what agents have been told. To uninstall:
 
@@ -23,7 +23,11 @@ bin/entangle uninstall
 bin/entangle stop
 ```
 
+Logs, caches and settings are outside the installation: [bin](bin/README.md#state-on-disk) says where, and what to delete.
+
 ## Updating
+
+In a git checkout:
 
 ```sh
 bin/entangle update
@@ -186,7 +190,7 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [sync](sync/README.md): what is read from Gradle, and when.
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
-- [evals](evals/README.md): real agent sessions on coding tasks with and without entangler, graded and priced.
+- [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.
 - [worker-client](worker-client/README.md): what the bench, evals and regression commands share: how to reach a running worker, a process runner and file helpers.
 - [buildSrc](buildSrc/README.md): how the build is set up.

@@ -4,16 +4,11 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration
-import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 
 class SettingsTest {
-    private val home = Home(Files.createTempDirectory("settings"))
+    private val home = homeAt(Files.createTempDirectory("settings").resolve("tool"))
     private val settings = Settings(home, emptyMap())
-
-    init {
-        home.mode.parent.createDirectories()
-    }
 
     @Test
     fun `mode defaults to on`() {
@@ -35,6 +30,16 @@ class SettingsTest {
 
         assertThat(settings.mode("quiet")).isNull()
         assertThat(settings.mode()).isEqualTo(Mode.OFF)
+    }
+
+    @Test
+    fun `idle timeout defaults to 20 minutes and compiler retention to 8 sessions unless overridden by env`() {
+        val set = Settings(home, mapOf("ENTANGLER_AGENT_IDLE_MINUTES" to "1", "ENTANGLER_AGENT_SESSIONS" to "0"))
+
+        assertThat(settings.agentIdle).isEqualTo(Duration.ofMinutes(20))
+        assertThat(settings.agentLimit).isEqualTo(8)
+        assertThat(set.agentIdle).isEqualTo(Duration.ofMinutes(1))
+        assertThat(set.agentLimit).isEqualTo(1)
     }
 
     @Test

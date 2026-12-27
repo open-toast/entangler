@@ -1,6 +1,7 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.bridge.protocol.DetektProtocol
+import com.toasttab.entangler.bridge.protocol.DetektReply
 import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.bridge.protocol.DetektSource
 import com.toasttab.entangler.sha256
@@ -9,8 +10,7 @@ import com.toasttab.entangler.workspace.DETEKT_TYPED
 import com.toasttab.entangler.workspace.KOTLIN
 import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
-import com.toasttab.entangler.workspace.Tool
-import com.toasttab.entangler.workspace.composeDetektVersion
+import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.readSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,6 +35,27 @@ internal class DetektAnalyzer(
         val generating: Boolean?,
         val jvmTarget: String?,
         val setup: String,
+    ) {
+        fun against(classpath: ModuleClasspath, setup: String): Inputs =
+            Inputs(
+                target,
+                toolClasspath,
+                toolStamp,
+                plugins,
+                configs,
+                baseline,
+                buildUponDefaultConfig,
+                classpath,
+                beside,
+                generating,
+                jvmTarget,
+                setup,
+            )
+    }
+
+    private class Variant(
+        val name: String,
+        val inputs: Inputs
     )
 
     override val id = if (full) DETEKT_TYPED else DETEKT
@@ -44,44 +65,26 @@ internal class DetektAnalyzer(
         val disk = host.disk
         val wiring = host.wirings.of(worktree)
         val (detekt, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
-        val version = detekt.version ?: return Plan.Skip("tool", "the build does not say which detekt ${task.name} runs")
-        val tool =
-            host.toolchain.tool(Tool.DETEKT, wiring.version(Tool.DETEKT, version)) ?: return Plan.Skip("tool", "detekt is not fetched yet")
-        val plugins =
-            detekt.plugins.flatMap { plugin ->
-                val compose = composeDetektVersion(plugin)
-                when {
-                    compose != null ->
-                        disk.jars(
-                            host.toolchain.tool(Tool.COMPOSE_DETEKT, wiring.version(Tool.COMPOSE_DETEKT, compose))
-                                ?: return Plan.Skip("tool", "compose rules are not fetched yet")
-                        )
-
-                    plugin.endsWith(
-                        ".jar"
-                    ) -> listOf(host.toolchain.built(worktree, plugin) ?: return Plan.Skip("rules", "no worktree has built $plugin"))
-
-                    else -> return Plan.Skip("rules", "detekt plugin $plugin is not one this tool fetches")
-                }
-            }
+        if (detekt.classpath.isEmpty()) {
+            return Plan.Skip("tool", detekt.unable?.let { "Gradle could not resolve detekt's jars: $it" } ?: UNREPORTED)
+        }
+        val tool = host.jars(worktree, detekt.classpath)
+        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of detekt: sync again") }
+        val rules = host.jars(worktree, detekt.pluginClasspath)
+        rules.missing?.let { gone ->
+            val fetched = gone.startsWith('/')
+            return Plan.Skip("rules", if (fetched) "$gone is gone, a jar of detekt's rules: sync again" else "no worktree has built $gone")
+        }
+        val plugins = rules.files
         val classpath = if (full) host.classpath(target) { return it } else null
         val configs = task.configs.map { worktree.root.resolve(it) }
         configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val bridge = host.home.bridges.resolve("bridge-detekt.jar")
-        val toolClasspath = disk.jars(tool) + listOf(bridge)
-        val toolStamp = disk.stamp(listOf(tool, bridge))
-        val setup =
-            sha256(
-                listOf(
-                    full,
-                    disk.identity(plugins),
-                    disk.identity(configs),
-                    task.buildUponDefaultConfig,
-                    classpath?.identity,
-                    task.jvmTarget
-                ).joinToString("|")
-            )
+        val toolClasspath = tool.files + listOf(bridge)
+        val toolStamp = sha256("${tool.stamp}|${disk.stamp(bridge)}")
+        val rest = listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget).joinToString("|")
+        val setup = sha256("$rest|${classpath?.identity}")
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
         val beside = behind.take(MAX_BESIDE).sortedBy { it.relPath }
         val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
@@ -100,14 +103,41 @@ internal class DetektAnalyzer(
                 task.jvmTarget,
                 setup,
             )
+        val others =
+            if (classpath == null || generating == null) {
+                emptyList()
+            } else {
+                others(target, wiring, classpath).map { (name, other) ->
+                    Variant(name, inputs.against(other, sha256("$rest|${other.identity}")))
+                }
+            }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
-        val fingerprint = listOf(toolStamp, setup, disk.identity(listOf(baseline)), written, generating).joinToString("#")
-        return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}") }) { bridge(inputs) }
+        val setups = listOf(setup) + others.map { it.inputs.setup }
+        val fingerprint = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating).joinToString("#")
+        return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}", setups) }) { bridge(inputs, others) }
+    }
+
+    private fun others(target: Target, wiring: Wiring, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
+        val worktree = target.worktree
+        val owner = wiring.owner(target.relPath) ?: return emptyList()
+        val script = owner.script?.let { worktree.root.resolve(it).toFile().lastModified() } ?: 0
+        val sources = sourcesOf(target.relPath, usual.module)
+        return owner.lint?.variants.orEmpty().values.flatten().distinct()
+            .filter { !it.equals(usual.variant, ignoreCase = true) }
+            .mapNotNull { variant -> host.models.of(worktree, usual.module, sources, variant)?.let { variant to it } }
+            .distinctBy { (_, classpath) -> classpath.origin }
+            .filter { (_, classpath) ->
+                current(classpath.written, usual.written, script) &&
+                    names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages)
+            }
     }
 
     override fun trim(idle: Duration) {
         loaders.askCreated { it.trim(full, idle) }
     }
+
+    override fun release(environments: Collection<String>): Int =
+        loaders.askCreated { it.release(full, environments.toList()) }.sum()
 
     override fun kept(): String =
         "${loaders.askCreated { it.count(full) }.sum()} sessions"
@@ -147,7 +177,36 @@ internal class DetektAnalyzer(
     private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
         facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
 
-    private fun bridge(inputs: Inputs): Verdict {
+    private fun bridge(inputs: Inputs, others: List<Variant>): Verdict {
+        val usual = usual(inputs)
+        if (usual.outcome != Outcome.OK) {
+            return usual
+        }
+        val elsewhere = others.map { other -> other to ask(other.inputs, errorsOnly = true) }
+        val failing =
+            elsewhere.filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
+                .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
+        val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
+        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)
+    }
+
+    private fun usual(inputs: Inputs): Verdict {
+        val target = inputs.target
+        val classpath = inputs.classpath
+        val reply = ask(inputs, errorsOnly = false)
+        val findings = reply.issues.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
+        if (reply.errors.isEmpty()) {
+            return Verdict(Outcome.OK, findings, cold = !reply.reused)
+        }
+        val shown =
+            reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
+                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
+        val steady = classpath != null && host.steady(target, classpath)
+        val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
+        return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
+    }
+
+    private fun ask(inputs: Inputs, errorsOnly: Boolean): DetektReply {
         val target = inputs.target
         val classpath = inputs.classpath
         val request =
@@ -155,6 +214,7 @@ internal class DetektAnalyzer(
                 setup = inputs.setup,
                 limit = if (full) host.settings.sessionLimit else LIGHT_SETUP_LIMIT,
                 full = full,
+                errorsOnly = errorsOnly,
                 basePath = target.worktree.root.toString(),
                 relPath = target.relPath,
                 content = target.content,
@@ -168,17 +228,7 @@ internal class DetektAnalyzer(
                 jvmTarget = inputs.jvmTarget,
                 baseline = inputs.baseline?.let { host.baselines.detekt(it, target.relPath.substringAfterLast('/')).toString() },
             )
-        val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
-        val findings = reply.issues.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
-        if (reply.errors.isEmpty()) {
-            return Verdict(Outcome.OK, findings, cold = !reply.reused)
-        }
-        val shown =
-            reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
-                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
-        val steady = classpath != null && host.steady(target, classpath)
-        val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
-        return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
+        return loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
     }
 }
 
@@ -186,3 +236,4 @@ private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.
 private const val ERRORS_SHOWN = 3
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24
+private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"

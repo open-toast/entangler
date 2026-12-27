@@ -2,30 +2,42 @@ package com.toasttab.entangler
 
 import java.nio.file.Path
 import kotlin.io.path.exists
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
+
+internal class Directories(
+    val logs: Path,
+    val cache: Path,
+    val run: Path,
+    val config: Path
+)
 
 internal class Home(
-    val root: Path
+    val root: Path,
+    val port: Int,
+    directories: Directories
 ) {
-    val run: Path = root.resolve("var/run")
+    val source: Boolean = !root.resolve(WORKER_JAR).exists()
+    private val distribution: Path = if (source) root.resolve("build/install/worker") else root
+    val run: Path = directories.run
     val socket: Path = run.resolve("worker.sock")
     val lock: Path = run.resolve("worker.lock")
-    private val port: Path = root.resolve("var/port")
-    val mode: Path = root.resolve("var/mode")
-    val update: Path = root.resolve("var/update.json")
-    val cache: Path = root.resolve("var/cache")
-    val logs: Path = root.resolve("var/log")
-    val tools: Path = root.resolve("var/tools")
-    val scratch: Path = root.resolve("var/tmp")
-    val sync: Path = root.resolve("var/sync")
-    val syncScript: Path = root.resolve("build/install/worker/sync/model.init.gradle")
-    val syncLogic: Path = root.resolve("build/install/worker/sync/sync.jar")
-    val bridges: Path = root.resolve("build/install/worker/bridges")
+    val mode: Path = directories.config.resolve("mode")
+    val logs: Path = directories.logs
+    val update: Path = directories.cache.resolve("update.json")
+    val cache: Path = directories.cache
+    val scratch: Path = directories.cache.resolve("tmp")
+    val sync: Path = directories.cache.resolve("sync")
+    val syncScript: Path = distribution.resolve("sync/model.init.gradle")
+    val syncLogic: Path = distribution.resolve("sync/sync.jar")
+    val bridges: Path = distribution.resolve("bridges")
     val launcher: Path = root.resolve("bin/entangle")
-
-    fun httpPort(): Int =
-        port.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: DEFAULT_PORT.also { port.writeText("$it\n") }
 }
 
-private const val DEFAULT_PORT = 47912
+internal fun homeOf(root: Path, environment: Map<String, String>): Home? {
+    val named = DIRECTORIES.map { environment[it]?.takeIf(String::isNotEmpty)?.let(Path::of) ?: return null }
+    val port = environment[PORT]?.toIntOrNull() ?: return null
+    return Home(root, port, Directories(named[0], named[1], named[2], named[3]))
+}
+
+private const val WORKER_JAR = "lib/worker.jar"
+private const val PORT = "ENTANGLER_PORT"
+private val DIRECTORIES = listOf("ENTANGLER_LOGS", "ENTANGLER_CACHE", "ENTANGLER_RUNTIME", "ENTANGLER_CONFIG")

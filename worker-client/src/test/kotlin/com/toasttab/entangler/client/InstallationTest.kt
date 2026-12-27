@@ -9,9 +9,11 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-private fun checkout(directory: Path): Path {
+private const val WHERE = "#!/bin/sh\nprintf 'port 47999\\nlogs %s/logs\\nsocket %s/run/worker.sock\\n' \"$0\" \"$0\"\n"
+
+private fun checkout(directory: Path, launcher: String = WHERE): Path {
     val home = directory.toRealPath().resolve("installation")
-    home.resolve("bin").createDirectories().resolve("entangle").also { it.writeText("#!/bin/sh\n") }.toFile().setExecutable(true)
+    home.resolve("bin").createDirectories().resolve("entangle").also { it.writeText(launcher) }.toFile().setExecutable(true)
     return home
 }
 
@@ -35,6 +37,30 @@ class InstallationTest {
         val link = Files.createSymbolicLink(home.resolveSibling("${home.fileName}-link"), home)
 
         assertThat(Installation.above(link.resolve("regression")).home).isEqualTo(home)
+    }
+
+    @Test
+    fun `uses the launcher's port, socket path and event log location`() {
+        val home = checkout(temporary)
+
+        val installation = Installation.at(home)
+
+        assertThat(installation.port).isEqualTo(47999)
+        assertThat(installation.socket).isEqualTo(home.resolve("bin/entangle/run/worker.sock"))
+        assertThat(installation.events).isEqualTo(home.resolve("bin/entangle/logs/events.jsonl"))
+        assertThat(installation.launcher).isEqualTo(home.resolve("bin/entangle"))
+    }
+
+    @Test
+    fun `rejects the installation if the launcher fails or omits worker paths`() {
+        val silent = checkout(temporary.resolve("silent").createDirectories(), "#!/bin/sh\necho 'commands: status'\n")
+        val failing = checkout(temporary.resolve("failing").createDirectories(), "#!/bin/sh\necho 'no netcat' >&2\nexit 1\n")
+
+        val unsaid = assertThrows<IllegalStateException> { Installation.at(silent) }
+        val failed = assertThrows<IllegalStateException> { Installation.at(failing) }
+
+        assertThat(unsaid).hasMessageThat().isEqualTo("$silent/bin/entangle does not say where its worker's files are")
+        assertThat(failed).hasMessageThat().contains("no netcat")
     }
 
     @Test

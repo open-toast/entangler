@@ -45,6 +45,8 @@ spotless {
 
 dependencies {
     implementation(project(":core"))
+
+    debugImplementation(project(":debugtools"))
 }
 
 tasks.named("check") {

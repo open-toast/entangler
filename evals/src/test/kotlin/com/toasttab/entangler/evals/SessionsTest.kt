@@ -131,7 +131,7 @@ class SessionsTest {
 
     @Test
     fun `passes Claude Code a goal prompt, tools, output format and cap`() {
-        val words = words(Harness("claude", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev")
+        val words = words(Harness("claude", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE)
 
         assertThat(words).containsExactlyElementsIn(listOf("claude", "-p", "/goal Do it.") + CLAUDE_TAIL + "15").inOrder()
     }
@@ -140,11 +140,13 @@ class SessionsTest {
     fun `passes Claude Code the raw prompt when goals are disabled or the prompt is too long`() {
         val long = "x".repeat(8001)
 
-        assertThat(words(Harness("claude", "claude-alt", false, "2.5"), "m-1", "Do it.", "/work/repo", "/home/dev"))
+        assertThat(words(Harness("claude", "claude-alt", false, "2.5"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE))
             .containsExactlyElementsIn(listOf("claude-alt", "-p", "Do it.") + CLAUDE_TAIL + "2.5")
             .inOrder()
-        assertThat(words(Harness("claude", null, true, "40"), "m-1", long, "/work/repo", "/home/dev")[2]).isEqualTo(long)
-        assertThat(words(Harness("claude", null, true, "40"), "m-1", long.drop(1), "/work/repo", "/home/dev")[2]).startsWith("/goal x")
+        assertThat(words(Harness("claude", null, true, "40"), "m-1", long, "/work/repo", "/home/dev", TOOLS, WORKSPACE)[2]).isEqualTo(long)
+        assertThat(
+            words(Harness("claude", null, true, "40"), "m-1", long.drop(1), "/work/repo", "/home/dev", TOOLS, WORKSPACE)[2]
+        ).startsWith("/goal x")
     }
 
     @Test
@@ -161,9 +163,11 @@ class SessionsTest {
                 )
 
         assertThat(
-            words(Harness("codex", "/opt/codex", true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev")
+            words(Harness("codex", "/opt/codex", true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE)
         ).containsExactlyElementsIn(expected).inOrder()
-        assertThat(words(Harness("codex", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev").first()).isEqualTo("codex")
+        assertThat(
+            words(Harness("codex", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE).first()
+        ).isEqualTo("codex")
     }
 
     @Test

@@ -94,15 +94,7 @@ internal fun harnessHome(directory: Path, harness: String, source: String, arm: 
     return "CODEX_HOME" to directory.toString()
 }
 
-internal fun words(
-    harness: Harness,
-    model: String,
-    prompt: String,
-    repo: String,
-    home: String,
-    tools: String = TOOLS,
-    sandbox: String = WORKSPACE,
-): List<String> {
+internal fun words(harness: Harness, model: String, prompt: String, repo: String, home: String, tools: String, sandbox: String): List<String> {
     val goal = harness.name == "claude" && harness.goal && prompt.codePointCount(0, prompt.length) <= GOAL_LIMIT
     val session =
         Headless(

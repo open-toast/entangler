@@ -44,7 +44,7 @@ class InstallTest {
     private val base: Path = Files.createTempDirectory("install").toRealPath()
     private val user = base.resolve("user")
     private val tool = base.resolve("tool").createDirectories()
-    private val install = Install(Home(tool), 47912, user, HARNESSES)
+    private val install = Install(homeAt(tool), 47912, user, HARNESSES)
     private val settings = user.resolve(".claude/settings.json")
     private val direct = user.resolve(".claude-second/settings.json")
     private val codexHooks = user.resolve(".codex/hooks.json")
@@ -97,7 +97,7 @@ class InstallTest {
         link.createDirectories()
 
         assertThat(install.link()).contains("in the way")
-        assertThat(Install(Home(link), 47912, user, HARNESSES).link()).isNull()
+        assertThat(Install(homeAt(link), 47912, user, HARNESSES).link()).isNull()
     }
 
     @Test
@@ -214,7 +214,7 @@ class InstallTest {
 
     @Test
     fun `reports a missing harness when its settings directory is absent`() {
-        val bare = Install(Home(tool), 47912, base.resolve("nobody").createDirectories(), HARNESSES)
+        val bare = Install(homeAt(tool), 47912, base.resolve("nobody").createDirectories(), HARNESSES)
 
         assertThat(bare.install(CLAUDE)).contains("found no Claude Code settings directory")
         assertThat(bare.install(CODEX)).contains("found no Codex settings directory")

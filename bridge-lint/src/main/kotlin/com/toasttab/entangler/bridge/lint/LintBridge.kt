@@ -30,6 +30,9 @@ class LintBridge :
     override fun trim(idle: Duration): Int =
         seats.trim(idle)
 
+    override fun release(environments: List<String>): Int =
+        seats.release(environments)
+
     override fun count(): Int =
         seats.all().count { it.environment != null }
 

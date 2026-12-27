@@ -1,6 +1,8 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.engine.LintAnalyzer
+import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.configurations
 import com.toasttab.entangler.engine.declaredInSources
 import com.toasttab.entangler.engine.resourcesBeside
@@ -18,9 +20,29 @@ private fun resources(root: Path, vararg files: String) {
     files.forEach { root.resolve("$RESOURCES/$it").apply { parent.createDirectories() }.writeText("<merge/>\n") }
 }
 
+private const val ROOT_PROJECT = """{"path": ":", "dir": ""}"""
+
+private fun skipped(resolved: String): String {
+    val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "lint": {"agp": "9.5.1", "models": [], $resolved}}"""
+    val engine = SyncedEngine(ROOT_PROJECT, app)
+    return (LintAnalyzer(engine.host).plan(engine.target("app/src/main/kotlin/A.kt", "class A\n")) as Plan.Skip).reason
+}
+
 class LintAnalyzerTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `runs lint from resolved jars and explains why it skips lint if a jar is missing or none resolved`() {
+        val jar = root.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
+        val gone = root.resolve("gone.jar")
+
+        assertThat(skipped(""""classpath": ["$jar"]""")).isEqualTo("no worktree has built a lint model that covers app/src/main")
+        assertThat(skipped(""""classpath": ["$jar", "$gone"]""")).isEqualTo("$gone is gone, a jar of lint: sync again")
+        assertThat(skipped(""""unable": "Could not find com.android.tools.lint:lint-gradle:32.5.1.""""))
+            .isEqualTo("Gradle could not resolve lint's jars: Could not find com.android.tools.lint:lint-gradle:32.5.1.")
+        assertThat(skipped(""""classpath": []""")).isEqualTo("the build was synced before a sync reported lint's jars: sync again")
+    }
 
     @Test
     fun `passes the other XML resources from the file's source set and main to lint`() {

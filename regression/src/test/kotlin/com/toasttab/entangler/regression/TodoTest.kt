@@ -20,7 +20,7 @@ private fun git(directory: Path, vararg words: String) {
 private val IDENTITY = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
 
 private fun todo(): Todo =
-    Todo(Installation(Path.of("/opt/entangler")))
+    Todo(Installation(Path.of("/opt/entangler"), Path.of("/run/entangler/worker.sock"), Path.of("/logs/entangler/events.jsonl"), 47912))
 
 class TodoTest {
     @TempDir

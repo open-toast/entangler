@@ -2,7 +2,6 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.workspace.Repo
-import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -190,14 +189,16 @@ class WiringsTest {
     }
 
     @Test
-    fun `tracks catalog changes to a version pinned at sync without syncing again`() {
+    fun `treats other versions as unsynced when the model holds jars for the catalog's pinned version`() {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)
+        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
+
         synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
         val wirings = synced.wirings()
 
-        assertThat(wirings.of(synced.worktree).version(Tool.DETEKT, "2.0.0")).isEqualTo("2.1.0")
-        assertThat(wirings.describe(synced.worktree).single()).matches("""\.: 2 projects, synced \S+""")
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+        assertThat(wirings.of(synced.worktree).at("")!!.detekt!!.version).isEqualTo("2.0.0")
         assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
@@ -218,9 +219,6 @@ class WiringsTest {
         val synced = SyncedRepository()
         synced.report(synced.main, FORMATTED_ROOT, APP, mapOf("held" to STATE))
         synced.wirings().sync(synced.worktree)
-        assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
-
-        synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("2.0.0", "2.1.0"))
         assertThat(synced.wirings().of(synced.worktree).unsynced).isEmpty()
 
         synced.main.resolve("gradle/libs.versions.toml").writeText(SYNCED_CATALOG.replace("4.12.0", "4.13.0"))

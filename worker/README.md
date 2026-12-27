@@ -63,10 +63,30 @@ Codex's hooks carry no subagent id, so every file is the session's.
 - A reply after a tool call holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies.
 - An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
 - Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
+- A Kotlin file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is told as a `kotlin` finding that names the variant: `does not compile for release: Unresolved reference 'tooling'.` Nothing is told for a variant whose lint model no build wrote, is older than the project's build script or is more than 20 minutes older than the usual variant's.
 - A held stop says one line: how many files have findings, and `check` with up to five of them, named from the session's directory. Past five it names the first five and gives `check` the checkouts. Up to 15 findings it had not told count as reported. It holds only once, by the harness's `stop_hook_active`. Findings gone at a later stop are forgotten, so they can be reported if they return.
 - Claude Code gets the line as `hookSpecificOutput.additionalContext`, which continues the turn without showing the person an error. Codex gets it as the `reason` of `decision: block`.
 
-`Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note. A session is forgotten after 12 idle hours.
+`Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note.
+
+### Memory
+
+| What a session holds | Kept after its last event |
+|---|---|
+| Which files it changed, what the agent was told of each, the checkouts it works in | 12 hours, then the session is forgotten |
+| Each changed file's content before and now, with the analyses of both and the wiring they were planned with | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
+| The compiler sessions its analyses used, and lint's kept trees for them | The same, unless another session that is not idle uses them too |
+
+A session that has sent no event for the idle time rests. Its next event reads its changed files again, each against what the checkout's commit holds, which is what an edit goes by when it finds no baseline. What the agent was told stays told, so a finding is not told twice. A file that differed from its commit before the session touched it now counts in full, and a file git cannot answer for is left out until it changes again.
+
+At most `ENTANGLER_AGENT_SESSIONS` agent sessions, 8 by default, hold compiler sessions at once. One more takes the place of the one that asked for an analysis longest ago, whose compiler sessions are closed unless another holder uses them; it holds them again with its next analysis. A live session's compiler sessions take 0.2 to 0.3 GB, so eight take at most about 2.4 GB of the 4 GB heap. An analysis that `check` or a benchmark asks for is held by no session. The limits per analyzer in [bin](../bin/README.md#settings) and the 30-minute idle time of a compiler session apply as before. Nothing is released on a reading of free memory: by the time a collection reports the heap full, closing compiler sessions comes too late to count on.
+
+`status` prints what is kept and what was released:
+
+```text
+kept: lint 5 sessions, detekt-tr 5 sessions, detekt 2 sessions, held by 5 of at most 8 agent sessions, 3460 results in memory (0 evicted)
+released: 31 sessions resting, 31 rests after 20 idle minutes closed 57 compiler sessions, 2 sessions gave theirs up to the limit
+```
 
 ### Gradle tasks
 
@@ -111,7 +131,7 @@ Type-aware runs take turns within a setup or environment. Lint also locks its ke
 |---|---|
 | `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
 | `Wirings`, `Wiring` | Load [synced models](../sync/README.md) and select the project's analyzers |
-| `Toolchain` | Fetch analyzer jars and find build outputs in this worktree, otherwise the newest copy in another worktree |
+| `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
 A lint model identifies source directories and tests; test fixtures count as main sources. The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
@@ -123,7 +143,9 @@ A lint model identifies source directories and tests; test fixtures count as mai
 | File attributes | Read again after a second |
 | File hashes, text and jar listings | Reuse while attributes match |
 
-Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. A directory is stamped by modification time, size and the names of its entries; a fetched analyzer directory's jars are listed again when that changes. A tool being fetched is unavailable. Fetch output is appended to `var/log/fetch.log`; an attempt that leaves the tool missing rests ten minutes.
+Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. A directory is stamped by modification time, size and the names of its entries.
+
+detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. An analyzer whose jars Gradle could not resolve, or one of whose jars is gone, is skipped with a note that says so; another sync resolves them again.
 
 Lint models and lint reports use the same XML parser, which refuses a document type.
 
@@ -156,6 +178,7 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 - Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
+- The compile check for another variant goes by what the file names. It misses a use of something only the usual variant has that names no package of it, such as a member of a type reached through another library, and it covers no variant that no lint-only task builds. A module the project depends on stands for every variant as its usual variant built it.
 - Type-resolution detekt is given up to 24 of the Kotlin files its module's classes may be behind, and tries the file alone when it does not compile beside them. Lint is given none. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
 - A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
 - Lint is told the scope of what it was given, inferred as an editor's lint infers it for an open file. Each lint issue declares the scopes it can be told from, so lint leaves out the checks that need more: for a Kotlin file or a resource file, those that need a module's sources and resources together, such as `InconsistentLayout` and `UnusedResources`. A lint task finds those.

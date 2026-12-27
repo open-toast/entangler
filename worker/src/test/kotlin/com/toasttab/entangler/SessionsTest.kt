@@ -5,25 +5,33 @@ import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Verdict
+import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.introduced
 import com.toasttab.entangler.session.keys
+import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Wiring
+import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 
 private const val BEFORE = "fun a() = 1\nfun b() = 2\n"
 private val magic = Finding("detekt", "MagicNumber", "magic", 2, 11)
 
 private val edited = Path.of("/repo/app/src/A.kt")
 private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value passed for parameter 'b'.", 2, 1)
-private val unwired = Wiring(emptyList(), emptyList(), { "" }, { emptyMap() }) { Instant.EPOCH }
+private val unwired = Wiring(emptyList(), emptyList(), { "" }) { Instant.EPOCH }
 private val soon = Duration.ofDays(1)
+private val IDLE = Duration.ofMinutes(20)
+private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo")))
 
 private fun uncompiled(formatter: Outcome) =
     Snapshot(
@@ -39,9 +47,92 @@ private fun finished(outcome: Outcome, errors: List<Finding>) =
     CompletableFuture.completedFuture(Analysis(Verdict(outcome, emptyList(), errors = errors), Duration.ZERO, false))
 
 class SessionsTest {
+    private var now = Duration.ZERO
+    private val released = mutableListOf<String>()
+
+    private fun sessions(): Sessions =
+        Sessions(Duration.ofHours(1), IDLE, { now }) {
+            released += it
+            2
+        }
+
+    private fun changed(id: String): FileState {
+        val state = FileState(checkout, "app/src/A.kt", id)
+        state.baseline = Snapshot(BEFORE, unwired, emptyMap())
+        state.baselineKnown = true
+        state.current = Snapshot("$BEFORE\n", unwired, emptyMap())
+        state.edited = true
+        state.delivered += "told"
+        return state
+    }
+
+    @Test
+    fun `after the idle timeout a session releases file state but remembers reported findings`() {
+        val sessions = sessions()
+        val session = sessions.get("s")
+        val state = changed("s")
+        session.files[edited] = state
+        session.files[edited.resolveSibling("Proposed.kt")] = FileState(checkout, "app/src/Proposed.kt", "s")
+
+        now += IDLE - Duration.ofSeconds(1)
+        val early = sessions.rest()
+        now += Duration.ofSeconds(2)
+        val rested = sessions.rest()
+        val again = sessions.rest()
+
+        assertThat(listOf(early, rested, again)).containsExactly(0, 1, 0).inOrder()
+        assertThat(session.resting).isTrue()
+        assertThat(session.files.keys).containsExactly(edited)
+        assertThat(listOf(state.baseline, state.current)).containsExactly(null, null)
+        assertThat(state.baselineKnown).isFalse()
+        assertThat(state.edited).isTrue()
+        assertThat(state.delivered).containsExactly("told")
+        assertThat(released).containsExactly("s")
+        assertThat(sessions.resting).isEqualTo(1)
+        assertThat(sessions.rested).isEqualTo(1 to 2)
+        assertThat(sessions.size).isEqualTo(1)
+    }
+
+    @Test
+    fun `each event resets the idle timeout`() {
+        val sessions = sessions()
+        sessions.get("early")
+        now += IDLE - Duration.ofSeconds(1)
+        sessions.get("late")
+        now += Duration.ofSeconds(2)
+
+        sessions.rest()
+
+        assertThat(released).containsExactly("early")
+    }
+
+    @Test
+    fun `a session stays active while handling an event`() {
+        val sessions = sessions()
+        val session = sessions.get("s")
+        val handling = CountDownLatch(1)
+        val handled = CountDownLatch(1)
+        val event =
+            thread {
+                session.turn.withLock {
+                    handling.countDown()
+                    handled.await()
+                }
+            }
+        handling.await()
+        now += IDLE + Duration.ofSeconds(1)
+
+        val during = sessions.rest()
+        handled.countDown()
+        event.join()
+        val after = sessions.rest()
+
+        assertThat(listOf(during, after)).containsExactly(0, 1).inOrder()
+    }
+
     @Test
     fun `an active session keeps ownership of files it edited`() {
-        val sessions = Sessions(Duration.ofHours(1), ::monotonic)
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic) { 0 }
         val editor = sessions.get("editor")
         val other = sessions.get("other")
 
@@ -53,7 +144,7 @@ class SessionsTest {
 
     @Test
     fun `releases edited files once the session goes idle`() {
-        val sessions = Sessions(Duration.ofHours(1), ::monotonic)
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic) { 0 }
         val editor = sessions.get("editor")
         val other = sessions.get("other")
         sessions.edits(editor, edited)
@@ -65,8 +156,7 @@ class SessionsTest {
 
     @Test
     fun `releases a file when its editing session expires even if no session asks about it again`() {
-        var now = Duration.ZERO
-        val sessions = Sessions(Duration.ofHours(1)) { now }
+        val sessions = sessions()
         sessions.edits(sessions.get("editor"), edited)
 
         now += Duration.ofHours(2)

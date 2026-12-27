@@ -103,6 +103,18 @@ class SyncScriptTest {
     }
 
     @Test
+    fun `reports detekt jars at the paths Gradle resolved for the plugin`() {
+        val detekt = synced.detekt!!
+        val jars = detekt.classpath.map(Path::of)
+
+        assertThat(detekt.unable).isNull()
+        assertThat(jars.map { it.name }).contains("detekt-cli-$DETEKT_VERSION.jar")
+        assertThat(jars.size).isGreaterThan(1)
+        assertThat(jars.filterNot { it.exists() }).isEmpty()
+        assertThat(detekt.pluginClasspath).isEmpty()
+    }
+
+    @Test
     fun `distinguishes analyzer-only tasks from tasks that do other work`() {
         assertThat(synced.tasks["detekt"]).containsExactly("detekt")
         assertThat(synced.tasks["spotlessCheck"]).containsExactly("spotless")

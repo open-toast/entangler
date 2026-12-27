@@ -1,6 +1,7 @@
 package com.toasttab.entangler
 
 import java.time.Duration
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -24,6 +25,10 @@ internal class Settings(
 
     val sessionIdle: Duration = Duration.ofMinutes(environment["ENTANGLER_SESSION_IDLE_MINUTES"]?.toLongOrNull() ?: 30)
 
+    val agentIdle: Duration = Duration.ofMinutes(environment["ENTANGLER_AGENT_IDLE_MINUTES"]?.toLongOrNull() ?: AGENT_IDLE_MINUTES)
+
+    val agentLimit: Int = environment["ENTANGLER_AGENT_SESSIONS"]?.toIntOrNull()?.coerceAtLeast(1) ?: AGENT_SESSIONS
+
     val warmUpRuns: Int = environment["ENTANGLER_WARM_UP_RUNS"]?.toIntOrNull() ?: 150
 
     val idleLimit: Duration = Duration.ofMinutes(environment["ENTANGLER_IDLE_MINUTES"]?.toLongOrNull() ?: 120)
@@ -36,6 +41,7 @@ internal class Settings(
 
     fun mode(requested: String): Mode? {
         val mode = named(requested) ?: return null
+        home.mode.parent.createDirectories()
         home.mode.writeText("${mode.name.lowercase()}\n")
         current = mode
         return mode
@@ -44,3 +50,7 @@ internal class Settings(
     private fun named(text: String): Mode? =
         Mode.entries.firstOrNull { it.name == text.trim().uppercase() }
 }
+
+private const val AGENT_IDLE_MINUTES = 20L
+
+private const val AGENT_SESSIONS = 8

@@ -67,7 +67,7 @@ class ClientTest {
         assertThat(pidOf(STATUS)).isEqualTo("4242")
         assertThat(pidOf("not running")).isNull()
         assertThat(pidOf("the pid 4242")).isNull()
-        assertThat(memoryOf(STATUS)).isEqualTo(Memory(23, 2048, 7))
+        assertThat(memoryOf(STATUS)).isEqualTo(Memory(23, 4096, 7))
         assertThat(memoryOf("")).isEqualTo(Memory(0, 0, 0))
         assertThat(collectionMillisOf(STATUS)).isEqualTo(42)
         assertThat(collectionMillisOf("")).isEqualTo(0)
