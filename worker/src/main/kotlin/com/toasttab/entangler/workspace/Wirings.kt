@@ -51,7 +51,8 @@ internal class Wirings(
     private class Attempt(
         val at: Instant,
         val running: Boolean,
-        val failed: Boolean
+        val failed: Boolean,
+        val asked: String
     )
 
     private class Loaded(
@@ -71,7 +72,17 @@ internal class Wirings(
         views.get(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
-        of(worktree).outdated(relPath, worktree.moduleOf(relPath)).forEach { (build, reason) -> request(worktree, build, reason) }
+        val module = worktree.moduleOf(relPath)
+        of(worktree).outdated(relPath, module).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
+    }
+
+    private fun asked(worktree: Worktree, build: String, module: String?): String {
+        val root = worktree.root
+        val newest = find(worktree, build).second
+        val logic = logicFiles(root, build, newest?.included.orEmpty())?.let { logic(root, it, newest?.follows.orEmpty()) }
+        val scripts = BUILD_SCRIPTS.map { root.resolve(listOfNotNull(module, it).joinToString("/")) }
+        val settings = SETTINGS.map { root.resolve(if (build.isEmpty()) it else "$build/$it") }
+        return "$logic ${disk.identity(scripts + settings)}"
     }
 
     fun sync(worktree: Worktree): String {
@@ -165,26 +176,27 @@ internal class Wirings(
         return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
     }
 
-    private fun request(worktree: Worktree, build: String, reason: String) {
-        val mine = Attempt(Instant.now(), running = true, failed = false)
+    private fun request(worktree: Worktree, build: String, reason: String, asked: String) {
+        val mine = Attempt(Instant.now(), running = true, failed = false, asked)
         val current =
             attempts.compute("${worktree.root}|$build") { _, last ->
-                val resting = last != null && (last.running || Duration.between(last.at, mine.at) < (if (last.failed) FAILED_REST else REST))
+                val rest = if (last?.failed == true) FAILED_REST else REST
+                val resting = last != null && (last.running || (last.asked == asked && Duration.between(last.at, mine.at) < rest))
                 if (resting) last else mine
             }
         if (current !== mine) {
             return
         }
         log("sync of ${worktree.root} ${build.ifEmpty { "." }} asked for: $reason")
-        syncing.execute { run(worktree, build) }
+        syncing.execute { run(worktree, build, asked) }
     }
 
     @OptIn(ExperimentalPathApi::class)
-    private fun run(worktree: Worktree, build: String): String {
+    private fun run(worktree: Worktree, build: String, asked: String = ""): String {
         val root = worktree.root
         val key = "$root|$build"
         val started = Instant.now()
-        attempts[key] = Attempt(started, running = true, failed = false)
+        attempts[key] = Attempt(started, running = true, failed = false, asked)
         var failed = true
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
         val before = logicFiles(root, build, find(worktree, build).second?.included.orEmpty()).orEmpty()
@@ -209,7 +221,7 @@ internal class Wirings(
         if (result == null) {
             attempts.remove(key)
         } else {
-            attempts[key] = Attempt(started, running = false, failed = failed)
+            attempts[key] = Attempt(started, running = false, failed = failed, asked)
         }
         views.clear()
         val told = result ?: "a build file changed during the sync, so nothing was stored"

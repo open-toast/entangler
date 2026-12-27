@@ -111,7 +111,9 @@ internal class GradleAdvice(
         val before =
             readCommitted(root, changes.base, sources) ?: return unchecked("git could not read the commit the branch started from", sources.size)
         val wiring = wirings.of(worktree)
-        if (sources.any { wiring.outdated(it, worktree.moduleOf(it)).isNotEmpty() }) {
+        val unsynced = sources.filter { wiring.outdated(it, worktree.moduleOf(it)).isNotEmpty() }
+        if (unsynced.isNotEmpty()) {
+            unsynced.forEach { wirings.need(worktree, it) }
             return unchecked("a build is not synced as the checkout is now", sources.size)
         }
         val runs =
