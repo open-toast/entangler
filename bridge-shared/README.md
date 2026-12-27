@@ -2,12 +2,12 @@
 
 The detekt and lint bridges compile these sources against their own compiler libraries. This directory is not a Gradle module.
 
-| Helper | Responsibility |
+| Helper | Contract |
 |---|---|
-| `Places` | Pool sessions by key, close unused sessions by idle time or least recent use, and keep sessions in use open |
-| `kotlinFile` | Create an in-memory Kotlin file at its disk path, normalizing line endings and removing a leading byte order mark |
-| `Leftovers` | Clear compiler caches that retain a finished request's files |
-| `RebuiltJars` | Drop cached jar listings after a jar changes |
-| `EventThread` | Register a retired thread as IntelliJ's dispatch thread to avoid AWT lock checks |
+| `Places` | Pool sessions by key; evict unused sessions by idle time or least recent use; defer disposal of dropped sessions until their last user leaves |
+| `kotlinFile` | Create in-memory Kotlin content at its disk path, normalize line endings, remove a leading byte order mark and resolve supplied siblings ahead of compiled classes |
+| `Leftovers` | Clear compiler caches between requests while analysis is idle in the project |
+| `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change |
+| `EventThread` | Register a retired thread as IntelliJ's dispatch thread |
 
-Some `Leftovers` caches are reached by private field name. A compiler version without one produces a warning once in `worker.out`, in the [log directory](../bin/README.md#state-on-disk); that cache is left for garbage collection.
+Missing private cache fields produce one warning per cache in `worker.out`; the affected cache remains uncleared. See [logs](../bin/README.md#state-on-disk).

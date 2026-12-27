@@ -6,7 +6,7 @@ Runs the build's configured Spotless steps inside its own Spotless libraries. [S
 
 1. Convert content to Unix line endings and apply steps in order. A throwing step leaves its input unchanged.
 2. Ask successful steps for uncorrectable lints. Retry a throwing step on the final content when later steps changed it, so reported lines match.
-3. Return content with the requested line endings, lints and failures. A step unable to report its lints fails the check.
+3. Return content with the requested line endings, lints and failures. An exception while reporting lints fails the step; a Spotless version without the lint API returns no lints.
 
 Instances are pooled by step, checkout and referenced local files. Each serves one request at a time; concurrent requests deserialize separate instances. At 64 keys, needing another drops idle instances. An instance in use stays open.
 

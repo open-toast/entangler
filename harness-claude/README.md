@@ -1,5 +1,14 @@
 # Claude Code harness
 
-`ClaudeCode` implements [Harness](../harness-api/README.md) over `HookHarness`. It reads `Read`, `Write`, `Edit` and `MultiEdit`, including proposed edit content. Its setup uses launcher hooks for session start and prompt, and HTTP for tool calls, stop and subagent stop, reporting every tool call. A held stop or subagent stop is printed as `hookSpecificOutput.additionalContext` with no `decision`: Claude Code continues on it and shows the person no blocking error.
+`ClaudeCode` implements [Harness](../harness-api/README.md) through `HookHarness` and registers through `META-INF/services`.
 
-The module registers `ClaudeCode` in `META-INF/services/com.toasttab.entangler.harness.Harness`. A new harness provides the same payload, reply and setup contract in its own module.
+| Event | Transport | Timeout |
+|---|---|---|
+| Session start, prompt | Launcher | 15 s |
+| Before `Edit`, `Write`, `MultiEdit`, `Bash` | HTTP | 30 s |
+| After every tool call | HTTP | 5 s |
+| Stop, subagent stop | HTTP | 60 s |
+
+Reads `Read` paths and `Write`, `Edit` and `MultiEdit` destinations. Proposed writes and replacements can be analyzed before the edit. Subagent events carry `agent_id`.
+
+A held stop uses `hookSpecificOutput.additionalContext` without a blocking decision. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).

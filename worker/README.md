@@ -1,6 +1,6 @@
 # Worker
 
-`Main.kt` connects the harnesses, session tracking, scheduler and workspace. Connections, analyses and syncs run on virtual threads; locks serialize access to a compiler session or its files. Commands, settings and disk state are in [bin](../bin/README.md).
+`Main.kt` connects harnesses, session tracking, scheduling and workspace models. Connections, analyses and syncs use virtual threads; compiler sessions and shadow files have exclusive locks. Commands, settings and disk state are in [bin](../bin/README.md).
 
 ## Transport: `transport`
 
@@ -8,7 +8,7 @@
 
 | Entry | Requests |
 |---|---|
-| Loopback HTTP | JSON POST to `/hook/<name>`, with a local `Host` and no `Origin`. An unknown harness gets 403 |
+| Loopback HTTP | POST to `/hook/<name>` with `application/json`, `Host: localhost:<port>` or `127.0.0.1:<port>`, and no `Origin`. Invalid requests get 403 |
 | Unix socket | Launcher commands and hooks, benchmark checks, and MCP connections |
 | MCP | `static_analysis`, called by the hooks of the harness whose setup uses MCP |
 
@@ -40,13 +40,13 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain |
 | Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
 
-A shell command concerns the checkouts it names by path, otherwise those reached by each `cd` the worker can resolve, otherwise its starting checkout. A directory change only the shell can resolve concerns none. `TreeState` takes in a file when it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin, or when a commit made there since changed it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan takes in 40 files and passes a commit only after taking in all its files.
+A shell command concerns the checkouts it names by path, otherwise those reached by each `cd` the worker can resolve, otherwise its starting checkout. A directory change only the shell can resolve concerns none. `TreeState` takes in a file when it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin, or when a commit made there since changed it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan takes in at most 40 files and advances past a commit only after processing all its files.
 
 At a Claude Code stop, another scan is needed only after a tool call other than an edit or a read since the last scan started, or when that scan failed or left files for later. The scan after a shell command already counts. Codex stops always scan because its hooks report shell commands and patches only. This distinction comes from `Setup.tellsEveryCall`.
 
 ### Subagents
 
-Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. An event's actor is the session and that id, or the session alone.
+Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.
 
 - A file belongs to the actor that last edited it. A file a checkout scan finds new to the session belongs to the subagent whose shell command there started last, while that subagent runs and no scan after the command's end has been taken in; otherwise to the session's own agent.
 - Findings on a file are told to its owner on that actor's later tool calls.
@@ -63,30 +63,25 @@ Codex's hooks carry no subagent id, so every file is the session's.
 - A reply after a tool call holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies.
 - An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
 - Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
-- A Kotlin file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is told as a `kotlin` finding that names the variant: `does not compile for release: Unresolved reference 'tooling'.` Nothing is told for a variant whose lint model no build wrote, is older than the project's build script or is more than 20 minutes older than the usual variant's.
+- A Kotlin file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is told as a `kotlin` finding that names the variant: `does not compile for release: Unresolved reference 'tooling'.` Nothing is told for a variant whose lint model no build wrote, or was written before the project's build script or the build's logic last was.
 - A held stop says one line: how many files have findings, and `check` with up to five of them, named from the session's directory. Past five it names the first five and gives `check` the checkouts. Up to 15 findings it had not told count as reported. It holds only once, by the harness's `stop_hook_active`. Findings gone at a later stop are forgotten, so they can be reported if they return.
 - Claude Code gets the line as `hookSpecificOutput.additionalContext`, which continues the turn without showing the person an error. Codex gets it as the `reason` of `decision: block`.
 
-`Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note.
+`Wording` renders replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note.
 
 ### Memory
 
 | What a session holds | Kept after its last event |
 |---|---|
-| Which files it changed, what the agent was told of each, the checkouts it works in | 12 hours, then the session is forgotten |
-| Each changed file's content before and now, with the analyses of both and the wiring they were planned with | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
+| Which files it changed, reported findings, the checkouts it works in | 12 hours, then the session is forgotten |
+| Baseline and current content, analyses and wiring | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
 | The compiler sessions its analyses used, and lint's kept trees for them | The same, unless another session that is not idle uses them too |
 
-A session that has sent no event for the idle time rests. Its next event reads its changed files again, each against what the checkout's commit holds, which is what an edit goes by when it finds no baseline. What the agent was told stays told, so a finding is not told twice. A file that differed from its commit before the session touched it now counts in full, and a file git cannot answer for is left out until it changes again.
+After the idle interval, a session releases content, analyses and compiler holds. Its next event rereads changed files against the checkout's commit while retaining reported findings. Pre-existing uncommitted changes then count in full; files git cannot answer for are omitted until another change.
 
-At most `ENTANGLER_AGENT_SESSIONS` agent sessions, 8 by default, hold compiler sessions at once. One more takes the place of the one that asked for an analysis longest ago, whose compiler sessions are closed unless another holder uses them; it holds them again with its next analysis. A live session's compiler sessions take 0.2 to 0.3 GB, so eight take at most about 2.4 GB of the 4 GB heap. An analysis that `check` or a benchmark asks for is held by no session. The limits per analyzer in [bin](../bin/README.md#settings) and the 30-minute idle time of a compiler session apply as before. Nothing is released on a reading of free memory: by the time a collection reports the heap full, closing compiler sessions comes too late to count on.
+At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by default. Exceeding the limit releases the least recently requesting session's holds. Compiler sessions shared by another holder remain open. A live agent session holds 0.2 to 0.3 GB of compiler state, up to about 2.4 GB for eight sessions in the default 4 GB heap. `check` and benchmark analyses have no agent holder. Per-analyzer capacity and idle limits also apply; see [settings](../bin/README.md#settings).
 
-`status` prints what is kept and what was released:
-
-```text
-kept: lint 5 sessions, detekt-tr 5 sessions, detekt 2 sessions, held by 5 of at most 8 agent sessions, 3460 results in memory (0 evicted)
-released: 31 sessions resting, 31 rests after 20 idle minutes closed 57 compiler sessions, 2 sessions gave theirs up to the limit
-```
+`status` reports held compiler sessions, cached results, resting agent sessions and releases caused by idle time or capacity.
 
 ### Gradle tasks
 
@@ -94,7 +89,7 @@ Standing advice names the analyzer tasks to skip and notes which files lint read
 
 | Scope | Reasons to withhold advice |
 |---|---|
-| Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced as the checkout is now |
+| Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced with the checkout's current inputs |
 | Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; an analyzer unable to check a file or finish in time |
 
 When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of its name that it leaves behind in the other directories of its resource type, and everything found there counts as the branch's, such as a layout for a wide screen that has lost its default. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
@@ -103,9 +98,9 @@ When the only findings predate the branch, the advice says nothing: the Gradle t
 
 ### Scheduling and results
 
-`Scheduler` plans `lint`, `detekt-tr`, `detekt`, `buf` and `spotless` in that order and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, without the worker's build. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
+`Scheduler` plans `lint`, `detekt-tr`, `detekt`, `buf` and `spotless` in that order and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, excluding the worker's build identity. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
 
-An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run under way for more than five minutes ends the worker; the next event starts another. A hung run cannot be ended alone and holds up runs behind it.
+An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker. A hung run blocks requests sharing its compiler session until restart.
 
 ### Class loaders and bridges
 
@@ -143,9 +138,9 @@ A lint model identifies source directories and tests; test fixtures count as mai
 | File attributes | Read again after a second |
 | File hashes, text and jar listings | Reuse while attributes match |
 
-Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. A directory is stamped by modification time, size and the names of its entries.
+Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Directory stamps include modification time, size and entry names.
 
-detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. An analyzer whose jars Gradle could not resolve, or one of whose jars is gone, is skipped with a note that says so; another sync resolves them again.
+detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
 
 Lint models and lint reports use the same XML parser, which refuses a document type.
 
@@ -153,11 +148,7 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 
 `Stats` records in memory and writes new values every ten minutes and at shutdown to [JSON-lines logs](../bin/README.md#state-on-disk). A series joins its name and dimensions with `|`:
 
-```json
-{"at":1798214400000,"series":"hook µs|claude|PostToolUse","count":12,"mean":41234.5,"highest":98000,"histogram":"HISTFAAA..."}
-```
-
-`at` is Unix time in milliseconds. `histogram` is an HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
+Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `highest` and an encoded HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
 
 | Series | Measures |
 |---|---|
@@ -185,4 +176,4 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 - A resource file is given with the other XML resource files of its source set and of `main`, and lint is told it has all the module's resources. Checks across them, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set, and only findings in the file itself are reported. Ids that only a dependency declares are not there, as they are not for a module's lint task. The classes a resource file names are looked up on the module's classpath. A `MissingClass` whose class a source file of the module is named after is left out, because lint is given no sources with a resource file.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
-[Sync](../sync/README.md#limits) documents the remaining wiring limits. The [performance record](../bench/README.md#what-is-left) records the remaining costs.
+See [sync limits](../sync/README.md#limits) for unsupported wiring.

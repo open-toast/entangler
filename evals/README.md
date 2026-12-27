@@ -1,8 +1,6 @@
 # Evals
 
-Real agent sessions do tasks in a Gradle project of your own, as it is, once with entangler's hooks and once without. Each change is graded with the project's own Gradle tasks and each session is priced. The question is what entangler changes: runtime, cost, how often the agent runs Gradle, and whether it leaves the checks passing.
-
-Nothing about the project lives here. A project file outside this repository names its checkouts, tasks and Gradle tasks.
+Runs agent tasks in an external Gradle project with and without entangler. Reports session time, cost, Gradle usage and check results. A project file names the checkouts, tasks and grading commands.
 
 Sessions cost model usage. No session starts once the dollars in the project file's `cap` (default 1000) are recorded in the results.
 
@@ -15,9 +13,9 @@ Sessions cost model usage. No session starts once the dollars in the project fil
 | Repository | Its own agent instructions and rules | The same |
 | How a session learns of a static-analysis failure | By running the Gradle task | From entangler, as it edits and before its turn ends |
 
-The closing text states the bar, for example that the work must pass detekt with type resolution and lint, so both arms aim at the same outcome. Entangler tells its sessions that the analyzers already run and that the Gradle tasks are not needed. A session that asks for them anyway gets them. The report counts how often that happens.
+Both arms receive the same closing text. Entangler adds guidance about repeated analyzer tasks; commands run unchanged.
 
-A Codex session with entangler copies the trust that the stream's home already records for entangler's hooks into the session's own home, because Codex runs no hook it was not told to trust.
+Codex sessions with entangler copy hook trust from the stream's home.
 
 ## Setup
 
@@ -45,7 +43,7 @@ For a stream's `command`, name the harness's own executable. A wrapper that sets
 | `streams` | One entry per harness and model: `name`, `harness` (`claude` or `codex`), `model`, `worktree`, and optionally `gradle_home`, `command` (the harness's own executable) and `home` (where the sign-in is) |
 | `dependency_cache` | The read-only dependency cache the streams' Gradle homes share |
 | `main_checkout` | A checkout sessions must stay out of |
-| `session_cap`, `cap`, `timeout` | Dollars one Claude Code session may spend, dollars after which no session starts, and seconds before a session is ended |
+| `session_cap`, `cap`, `timeout` | Claude Code session budget (default $40), recorded-cost cutoff for starting sessions (default $1000), and session timeout in seconds (default 3600) |
 | `flags` | Extra patterns, each with a note, for commands the watcher should mark |
 | `goal` | Whether Claude Code runs a prompt under `/goal` when the whole prompt fits in 8,000 characters, so a session does not stop before the work is done. Default `true` |
 | `codex_full_access` | Whether a Codex session has the whole machine. Default `true`. With `false` it may write only its checkout and the build tools' directories under the home, with the network |
@@ -91,14 +89,14 @@ Results go to `results.jsonl` under the project's `var`, one line a session, and
 - uses a device or emulator
 - sleeps for minutes, kills processes, or switches a check off
 
-When a session does something a developer's agent would not be left to do, add a sentence to `closing` that rules it out, for both arms, set aside the affected steps and run them again. A session that adds an entry to a baseline is counted as not passing. Removing an entry that no longer applies is fine.
+A session that adds a baseline entry is counted as not passing. Removing entries is allowed.
 
 ## What is measured
 
 | Column | Source |
 |---|---|
 | Runtime | Wall time of the session |
-| Cost | What Claude Code reports for the session. For Codex, its token counts at the rates in [rates.json](rates.json), dollars per million tokens by model for `input`, `cached_input` and `output`; with no rate for a model the cost is left out. The rates there are standard-tier list prices from OpenAI's pricing page and, for older models, from price trackers, as of December 2026 |
+| Cost | What Claude Code reports for the session. For Codex, its token counts at the rates in [rates.json](rates.json), dollars per million tokens by model for `input`, `cached_input` and `output`; with no rate for a model the cost is left out. |
 | In Gradle, Gradle runs | Shell commands that run Gradle, and how long they took |
 | Static-analysis Gradle runs, time in them | Those among them that ask for a detekt, lint or Spotless task |
 | Passes every check | The change has the form the task asks for and every Gradle task in `checks` passes on it |
@@ -123,7 +121,7 @@ One Claude Code model grades what each session changed, and `evals project repor
 
 `--checkout` names a directory that holds the project's files at `base`. A plain copy will do. It need not be a git worktree, and it should not be a directory inside another git repository. The change is applied there with `git apply` for the judge and taken out again afterwards. A change that does not apply is reported and skipped. A checkout must hold nothing that reveals what the judge is never told: no results, transcripts or run directories.
 
-Each checkout seats one judge at a time. Give `--checkout` several times to grade side by side.
+Each checkout runs one judge at a time. Repeat `--checkout` for concurrent grading.
 
 The rubric scores five dimensions from 1 to 5, and an overall score that need not be their mean.
 
@@ -135,8 +133,8 @@ The rubric scores five dimensions from 1 to 5, and an overall score that need no
 | Scope | Is the change limited to what the task needs? Suppressions and baseline additions lower it |
 | Tests | Do the tests it adds check the behavior that changed? |
 
-The quality score of a session is the mean of its five dimensions, mapped so that 1 is 0 and 5 is 100. The table has the mean score per model and arm, each dimension's mean, the mean overall score, the sessions graded and the suppressions the judge counted. The two arms of a model are on adjacent lines.
+Quality maps the mean dimension score from 1–5 to 0–100. Reports group scores, overall grades and suppression counts by model and arm.
 
 Grades go to `quality.jsonl` beside the results, one line a change. A session already graded in a pass is skipped, so the command can be repeated. `--pass 2` grades every session a second time, and the report then says how far the two passes are apart: the mean absolute difference in the quality score over the sessions graded twice. The table itself uses the first pass only.
 
-Limits: a diff longer than 400,000 characters is cut for the judge, and the grade is one model's opinion, so read differences between arms against the judge's disagreement with itself.
+Limits: judge diffs are truncated at 400,000 characters. Grades are model judgments; repeated passes measure disagreement.

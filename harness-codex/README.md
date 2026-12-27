@@ -1,5 +1,15 @@
 # Codex harness
 
-`Codex` implements [Harness](../harness-api/README.md) over `HookHarness`. It identifies files in `apply_patch` without applying the patch ahead of time. Its setup uses the launcher for session start and MCP for the remaining hooks, with tool events for shell commands and patches only. A held stop is printed as `decision: block` with the reason, which Codex continues on. Its hooks pass no subagent id and none fires when a subagent ends.
+`Codex` implements [Harness](../harness-api/README.md) through `HookHarness` and registers through `META-INF/services`.
 
-The module registers `Codex` in `META-INF/services/com.toasttab.entangler.harness.Harness`. A new harness supplies its own payload, reply and setup contract. Installation and trust instructions are in [bin](../bin/README.md#state-on-disk) and [Install](../README.md#install).
+| Event | Transport | Timeout |
+|---|---|---|
+| Session start | Launcher | 15 s |
+| Prompt | MCP | 10 s |
+| Before `Bash`, `apply_patch` | MCP | 30 s |
+| After `Bash`, `apply_patch` | MCP | 10 s |
+| Stop | MCP | 60 s |
+
+Parses added and updated paths from `apply_patch` without predicting content. Tool hooks cover shell commands and patches only. Installed hooks pass no subagent id and include no subagent-stop event. A held stop uses `decision: block` with a reason.
+
+Hooks require trust in each Codex home. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).

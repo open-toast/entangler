@@ -1,5 +1,18 @@
 # Harness API
 
-The worker's harness contract: `Harness`, session `Moment` and `Event`, reply `Answer`, and installation `Setup`, `Hook`, handler kinds and `Server`. `NOTHING` is the empty hook reply. `HookHarness` reads and renders the hook format shared by Claude Code and Codex: `agent_id` names a subagent, `background_tasks` lists the ones still running, and a hold is printed as `decision: block` or, for a harness that sets `holdsWithContext`, as `additionalContext`.
+| Type | Contract |
+|---|---|
+| `Harness` | Name, title, installation setup, payload parsing and reply rendering |
+| `Event`, `Moment` | Session, actor, working directory, tool, changed/read paths, proposed content and stop state |
+| `Answer` | Agent advice, stop hold and a notice for the person using the harness |
+| `Setup`, `Hook`, `Server` | Settings location, event handlers, timeouts and optional MCP registration |
 
-A new harness implements `event(payload)`, `reply(event, answer)` and `setup`, with a name and title. Register its class in `META-INF/services/com.toasttab.entangler.harness.Harness` and add its module to the worker's `runtimeOnly` dependencies. `Main` discovers it with `ServiceLoader`; worker sources compile against this API only. MCP calls currently select the first harness whose setup uses MCP.
+`HookHarness` parses the shared JSON hook format. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
+
+To add a harness:
+
+1. Implement `Harness`, directly or through `HookHarness`.
+2. Register the class in `META-INF/services/com.toasttab.entangler.harness.Harness`.
+3. Add the module to the worker's `runtimeOnly` dependencies.
+
+`Main` discovers harnesses with `ServiceLoader`. MCP selects the first harness whose setup includes an MCP tool handler. `Setup.tellsEveryCall` is true when an after-tool hook has no matcher.

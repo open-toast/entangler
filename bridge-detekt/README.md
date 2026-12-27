@@ -1,10 +1,12 @@
 # Detekt bridge
 
-Runs detekt on an in-memory Kotlin file, keeping rules, plugin class loaders and compiler setups between requests. Rule execution, suppression, path filters and baseline matching use detekt's code.
+Runs detekt on in-memory Kotlin content using the build's rules, suppression, path filters and baseline matching.
 
-- Syntax-only requests can share a setup concurrently. Type-resolution requests take turns; a failed setup is closed and rebuilt on the next request.
-- Type resolution returns syntax or compiler errors without running rules on that content. `SEALED_INHERITOR_IN_DIFFERENT_MODULE` is ignored because the file sits beside its own compiled module.
-- The baseline is applied per request. The bridge returns unsuppressed `Error` issues, and the worker marks compiler errors as degraded.
-- A task with no configs uses detekt's defaults. A missing named config skips analysis until it returns or the build is synced without it.
+- Cache setups by configuration, plugins and compiler inputs. Syntax-only requests can share a setup; type-resolution requests within a setup take turns.
+- Rebuild a failed setup on its next request.
+- Return unsuppressed `Error` issues after applying the request's baseline.
+- With type resolution, return syntax or compiler errors without running rules. Ignore `SEALED_INHERITOR_IN_DIFFERENT_MODULE`.
+- If content fails to compile beside supplied sibling sources, retry against the classpath alone and use that result if it compiles.
+- An `errorsOnly` request checks compilation without running rules.
 
-Implements [DetektProtocol](../bridge-protocol/src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt), using [shared compiler helpers](../bridge-shared/README.md). Classpaths and sibling-source limits are in [worker](../worker/README.md#limits).
+Implements [DetektProtocol](../bridge-protocol/src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt). See [shared helpers](../bridge-shared/README.md) and [worker limits](../worker/README.md#limits) for compiler state and source coverage.

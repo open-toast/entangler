@@ -1,5 +1,14 @@
 # Worker client
 
-What the [bench](../bench/README.md), [evals](../evals/README.md) and [regression](../regression/README.md) commands share: reaching a running worker from outside it, running commands, starting headless agent sessions, making a repository of the to-do app, and the number formats and tables they print.
+Shared utilities for [bench](../bench/README.md), [evals](../evals/README.md) and [regression](../regression/README.md). This module has no dependencies on other repository modules.
 
-Nothing here is part of the worker: the module depends on no other module of the build.
+| API | Contract |
+|---|---|
+| `Installation` | Locate a launcher and discover its socket, event log and port through `entangle where` |
+| `Worker` | Send socket requests, invoke launcher commands, start a worker and read session events |
+| `run`, `Ran`, `TimedOut` | Run commands with optional input, environment replacement, timeout and merged output; return exit status and output |
+| Agent helpers | Build headless Claude Code and Codex commands |
+| File and fixture helpers | Manage files and create repositories from the regression app |
+| Number and table helpers | Format command reports |
+
+`Worker.ask` requires a running worker. `Worker.requireTelling` starts it and refuses mode `off`. A process timeout forcibly ends the process and throws `TimedOut`.

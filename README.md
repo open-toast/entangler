@@ -1,6 +1,6 @@
 # entangler
 
-Tells an AI coding agent which static analysis failures its edit introduces while it is editing. A background process runs the repository's analyzers, and harness hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
+Tells an AI coding agent which static-analysis failures its edit introduces while it is editing. A background process runs the repository's analyzers, and harness hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
@@ -76,10 +76,10 @@ This repository's static analysis reports problems your changes introduced. Fix 
   <line>:<column> <analyzer> <rule>: <message>
 ```
 
-- Findings the file already had are not reported.
+- Baseline findings are subtracted where analysis is reliable; [multi-file and compiler limits](worker/README.md#findings) affect attribution.
 - A shell command always runs as the agent wrote it. If it asks Gradle for one of those tasks, the agent also gets a note with what the analyzers found in the files the branch changes.
 - If findings remain when the agent stops, the stop hook holds the turn once with one line: how many files have findings and the command that prints them.
-- A file a subagent changes is the subagent's: its findings go to the subagent, and to the session once the subagent has stopped.
+- Claude Code routes a subagent's findings to that subagent, then to the parent after it stops. Codex attributes files to the session.
 
 ## Performance
 
@@ -103,14 +103,14 @@ The reply after an edit waits for the slowest analyzer that covers the file. On 
 
 | Analyzer | File | Response time (p50 / p90) |
 |---|---|---|
-| Spotless (ktlint) | Large project, `.kt` | 20.3 / 45.4 ms |
-| detekt | Large project, `.kt` | 21.3 / 44.8 ms |
-| detekt with type resolution | Large project, `.kt` | 51.3 / 115.6 ms |
-| Android lint | Large project, `.kt` | 65.8 / 129.7 ms |
+| Spotless (ktlint) | Large project (1000 modules), `.kt` | 20.3 / 45.4 ms |
+| detekt | Large project (1000 modules), `.kt` | 21.3 / 44.8 ms |
+| detekt with type resolution | Large project (1000 modules), `.kt` | 51.3 / 115.6 ms |
+| Android lint | Large project (1000 modules), `.kt` | 65.8 / 129.7 ms |
 | Spotless (buf format) | Small project, `.proto` | 62.3 / 64.8 ms |
 | buf lint | Small project, `.proto` | 71.7 / 75.2 ms |
 
-Measured on an Apple M5 Max with JDK 27. The large project has about 1,000 modules, and the hook times are from 12 sessions that each edit one Kotlin file in it. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
+Measured on an Apple M5 Max with JDK 27. Hook times cover 12 sessions, each editing one Kotlin file in the large project. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
 
@@ -135,7 +135,7 @@ flowchart TB
         SCHED["Scheduler<br/>results kept in memory, identical requests share one run,<br/>a virtual thread per run"]
         subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
             LI["lint bridge<br/>cached compiler sessions,<br/>one run in each at a time"]
-            DT["detekt bridge<br/>syntax only, and with type resolution<br/>on cached compiler sessions,<br/>one run in each at a time"]
+            DT["detekt bridge<br/>syntax only: concurrent requests<br/>type resolution: cached compiler sessions,<br/>one run in each at a time"]
             SP["Spotless bridge<br/>the build's own steps and libraries"]
             BU["buf<br/>the build's executable,<br/>one process per run"]
         end
@@ -189,8 +189,8 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md): the harness contract and its implementations.
 - [sync](sync/README.md): what is read from Gradle, and when.
 - [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
-- [bench](bench/README.md): measurements, profiles and everything tried to make it faster.
+- [bench](bench/README.md): measurements and profiles.
 - [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.
-- [worker-client](worker-client/README.md): what the bench, evals and regression commands share: how to reach a running worker, a process runner and file helpers.
+- [worker-client](worker-client/README.md): worker connections, process execution and file helpers for command modules.
 - [buildSrc](buildSrc/README.md): how the build is set up.

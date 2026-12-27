@@ -1,11 +1,11 @@
 # Sync
 
-A sync asks Gradle which analyzers cover which files and with which inputs. The worker stores that wiring as a model, shared by worktrees with matching build logic.
+Exports analyzer coverage and inputs from Gradle into models shared by worktrees with matching build logic.
 
 ## What a sync does
 
 1. Find each tracked settings script in a checkout with a root `gradlew`. Leave nested builds with their own wrapper alone.
-2. Run that wrapper for each build, first offline and again online if that fails for want of something offline. One build is synced at a time: Gradle uses every core to configure a build, so syncs side by side each take as much longer.
+2. Run the root wrapper for each build, one build at a time. Retry online when a failed offline run reports an offline dependency error.
 3. Apply `model.init.gradle`, which registers `entanglerModel` in every project to report its analyzer wiring.
 4. Store the model in `sync/<repository>/<build>/<logic>.json` in the [cache directory](../bin/README.md#state-on-disk).
 
@@ -19,9 +19,9 @@ The wrapper is invoked as:
   --no-scan --console=plain -q --offline
 ```
 
-`<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve the jars detekt, its rules and lint run from, Spotless's dependencies and buf's executable and configuration, without compiling project sources. A project that never ran an analyzer has Gradle download its jars on the online attempt. Configuring the build can compile an out-of-date included build. Each attempt has a 20-minute limit.
+`<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve analyzer jars, rule jars, Spotless dependencies and buf inputs without compiling project sources. The online attempt can download dependencies. Configuration can compile included build logic. Each attempt has a 20-minute limit.
 
-A build is synced again as soon as what a sync reads changes again. When Gradle cannot configure the build, a session that changed a file of it is told once what Gradle said went wrong.
+Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). Configuration failures are reported once to sessions that changed an affected file.
 
 Nothing is stored if build logic, a project's build script or a version catalog was written while Gradle ran, or build logic was deleted. The first sync cannot notice a file deleted from an included build while it runs, because that build was not known when the sync began.
 
@@ -39,7 +39,12 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 | Published jars and main class directories | API-element configurations and the `main` source set |
 | Analyzer tasks, umbrella tasks and detekt tasks reached by `check` | Task dependencies |
 
-Paths inside the checkout are relative; paths outside it stay absolute. Jars Gradle cannot resolve are reported as `unable` with what it said, and fail an offline attempt so that the online one follows. The stored model has `projects`, `states` for serialized Spotless steps and `follows` for catalog versions. There is no `build` key: the storage directory identifies the build. Each project's `umbrellas` is a list of task names.
+Model contracts:
+
+- Checkout paths are relative; external paths are absolute.
+- Dependency resolution failures produce `unable` notes and permit an online retry after an offline failure.
+- `projects` holds project wiring, `states` serialized Spotless steps and `follows` catalog version keys.
+- The storage directory identifies the build; each project's `umbrellas` lists task names.
 
 Trees are represented by paths and include/exclude patterns. A source directory set carries its own patterns and its filter's. A predicate, or simultaneous include patterns in both, makes the tree `inexact`; a Spotless format covering such a tree is reported as unread.
 
@@ -50,7 +55,10 @@ Trees are represented by paths and include/exclude patterns. A source directory 
 | Syntax only | Those reached by `check`, or all syntax-only tasks if `check` reaches none |
 | Type resolution | Those reached by `check`, plus tasks whose configs, baseline or default-config choice differ from every syntax-only task |
 
-For each kind, the first task by name that covers the file supplies its inputs. A file is checked as that one task, so a project whose tasks of a kind differ gets no Gradle advice for that kind. Typed detekt also needs the project's lint wiring to count as a repeated task. A task recognized as an analyzer's is assumed to do nothing else.
+- For each kind, the first task by name covering the file supplies its inputs.
+- Differing tasks of one kind prevent Gradle advice for that kind.
+- Typed detekt requires lint wiring to count as a repeated task.
+- Recognized analyzer tasks are assumed to do no additional work.
 
 ### Spotless steps
 
@@ -85,13 +93,13 @@ When the build enforces formatting, the buf analyzer also runs `buf format` on t
 
 Build logic includes tracked and untracked files, leaving ignored files out. Settings scripts count without lines that include projects. Included builds and pinned catalog keys come from the newest stored model; a build included from outside the checkout does not count. A model holds the analyzers' jars as Gradle resolved them, so a worktree whose catalog pins another version needs a model of its own.
 
-The matching model answers, otherwise the newest does. Each model keeps up to three variants of a project by build-script content. A model nothing was synced into for 14 days is deleted when another model is stored for the same build.
+Use the matching model, falling back to the newest. Each model keeps up to three project entries keyed by build-script content. Storing a model removes other models for that build that have received no sync for 14 days.
 
 ## When a sync runs
 
 | Trigger | Scope |
 |---|---|
-| `bin/entangle sync [<path>]` | Every build in the checkout, immediately |
+| `bin/entangle sync [<path>]` | Every eligible build in the checkout, immediately |
 | A changed file, `check` or `format` | Background sync of builds whose wiring is outdated for that file |
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
@@ -100,7 +108,7 @@ Background syncs run one at a time, at most once every 30 minutes per build and 
 
 ## Changing the plugin
 
-The init script and jar ship in the distribution's `sync/`; nothing is published. The plugin compiles against Gradle for JVM 17 and Kotlin API 2.3. It uses names and reflection to read plugins in class loaders it cannot see.
+The distribution bundles the init script and jar in `sync/`. The plugin targets JVM 17 and Kotlin API 2.3 and reads other plugins through reflection.
 
 | Tests | Coverage |
 |---|---|
@@ -113,9 +121,9 @@ Tests run on the wrapper's Gradle only.
 
 - detekt 1.x tasks are not recognized.
 - A rule jar a project of the build makes is used as a worktree built it; until one has, analysis is skipped with a note.
-- The lint tool's classpath is read from a property of the Android Gradle plugin's lint tasks and from a configuration it names, neither of which is public API. Both are as in Android Gradle plugin 9.4 and 9.5.
+- Lint classpath discovery depends on private Android Gradle plugin task properties and the `androidLintTool` configuration.
 - Spotless supports UTF-8 here. Git-derived line endings become `\n`, and `ratchetFrom` is ignored.
 - With the protobuf plugin, buf before 1.32.0 has an unsupported workspace layout.
-- Lint task recognition does not depend on whether a repository runs the task in its PR build.
+- Lint task recognition does not require a task to be reachable from `check`.
 
 [Worker limits](../worker/README.md#limits) cover file discovery and type-aware analysis.

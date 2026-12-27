@@ -18,7 +18,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
 | `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
-| `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
+| `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
@@ -34,7 +34,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `on`, the default | Hooks analyze, report findings, write the event log and hold a stop once when findings remain |
 | `off` | Hooks do nothing: no analysis, no messages to the agent, no event log, no update notices |
 
-The mode is stored in the [settings directory](#state-on-disk) once someone sets it, and takes effect without a restart.
+Setting the mode persists it in the [settings directory](#state-on-disk) and takes effect without a restart.
 
 `report` summarizes `events.jsonl` in the [log directory](#state-on-disk):
 
@@ -45,11 +45,11 @@ The mode is stored in the [settings directory](#state-on-disk) once someone sets
 - How often agents asked Gradle for tasks that repeat the analyzers, and in how many sessions.
 - Stops that were held, and whether the findings were fixed by the end of the turn.
 
-It reads the current log only, not the rotated one. It cannot tell an agent's edit from a person's, and it does not compare against PR build results.
+Only the current log is read. Events do not distinguish agent edits from human edits or compare against build results.
 
 ## Settings
 
-Environment variables, read when the worker starts.
+The worker reads these environment variables at startup:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -85,7 +85,7 @@ Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that 
 
 | Default JVM option | Why |
 |---|---|
-| `-Xms4g -Xmx4g` | A heap that starts at its limit. A heap that shrinks to fit keeps G1 marking. Eight agent sessions' compiler sessions hold up to about 2.4 GB of it |
+| `-Xms4g -Xmx4g` | Fixed 4 GB heap; eight agent sessions' compiler state holds up to about 2.4 GB |
 | `-XX:MaxMetaspaceSize=1g` | Bounds the analyzers' class metadata |
 | `-XX:G1IHOP=70` on JDK 27, `-XX:InitiatingHeapOccupancyPercent=70` before it, with `-XX:-G1UseAdaptiveIHOP` | Fixes the threshold at which G1 starts marking |
 | `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Keeps the compiler caches' upkeep to two threads |
@@ -94,7 +94,7 @@ Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that 
 | `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` on JDK 24 and later | The analyzers' dependencies use unsafe and native access |
 | `--enable-final-field-mutation=ALL-UNNAMED` on JDK 26 and later | The analyzers' dependencies set final fields by reflection |
 
-No collector is chosen, so the worker runs on G1, and no collection runs on a timer, because each one ages the worker's compiled code: see [After a stretch without edits](../bench/README.md#after-a-stretch-without-edits). The [performance record](../bench/README.md#heap-size-at-start) has the heap and collector experiments behind these.
+The launcher selects no collector and schedules no timed collections.
 
 The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run on `/bin/dash`.
 
@@ -107,18 +107,18 @@ The launcher and the worker tell the two apart by what is beside the launcher's 
 | Distribution | `bin/entangle`, `bin/entangle-mcp`, `lib/*.jar`, `bridges/`, `sync/` | Unpacked from the archive that `./gradlew :worker:distTar` or `:worker:distZip` writes to `worker/build/distributions`. No source and no Gradle build of entangler |
 | Source checkout | `bin/entangle` at the repository's root, the same distribution under `build/install/worker` | `bin/entangle build`, `bin/entangle update` |
 
-Neither writes anything under the installation, but for `build` in a source checkout. In a source checkout a `var/port` file names the port when `ENTANGLER_PORT` does not, which is a convenience for developing with more than one checkout. A distribution reads no such file.
+In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is set. Distributions ignore `var/port`. The regression commands keep fixture checkouts under the source installation's `var/regression`; see [regression](../regression/README.md).
 
 ## State on disk
 
-Every directory ends in the port, which tells the installations of one machine apart.
+Default directories are scoped by port. Directory overrides use the supplied path unchanged.
 
 | What | macOS | Linux and others |
 |---|---|---|
 | Logs and stats | `~/Library/Logs/entangler/<port>/` | `${XDG_STATE_HOME:-~/.local/state}/entangler/<port>/` |
 | Cache | `~/Library/Caches/entangler/<port>/` | `${XDG_CACHE_HOME:-~/.cache}/entangler/<port>/` |
 | Settings | `~/Library/Application Support/entangler/<port>/` | `${XDG_CONFIG_HOME:-~/.config}/entangler/<port>/` |
-| Runtime | `${TMPDIR:-/tmp}/entangler-<uid>/<port>/` | `$XDG_RUNTIME_DIR/entangler/<port>/` when that is set, else as on macOS |
+| Runtime | `$XDG_RUNTIME_DIR/entangler/<port>/` if set, otherwise `${TMPDIR:-/tmp}/entangler-<uid>/<port>/` | Same |
 
 The runtime directory is created for the person alone. A Unix socket's path can have 103 bytes: a temporary directory whose name leaves it no room gives way to `/tmp/entangler-<uid>/<port>/`, and a directory named in `ENTANGLER_RUNTIME` that does is refused.
 
@@ -135,8 +135,6 @@ The runtime directory is created for the person alone. A Unix socket's path can 
 | Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and every hour |
 | Settings | `mode` | The mode, once someone sets it |
 | Runtime | `worker.sock`, `worker.lock` | The Unix socket and the lock that allows one worker |
-
-Earlier builds kept all of this under the installation's `var/`. Nothing is moved: logs written there stay where they are, and everything under `var/` can be deleted but a source checkout's `var/port` and `var/regression`, where the [regression commands](../regression/README.md) keep their checkouts.
 
 To remove an installation, run `uninstall` and `stop`, then delete the four directories that `where` prints and the installation itself.
 

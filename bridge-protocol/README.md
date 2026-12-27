@@ -1,11 +1,11 @@
 # Bridge protocol
 
-The worker and isolated analyzer class loaders share these interfaces and request/reply types. A bridge implements one interface inside its analyzer's loader.
+Interfaces and request/reply types shared by the worker and isolated analyzer loaders.
 
-| Analyzer | Contract |
+| Contract | Operations |
 |---|---|
-| detekt | [Detekt.kt](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt): analyze, trim and count setups |
-| Android lint | [Lint.kt](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Lint.kt): analyze, trim and count environments |
-| Spotless | [Spotless.kt](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Spotless.kt): format, returning content, lints and failures |
+| [DetektProtocol](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt) | Analyze content; trim, release and count setups by analysis mode |
+| [LintProtocol](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Lint.kt) | Analyze content; trim, release and count environments |
+| [SpotlessProtocol](src/main/kotlin/com/toasttab/entangler/bridge/protocol/Spotless.kt) | Format content; return changes, uncorrectable lints and failures, or an unreadable-step result |
 
-Both sides load these classes from the worker, so objects keep the same identity across loaders. Their Kotlin runtimes differ: public signatures use only JDK and protocol types, with no constructor defaults that would add Kotlin runtime types. `ProtocolTest` checks this boundary. See [class loaders and bridges](../worker/README.md#class-loaders-and-bridges).
+Both sides load protocol classes from the worker. Public signatures use JDK and protocol types; constructor defaults that introduce Kotlin runtime types are excluded. `ProtocolTest` checks this boundary. See [class loaders and bridges](../worker/README.md#class-loaders-and-bridges).
