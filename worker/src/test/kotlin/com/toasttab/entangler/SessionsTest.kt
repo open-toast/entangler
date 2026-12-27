@@ -1,19 +1,41 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Finding
+import com.toasttab.entangler.engine.Outcome
+import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.introduced
 import com.toasttab.entangler.session.keys
+import com.toasttab.entangler.workspace.Wiring
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 
 private const val BEFORE = "fun a() = 1\nfun b() = 2\n"
 private val magic = Finding("detekt", "MagicNumber", "magic", 2, 11)
 
 private val edited = Path.of("/repo/app/src/A.kt")
+private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value passed for parameter 'b'.", 2, 1)
+private val unwired = Wiring(emptyList(), emptyList(), { "" }, { emptyMap() }) { Instant.EPOCH }
+private val soon = Duration.ofDays(1)
+
+private fun uncompiled(formatter: Outcome) =
+    Snapshot(
+        BEFORE,
+        unwired,
+        mapOf(
+            "detekt-tr" to finished(Outcome.DEGRADED, listOf(missing)),
+            "spotless" to finished(formatter, emptyList())
+        )
+    )
+
+private fun finished(outcome: Outcome, errors: List<Finding>) =
+    CompletableFuture.completedFuture(Analysis(outcome, emptyList(), null, Duration.ZERO, false, errors = errors))
 
 class SessionsTest {
     @Test
@@ -60,6 +82,20 @@ class SessionsTest {
         val copy = magic.copy(line = 3)
 
         assertThat(introduced(listOf(magic, copy), after, listOf(magic), BEFORE)).containsExactly(copy)
+    }
+
+    @Test
+    fun `counts compiler errors as new if the formatter handled the new file`() {
+        val reading = uncompiled(Outcome.OK).introduced("detekt-tr", null, soon, true)
+
+        assertThat((reading as Reading.Findings).list).containsExactly(missing)
+    }
+
+    @Test
+    fun `treats compiler errors as unreliable if formatting failed`() {
+        val reading = uncompiled(Outcome.FAILED).introduced("detekt-tr", null, soon, true)
+
+        assertThat(reading).isInstanceOf(Reading.Unreliable::class.java)
     }
 
     @Test

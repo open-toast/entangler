@@ -309,6 +309,15 @@ internal class Guidance(
             refresh(state)
             adopted += state
         }
+        val root = checkout.worktree.root
+        for (state in session.files.values.filter {
+            it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.differing
+        }) {
+            if (readSource(root.resolve(state.relPath)) != state.current?.content) {
+                refresh(state)
+                adopted += state
+            }
+        }
         replan(session, adopted)
     }
 

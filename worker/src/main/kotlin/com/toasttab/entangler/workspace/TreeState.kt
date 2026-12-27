@@ -31,7 +31,8 @@ internal class BranchChanges(
 internal class Survey(
     val commit: String?,
     val changed: Map<String, String?>,
-    val modified: Map<String, FileTime>
+    val modified: Map<String, FileTime>,
+    val differing: Set<String>
 ) {
     val whole = changed.size < MAX_DISCOVERED
 }
@@ -122,7 +123,7 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map
             }
             passed = passed && (floor != null || taken.size == fresh.size)
         }
-        Survey(tree.commit.takeIf { passed } ?: since, changed, modified)
+        Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet())
     }.getOrNull()
 
 internal fun readHead(root: Path): String? =

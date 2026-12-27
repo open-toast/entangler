@@ -78,6 +78,10 @@ private fun Snapshot.uncompiled(baseline: Snapshot?, deadline: Duration): Readin
     if (errors.isEmpty()) {
         return null
     }
+    val formatted = analyses[SPOTLESS]?.let { await(it, deadline) ?: return Reading.Pending }
+    if (formatted?.outcome == Outcome.FAILED) {
+        return null
+    }
     val before = baseline?.let { await(it.analyses[TYPED] ?: return null, deadline) ?: return Reading.Pending }
     return if (baseline == null || before?.outcome == Outcome.OK) Reading.Findings(errors) else null
 }

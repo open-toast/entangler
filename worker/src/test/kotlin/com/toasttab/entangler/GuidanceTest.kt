@@ -388,6 +388,20 @@ class GuidanceTest {
     }
 
     @Test
+    fun `skips feedback when a shell command restores the original file`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        settle()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `hides existing findings after a shell command changes a file`() {
         sync()
         hook("SessionStart")
