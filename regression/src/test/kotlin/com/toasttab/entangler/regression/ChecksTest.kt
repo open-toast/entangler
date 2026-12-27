@@ -1,0 +1,71 @@
+package com.toasttab.entangler.regression
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+class ChecksTest {
+    private val printed = mutableListOf<String>()
+    private val checks = Checks(printed::add)
+
+    @Test
+    fun `prints ok without details for a passing check`() {
+        assertThat(checks.expect(true, "the worker answers", "pid 1")).isTrue()
+
+        assertThat(printed).containsExactly("ok    the worker answers")
+    }
+
+    @Test
+    fun `prints FAIL with details indented below the failed check`() {
+        assertThat(checks.expect(false, "the worker answers", "no reply\nafter 5 s\n\n")).isFalse()
+
+        assertThat(printed).containsExactly("FAIL  the worker answers", "        no reply", "        after 5 s").inOrder()
+    }
+
+    @Test
+    fun `limits details to 12 lines of 200 characters each`() {
+        checks.expect(false, "short", (1..20).joinToString("\n") { "$it" + "x".repeat(300) })
+
+        assertThat(printed).hasSize(13)
+        assertThat(printed[1]).isEqualTo("        1" + "x".repeat(199))
+        assertThat(printed.last()).startsWith("        12x")
+    }
+
+    @Test
+    fun `prints a blank line when a failure has no details`() {
+        checks.expect(false, "nothing to show")
+
+        assertThat(printed).containsExactly("FAIL  nothing to show", "        ").inOrder()
+    }
+
+    @Test
+    fun `uses the string representation of non-text details`() {
+        checks.expect(false, "both report it", listOf(true, false))
+
+        assertThat(printed).containsExactly("FAIL  both report it", "        [true, false]").inOrder()
+    }
+
+    @Test
+    fun `prints all held and exits with 0 when all checks pass`() {
+        checks.expect(true, "one")
+        checks.expect(true, "two")
+
+        assertThat(checks.finish()).isEqualTo(0)
+        assertThat(printed.last()).isEqualTo("all held")
+    }
+
+    @Test
+    fun `prints all held and exits with 0 when there are no checks`() {
+        assertThat(checks.finish()).isEqualTo(0)
+        assertThat(printed).containsExactly("all held")
+    }
+
+    @Test
+    fun `prints the failure count and exits with 1 if any check fails`() {
+        checks.expect(false, "one")
+        checks.expect(true, "two")
+        checks.expect(false, "three")
+
+        assertThat(checks.finish()).isEqualTo(1)
+        assertThat(printed.last()).isEqualTo("2 did not hold")
+    }
+}

@@ -3,6 +3,7 @@ android-lint = "32.5.1"
 buf = "1.71.0"
 buf-gradle = "0.11.1"
 caffeine = "3.3.1"
+clikt = "5.2.1"
 compose-detekt = "0.7.0"
 detekt = "2.0.0-alpha.8"
 gradle-jvm = "17"
@@ -28,6 +29,7 @@ truth = "1.4.5"
 android-lint-cli = { module = "com.android.tools.lint:lint", version.ref = "android-lint" }
 buf-gradlePlugin = { module = "build.buf:buf-gradle-plugin", version.ref = "buf-gradle" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine", version.ref = "caffeine" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
 detekt-gradlePlugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }
 hdrhistogram = { module = "org.hdrhistogram:HdrHistogram", version.ref = "hdrhistogram" }

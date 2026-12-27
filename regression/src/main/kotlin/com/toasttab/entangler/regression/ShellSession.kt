@@ -1,0 +1,201 @@
+package com.toasttab.entangler.regression
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+internal class ShellSession : CliktCommand(name = "shell-session") {
+    override fun help(context: Context): String =
+        """
+        A session that changes files only through the shell, in a checkout other than the one it was started in.
+
+        Sends the worker the hook events an agent runtime would, as a session started in the main checkout of the to-do app's
+        repository whose shell commands change into its second worktree, and writes the scratch file there as those commands
+        would. Holds when:
+
+        - a session that starts in the repository is told which Gradle tasks the analyzers repeat;
+
+        - nothing is told about a file with conflict markers in it;
+
+        - the problems a shell command wrote are told at a later shell command, an unformatted file with the command that formats it;
+
+        - a command that asks Gradle for those tasks is told what their analyzers find in what the branch changes, once;
+
+        - once the branch introduces nothing, the agent is told the tasks were not needed;
+
+        - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
+
+        - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
+
+        Builds the to-do app first, which needs an Android SDK. No model is called.
+        """.trimIndent()
+
+    override fun run() {
+        val installation = Installation.current()
+        val worker = Worker(installation)
+        val todo = Todo(installation)
+        val worktree = todo.prepare()
+        val path = worktree.resolve(Scratch.RELATIVE)
+        worker.requireTelling()
+        todo.refuseChanged(worktree)
+        val id = "regression-${Instant.now().toEpochMilli()}"
+        val checks = Checks(::println)
+        val replay = Replay(checks, worker, HookSession(worker, id, todo.mainCheckout(worktree)), id, installation.launcher.toString(), worktree)
+        try {
+            replay.start()
+            replay.conflict()
+            replay.problems()
+            replay.gradleTasks()
+            replay.clean()
+            replay.unformatted()
+            replay.stop()
+        } finally {
+            path.deleteIfExists()
+        }
+        throw ProgramResult(checks.finish())
+    }
+}
+
+private class Replay(
+    private val checks: Checks,
+    private val worker: Worker,
+    private val session: HookSession,
+    private val id: String,
+    private val launcher: String,
+    private val worktree: Path,
+) {
+    private val path = worktree.resolve(Scratch.RELATIVE)
+    private val neighbor = path.parent.listDirectoryEntries().filter { it.name.endsWith(".kt") }.minBy { it.name }
+    private val look = "cd $worktree && git status --short"
+    private val gradle =
+        "cd $worktree && ./gradlew ${Scratch.CHECK_TASKS.joinToString(" ") { "${Scratch.MODULE}:$it" }} " +
+            "${Scratch.MODULE}:testDebugUnitTest 2>&1 | tail -5"
+    private val apply = "cd $worktree && ./gradlew ${Scratch.MODULE}:${Scratch.FORMAT_TASK}"
+
+    fun start() {
+        val standing = session.hook("SessionStart")
+        val tasks = Scratch.CHECK_TASKS + Scratch.FORMAT_TASK
+        val what = "a session that starts in the repository is told which Gradle tasks the analyzers repeat"
+        checks.expect(standing.effect == Effect.TOLD && tasks.all { it in standing.text }, what, standing.text)
+        val commands = "and which commands check and format a file, both of which are tried below"
+        checks.expect(named(standing.text, launcher) == listOf("check", "format"), commands, standing.text)
+        session.hook("UserPromptSubmit")
+    }
+
+    fun conflict() {
+        shell(Scratch.CONFLICTED)
+        var told = ""
+        repeat(CONFLICT_LOOKS) {
+            told += look()
+        }
+        val analyses = worker.eventsOf(id).flatMap { it.items("analyses") }.filterIsInstance<JsonObject>()
+        val analyzed = analyses.filter { it.text("analyzer") == "spotless" }
+        val failed = analyzed.any { it.text("outcome") == "FAILED" }
+        checks.expect(told.isEmpty() && failed, "nothing is told about a file with conflict markers in it", "$told $analyzed")
+    }
+
+    fun problems() {
+        shell(Scratch.PROBLEMS)
+        val told = lookUntil(Duration.ofSeconds(PROBLEMS_SECONDS)) { Scratch.DETEKT_RULE in it && Scratch.LINT_RULE in it }
+        checks.expect(Scratch.RELATIVE in told, "a later shell command is told about the file a shell command wrote", told)
+        checks.expect(Scratch.DETEKT_RULE in told && Scratch.LINT_RULE in told, "with what detekt and lint say of it", told)
+        val analyses = analyses()
+        val both = analyses["detekt"]?.reports(Scratch.DETEKT_RULE) == true && analyses["lint"]?.reports(Scratch.LINT_RULE) == true
+        checks.expect(both, "the check command prints the same of it", lines(analyses))
+        val output = worker.launcher("check", path.toString(), neighbor.toString())
+        val names = listOf(Scratch.RELATIVE, worktree.relativize(neighbor).toString())
+        checks.expect(output.lines().containsAll(names), "and takes more than one file", output)
+    }
+
+    fun gradleTasks() {
+        val answer = session.hook("PreToolUse", gradle)
+        val tasks = Scratch.CHECK_TASKS
+        val what = "a command that asks Gradle for ${tasks.joinToString(", ")} is told what their analyzers find"
+        checks.expect(answer.effect == Effect.TOLD && tasks.all { it in answer.text }, what, answer)
+        val found = Scratch.DETEKT_RULE in answer.text && Scratch.LINT_RULE !in answer.text
+        checks.expect(found, "which is detekt's findings and not those of lint, which was not asked for", answer.text)
+        val again = session.hook("PreToolUse", gradle)
+        checks.expect(again.effect == Effect.NOTHING, "the same command again is told nothing, the findings having been told")
+    }
+
+    fun clean() {
+        shell(Scratch.CLEAN)
+        val answer = session.hook("PreToolUse", gradle)
+        val unneeded = "found no problems" in answer.text && "the 1 source file this branch changes" in answer.text
+        checks.expect(answer.effect == Effect.TOLD && unneeded, "once the file is clean the agent is told the tasks were not needed", answer)
+        checks.expect(named(answer.text, launcher) == listOf("check"), "and how to check a file", answer.text)
+        val analyses = analyses()
+        val passed = analyses.isNotEmpty() && analyses.values.all { " OK " in it.line && it.findings.isEmpty() }
+        checks.expect(passed, "the check command prints no problem in it", lines(analyses))
+    }
+
+    fun unformatted() {
+        shell(Scratch.UNFORMATTED)
+        val told = lookUntil(Duration.ofSeconds(UNFORMATTED_SECONDS)) { SPOTLESS_FORMAT in it }
+        val command = "$launcher format $path"
+        val later = "a later shell command is told that Spotless would rewrite an unformatted file, with the command that formats it"
+        checks.expect("To format: $command" in told, later, told)
+        val answer = session.hook("PreToolUse", apply)
+        val rewrite = SPOTLESS_FORMAT in answer.text && "found no problems" !in answer.text
+        val what = "${Scratch.FORMAT_TASK} on an unformatted file is told that Spotless would rewrite it"
+        checks.expect(answer.effect == Effect.TOLD && rewrite, what, answer)
+        checks.expect(command in answer.text, "and the command that formats the file", answer.text)
+        val output = worker.launcher("format", path.toString())
+        checks.expect("formatted" in output && path.readText() == Scratch.CLEAN, "which rewrites the file as Spotless would", output)
+        session.hook("PostToolUse", apply)
+        val after = session.hook("PreToolUse", apply)
+        val unneeded = "after which the agent is told ${Scratch.FORMAT_TASK} was not needed"
+        checks.expect(after.effect == Effect.TOLD && "found no problems" in after.text, unneeded, after)
+    }
+
+    fun stop() {
+        val stop = session.hook("Stop")
+        checks.expect(stop.effect != Effect.BLOCKED, "a stop is not blocked once the file is clean", stop.text)
+        checks.expect(session.intervened.isEmpty(), "no reply refused or changed a command", session.intervened)
+        val verdicts = worker.eventsOf(id).filter { it.has("tasks") }.map { it.child("tasks").text("verdict").orEmpty() }.sorted()
+        val what = "the event log records what the analyzers found at each of the five requests"
+        checks.expect(verdicts == VERDICTS, what, verdicts)
+    }
+
+    private fun shell(content: String) {
+        val command = "cd $worktree && python3 - <<'PY'\nopen('${Scratch.RELATIVE}', 'w').write(...)\nPY"
+        session.hook("PreToolUse", command)
+        path.writeText(content)
+        session.hook("PostToolUse", command)
+    }
+
+    private fun look(): String {
+        Thread.sleep(Duration.ofSeconds(1))
+        return session.hook("PreToolUse", look).text + session.hook("PostToolUse", look).text
+    }
+
+    private fun lookUntil(limit: Duration, enough: (String) -> Boolean): String {
+        val deadline = Instant.now() + limit
+        var told = ""
+        while (Instant.now() < deadline && !enough(told)) {
+            told += look()
+        }
+        return told
+    }
+
+    private fun analyses(): Map<String, Analysis> =
+        checked(worker.launcher("check", path.toString())).values.firstOrNull().orEmpty()
+
+    private fun lines(analyses: Map<String, Analysis>): String =
+        analyses.values.joinToString("\n") { it.line }
+}
+
+private val VERDICTS = List(2) { "nothing found" } + List(3) { "problems found" }
+private const val SPOTLESS_FORMAT = " spotless format: "
+private const val CONFLICT_LOOKS = 4
+private const val PROBLEMS_SECONDS = 60L
+private const val UNFORMATTED_SECONDS = 30L

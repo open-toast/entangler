@@ -1,0 +1,121 @@
+package com.toasttab.entangler.regression
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.writeText
+
+private val WORKTREE: Path = Files.createTempDirectory("reports").toRealPath()
+private const val SOURCE = "app/src/main/kotlin/com/example/todo/EntanglerRegression.kt"
+
+private fun report(content: String): Path =
+    Files.createTempFile(WORKTREE, "report", ".xml").also { it.writeText(content) }
+
+class GradleReportsTest {
+    @Test
+    fun `parses detekt errors by file, rule, line and column`() {
+        val report =
+            report(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <checkstyle version="4.3">
+                <file name="$SOURCE">
+                    <error line="3" column="7" severity="error" message="Missing." source="detekt.UndocumentedPublicClass" />
+                    <error line="6" column="42" severity="error" message="Safe call." source="detekt.UnnecessarySafeCall" />
+                    <error line="4" column="9" severity="warning" message="Missing." source="detekt.UndocumentedPublicFunction" />
+                </file>
+                <file name="$WORKTREE/app/src/main/kotlin/Absolute.kt">
+                    <error line="1" column="2" severity="error" message="Long." source="detekt.style.MaxLineLength" />
+                </file>
+                <file name="app/src/main/kotlin/Warned.kt">
+                    <error line="1" column="1" severity="warning" message="Long." source="detekt.MaxLineLength" />
+                </file>
+                </checkstyle>
+                """.trimIndent()
+            )
+
+        assertThat(detektReport(report, WORKTREE))
+            .containsExactly(
+                SOURCE,
+                setOf(Finding("UndocumentedPublicClass", 3, 7), Finding("UnnecessarySafeCall", 6, 42)),
+                "app/src/main/kotlin/Absolute.kt",
+                setOf(Finding("MaxLineLength", 1, 2)),
+            )
+    }
+
+    @Test
+    fun `merges detekt errors for repeated entries of the same file`() {
+        val report =
+            report(
+                """
+                <checkstyle version="4.3">
+                <file name="$SOURCE"><error line="3" column="7" severity="error" message="Missing." source="detekt.A" /></file>
+                <file name="$SOURCE"><error line="4" column="8" severity="error" message="Missing." source="detekt.B" /></file>
+                </checkstyle>
+                """.trimIndent()
+            )
+
+        assertThat(detektReport(report, WORKTREE)).containsExactly(SOURCE, setOf(Finding("A", 3, 7), Finding("B", 4, 8)))
+    }
+
+    @Test
+    fun `groups lint errors and fatal issues by module-relative file path`() {
+        val report =
+            report(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <issues format="6" by="lint 9.0.0">
+                    <issue id="NewApi" severity="Error" message="Call requires API level 26">
+                        <location file="src/main/kotlin/com/example/todo/EntanglerRegression.kt" line="4" column="38"/>
+                    </issue>
+                    <issue id="MissingClass" severity="Fatal" message="Class referenced in the manifest was not found">
+                        <location file="$WORKTREE/app/src/main/AndroidManifest.xml" line="5" column="9"/>
+                    </issue>
+                    <issue id="GradleDependency" severity="Warning" message="A newer version is available">
+                        <location file="build.gradle.kts" line="20" column="5"/>
+                    </issue>
+                    <issue id="OldTargetApi" severity="Error" message="Not targeting the latest versions of Android">
+                        <location file="build.gradle.kts"/>
+                    </issue>
+                    <issue id="LintError" severity="Error" message="No location"></issue>
+                </issues>
+                """.trimIndent()
+            )
+
+        assertThat(lintReport(report, WORKTREE, "app"))
+            .containsExactly(
+                SOURCE,
+                setOf(Finding("NewApi", 4, 38)),
+                "app/src/main/AndroidManifest.xml",
+                setOf(Finding("MissingClass", 5, 9)),
+                "app/build.gradle.kts",
+                setOf(Finding("OldTargetApi", 0, 0)),
+            )
+    }
+
+    @Test
+    fun `uses the first location of a lint issue`() {
+        val report =
+            report(
+                """
+                <issues format="6">
+                    <issue id="DuplicateIds" severity="Error" message="Duplicate id">
+                        <location file="src/main/res/layout/a.xml" line="7" column="3">
+                            <location file="src/main/res/layout/b.xml" line="9" column="1"/>
+                        </location>
+                        <location file="src/main/res/layout/c.xml" line="2" column="2"/>
+                    </issue>
+                </issues>
+                """.trimIndent()
+            )
+
+        assertThat(lintReport(report, WORKTREE, "app")).containsExactly("app/src/main/res/layout/a.xml", setOf(Finding("DuplicateIds", 7, 3)))
+    }
+
+    @Test
+    fun `returns nothing for reports without errors`() {
+        assertThat(detektReport(report("<checkstyle version=\"4.3\"></checkstyle>"), WORKTREE)).isEmpty()
+        assertThat(lintReport(report("<issues format=\"6\"></issues>"), WORKTREE, "app")).isEmpty()
+    }
+}
