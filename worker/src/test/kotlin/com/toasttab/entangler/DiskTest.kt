@@ -81,6 +81,21 @@ class DiskTest {
     }
 
     @Test
+    fun `adding an entry changes the directory stamp even if its modification time stays the same`() {
+        val tool = directory.resolve("tool").createDirectories()
+        tool.resolve("a.jar").writeText("a")
+        val modified = Files.getLastModifiedTime(tool)
+        val one = disk.stamp(tool)
+
+        val added = tool.resolve("b.jar").also { it.writeText("b") }
+        Files.setLastModifiedTime(tool, modified)
+
+        assertThat(Files.getLastModifiedTime(tool)).isEqualTo(modified)
+        assertThat(disk.stamp(tool)).isNotEqualTo(one)
+        assertThat(disk.jars(tool)).contains(added)
+    }
+
+    @Test
     fun `returns no jars for a missing directory`() {
         assertThat(disk.jars(directory.resolve("missing"))).isEmpty()
     }

@@ -71,7 +71,7 @@ ENTANGLER_OPTS="-Xms3g -Xmx3g" bin/entangle start
 
 ## How the worker is started
 
-Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that `/usr/libexec/java_home` finds, and otherwise `java` on `PATH`. Building entangler needs JDK 27.
+Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that `/usr/libexec/java_home` finds, and otherwise `java` on `PATH`, which is what Linux uses. Building entangler needs JDK 27. The launcher reaches the worker with `nc -U`, so `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and says so when it is not. A worker started with no UTF-8 locale in `LC_ALL`, `LC_CTYPE` or `LANG` gets `LC_ALL=C.UTF-8`.
 
 | Default JVM option | Why |
 |---|---|
@@ -115,7 +115,7 @@ Paths below are relative to the installation.
 | Path | What it holds |
 |---|---|
 | `~/.entangler` | A link to the installation, so hook definitions read the same on every machine |
-| `settings.json` in `~/.claude` and every `~/.claude-*` | Command hooks for session start and prompt, HTTP hooks for tool use and stop |
+| `settings.json` in `~/.claude` and every `~/.claude-*` | Command hooks for session start and prompt, HTTP hooks for tool use, stop and subagent stop |
 | `hooks.json` in `~/.codex` and every `~/.codex-*` | A command hook for session start and `mcp_tool` hooks for the rest |
 | `config.toml` in the same Codex directories | The `entangler` MCP server, between `# >>> entangler` and `# <<< entangler` |
 

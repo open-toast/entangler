@@ -17,7 +17,17 @@ running() {
     printf 'CMD ping\n' | send >/dev/null
 }
 
+# Whether nc can reach the worker's socket. Says what is missing when it cannot.
+netcat() {
+    if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -e '-U'; then
+        return 0
+    fi
+    echo "entangler: needs a netcat with -U as nc on the path: OpenBSD netcat or ncat" >&2
+    return 1
+}
+
 start_worker() {
+    netcat || return 1
     if [ ! -f "$home/build/install/worker/lib/worker.jar" ]; then
         echo "entangler: not built yet. Run: $home/bin/entangle build" >&2
         return 1
@@ -41,6 +51,11 @@ start_worker() {
     if [ "${feature:-0}" -ge 26 ] 2>/dev/null; then
         access="$access --enable-final-field-mutation=ALL-UNNAMED"
     fi
+    # Without a UTF-8 locale the JVM cannot name a file whose path is not ASCII.
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) ;;
+        *) export LC_ALL=C.UTF-8 ;;
+    esac
     marking="-XX:InitiatingHeapOccupancyPercent=70"
     if [ "${feature:-0}" -ge 27 ] 2>/dev/null; then
         marking="-XX:G1IHOP=70"
@@ -108,6 +123,7 @@ case "${1:-}" in
         # A running worker loads classes from its jars as it goes, so the build goes beside them and is swapped in with the
         # worker stopped.
         running && was_running=1
+        rm -rf "$home/build/install/worker.next"
         (cd "$home" && ./gradlew -q :worker:installDist :tools:fetch -Pdist=build/install/worker.next) || exit 1
         stop_worker
         install="$home/build/install"

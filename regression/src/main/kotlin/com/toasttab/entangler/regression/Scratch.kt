@@ -65,9 +65,34 @@ internal object Scratch {
     const val ALONE_RELATIVE = "app/src/main/res/layout-land/entangler_regression_alone.xml"
     const val ALONE_RULE = "MissingDefaultResource"
 
-    val LAYOUTS = mapOf(LAYOUT_RELATIVE to LAYOUT_PROBLEMS, WIDE_RELATIVE to LAYOUT_CLEAN, ALONE_RELATIVE to LAYOUT_CLEAN)
+    const val IDS_RELATIVE = "app/src/main/res/layout/entangler_regression_ids.xml"
 
-    val LAYOUT_PLANTED = mapOf(LAYOUT_RELATIVE to LAYOUT_RULES, ALONE_RELATIVE to listOf(ALONE_RULE))
+    val LAYOUT_IDS =
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_below="@id/entangler_regression" />
+
+            <Space
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_below="@+id/entangler_regression_absent" />
+
+        </RelativeLayout>
+
+        """.trimIndent()
+    val IDS_RULES = listOf("NotSibling", "UnknownId")
+
+    val LAYOUTS =
+        mapOf(LAYOUT_RELATIVE to LAYOUT_PROBLEMS, WIDE_RELATIVE to LAYOUT_CLEAN, ALONE_RELATIVE to LAYOUT_CLEAN, IDS_RELATIVE to LAYOUT_IDS)
+
+    val LAYOUT_PLANTED = mapOf(LAYOUT_RELATIVE to LAYOUT_RULES, ALONE_RELATIVE to listOf(ALONE_RULE), IDS_RELATIVE to IDS_RULES)
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")

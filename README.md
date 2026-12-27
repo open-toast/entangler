@@ -8,7 +8,7 @@ Status: beta. Works on modern library versions but depends on their internals.
 
 ## Install
 
-Requires macOS and JDK 27.
+Requires macOS or Linux, and JDK 27. On Linux, JDK 27 must be `java` on the path, `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and a UTF-8 locale is needed for paths that are not ASCII.
 
 ```sh
 bin/entangle install
@@ -74,7 +74,8 @@ This repository's static analysis reports problems your changes introduced. Fix 
 
 - Findings the file already had are not reported.
 - A shell command always runs as the agent wrote it. If it asks Gradle for one of those tasks, the agent also gets a note with what the analyzers found in the files the branch changes.
-- If findings remain when the agent stops, the stop hook holds the turn once and lists them.
+- If findings remain when the agent stops, the stop hook holds the turn once with one line: how many files have findings and the command that prints them.
+- A file a subagent changes is the subagent's: its findings go to the subagent, and to the session once the subagent has stopped.
 
 ## Performance
 
@@ -173,7 +174,7 @@ flowchart TB
 | buf | `buf lint`, and `buf format` where the build enforces it, with the build's buf executable | buf's configuration and the rest of the workspace's protobuf |
 | detekt | In memory, syntax only | Configs, baseline, custom and Compose rules |
 | detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |
-| Android lint | Lint's command-line flow for one file, on a cached compiler session | Lint config, baseline, custom checks and lint models |
+| Android lint | Lint's command-line flow for one file, or for a resource file with its module's other XML resources, on a cached compiler session | Lint config, baseline, custom checks and lint models |
 
 A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 

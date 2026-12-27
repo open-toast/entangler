@@ -99,6 +99,17 @@ class HooksTest {
     }
 
     @Test
+    fun `context blocks a turn or subagent from stopping`() {
+        val stop = reply("""{"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "Findings remain."}}""")
+        val subagent = reply("""{"hookSpecificOutput": {"hookEventName": "SubagentStop", "additionalContext": "Findings remain."}}""")
+        val prompt = reply("""{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Findings remain."}}""")
+
+        assertThat(stop).isEqualTo(Reply(Effect.BLOCKED, "Findings remain.", emptyList()))
+        assertThat(subagent.effect).isEqualTo(Effect.BLOCKED)
+        assertThat(prompt.effect).isEqualTo(Effect.TOLD)
+    }
+
+    @Test
     fun `only a block decision blocks the turn`() {
         assertThat(reply("""{"decision": "approve", "reason": "Fine."}""").effect).isEqualTo(Effect.NOTHING)
     }

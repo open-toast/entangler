@@ -71,6 +71,25 @@ class ShadowsTest {
     }
 
     @Test
+    fun `removes a stale copy when keep lists only the other files`() {
+        val shadows = shadows(Duration.ofMinutes(1))
+        val source = Files.createTempDirectory("sources").resolve("ids.xml").also { it.writeText("<resources/>") }
+        val resources = "app/src/main/res"
+        val target = "$resources/layout/screen.xml"
+        shadows.kept("classpath", target, "<merge/>") { shadow ->
+            listOf("values/ids.xml", "values/old.xml").forEach { shadow.mirror(source, "$resources/$it") }
+        }
+
+        val left =
+            shadows.kept("classpath", target, "<merge/>") { shadow ->
+                shadow.keep(resources, listOf("$resources/values/ids.xml"))
+                listOf("values/ids.xml", "values/old.xml", "layout/screen.xml").filter { shadow.root.resolve("$resources/$it").exists() }
+            }
+
+        assertThat(left).containsExactly("values/ids.xml", "layout/screen.xml")
+    }
+
+    @Test
     fun `deletes an idle tree and recreates it on the next request`() {
         val shadows = shadows(Duration.ofMillis(1))
         val settings = shadows.kept("classpath", "app/src/A.kt", "class A\n") { it.write("settings.xml", "<lint/>") }

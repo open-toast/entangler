@@ -65,15 +65,22 @@ internal class Guidance(
             var advice: String? = null
             val concerned = enter(session, event)
             recheck(session)
+            val actor = event.agent
+            if (actor != null && event.moment != Moment.SUBAGENT_STOP) {
+                session.running += actor
+            }
             when (event.moment) {
                 Moment.SESSION_START -> advice = greet(session, concerned)
 
                 Moment.BEFORE_TOOL -> {
                     before(session, event)
+                    if (event.command != null) {
+                        commands(concerned, actor, ended = null)
+                    }
                     if (event.command != null && heard) {
                         val deadline = monotonic() + settings.editWait
                         fold(session, deadline)
-                        val found = gather(session, deadline, record)
+                        val found = gather(session, actor, deadline, record)
                         val advised = gradle.advise(session, event)
                         record.tasks = advised?.record
                         advice = advised?.note
@@ -85,7 +92,7 @@ internal class Guidance(
                     fold(session, monotonic())
                     val edited = after(session, event)
                     if (heard) {
-                        fresh += gather(session, monotonic() + (if (edited) settings.editWait else Duration.ZERO), record)
+                        fresh += gather(session, actor, monotonic() + (if (edited) settings.editWait else Duration.ZERO), record)
                     }
                     if (edited && record.analyzed) {
                         stats.record(
@@ -97,6 +104,7 @@ internal class Guidance(
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
+                        commands(concerned, actor, ended = monotonic())
                         concerned.forEach { look(session, it) }
                     }
                 }
@@ -106,11 +114,23 @@ internal class Guidance(
                         advice = greet(session, concerned)
                     }
                     fold(session, monotonic())
-                    fresh += gather(session, monotonic(), record)
+                    fresh += gather(session, actor, monotonic(), record)
                 }
 
-                Moment.STOP -> if (heard && !event.held) {
-                    blocked = stop(session, event, record, fresh)
+                Moment.STOP -> {
+                    event.running?.let { listed -> (session.running - listed).forEach { release(session, it) } }
+                    if (heard && !event.held) {
+                        blocked = stop(session, event, record, fresh)
+                    }
+                }
+
+                Moment.SUBAGENT_STOP -> if (actor != null) {
+                    if (heard && !event.held) {
+                        blocked = stop(session, event, record, fresh)
+                    }
+                    if (blocked == null) {
+                        release(session, actor)
+                    }
                 }
             }
             log.append(record.entry(event, started, fresh, blocked != null))
@@ -121,6 +141,26 @@ internal class Guidance(
             }
             val notes = listOfNotNull(advice, unconfigured(session), wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() })
             return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() })
+        }
+    }
+
+    private fun commands(concerned: List<Checkout>, actor: String?, ended: Duration?) {
+        if (actor != null) {
+            concerned.forEach {
+                it.commander = actor
+                it.commandEnded = ended
+            }
+        }
+    }
+
+    private fun release(session: Session, agent: String) {
+        session.running -= agent
+        session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
+        for (state in session.files.values.filter { it.owner == agent }) {
+            state.owner = null
+            state.delivered.clear()
+            state.current?.folded?.clear()
+            state.current?.untold?.clear()
         }
     }
 
@@ -170,6 +210,7 @@ internal class Guidance(
                 establishBaseline(state, committed[state.relPath])
             }
             state.edited = true
+            state.owner = event.agent
             sessions.edits(session, state.worktree.root.resolve(state.relPath))
             wirings.need(state.worktree, state.relPath)
             submit(state, disk)
@@ -181,8 +222,9 @@ internal class Guidance(
 
     private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? {
         val asked = monotonic()
+        val actor = event.agent
         val looks =
-            session.checkouts.values.mapNotNull { checkout ->
+            session.checkouts.values.filter { actor == null || it.commander == actor }.mapNotNull { checkout ->
                 val look = if (checkout.looked && event.harness.setup.tellsEveryCall) checkout.survey else survey(checkout)
                 look?.let { checkout to it }
             }
@@ -191,22 +233,31 @@ internal class Guidance(
             adopt(session, checkout, look.join())
         }
         stats.record("tree state at stop µs", monotonic() - asked)
-        val edited = mine(session)
+        val edited = mine(session, actor)
         edited.forEach(::refresh)
-        fresh += gather(session, monotonic() + settings.stopWait, record)
+        fresh += gather(session, actor, monotonic() + settings.stopWait, record)
         val alone = alone(session)
         val byState = edited.associateWith { unresolved(it, alone) }
         val unresolved = byState.flatMap { (state, findings) -> findings.values.flatten().map { told(state, it) } }
         record.unresolved = unresolved.size
         record.resolved = byState.entries.sumOf { (state, findings) -> resolved(state, findings) }
-        return if (unresolved.isEmpty()) null else wording.remaining(fresh + (unresolved - fresh.toSet()))
+        session.left = unresolved
+        val holding = byState.filterValues { found -> found.values.any { it.isNotEmpty() } }.keys
+        return if (holding.isEmpty()) {
+            null
+        } else {
+            wording.remaining(holding.map { it.worktree.root.resolve(it.relPath) }, holding.map { it.worktree.root }.distinct(), event.cwd)
+        }
     }
 
-    private fun gather(session: Session, deadline: Duration, record: Record): List<Told> {
+    fun left(id: String): List<Told> =
+        sessions.get(id).left
+
+    private fun gather(session: Session, actor: String?, deadline: Duration, record: Record): List<Told> {
         val fresh = mutableListOf<Told>()
         val alone = alone(session)
         val unsettled = session.checkouts.values.any { it.survey != null }
-        for (state in mine(session)) {
+        for (state in mine(session, actor)) {
             val current = state.current ?: continue
             val lines by lazy { current.content.lines() }
             for (analyzer in current.analyses.keys - current.folded) {
@@ -240,8 +291,10 @@ internal class Guidance(
         return fresh
     }
 
-    private fun mine(session: Session): List<FileState> =
-        session.files.values.filter { it.edited && !sessions.editedByAnother(session, it.worktree.root.resolve(it.relPath)) }
+    private fun mine(session: Session, actor: String?): List<FileState> =
+        session.files.values.filter {
+            it.edited && it.owner == actor && !sessions.editedByAnother(session, it.worktree.root.resolve(it.relPath))
+        }
 
     fun settle(id: String) {
         val session = sessions.get(id)
@@ -314,6 +367,7 @@ internal class Guidance(
 
     private fun survey(checkout: Checkout): CompletableFuture<Survey?> {
         checkout.looked = true
+        checkout.lookStarted = monotonic()
         val since = checkout.commit
         val seen = checkout.seen.toMap()
         val entered = FileTime.from(checkout.entered)
@@ -325,6 +379,10 @@ internal class Guidance(
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         checkout.seen += survey.modified
+        val owner = checkout.commander?.takeIf { it in session.running }
+        if (checkout.commandEnded?.let { checkout.lookStarted >= it } == true) {
+            checkout.commander = null
+        }
         val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
             if (sessions.editedByAnother(session, checkout.worktree.root.resolve(relPath))) {
@@ -332,6 +390,9 @@ internal class Guidance(
             }
             val state = state(session, checkout.worktree.root.resolve(relPath)) ?: continue
             establishBaseline(state, before)
+            if (!state.edited) {
+                state.owner = owner
+            }
             state.edited = true
             wirings.need(state.worktree, state.relPath)
             refresh(state)

@@ -80,7 +80,7 @@ class InstallTest {
         install.install(CODEX)
 
         listOf(settings, codexHooks, codexConfig).forEach { assertThat(it.readText()).doesNotContain(base.toString()) }
-        assertThat(occurrences(settings, "/hook/claude\"")).isEqualTo(3)
+        assertThat(occurrences(settings, "/hook/claude\"")).isEqualTo(4)
     }
 
     @Test
@@ -105,7 +105,7 @@ class InstallTest {
         install.install(CLAUDE)
         install.install(CLAUDE)
 
-        assertThat(occurrences(settings, URL)).isEqualTo(3)
+        assertThat(occurrences(settings, URL)).isEqualTo(4)
         assertThat(occurrences(settings, "$LAUNCHED claude")).isEqualTo(2)
     }
 
@@ -183,6 +183,18 @@ class InstallTest {
         assertThat(install.install(CODEX)).doesNotContain("until you trust them")
         codexHooks.writeText(codexHooks.readText().replace(LAUNCHED, "/somewhere/bin/entangle hook"))
         assertThat(install.install(CODEX)).contains("until you trust them")
+    }
+
+    @Test
+    fun `adds a subagent stop hook for Claude Code and preserves Codex hooks`() {
+        install.install(CLAUDE)
+        install.install(CODEX)
+
+        val claude = parseObject(settings.readText())!!.obj("hooks")!!
+        val codex = parseObject(codexHooks.readText())!!.obj("hooks")!!
+
+        assertThat(claude.list("SubagentStop").toString()).contains(URL)
+        assertThat(codex.keys).containsExactly("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
     }
 
     @Test

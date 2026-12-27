@@ -18,6 +18,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 
 internal class LintAnalyzer(
     private val host: Host
@@ -95,7 +96,7 @@ internal class LintAnalyzer(
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
         val toolClasspath = disk.jars(tool) + groovy + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge) + groovy)
-        val beside = if (kind == Kind.RESOURCE) configurations(worktree.root, target.relPath, disk::exists) else emptyList()
+        val beside = if (kind == Kind.RESOURCE) resourcesBeside(worktree.root, target.relPath) else emptyList()
         val around = directoryConfigs(target) + listOfNotNull(CATALOG.takeIf { kind == Kind.SCRIPT })
         val runs =
             classpaths.map { classpath ->
@@ -161,7 +162,7 @@ internal class LintAnalyzer(
             return false
         }
         val module = inputs.target.worktree.root.resolve(inputs.classpath.module)
-        return issue.id in BEYOND_THE_FILE || (issue.id == MISSING_CLASS && declaredInSources(module, issue.message, host.disk::exists))
+        return issue.id == MISSING_CLASS && declaredInSources(module, issue.message, host.disk::exists)
     }
 
     private fun run(inputs: Inputs): Report =
@@ -172,6 +173,9 @@ internal class LintAnalyzer(
             val config = inputs.config?.let { shadow.mirror(root.resolve(it), it) }
             inputs.around.forEach { shadow.mirror(root.resolve(it), it) }
             val beside = inputs.beside.mapNotNull { shadow.mirror(root.resolve(it), it) }
+            if (inputs.kind == Kind.RESOURCE) {
+                resourceRoots(target.relPath).forEach { shadow.keep(it, inputs.beside) }
+            }
             val report = shadow.root.resolve("lint-report.xml")
             report.deleteIfExists()
             val manifest =
@@ -216,6 +220,7 @@ internal class LintAnalyzer(
                     path = shadow.file.toString(),
                     content = target.content,
                     checkTestSources = options.checkTestSources,
+                    everyResource = inputs.kind == Kind.RESOURCE,
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
             Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused)
@@ -288,6 +293,21 @@ internal fun configurations(root: Path, relPath: String, exists: (Path) -> Boole
         .sorted()
 }
 
+internal fun resourceRoots(relPath: String): List<String> {
+    val own = relPath.substringBeforeLast('/').substringBeforeLast('/')
+    return listOf(own, "${own.substringBeforeLast('/').substringBeforeLast('/')}/main/res").distinct()
+}
+
+internal fun resourcesBeside(root: Path, relPath: String): List<String> =
+    resourceRoots(relPath).flatMap { resources ->
+        entries(root.resolve(resources)).flatMap { type ->
+            entries(type).filter { it.name.endsWith(XML) }.map { "$resources/${type.name}/${it.name}" }
+        }
+    }.filter { it != relPath }.sorted()
+
+private fun entries(directory: Path): List<Path> =
+    runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList())
+
 internal fun declaredInSources(module: Path, message: String, exists: (Path) -> Boolean): Boolean {
     val parts = CLASS_NAME.find(message)?.groupValues?.get(1)?.split('.', '$').orEmpty()
     val packages = parts.takeWhile { it.firstOrNull()?.isLowerCase() == true }
@@ -301,10 +321,14 @@ internal fun declaredInSources(module: Path, message: String, exists: (Path) -> 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
+private const val XML = ".xml"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")
 
-private val BEYOND_THE_FILE = setOf("UnknownId", "UnknownIdInLayout", "OnClick", "AppCompatResource")
+/**
+ * Lint marks `MissingClass` as a single-resource check but looks up classes in compiled output. Passing module sources to
+ * lint would index them in the compiler environment shared by every file on that classpath.
+ */
 private const val MISSING_CLASS = "MissingClass"
 private val CLASS_NAME = Regex("`([\\w.$]+)`")
 private val SOURCE_DIRECTORIES = listOf("java", "kotlin")

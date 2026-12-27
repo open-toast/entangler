@@ -23,6 +23,9 @@ private val MAGIC = Finding("MagicNumber", 9, 20)
 private const val LAYOUT = "app/src/main/res/layout/entangler_regression.xml"
 private const val WIDE = "app/src/main/res/layout-land/entangler_regression.xml"
 private const val ALONE = "app/src/main/res/layout-land/entangler_regression_alone.xml"
+private const val IDS = "app/src/main/res/layout/entangler_regression_ids.xml"
+private val NO_SIBLING = Finding("NotSibling", 9, 9)
+private val UNKNOWN = Finding("UnknownId", 14, 9)
 private val UNDESCRIBED = Finding("ContentDescription", 7, 6)
 private val TWICE = Finding("DuplicateIds", 13, 9)
 private val HARDCODED = Finding("HardcodedText", 17, 9)
@@ -44,6 +47,7 @@ private val FOUND =
                 SCRIPT to setOf(OLD_DEPENDENCY),
                 LAYOUT to setOf(UNDESCRIBED, TWICE, HARDCODED),
                 ALONE to setOf(NO_DEFAULT),
+                IDS to setOf(NO_SIBLING, UNKNOWN),
             ),
     )
 private val HELD =
@@ -55,7 +59,7 @@ private val HELD =
         "ok    detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
         "ok    lint reports what Gradle's lintDebug does in each of the module's 2 files",
         "ok    lint reports what Gradle's lintDebug does in the module's build script",
-        "ok    lint reports what Gradle's lintDebug does in each of the module's 3 resource files",
+        "ok    lint reports what Gradle's lintDebug does in each of the module's 4 resource files",
         "ok    and both report UndocumentedPublicClass in the scratch file",
         "ok    and both report UnnecessarySafeCall in the scratch file",
         "ok    and both report NewApi in the scratch file",
@@ -64,8 +68,10 @@ private val HELD =
         "ok    and both report DuplicateIds in layout/entangler_regression.xml",
         "ok    and both report HardcodedText in layout/entangler_regression.xml",
         "ok    and both report MissingDefaultResource in layout-land/entangler_regression_alone.xml",
+        "ok    and both report NotSibling in layout/entangler_regression_ids.xml",
+        "ok    and both report UnknownId in layout/entangler_regression_ids.xml",
     )
-private const val RESOURCES_FAILED = "FAIL  lint reports what Gradle's lintDebug does in each of the module's 3 resource files"
+private const val RESOURCES_FAILED = "FAIL  lint reports what Gradle's lintDebug does in each of the module's 4 resource files"
 private const val SCRIPT_FAILED = "FAIL  lint reports what Gradle's lintDebug does in the module's build script"
 private const val FORMAT_HELD = "ok    the format command leaves an unformatted file as Gradle's spotlessApply does"
 private const val FORMAT_FAILED = "FAIL  the format command leaves an unformatted file as Gradle's spotlessApply does"
@@ -189,7 +195,7 @@ class AgainstGradleTest {
         assertThat(module.launched)
             .containsExactly(
                 listOf("check") +
-                    listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT, WIDE, ALONE, LAYOUT).map { module.worktree.resolve(it).toString() }
+                    listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT, WIDE, ALONE, LAYOUT, IDS).map { module.worktree.resolve(it).toString() }
             )
     }
 
@@ -221,6 +227,8 @@ class AgainstGradleTest {
                 HELD[13],
                 HELD[14],
                 HELD[15],
+                HELD[16],
+                HELD[17],
             ).inOrder()
     }
 
@@ -330,7 +338,7 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.printed.takeLast(7))
+        assertThat(module.printed.takeLast(9))
             .containsExactlyElementsIn(listOf("FAIL  and both report NewApi in the scratch file", "        [true, false]") + HELD.drop(11))
             .inOrder()
     }
@@ -347,7 +355,7 @@ class AgainstGradleTest {
             .inOrder()
         assertThat(module.printed).contains("        $WIDE: the worker: OK [$HARDCODED], Gradle: []")
         assertThat(module.printed).contains("        $ALONE: the worker: OK [], Gradle: [$NO_DEFAULT]")
-        assertThat(module.printed.last()).isEqualTo("        [true, false]")
+        assertThat(module.printed.dropLast(2).last()).isEqualTo("        [true, false]")
     }
 
     @Test

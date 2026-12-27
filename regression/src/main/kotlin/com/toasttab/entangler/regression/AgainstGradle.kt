@@ -24,9 +24,9 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         and for every other Kotlin file of the module's main sources, each analyzer of the worker reports the same rules at the
         same places as the task that runs that analyzer, and when the scratch file's three problems are among them. The build's
         lint also checks test sources, so the same holds for lint on a second scratch file among the module's tests. Lint checks
-        resources too, so it also holds for lint on every XML resource of the module's main sources, which are three scratch
-        layouts: one with three problems, the same layout for a wide screen with none, and one for a wide screen alone, which is
-        a problem. Then holds when the worker's format command leaves an unformatted scratch file as the module's Spotless task
+        resources too, so it also holds for lint on every XML resource of the module's main sources, which are four scratch
+        layouts: one with three problems, the same layout for a wide screen with none, one for a wide screen alone, which is
+        a problem, and one that names a view of the first layout and a view no layout has. Then holds when the worker's format command leaves an unformatted scratch file as the module's Spotless task
         leaves it.
 
         Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs

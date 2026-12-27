@@ -98,6 +98,8 @@ internal class FileState(
     var current: Snapshot? = null
     var edited = false
 
+    var owner: String? = null
+
     val delivered = mutableSetOf<String>()
 }
 
@@ -113,6 +115,12 @@ internal class Checkout(
     var survey: CompletableFuture<Survey?>? = null
 
     var looked = false
+
+    var lookStarted: Duration = Duration.ZERO
+
+    var commander: String? = null
+
+    var commandEnded: Duration? = null
 }
 
 internal class Session {
@@ -126,6 +134,10 @@ internal class Session {
     val reviewed = mutableSetOf<String>()
 
     val checkouts = mutableMapOf<Path, Checkout>()
+
+    val running = mutableSetOf<String>()
+
+    var left: List<Told> = emptyList()
 
     var greeted = false
 

@@ -10,7 +10,8 @@ private const val STOP = """{"hook_event_name":"Stop","session_id":"s"}"""
 private const val ADVICE = """{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"a"}"""
 
 private class Plain(
-    tools: String?
+    tools: String?,
+    override val holdsWithContext: Boolean = false
 ) : HookHarness() {
     override val name = "plain"
     override val title = "Plain"
@@ -77,6 +78,43 @@ class HookHarnessTest {
         assertThat(PLAIN.reply(stop, Answer(advice = "a", hold = "r"))).isEqualTo("""{"decision":"block","reason":"r"}""")
         assertThat(PLAIN.reply(stop, Answer(advice = "a"))).isEqualTo("$ADVICE}")
         assertThat(PLAIN.reply(stop, Answer())).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a harness that uses context to block a turn returns the reason as advice without a decision`() {
+        val quiet = Plain(null, holdsWithContext = true)
+        val ending = quiet.event(Json.parseToJsonElement("""{"hook_event_name":"SubagentStop","agent_id":"a"}""") as JsonObject)!!
+
+        assertThat(quiet.reply(event(STOP), Answer(advice = "a", hold = "r")))
+            .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
+        assertThat(quiet.reply(ending, Answer(hold = "r")))
+            .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"r"}}""")
+        assertThat(quiet.reply(event(STOP), Answer(advice = "a"))).isEqualTo("$ADVICE}")
+        assertThat(quiet.reply(event(STOP), Answer())).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `tool and stop events identify the subagent and omit its id for the main agent`() {
+        val call = event("""{"event":"PostToolUse","session_id":"s","agent_id":"a","agent_type":"general-purpose","tool_name":"Put"}""")
+        val ending = event("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a","stop_hook_active":true}""")
+
+        assertThat(call.agent).isEqualTo("a")
+        assertThat(call.session).isEqualTo("s")
+        assertThat(ending.moment).isEqualTo(Moment.SUBAGENT_STOP)
+        assertThat(ending.agent).isEqualTo("a")
+        assertThat(ending.held).isTrue()
+        assertThat(event(STOP).agent).isNull()
+    }
+
+    @Test
+    fun `stop identifies running subagents when the harness lists background tasks`() {
+        val tasks =
+            """[{"id":"a","type":"subagent","status":"running"},{"id":"b","type":"subagent","status":"completed"},
+                {"id":"c","type":"shell","status":"running"},{"id":"d","type":"subagent"}]"""
+
+        assertThat(event("""{"event":"Stop","background_tasks":$tasks}""").running).containsExactly("a", "d")
+        assertThat(event("""{"event":"Stop","background_tasks":[]}""").running).isEmpty()
+        assertThat(event(STOP).running).isNull()
     }
 
     @Test

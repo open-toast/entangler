@@ -1,8 +1,10 @@
 package com.toasttab.entangler.harness.claude
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.Moment
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
@@ -25,6 +27,25 @@ class ClaudeCodeTest {
     @Test
     fun `reports every tool call`() {
         assertThat(CLAUDE.setup.tellsEveryCall).isTrue()
+    }
+
+    @Test
+    fun `returns turn and subagent block reasons as context without a user-visible decision`() {
+        val stop = CLAUDE.event(Json.parseToJsonElement("""{"hook_event_name":"Stop","session_id":"s"}""") as JsonObject)!!
+        val ending = CLAUDE.event(
+            Json.parseToJsonElement("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""") as JsonObject
+        )!!
+
+        assertThat(
+            CLAUDE.reply(stop, Answer(hold = "r"))
+        ).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
+        assertThat(CLAUDE.reply(ending, Answer(hold = "r")))
+            .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"r"}}""")
+    }
+
+    @Test
+    fun `receives a hook event when a subagent stops`() {
+        assertThat(CLAUDE.setup.hooks.map { it.moment }).contains(Moment.SUBAGENT_STOP)
     }
 
     @Test

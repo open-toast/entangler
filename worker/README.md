@@ -38,19 +38,33 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks |
 | Prompt | Report late findings and give standing advice if it was not available earlier |
 | Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain |
+| Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
 
 A shell command concerns the checkouts it names by path, otherwise those reached by each `cd` the worker can resolve, otherwise its starting checkout. A directory change only the shell can resolve concerns none. `TreeState` takes in a file when it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin, or when a commit made there since changed it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan takes in 40 files and passes a commit only after taking in all its files.
 
 At a Claude Code stop, another scan is needed only after a tool call other than an edit or a read since the last scan started, or when that scan failed or left files for later. The scan after a shell command already counts. Codex stops always scan because its hooks report shell commands and patches only. This distinction comes from `Setup.tellsEveryCall`.
 
+### Subagents
+
+Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. An event's actor is the session and that id, or the session alone.
+
+- A file belongs to the actor that last edited it. A file a checkout scan finds new to the session belongs to the subagent whose shell command there started last, while that subagent runs and no scan after the command's end has been taken in; otherwise to the session's own agent.
+- Findings on a file are told to its owner on that actor's later tool calls.
+- A subagent's stop is held once for its own files. A subagent has stopped when its stop is not held, or when a stop of the session lists background tasks and it is not among those running.
+- The session's stop is not held for a file of a subagent that has not stopped.
+- When a subagent has stopped, its files are the session's own agent's and what it was told about them is forgotten, so findings left are told at that agent's next tool call or hold its stop.
+
+Codex's hooks carry no subagent id, so every file is the session's.
+
 ### Findings
 
 - An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.
 - A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
-- A reply holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies. Stops and Gradle advice put newly reported findings first.
+- A reply after a tool call holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies.
 - An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
 - Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
-- A stop lists outstanding findings and holds only once. Findings gone at a later stop are forgotten, so they can be reported if they return.
+- A held stop says one line: how many files have findings, and `check` with up to five of them, named from the session's directory. Past five it names the first five and gives `check` the checkouts. Up to 15 findings it had not told count as reported. It holds only once, by the harness's `stop_hook_active`. Findings gone at a later stop are forgotten, so they can be reported if they return.
+- Claude Code gets the line as `hookSpecificOutput.additionalContext`, which continues the turn without showing the person an error. Codex gets it as the `reason` of `decision: block`.
 
 `Wording` owns the text of replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note. A session is forgotten after 12 idle hours.
 
@@ -109,7 +123,7 @@ A lint model identifies source directories and tests; test fixtures count as mai
 | File attributes | Read again after a second |
 | File hashes, text and jar listings | Reuse while attributes match |
 
-Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Fetched analyzer directories are stamped by modification time and size; jars are listed again when that changes. A tool being fetched is unavailable. Fetch output is appended to `var/log/fetch.log`; an attempt that leaves the tool missing rests ten minutes.
+Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. A directory is stamped by modification time, size and the names of its entries; a fetched analyzer directory's jars are listed again when that changes. A tool being fetched is unavailable. Fetch output is appended to `var/log/fetch.log`; an attempt that leaves the tool missing rests ten minutes.
 
 Lint models and lint reports use the same XML parser, which refuses a document type.
 
@@ -143,8 +157,9 @@ Lint models and lint reports use the same XML parser, which refuses a document t
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
 - Type-resolution detekt is given up to 24 of the Kotlin files its module's classes may be behind, and tries the file alone when it does not compile beside them. Lint is given none. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
-- A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. A resource file is given with the files of its name in the other directories of its resource type, such as `layout-land` beside `layout`, and the classes it names are looked up on the module's classpath. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
-- Lint on a resource file reports what that file and its other configurations show. Findings that turn on the rest of the module are left out: `UnknownId` and `UnknownIdInLayout` (another layout or values file may declare the id), `OnClick` (the handler is in the module's sources), `AppCompatResource` (whether the module depends on the library) and a `MissingClass` whose class a source file of the module is named after. Checks that lint makes only on a whole project say nothing here either: `InconsistentLayout`, `DuplicateIncludedIds`, `UnusedResources` and the like. A lint task finds those.
+- A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
+- Lint is told the scope of what it was given, inferred as an editor's lint infers it for an open file. Each lint issue declares the scopes it can be told from, so lint leaves out the checks that need more: for a Kotlin file or a resource file, those that need a module's sources and resources together, such as `InconsistentLayout` and `UnusedResources`. A lint task finds those.
+- A resource file is given with the other XML resource files of its source set and of `main`, and lint is told it has all the module's resources. Checks across them, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set, and only findings in the file itself are reported. Ids that only a dependency declares are not there, as they are not for a module's lint task. The classes a resource file names are looked up on the module's classpath. A `MissingClass` whose class a source file of the module is named after is left out, because lint is given no sources with a resource file.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
 [Sync](../sync/README.md#limits) documents the remaining wiring limits. The [performance record](../bench/README.md#what-is-left) records the remaining costs.

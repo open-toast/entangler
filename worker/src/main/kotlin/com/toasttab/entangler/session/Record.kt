@@ -44,6 +44,7 @@ internal class Record {
             put("session", event.session)
             put("harness", event.harness.name)
             put("event", event.moment.label)
+            event.agent?.let { put("agent", it) }
             put("tool", event.tool)
             put("micros", (monotonic() - started).toMicros())
             put("pending", pending)

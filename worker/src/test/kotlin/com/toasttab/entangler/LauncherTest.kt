@@ -217,6 +217,7 @@ class LauncherTest {
             case "$*" in
                 *-version*) echo " java.specification.version = 27" >&2 ;;
                 *)
+                    printf '%s' "${'$'}{LC_ALL:-}" >$home/locale
                     printf '%s\n' "$@" >$words.next
                     mv $words.next $words
                     while [ -d $home ] && [ ! -e $listening ]; do
@@ -255,6 +256,39 @@ class LauncherTest {
     @Test
     fun `worker JVM disables periodic garbage collection`() {
         assertThat(started(emptyMap()).filter { "PeriodicGC" in it }).isEmpty()
+    }
+
+    @Test
+    fun `sets a UTF-8 locale for a worker started without one`() {
+        started(mapOf("LC_ALL" to "", "LC_CTYPE" to "", "LANG" to "C"))
+
+        assertThat(Files.readString(home.resolve("locale"))).isEqualTo("C.UTF-8")
+    }
+
+    @Test
+    fun `preserves the worker's existing UTF-8 locale`() {
+        started(mapOf("LC_ALL" to "", "LC_CTYPE" to "", "LANG" to "en_US.UTF-8"))
+
+        assertThat(Files.readString(home.resolve("locale"))).isEmpty()
+    }
+
+    @Test
+    fun `reports when netcat is missing or lacks Unix socket support`() {
+        listen()
+        val without = home.resolve("without").createDirectories()
+        val unable = home.resolve("unable").createDirectories()
+        val netcat = unable.resolve("nc")
+        Files.writeString(netcat, "#!/bin/sh\necho 'usage: nc [-46lu] [-p port] host port' >&2\nexit 1\n")
+        netcat.toFile().setExecutable(true)
+
+        val missing = run("", "start", environment = mapOf("PATH" to without.toString()))
+        val limited = run("", "status", environment = mapOf("PATH" to "$unable:/usr/bin:/bin"))
+
+        assertThat(missing.errors).isEqualTo("entangler: needs a netcat with -U as nc on the path: OpenBSD netcat or ncat\n")
+        assertThat(missing.exit).isEqualTo(1)
+        assertThat(limited.errors).isEqualTo(missing.errors)
+        assertThat(limited.exit).isEqualTo(1)
+        assertThat(commands).isEmpty()
     }
 
     @Test

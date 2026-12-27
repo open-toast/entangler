@@ -22,6 +22,7 @@ internal fun replyOf(reply: JsonObject): Reply {
     val context = specific.text("additionalContext").orEmpty()
     return when {
         reply.text("decision") == "block" -> Reply(Effect.BLOCKED, reply.text("reason").orEmpty(), intervened)
+        context.isNotEmpty() && specific.text("hookEventName") in ENDINGS -> Reply(Effect.BLOCKED, context, intervened)
         context.isNotEmpty() -> Reply(Effect.TOLD, context, intervened)
         else -> Reply(Effect.NOTHING, context, intervened)
     }
@@ -47,4 +48,5 @@ internal class HookSession(
 internal fun named(text: String, launcher: String): List<String> =
     Regex(Regex.escape(launcher) + " ([a-z-]+)").findAll(text).map { it.groupValues[1] }.toList()
 
+private val ENDINGS = setOf("Stop", "SubagentStop")
 private val INTERVENTIONS = listOf("permissionDecision", "updatedInput")

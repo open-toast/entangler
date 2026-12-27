@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -37,6 +38,15 @@ class TransportsTest {
             assertThat(served.exchange("one")).isEqualTo("one")
             assertThat(served.exchange("""{"id":2}""")).isEqualTo("""{"id":2}""")
         }
+    }
+
+    @Test
+    fun `closing a served process succeeds even if it stopped reading`() {
+        val served = Served(listOf("sh", "-c", "read line; exec 0<&-; echo ready"))
+        assertThat(served.exchange("one")).isEqualTo("ready")
+        assertThrows<IOException> { served.exchange("two") }
+
+        served.close()
     }
 
     @Test

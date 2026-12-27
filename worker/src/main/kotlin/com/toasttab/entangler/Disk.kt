@@ -30,6 +30,10 @@ internal class Disk(
     private val hashes = kept<String>(unused, now)
     private val texts = kept<String>(unused, now)
 
+    /**
+     * Keep entry names in the stamp because two additions within one tick of the file system clock can leave the directory
+     * timestamp unchanged.
+     */
     fun stamp(files: List<Path?>): String =
         files.joinToString("|", transform = ::stamp)
 
@@ -67,10 +71,15 @@ internal class Disk(
     private fun stampOf(file: Path): String =
         try {
             file.fileSystem.provider().readAttributesIfExists(file, BasicFileAttributes::class.java)
-                ?.let { "$file:${it.lastModifiedTime().to(TimeUnit.NANOSECONDS)}:${it.size()}" }
+                ?.let { "$file:${it.lastModifiedTime().to(TimeUnit.NANOSECONDS)}:${it.size()}${if (it.isDirectory) entries(file) else ""}" }
                 ?: MISSING
         } catch (_: IOException) {
             MISSING
+        }
+
+    private fun entries(directory: Path): String =
+        Files.newDirectoryStream(directory).use { entries ->
+            ":" + sha256(entries.map { it.fileName.toString() }.sorted().joinToString("\u0000"))
         }
 }
 

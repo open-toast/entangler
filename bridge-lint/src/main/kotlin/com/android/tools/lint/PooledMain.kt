@@ -5,6 +5,7 @@ import com.android.tools.lint.client.api.LintRequest
 import com.android.tools.lint.client.api.UastParser
 import com.android.tools.lint.detector.api.JavaContext
 import com.android.tools.lint.detector.api.Project
+import com.android.tools.lint.detector.api.Scope
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.kotlinFile
@@ -29,12 +30,17 @@ import java.lang.reflect.Method
  *
  * Lint handles argument parsing, configuration, detectors, baseline matching and reporting.
  *
+ * As in an editor checking an open file, lint infers the available scope from the files listed in the project. It skips checks
+ * whose issues require a broader scope. The standard CLI runs every check except those that need all of a project's sources,
+ * resources or classes.
+ *
  * This class must be in lint's package because the client it extends is package-private.
  *
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
  * @param file on-disk path of the file under analysis, as listed in the lint project
  * @param checkTestSources whether to run every check on test sources too
+ * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
  */
 class PooledMain(
     private val seat: Seat,
@@ -42,6 +48,7 @@ class PooledMain(
     private val file: File,
     private val content: String,
     private val checkTestSources: Boolean,
+    private val everyResource: Boolean,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -88,6 +95,19 @@ class PooledMain(
         state: ArgumentState,
         clientName: String
     ) : MainLintClient(flags, state, clientName) {
+        override fun configureLintRequest(request: LintRequest) {
+            super.configureLintRequest(request)
+            val projects = request.getProjects() ?: return
+            val given = Scope.infer(projects)
+            if (projects.any { project -> project.subset.orEmpty().any { it.name.endsWith(KOTLIN_SCRIPT) } }) {
+                given += Scope.JAVA_FILE
+            }
+            if (everyResource) {
+                given += Scope.ALL_RESOURCE_FILES
+            }
+            request.setScope(given)
+        }
+
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
             if (!file.name.endsWith(KOTLIN)) {
                 served = true
@@ -142,6 +162,11 @@ class PooledMain(
         private inner class InMemoryParser(
             project: Project?
         ) : LintCliUastParser(project) {
+            init {
+                // Resource checks can look up classes before lint parses any source. The reused environment already supports those lookups.
+                prepared = true
+            }
+
             override fun parse(context: JavaContext): UFile? {
                 if (context.uastFile != null) {
                     return context.uastFile
@@ -169,6 +194,7 @@ class PooledMain(
 
 private const val KOTLIN = ".kt"
 private const val XML = ".xml"
+private const val KOTLIN_SCRIPT = ".kts"
 
 private class Folders(
     val main: List<File>,

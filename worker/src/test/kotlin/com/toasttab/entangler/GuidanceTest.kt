@@ -76,6 +76,9 @@ private const val WIDE_LAYOUT = "app/src/main/res/layout-land/old.xml"
 
 private fun lines(said: String): List<Int> =
     said.lines().filter { "detekt Marked" in it }.map { it.trim().substringBefore(':').toInt() }
+private const val BY_A = ""","agent_id":"a""""
+private const val BY_B = ""","agent_id":"b""""
+private const val ENDING_AGAIN = ""","stop_hook_active":true"""
 private const val SPACED_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SPACED","old_string":"a","new_string":"b"}"""
 
 private class Marked(
@@ -241,8 +244,18 @@ class GuidanceTest {
         settle()
     }
 
-    private fun held(session: String = "s", harness: Harness = CLAUDE): String =
-        parseObject(hook("Stop", harness = harness, session = session))!!.str("reason")!!
+    private fun holding(reply: String): String? =
+        parseObject(reply)!!.let { it.str("reason") ?: it.obj("hookSpecificOutput")?.str("additionalContext") }
+
+    private fun held(session: String = "s", harness: Harness = CLAUDE): String {
+        assertThat(holding(hook("Stop", harness = harness, session = session))).isNotNull()
+        return guidance.left(session).groupBy { it.relPath }.entries.joinToString("") { (path, told) ->
+            "$path\n" + told.joinToString("") { it.finding.run { "  $line:$column $analyzer $rule: $message\n" } }
+        }
+    }
+
+    private fun naming(file: String): String =
+        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints."
 
     private fun said(reply: String): String =
         parseObject(reply)!!.obj("hookSpecificOutput")!!.str("additionalContext")!!
@@ -254,12 +267,24 @@ class GuidanceTest {
         assertThat(hook("PostToolUse", EDIT)).isEqualTo(NOTHING)
         assertThat(go.exists()).isFalse()
         letSync()
-        val stopped = parseObject(hook("Stop"))!!
+        val stopped = hook("Stop")
+        val left = guidance.left("s")
+
+        assertThat(stopped).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"${naming(SOURCE)}"}}""")
+        assertThat(left.map { "${it.relPath} ${it.finding.line} ${it.finding.rule}" }).containsExactly("$SOURCE 3 Marked")
+    }
+
+    @Test
+    fun `uses the same one-line message as the reason for blocking the turn`() {
+        sync()
+        hook("SessionStart", harness = CODEX)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL, CODEX)
+
+        val stopped = parseObject(hook("Stop", harness = CODEX))!!
 
         assertThat(stopped.str("decision")).isEqualTo("block")
-        assertThat(stopped.str("reason")).contains(SOURCE)
-        assertThat(stopped.str("reason")).contains("3:1 detekt Marked")
-        assertThat(stopped.str("reason")).doesNotContain("2:1 detekt Marked")
+        assertThat(stopped.str("reason")).isEqualTo(naming(SOURCE))
     }
 
     @Test
@@ -369,9 +394,11 @@ class GuidanceTest {
 
         hook("PostToolUse", SHELL)
         hook("Stop")
-        val reason = held()
+        val stopped = holding(hook("Stop"))
 
-        assertThat(reason).contains("and 30 more\n")
+        assertThat(guidance.left("s")).hasSize(45)
+        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
     }
 
     @Test
@@ -384,9 +411,11 @@ class GuidanceTest {
 
         hook("PostToolUse", SHELL)
         hook("Stop")
-        val reason = held()
+        val stopped = holding(hook("Stop"))
 
-        assertThat(reason).contains("and 30 more\n")
+        assertThat(guidance.left("s")).hasSize(45)
+        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
     }
 
     @Test
@@ -519,7 +548,7 @@ class GuidanceTest {
 
         hook("PostToolUse", SHELL)
 
-        assertThat(hook("Stop")).doesNotContain("detekt Marked")
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
         assertThat(held("other")).contains("3:1 detekt Marked")
     }
 
@@ -618,7 +647,7 @@ class GuidanceTest {
     }
 
     @Test
-    fun `lists newly reported findings first at turn end`() {
+    fun `blocks on all remaining findings and counts even those omitted for space as reported`() {
         sync()
         synced.main.resolve(SOURCE).writeText(TWENTY)
         hook("PostToolUse", EDIT)
@@ -627,8 +656,8 @@ class GuidanceTest {
 
         val reason = held()
 
-        assertThat(lines(reason)).containsExactlyElementsIn((17..21) + (2..11)).inOrder()
-        assertThat(reason).contains("and 5 more\n")
+        assertThat(lines(reason)).containsExactlyElementsIn(2..21).inOrder()
+        assertThat(events.file.readLines().sumOf { parseObject(it)!!.list("told").size }).isEqualTo(20)
     }
 
     @Test
@@ -710,7 +739,7 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         val edited = hook("PostToolUse", EDIT)
 
-        assertThat(hook("Stop", ""","stop_hook_active":true""")).isEqualTo(NOTHING)
+        assertThat(hook("Stop", ENDING_AGAIN)).isEqualTo(NOTHING)
         settle()
 
         assertThat(edited + hook("UserPromptSubmit")).contains("3:1 detekt Marked")
@@ -970,14 +999,177 @@ class GuidanceTest {
     }
 
     @Test
-    fun `quotes a path with spaces as one argument in the format command`() {
+    fun `format and check commands pass paths with spaces as a single argument`() {
         sync()
         synced.main.resolve(SPACED).writeText("class TwoWords \n")
 
-        hook("PostToolUse", SPACED_EDIT)
-        val reason = held()
+        val edited = hook("PostToolUse", SPACED_EDIT)
+        settle()
+        val told = edited + hook("UserPromptSubmit")
 
-        assertThat(reason).contains("To format: ${home.launcher} format '${synced.main.resolve(SPACED)}'\n")
+        assertThat(told).contains("To format: ${home.launcher} format '${synced.main.resolve(SPACED)}'")
+        assertThat(holding(hook("Stop"))).isEqualTo(naming("'$SPACED'"))
+    }
+
+    @Test
+    fun `uses absolute paths for files outside the session's working directory`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        val stop = CLAUDE.event(parseObject("""{"hook_event_name":"Stop","session_id":"s","cwd":"${synced.main.resolve("gradle")}"}""")!!)!!
+
+        assertThat(guidance.handle(stop).hold).isEqualTo(naming(synced.main.resolve(SOURCE).toString()))
+    }
+
+    @Test
+    fun `reports a subagent's edit only to that subagent`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val own = hook("PostToolUse", SEARCH)
+        val subagent = edited + hook("PostToolUse", SEARCH + BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(subagent).contains("3:1 detekt Marked")
+        assertThat(parseObject(events.file.readLines().last())!!.str("agent")).isEqualTo("a")
+    }
+
+    @Test
+    fun `blocks the turn for the main agent's files but skips files owned by active subagents`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        val alone = hook("Stop")
+        val listed = hook("Stop", ""","background_tasks":[{"id":"a","type":"subagent","status":"running"}]""")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+
+        assertThat(alone).isEqualTo(NOTHING)
+        assertThat(listed).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `blocks a subagent once for its own files`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        val first = hook("SubagentStop", BY_A)
+        val second = hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        assertThat(first).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"${naming(SOURCE)}"}}""")
+        assertThat(second).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports a stopped subagent's remaining findings once on the main agent's next tool call`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT + BY_A)
+        settle()
+        assertThat(edited + hook("PostToolUse", SEARCH + BY_A)).contains("3:1 detekt Marked")
+        assertThat(holding(hook("SubagentStop", BY_A))).isNotNull()
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        val next = said(hook("PostToolUse", SEARCH))
+
+        assertThat(next).contains("$SOURCE\n  3:1 detekt Marked")
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a stopped subagent's remaining findings block the main turn`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
+    fun `treats a subagent as stopped when it leaves the running list`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        assertThat(holding(hook("Stop", ""","background_tasks":[]"""))).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
+    fun `blocks each subagent for its own file and the main agent for both files after both stop`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+
+        val first = holding(hook("SubagentStop", BY_A))
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val between = holding(hook("Stop"))
+        val second = holding(hook("SubagentStop", BY_B))
+        hook("SubagentStop", BY_B + ENDING_AGAIN)
+
+        assertThat(first).isEqualTo(naming(SOURCE))
+        assertThat(between).isEqualTo(naming(SOURCE))
+        assertThat(second).isEqualTo(naming(OTHER))
+        assertThat(
+            holding(hook("Stop"))
+        ).contains("2 files have static-analysis findings from this session. Run ${home.launcher} check $SOURCE $OTHER and")
+    }
+
+    @Test
+    fun `attributes shell edits to the subagent that ran the command`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val told = said(hook("PreToolUse", SHELL + BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(told).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `at turn end a subagent owns edits from its still-running shell command`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SEARCH)
+
+        val own = hook("Stop")
+        hook("PostToolUse", SHELL + BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `the main agent owns its shell edits after the subagent's command finishes`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("SubagentStop", BY_A)).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
     }
 
     @Test

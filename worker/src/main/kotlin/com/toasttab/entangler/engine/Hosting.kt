@@ -170,6 +170,18 @@ internal class Shadow(
         return destination
     }
 
+    fun keep(directory: String, kept: Collection<String>) {
+        val staying = kept.toSet()
+        val files = runCatching { Files.walk(root.resolve(directory)).use { walk -> walk.filter(Files::isRegularFile).toList() } }
+        for (left in files.getOrDefault(emptyList())) {
+            val relPath = root.relativize(left).toString()
+            if (left != file && relPath !in staying) {
+                left.deleteIfExists()
+                written.remove(relPath)
+            }
+        }
+    }
+
     @OptIn(kotlin.io.path.ExperimentalPathApi::class)
     fun discard() {
         turn.withLock {

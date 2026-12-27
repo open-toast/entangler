@@ -19,12 +19,18 @@ internal class Wording(
     fun introduced(findings: List<Told>, later: Int): String =
         render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings, later)
 
-    fun remaining(findings: List<Told>): String =
-        render(
-            "This repository's static analysis still reports problems your changes introduced. Fix them before finishing.",
-            findings.take(MAX_TOLD),
-            findings.size - MAX_TOLD
-        )
+    fun remaining(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+        val have = if (files.size == 1) "1 file has" else "${files.size} files have"
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val checked = if (more > 0) checkouts else files
+        val among = if (more > 0) " (${files.take(MAX_NAMED).joinToString(" ") { named(it, within) }} and $more more)" else ""
+        return "entangler: $have static-analysis findings from this session$among. Run $command check " +
+            "${checked.joinToString(" ") { named(it, within) }} and fix what it prints."
+    }
+
+    private fun named(path: Path, within: Path?): String =
+        word((if (within != null && path.startsWith(within)) within.relativize(path) else path).toString().ifEmpty { "." })
 
     fun found(tasks: List<String>, findings: List<Told>, later: Int): String =
         render(
@@ -95,6 +101,8 @@ internal class Wording(
 }
 
 internal const val MAX_TOLD = 15
+
+internal const val MAX_NAMED = 5
 private const val MAX_MESSAGE = 300
 private val PLAIN_WORD = Regex("""[\w@%+=:,./-]+""")
 

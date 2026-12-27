@@ -34,14 +34,29 @@ class WordingTest {
     }
 
     @Test
-    fun `lists up to 15 remaining findings at turn end and counts the rest`() {
-        val findings = (1..9).map { told("app/A.kt", "Marked", it) } + (1..9).map { told("app/B.kt", "Marked", it) }
+    fun `turn ends with one line of paths relative to the session, shell-quoted as needed`() {
+        val files = listOf("/work/app/A.kt", "/work/app/Two Words.kt", "/else/B.kt").map(Path::of)
 
-        val lines = wording.remaining(findings).lines()
+        assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+            "entangler: 1 file has static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt and " +
+                "fix what it prints."
+        )
+        assertThat(wording.remaining(files, listOf(Path.of("/work"), Path.of("/else")), Path.of("/work"))).isEqualTo(
+            "entangler: 3 files have static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt " +
+                "'app/Two Words.kt' /else/B.kt and fix what it prints."
+        )
+        assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), null)).contains(" check /work/app/A.kt and")
+    }
 
-        assertThat(lines.filter { it.startsWith("  ") }.size).isEqualTo(15)
-        assertThat(lines).contains("app/B.kt")
-        assertThat(lines).contains("and 3 more")
+    @Test
+    fun `for seven files the turn ends with five paths and a command to check their checkout`() {
+        val files = (1..7).map { Path.of("/work/app/F$it.kt") }
+
+        assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+            "entangler: 7 files have static-analysis findings from this session (app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt " +
+                "and 2 more). Run '/opt/my tools/bin/entangle' check . and fix what it prints."
+        )
+        assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work and fix")
     }
 
     @Test
@@ -50,9 +65,8 @@ class WordingTest {
             listOf(told("app/Two Words.kt", UNFORMATTED, 1), told("app/Two Words.kt", UNFORMATTED, 2), told("app/It's.kt", UNFORMATTED, 1)) +
                 told("app/Plain.kt", UNFORMATTED, 1) + told("app/Marked.kt", "Marked", 1)
 
-        val said = wording.remaining(findings)
+        val said = wording.introduced(findings, 0)
 
-        assertThat(said).startsWith("This repository's static analysis still reports problems your changes introduced.")
         assertThat(said).endsWith(
             "To format: '/opt/my tools/bin/entangle' format '/work/app/Two Words.kt' '/work/app/It'\\''s.kt' /work/app/Plain.kt\n"
         )
