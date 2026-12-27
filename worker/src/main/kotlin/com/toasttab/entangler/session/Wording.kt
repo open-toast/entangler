@@ -59,7 +59,12 @@ internal class Wording(
             return null
         }
         val exception =
-            if (lint) " One exception: lint reads only Kotlin files here, so after changing Java, XML or a build file, run its task." else ""
+            if (lint) {
+                " One exception: lint here reads Kotlin files, a module's own build scripts and its values resources such as " +
+                    "strings.xml. After changing Java or another resource file, such as a layout, run its task."
+            } else {
+                ""
+            }
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks " +
             "${tasks.joinToString(", ")} check each source file you change, by an edit or through the shell. Their findings on your " +
             "changes reach you with a later tool call, and anything left is reported before you finish. Do not run those tasks through " +

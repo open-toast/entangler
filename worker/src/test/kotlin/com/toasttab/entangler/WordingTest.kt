@@ -85,7 +85,9 @@ class WordingTest {
     fun `lists tasks covered by analyzers and stays silent if there are none`() {
         assertThat(wording.standing(emptyList(), false)).isNull()
         assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("the Gradle tasks detekt, lint check each source file")
-        assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("lint reads only Kotlin files here")
+        assertThat(
+            wording.standing(listOf("detekt", "lint"), true)
+        ).contains("After changing Java or another resource file, such as a layout, run its task.")
         assertThat(wording.standing(listOf("detekt"), false)).contains("'/opt/my tools/bin/entangle' check <file>...")
         assertThat(wording.standing(listOf("detekt"), false)).doesNotContain("lint")
     }

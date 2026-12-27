@@ -55,7 +55,7 @@ At a Claude Code stop, another scan is needed only after a tool call other than 
 
 ### Gradle tasks
 
-Standing advice names the analyzer tasks to skip and notes that lint reads only Kotlin here when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
+Standing advice names the analyzer tasks to skip and notes which files lint reads here (Kotlin, a module's own build scripts and its values resources) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
 
 | Scope | Reasons to withhold advice |
 |---|---|

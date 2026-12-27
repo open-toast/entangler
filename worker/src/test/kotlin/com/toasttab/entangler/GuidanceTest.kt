@@ -727,7 +727,9 @@ class GuidanceTest {
         synced.report(synced.main, ROOT_PROJECT, APP_PROJECT.replace(""""tasks": {""", LINTED), emptyMap())
         sync()
 
-        assertThat(said(hook("SessionStart"))).contains("One exception: lint reads only Kotlin files here")
+        assertThat(
+            said(hook("SessionStart"))
+        ).contains("One exception: lint here reads Kotlin files, a module's own build scripts and its values resources")
     }
 
     @Test
