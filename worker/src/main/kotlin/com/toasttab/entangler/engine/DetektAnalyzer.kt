@@ -156,17 +156,20 @@ internal class DetektAnalyzer(
             reply.issues.filter { it.severity == "Error" && !it.suppressed }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
                 .sortedWith(FINDING_ORDER)
-        val first = reply.errors.firstOrNull() ?: return Verdict(Outcome.OK, findings, cold = !reply.reused)
-        return Verdict(
-            Outcome.DEGRADED,
-            findings,
-            "${reply.errors.size} compiler errors, first at ${first.line}:${first.column} ${first.message.take(160)}",
-            !reply.reused
-        )
+        if (reply.errors.isEmpty()) {
+            return Verdict(Outcome.OK, findings, cold = !reply.reused)
+        }
+        val shown =
+            reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
+                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(BREAKS, " ").take(ERROR_LENGTH)}" }
+        return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused)
     }
 }
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
+private const val ERRORS_SHOWN = 3
+private const val ERROR_LENGTH = 240
+private val BREAKS = Regex("\\s*\\R\\s*")
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24
 private const val MAIN_SOURCES = "/src/main/"
