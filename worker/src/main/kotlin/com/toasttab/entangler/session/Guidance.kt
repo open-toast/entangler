@@ -218,6 +218,10 @@ internal class Guidance(
                 }
             }
             val room = current.untold.subList(0, minOf(current.untold.size, MAX_TOLD - fresh.size))
+            if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {
+                refresh(state)
+                continue
+            }
             room.forEach { (finding, key) ->
                 state.delivered += key
                 fresh += told(state, finding)

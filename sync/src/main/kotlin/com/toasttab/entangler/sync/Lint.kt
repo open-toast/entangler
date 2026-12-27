@@ -47,6 +47,8 @@ internal fun ProjectReader.lint(): Lint? {
                 null
             }
         }
+    val held = File(project.projectDir, "src").list().orEmpty()
+    val unread = UNMODELED.filter { kind -> held.any { it.startsWith(kind) } && lintTypes.keys.none { it.contains(kind, ignoreCase = true) } }
     val dsl = dsl()
     val directories = models.sortedWith(compareBy({ it.unusual }, { it.kind }, { it.task })).map { it.directory }.distinct()
     return Lint(
@@ -58,6 +60,7 @@ internal fun ProjectReader.lint(): Lint? {
             "baseline" to setting(dsl, "baseline"),
             "models" to directories,
             "libraries" to libraries(usual, directories),
+            "unread" to unread,
             "groovy" to GROOVY
         ),
         usual

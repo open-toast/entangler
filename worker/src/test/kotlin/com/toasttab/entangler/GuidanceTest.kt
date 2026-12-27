@@ -403,6 +403,19 @@ class GuidanceTest {
     }
 
     @Test
+    fun `skips reporting results if the file changed after analysis`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        hook("PostToolUse", SEARCH)
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+        settle()
+
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `hides existing findings after a shell command changes a file`() {
         sync()
         hook("SessionStart")

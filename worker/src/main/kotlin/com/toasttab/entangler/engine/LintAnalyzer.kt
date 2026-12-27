@@ -73,6 +73,10 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
+        val sourceSet = target.relPath.removePrefix("${owner.dir}/").split('/').takeIf { it.first() == "src" }?.getOrNull(1)
+        if (sourceSet != null && lint.unread.any(sourceSet::startsWith)) {
+            return Plan.NotApplicable
+        }
         val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
         val checks =

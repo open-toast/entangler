@@ -109,6 +109,7 @@ internal class LintWiring(
     val baseline: String?,
     val models: List<String>,
     val libraries: Map<String, List<String>>,
+    val unread: List<String>,
     val groovy: List<String>
 )
 
@@ -294,6 +295,7 @@ internal class WiringReader {
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
             libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
+            unread = shared(source.strings("unread")),
             groovy = shared(source.strings("groovy")),
         )
 
