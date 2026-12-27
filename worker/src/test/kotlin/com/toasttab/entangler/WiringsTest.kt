@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
@@ -112,6 +113,24 @@ class WiringsTest {
         script.writeText("// changed twice\n")
         wirings.need(synced.worktree, source)
         await { synced.runs(synced.main) == 3 }
+    }
+
+    @Test
+    fun `caches sync errors until inputs change and skips the online retry`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        val source = "app/src/main/kotlin/A.kt"
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+
+        assertThat(wirings.sync(synced.worktree)).startsWith(".: Gradle exit 1, see ")
+        wirings.need(synced.worktree, source)
+        await { wirings.failure(synced.worktree, source) != null }
+
+        assertThat(wirings.failure(synced.worktree, source)).isEqualTo("A problem occurred configuring project ':app'.\n> Not allowed here")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(synced.home.logs.resolve("sync.log").readText()).contains("> Not allowed here")
+        synced.main.resolve("app/build.gradle").writeText("// allowed\n")
+        assertThat(wirings.failure(synced.worktree, source)).isNull()
     }
 
     @Test

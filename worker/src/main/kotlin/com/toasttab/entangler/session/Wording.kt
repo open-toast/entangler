@@ -33,6 +33,10 @@ internal class Wording(
             later
         )
 
+    fun unconfigured(said: String): String =
+        "entangler: Gradle cannot configure this build as the checkout is now, so no Gradle task will run and the analyzers here read " +
+            "the build as it was before. Gradle says:\n$said\n"
+
     fun notNeeded(tasks: List<String>, files: Int): String {
         val changed = if (files == 1) "1 source file" else "$files source files"
         val repeats = if (tasks.size == 1) "repeats" else "repeat"

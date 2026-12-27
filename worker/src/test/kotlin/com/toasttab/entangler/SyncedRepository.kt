@@ -26,6 +26,25 @@ echo run >> "${'$'}here/runs"
 cp -R "${'$'}here"/reported/. "${'$'}out"/
 """
 
+internal const val FAILING_GRADLE =
+    """#!/bin/sh
+echo run >> "${'$'}(dirname "${'$'}0")/runs"
+cat <<SAID
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+A problem occurred configuring project ':app'.
+> Not allowed here
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+
+BUILD FAILED in 1s
+SAID
+exit 1
+"""
+
 internal const val SYNCED_CATALOG =
     """[versions]
 detekt = "2.0.0"

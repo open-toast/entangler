@@ -382,6 +382,23 @@ class GuidanceTest {
     }
 
     @Test
+    fun `reports Gradle configuration errors once after the session changes the build`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// not allowed\n")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", EDIT)
+        await { wirings.failure(synced.worktree, SOURCE) != null }
+        val told = hook("PostToolUse", SEARCH)
+
+        assertThat(told).contains("Gradle cannot configure this build as the checkout is now")
+        assertThat(told).contains("> Not allowed here")
+        assertThat(hook("PostToolUse", SEARCH)).doesNotContain("Gradle cannot configure")
+    }
+
+    @Test
     fun `the next editor inherits findings for a file changed by a shell command`() {
         sync()
         hook("SessionStart")

@@ -109,6 +109,8 @@ internal class Session {
     val checkouts = mutableMapOf<Path, Checkout>()
 
     var greeted = false
+
+    val unconfigured = mutableSetOf<String>()
 }
 
 internal class Sessions(
