@@ -1,6 +1,8 @@
 plugins {
     id("entangler.kotlin")
     id("entangler.benchmarks")
+    id("com.github.gmazzo.buildconfig")
+    application
 }
 
 val bridges =
@@ -102,35 +104,38 @@ tasks.named<Mutate>("mutate") {
     fixtures(jvmArgumentProviders)
 }
 
-val stampCommit =
-    tasks.register("stampCommit") {
-        val commit =
-            providers.exec {
-                commandLine("git", "-C", layout.settingsDirectory.asFile.path, "rev-parse", "HEAD")
-                isIgnoreExitValue = true
-            }.standardOutput.asText.map { it.trim() }
-        val stamp = layout.buildDirectory.file("stamp/commit")
-        inputs.property("commit", commit)
-        outputs.file(stamp)
-        doLast {
-            stamp.get().asFile.writeText(commit.get() + "\n")
+application {
+    mainClass.set("com.toasttab.entangler.MainKt")
+}
+
+buildConfig {
+    packageName("com.toasttab.entangler")
+    buildConfigField(
+        "COMMIT",
+        providers.exec {
+            commandLine("git", "-C", layout.settingsDirectory.asFile.path, "rev-parse", "HEAD")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.map { it.trim() },
+    )
+}
+
+tasks.startScripts {
+    enabled = false
+}
+
+distributions.main {
+    contents {
+        into("bridges") {
+            from(bridges)
+        }
+        into("sync") {
+            from(syncLogic)
+            from(layout.settingsDirectory.file("sync/model.init.gradle"))
         }
     }
+}
 
-tasks.register<Sync>("dist") {
-    group = "distribution"
-    description = "Assembles the worker, its analyzer bridges and the sync under the root build/dist directory, or the one -Pdist names."
-    into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/dist")))
-    from(stampCommit)
-    into("lib") {
-        from(configurations.runtimeClasspath)
-        from(tasks.jar)
-    }
-    into("bridges") {
-        from(bridges)
-    }
-    into("sync") {
-        from(syncLogic)
-        from(layout.settingsDirectory.file("sync/model.init.gradle"))
-    }
+tasks.installDist {
+    description = "Installs the worker, its analyzer bridges and the sync under the root build/install/worker, or the directory -Pdist names."
+    into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/install/worker")))
 }

@@ -39,8 +39,6 @@ import java.time.InstantSource
 import java.util.ServiceLoader
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
@@ -91,7 +89,7 @@ internal class Worker(
     private val sessions = Sessions(SESSION_KEPT, ::monotonic)
     private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
     private val updates =
-        Updates(home.commit.takeIf { it.exists() }?.readText(), home.update, home.launcher, InstantSource.system()) { mainCommit(home.root) }
+        Updates(BuildConfig.COMMIT.ifEmpty { null }, home.update, home.launcher, InstantSource.system()) { mainCommit(home.root) }
     private val check = Check(worktrees, wirings, scheduler)
     private val fronts: Fronts = Fronts(HARNESSES, ::hook, { commands.run(it) }, check::timings, log::failure)
     private val commands =

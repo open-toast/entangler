@@ -17,6 +17,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
+    implementation(libs.buildconfig.gradlePlugin)
     implementation(libs.kotlin.allopen)
     implementation(libs.kotlin.gradlePlugin)
     implementation(libs.kotlinx.benchmark.plugin)

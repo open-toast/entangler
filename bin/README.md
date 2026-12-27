@@ -10,11 +10,11 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
 | `update` | Runs `git pull --ff-only`, then `build`, `start` and `reinstall` |
 | `reinstall` | Rewrites the installed hooks to match this build |
-| `build` | Builds into `build/dist.next` and fetches analyzer jars, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/dist.next` |
+| `build` | Builds into `build/install/worker.next` and fetches analyzer jars, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/install/worker.next` |
 | `start` | Starts the worker if it is not running |
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
-| `status` | Process, HTTP port, mode, build, MCP connections, jobs, caches, synced builds, analyzer versions and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
+| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), MCP connections, jobs, caches, synced builds, analyzer versions and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
 | `sync [<path>]` | Syncs every Gradle build in the checkout, by default the one in the current directory. See [sync](../sync/README.md) |
@@ -94,8 +94,8 @@ Paths below are relative to the installation.
 
 | Path | What it holds |
 |---|---|
-| `build/dist/` | The worker, bridge and sync jars and the sync init script. `build/dist/commit` is the commit they were built from |
-| `build/dist.next/` | The next distribution while it builds, then the previous build |
+| `build/install/worker/` | The worker's distribution: its jars in `lib/`, the analyzer bridges in `bridges/`, and the sync jar and init script in `sync/` |
+| `build/install/worker.next/` | The next distribution while it builds, then the previous build |
 | `var/run/worker.sock`, `var/run/worker.lock` | The Unix socket and the lock that allows one worker |
 | `var/port` | The loopback HTTP port, read at worker start |
 | `var/mode` | The mode |

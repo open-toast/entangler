@@ -12,8 +12,8 @@ A sync asks Gradle which analyzers cover which files and with which inputs. The 
 The wrapper is invoked as:
 
 ```sh
-./gradlew -p <build> -I <entangler>/build/dist/sync/model.init.gradle entanglerModel \
-  -Dentangler.classpath=<entangler>/build/dist/sync/sync.jar \
+./gradlew -p <build> -I <entangler>/build/install/worker/sync/model.init.gradle entanglerModel \
+  -Dentangler.classpath=<entangler>/build/install/worker/sync/sync.jar \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
   -Dentangler.stamp=<hash of the init script and jar> \
   --no-scan --console=plain -q --offline
@@ -98,7 +98,7 @@ Background syncs run one at a time, at most once every 30 minutes per build and 
 
 ## Changing the plugin
 
-The init script and jar ship under `build/dist/sync/`; nothing is published. The plugin compiles against Gradle for JVM 17 and Kotlin API 2.3. It uses names and reflection to read plugins in class loaders it cannot see.
+The init script and jar ship under `build/install/worker/sync/`; nothing is published. The plugin compiles against Gradle for JVM 17 and Kotlin API 2.3. It uses names and reflection to read plugins in class loaders it cannot see.
 
 | Tests | Coverage |
 |---|---|

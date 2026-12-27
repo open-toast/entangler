@@ -18,7 +18,7 @@ running() {
 }
 
 start_worker() {
-    if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
+    if [ ! -f "$home/build/install/worker/lib/worker.jar" ]; then
         echo "entangler: not built yet. Run: $home/bin/entangle build" >&2
         return 1
     fi
@@ -52,7 +52,7 @@ start_worker() {
     DEFAULT_JVM_OPTS="-Xms2g -Xmx2g -XX:MaxMetaspaceSize=1g $marking -XX:-G1UseAdaptiveIHOP \
         -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true $access"
     GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
-        -cp "$home/build/dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
+        -cp "$home/build/install/worker/lib/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$home/var/log/worker.out" 2>&1 </dev/null &
     worker=$!
     tries=0
@@ -108,11 +108,12 @@ case "${1:-}" in
         # A running worker loads classes from its jars as it goes, so the build goes beside them and is swapped in with the
         # worker stopped.
         running && was_running=1
-        (cd "$home" && ./gradlew -q :worker:dist :tools:fetch -Pdist=build/dist.next) || exit 1
+        (cd "$home" && ./gradlew -q :worker:installDist :tools:fetch -Pdist=build/install/worker.next) || exit 1
         stop_worker
-        mkdir -p "$home/build/dist"
-        mv "$home/build/dist" "$home/build/dist.old" && mv "$home/build/dist.next" "$home/build/dist" &&
-            mv "$home/build/dist.old" "$home/build/dist.next" || exit 1
+        install="$home/build/install"
+        mkdir -p "$install/worker"
+        mv "$install/worker" "$install/worker.old" && mv "$install/worker.next" "$install/worker" &&
+            mv "$install/worker.old" "$install/worker.next" || exit 1
         [ -z "${was_running:-}" ] || start_worker
         ;;
     update)
@@ -120,7 +121,7 @@ case "${1:-}" in
         "$0" build && "$0" start && "$0" reinstall
         ;;
     install)
-        if [ ! -f "$home/build/dist/lib/worker.jar" ]; then
+        if [ ! -f "$home/build/install/worker/lib/worker.jar" ]; then
             "$0" build || exit 1
         fi
         ask "CMD $*"

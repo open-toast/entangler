@@ -227,7 +227,7 @@ class LauncherTest {
             """.trimIndent() + "\n"
         )
         java.toFile().setExecutable(true)
-        Files.createFile(home.resolve("build/dist/lib").createDirectories().resolve("worker.jar"))
+        Files.createFile(home.resolve("build/install/worker/lib").createDirectories().resolve("worker.jar"))
         val answering =
             thread {
                 while (!Files.exists(words)) {
