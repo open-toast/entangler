@@ -56,6 +56,8 @@ The first three comparisons cover every Kotlin file in the scratch module's main
 |---|---|
 | `Scratch.kt` | The scratch file's location, its contents and the rules and tasks expected of them |
 | `Todo.kt` | The to-do app's repository under `var/regression` and its build |
-| `Worker.kt`, `Hooks.kt` | The worker's socket, launcher and event log, and the hook events of a session |
+| `Hooks.kt` | The hook events of a session |
 | `CheckOutput.kt`, `GradleReports.kt` | What `check` printed and what Gradle's detekt and lint reports hold |
 | `Checks.kt` | The `ok` and `FAIL` lines and the exit status |
+
+The worker's socket, launcher and event log, the process runner and the JSON accessors are in the `worker-client` module, which the `bench` module uses as well.

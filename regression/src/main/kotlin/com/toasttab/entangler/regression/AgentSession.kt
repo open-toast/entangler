@@ -8,6 +8,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.Ran
+import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
@@ -15,6 +17,8 @@ import com.toasttab.entangler.client.objects
 import com.toasttab.entangler.client.run
 import com.toasttab.entangler.client.sessionOf
 import com.toasttab.entangler.client.text
+import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -52,36 +56,47 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
         todo.refuseChanged(worktree)
         val checks = Checks(::println)
         try {
-            val ran = run(agent(), worktree, LIMIT)
+            val ran = run(agent(harness, command, model), worktree, LIMIT)
             transcript?.writeText(ran.output)
-            val session = sessionOf(ran.output)
-            checks.expect(ran.status == 0 && session != null, "the $harness session ran", ran.errors.takeLast(ERRORS_KEPT))
-            val events = session?.let { worker.eventsOf(it) }.orEmpty()
-            val asked = events.filter { it.has("tasks") }.map { it.child("tasks") }.map { "${it["asked"]}: ${it.text("verdict")}" }
-            val heard = events.filter { it.has("tool") }.mapNotNull { it.text("event") }.toSortedSet()
-            checks.expect("PostToolUse" in heard, "the worker heard of its shell commands", "tool events recorded for session $session: $heard")
-            val told = events.sumOf { it.items("told").size }
-            println("      findings told: $told; stops blocked: ${events.count { it.has("blocked") }}")
-            checks.expect(asked.isEmpty(), "the agent did not ask Gradle for the tasks the analyzers repeat", asked)
-            val report = if (path.exists()) worker.launcher("check", path.toString()) else "the agent left no file"
-            val analyses = checked(report).values.firstOrNull().orEmpty()
-            val passed = Scratch.ANALYZERS.all { " OK " in analyses[it]?.line.orEmpty() } && analyses.values.all { it.findings.isEmpty() }
-            checks.expect(passed, "every analyzer checked the file the agent left and found no problems", report)
+            AgentJudgment(checks, ::println, worker::eventsOf) { worker.launcher("check", it.toString()) }.judge(harness, ran, path)
         } finally {
             path.deleteIfExists()
         }
         throw ProgramResult(checks.finish())
     }
+}
 
-    private fun agent(): List<String> =
-        if (harness == "claude") {
-            listOf(command ?: "claude", "-p", PROMPT, "--strict-mcp-config", "--model", model ?: "haiku", "--allowedTools", "Bash") +
-                listOf("--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "1.00")
-        } else {
-            listOf(command ?: "codex", "exec", "--json", "--ephemeral", "-s", "workspace-write") +
-                model?.let { listOf("-m", it) }.orEmpty() +
-                PROMPT
-        }
+internal fun agent(harness: String, command: String?, model: String?): List<String> =
+    if (harness == "claude") {
+        listOf(command ?: "claude", "-p", PROMPT, "--strict-mcp-config", "--model", model ?: "haiku", "--allowedTools", "Bash") +
+            listOf("--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "1.00")
+    } else {
+        listOf(command ?: "codex", "exec", "--json", "--ephemeral", "-s", "workspace-write") +
+            model?.let { listOf("-m", it) }.orEmpty() +
+            PROMPT
+    }
+
+internal class AgentJudgment(
+    private val checks: Checks,
+    private val print: (String) -> Unit,
+    private val eventsOf: (String) -> List<JsonObject>,
+    private val check: (Path) -> String,
+) {
+    fun judge(harness: String, ran: Ran, path: Path) {
+        val session = sessionOf(ran.output)
+        checks.expect(ran.status == 0 && session != null, "the $harness session ran", ran.errors.takeLast(ERRORS_KEPT))
+        val events = session?.let { eventsOf(it) }.orEmpty()
+        val asked = events.filter { it.has("tasks") }.map { it.child("tasks") }.map { "${it["asked"]}: ${it.text("verdict")}" }
+        val heard = events.filter { it.has("tool") }.mapNotNull { it.text("event") }.toSortedSet()
+        checks.expect("PostToolUse" in heard, "the worker heard of its shell commands", "tool events recorded for session $session: $heard")
+        val told = events.sumOf { it.items("told").size }
+        print("      findings told: $told; stops blocked: ${events.count { it.has("blocked") }}")
+        checks.expect(asked.isEmpty(), "the agent did not ask Gradle for the tasks the analyzers repeat", asked)
+        val report = if (path.exists()) check(path) else "the agent left no file"
+        val analyses = checked(report).values.firstOrNull().orEmpty()
+        val passed = Scratch.ANALYZERS.all { " OK " in analyses[it]?.line.orEmpty() } && analyses.values.all { it.findings.isEmpty() }
+        checks.expect(passed, "every analyzer checked the file the agent left and found no problems", report)
+    }
 }
 
 internal fun sessionOf(output: String): String? =

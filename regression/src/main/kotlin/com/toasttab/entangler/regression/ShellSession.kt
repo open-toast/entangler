@@ -4,12 +4,14 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.items
 import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.deleteIfExists
@@ -54,7 +56,17 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
         todo.refuseChanged(worktree)
         val id = "regression-${Instant.now().toEpochMilli()}"
         val checks = Checks(::println)
-        val replay = Replay(checks, worker, HookSession(worker, id, todo.mainCheckout(worktree)), id, installation.launcher.toString(), worktree)
+        val replay =
+            Replay(
+                checks = checks,
+                session = HookSession(worker::ask, id, todo.mainCheckout(worktree)),
+                launcher = installation.launcher.toString(),
+                worktree = worktree,
+                launch = { worker.launcher(*it.toTypedArray()) },
+                events = { worker.eventsOf(id) },
+                clock = Clock.systemUTC(),
+                pause = { Thread.sleep(it) },
+            )
         try {
             replay.start()
             replay.conflict()
@@ -70,13 +82,15 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
     }
 }
 
-private class Replay(
+internal class Replay(
     private val checks: Checks,
-    private val worker: Worker,
     private val session: HookSession,
-    private val id: String,
     private val launcher: String,
     private val worktree: Path,
+    private val launch: (List<String>) -> String,
+    private val events: () -> List<JsonObject>,
+    private val clock: Clock,
+    private val pause: (Duration) -> Unit,
 ) {
     private val path = worktree.resolve(Scratch.RELATIVE)
     private val neighbor = path.parent.listDirectoryEntries().filter { it.name.endsWith(".kt") }.minBy { it.name }
@@ -102,7 +116,7 @@ private class Replay(
         repeat(CONFLICT_LOOKS) {
             told += look()
         }
-        val analyses = worker.eventsOf(id).flatMap { it.items("analyses") }.filterIsInstance<JsonObject>()
+        val analyses = events().flatMap { it.items("analyses") }.filterIsInstance<JsonObject>()
         val analyzed = analyses.filter { it.text("analyzer") == "spotless" }
         val failed = analyzed.any { it.text("outcome") == "FAILED" }
         checks.expect(told.isEmpty() && failed, "nothing is told about a file with conflict markers in it", "$told $analyzed")
@@ -116,7 +130,7 @@ private class Replay(
         val analyses = analyses()
         val both = analyses["detekt"]?.reports(Scratch.DETEKT_RULE) == true && analyses["lint"]?.reports(Scratch.LINT_RULE) == true
         checks.expect(both, "the check command prints the same of it", lines(analyses))
-        val output = worker.launcher("check", path.toString(), neighbor.toString())
+        val output = launch(listOf("check", path.toString(), neighbor.toString()))
         val names = listOf(Scratch.RELATIVE, worktree.relativize(neighbor).toString())
         checks.expect(output.lines().containsAll(names), "and takes more than one file", output)
     }
@@ -154,7 +168,7 @@ private class Replay(
         val what = "${Scratch.FORMAT_TASK} on an unformatted file is told that Spotless would rewrite it"
         checks.expect(answer.effect == Effect.TOLD && rewrite, what, answer)
         checks.expect(command in answer.text, "and the command that formats the file", answer.text)
-        val output = worker.launcher("format", path.toString())
+        val output = launch(listOf("format", path.toString()))
         checks.expect("formatted" in output && path.readText() == Scratch.CLEAN, "which rewrites the file as Spotless would", output)
         session.hook("PostToolUse", apply)
         val after = session.hook("PreToolUse", apply)
@@ -166,7 +180,7 @@ private class Replay(
         val stop = session.hook("Stop")
         checks.expect(stop.effect != Effect.BLOCKED, "a stop is not blocked once the file is clean", stop.text)
         checks.expect(session.intervened.isEmpty(), "no reply refused or changed a command", session.intervened)
-        val verdicts = worker.eventsOf(id).filter { it.has("tasks") }.map { it.child("tasks").text("verdict").orEmpty() }.sorted()
+        val verdicts = events().filter { it.has("tasks") }.map { it.child("tasks").text("verdict").orEmpty() }.sorted()
         val what = "the event log records what the analyzers found at each of the five requests"
         checks.expect(verdicts == VERDICTS, what, verdicts)
     }
@@ -179,21 +193,21 @@ private class Replay(
     }
 
     private fun look(): String {
-        Thread.sleep(Duration.ofSeconds(1))
+        pause(Duration.ofSeconds(1))
         return session.hook("PreToolUse", look).text + session.hook("PostToolUse", look).text
     }
 
     private fun lookUntil(limit: Duration, enough: (String) -> Boolean): String {
-        val deadline = Instant.now() + limit
+        val deadline = clock.instant() + limit
         var told = ""
-        while (Instant.now() < deadline && !enough(told)) {
+        while (clock.instant() < deadline && !enough(told)) {
             told += look()
         }
         return told
     }
 
     private fun analyses(): Map<String, Analysis> =
-        checked(worker.launcher("check", path.toString())).values.firstOrNull().orEmpty()
+        checked(launch(listOf("check", path.toString()))).values.firstOrNull().orEmpty()
 
     private fun lines(analyses: Map<String, Analysis>): String =
         analyses.values.joinToString("\n") { it.line }

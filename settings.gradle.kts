@@ -9,6 +9,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "entangler"
 
+include("bench")
 include("bridge-detekt")
 include("bridge-lint")
 include("bridge-protocol")
@@ -22,3 +23,4 @@ include("regression")
 include("sync")
 include("tools")
 include("worker")
+include("worker-client")

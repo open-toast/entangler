@@ -1,0 +1,94 @@
+package com.toasttab.entangler.bench
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.double
+import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
+
+internal class Rules(
+    private val client: Client
+) : CliktCommand(name = "rules") {
+    private val worktree by argument(help = "The worktree the files are in").path()
+    private val files by option(help = "A list of files, one a line relative to the worktree, by default the to-do app's").path()
+    private val sessions by option(help = "Sessions checking at once").int().default(10)
+    private val seconds by option(help = "How long they check").double().default(30.0)
+    private val warmSeconds by option(help = "How long the warm-up runs").double().default(15.0)
+    private val rows by option(help = "Rules to list for each analyzer").int().default(20)
+    private val name by option(help = "The name of the recording under var/tmp").default("rules")
+
+    override fun help(context: Context): String =
+        """
+        What each rule costs: profiles the worker while sessions check files, then splits every analyzer's time among its rules.
+
+        Session i checks file i of the list back to back, as in load, so more sessions cover more files. The profile samples
+        stacks every millisecond. A sample belongs to the rule whose class is the first rule frame below the analyzer's entry
+        point, so a rule is charged for everything it calls, including type resolution it is the first to ask for. Shares are
+        exact for the files checked. Milliseconds per check are the share of the analyzer's median time inside the analyzer,
+        which is an estimate.
+        """.trimIndent()
+
+    override fun run() {
+        val profile = client.home.resolve("bench/profile.sh").toString()
+        val load = Sessions(client, listed(files ?: client.files, worktree))
+        client.succeed(listOf(profile, "start", name))
+        val stage = load.measure(listOf(sessions), seconds, 0.0, warmSeconds, 1.0) {}.getValue(sessions)
+        client.succeed(listOf(profile, "stop", name))
+        val cells = loadCells(sessions, stage, emptyMap(), emptyMap(), emptyList())
+        val samples = stacks(client.succeed(listOf(profile, "samples", name)).lineSequence(), ANALYSIS_THREADS).toList()
+        echo(
+            "$sessions sessions, ${seconds.fixed(
+                0
+            )} s, ${cells[1]} checks/s, wall p50 / p90 / p99 ${cells[2]} ms, ${samples.size} samples on analysis threads\n"
+        )
+        for (analyzer in PROFILED.filter { it.name in load.analyzers }) {
+            val counts = attribute(samples.asSequence(), analyzer.root, analyzer.owners, analyzer.without)
+            rulesSection(analyzer.name, median(stage.inside[analyzer.name].orEmpty()), counts, rows).forEach { echo(it) }
+        }
+    }
+}
+
+internal class Profiled(
+    val name: String,
+    val root: Regex,
+    val owners: List<Regex>,
+    val without: Regex? = null,
+)
+
+internal fun rulesSection(analyzer: String, inside: Double, counts: Map<String, Int>, rows: Int): List<String> {
+    val total = counts.values.sum()
+    if (total == 0) {
+        return emptyList()
+    }
+
+    fun row(label: String, count: Int): String =
+        "| $label | ${(PERCENT * count / total).fixed(1)}% | ${(inside * count / total).fixed(2)} |"
+
+    val rest = counts.mostCommon().drop(rows).sumOf { it.second }
+    return listOf("### $analyzer: ${inside.fixed(0)} ms per check, $total samples\n", "| Rule | Share | ms per check |", "|---|---|---|") +
+        counts.mostCommon(rows).map { (name, count) -> row(LABELS[name] ?: name, count) } +
+        listOfNotNull(row("(${counts.size - rows} more)", rest).takeIf { rest > 0 }, "")
+}
+
+internal val PROFILED =
+    listOf(
+        Profiled(
+            "lint",
+            Regex("LintBridge\\.analyze"),
+            listOf(Regex("[a-z]Detector(\\$|$)"), Regex("AnnotationHandler"), Regex("\\.lint\\.(checks|translation)\\.")),
+        ),
+        Profiled("detekt-tr", Regex("DetektBridge\\.typed"), listOf(Regex("\\.rules\\."), Regex("KaDiagnosticProvider"))),
+        Profiled("detekt", Regex("DetektBridge\\.analyze"), listOf(Regex("\\.rules\\.")), Regex("DetektBridge\\.typed")),
+        Profiled("spotless", Regex("SpotlessBridge\\.format"), listOf(Regex("[a-z]Rule(Wrapper)?(\\$|$)"))),
+    )
+
+private val LABELS =
+    mapOf(
+        NO_OWNER to "(the analyzer itself)",
+        "KaDiagnosticProviderKt" to "(compiler diagnostics, for the compile check)",
+        "AnnotationHandler" to "(annotation checks)",
+    )
+private val ANALYSIS_THREADS = Regex("analysis-.*")

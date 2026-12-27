@@ -2,13 +2,15 @@
 # Records a JFR profile of the running worker and prints call trees.
 #   bench/profile.sh start <name>     1 ms Java and native samples, deep stacks
 #   bench/profile.sh stop <name>      writes var/tmp/<name>.jfr
-#   bench/profile.sh samples <name>   every sample with its stack, the input of jfr_tree.py and jfr_owners.py
+#   bench/profile.sh samples <name>   every sample with its stack, the input of `bench jfr-tree` and `bench jfr-owners`
 #   bench/profile.sh threads <name>   sample counts per thread
 #   bench/profile.sh tree <name> <thread regex> [min percent] [root frame regex] [max depth] [cut class regex]
 #   bench/profile.sh view <name> <jfr view name>
 #   bench/profile.sh lock-start <name>   every contended monitor enter and every park, instead of samples
 #   bench/profile.sh locks <name> <thread regex> [rows]   time blocked, by the code that was waiting
+# threads, tree and locks run the bench program: ./gradlew :bench:installDist
 home=$(cd "$(dirname "$0")/.." && pwd)
+bench="$home/bench/build/install/bench/bin/bench"
 file="$home/var/tmp/$2.jfr"
 pid=$("$home/bin/entangle" status | sed -n 's/^pid \([0-9]*\).*/\1/p')
 tools=$(dirname "$(ps -o comm= -p "$pid")")
@@ -32,18 +34,18 @@ case "${1:-}" in
         samples
         ;;
     threads)
-        samples | python3 "$home/bench/jfr_tree.py" -
+        samples | "$bench" jfr-tree -
         ;;
     tree)
-        samples | python3 "$home/bench/jfr_tree.py" "$3" "${4:-2}" "${5:-}" "${6:-60}" "${7:-}"
+        samples | "$bench" jfr-tree "$3" "${4:-2}" "${5:-}" "${6:-60}" "${7:-}"
         ;;
     locks)
-        "$tools/jfr" print --events jdk.JavaMonitorEnter,jdk.ThreadPark --stack-depth 48 "$file" | python3 "$home/bench/locks.py" "$3" "${4:-25}"
+        "$tools/jfr" print --events jdk.JavaMonitorEnter,jdk.ThreadPark --stack-depth 48 "$file" | "$bench" locks "$3" "${4:-25}"
         ;;
     view)
         "$tools/jfr" view "$3" "$file"
         ;;
     *)
-        sed -n '2,10p' "$0"
+        sed -n '2,11p' "$0"
         ;;
 esac

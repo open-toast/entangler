@@ -1,0 +1,51 @@
+package com.toasttab.entangler.bench
+
+internal data class JfrEvent(
+    val kind: String,
+    val fields: Map<String, String>,
+    val frames: List<String>,
+)
+
+internal fun events(lines: Sequence<String>, kinds: Collection<String>): Sequence<JfrEvent> =
+    sequence {
+        var kind: String? = null
+        var fields = mutableMapOf<String, String>()
+        var frames = mutableListOf<String>()
+        for (line in lines) {
+            val name = line.substringBefore(" ")
+            val current = kind
+            if (name in kinds) {
+                kind = name
+                fields = mutableMapOf()
+                frames = mutableListOf()
+            } else if (current != null && line.startsWith("}")) {
+                yield(JfrEvent(current, fields, frames))
+                kind = null
+            } else if (current != null) {
+                val frame = FRAME.matchAt(line, 0)
+                val field = FIELD.matchAt(line, 0)
+                if (frame != null) {
+                    frames += frame.groupValues[1]
+                } else if (field != null) {
+                    fields[field.groupValues[1]] = field.groupValues[2]
+                }
+            }
+        }
+    }
+
+internal fun threadName(value: String?): String? =
+    THREAD.matchAt(value.orEmpty(), 0)?.groupValues?.get(1)
+
+internal fun stacks(lines: Sequence<String>, thread: Regex): Sequence<List<String>> =
+    events(lines, SAMPLES)
+        .filter { event -> event.frames.isNotEmpty() && threadName(event.fields["sampledThread"])?.let { thread.matches(it) } == true }
+        .map { it.frames.reversed() }
+
+internal fun classOf(frame: String): String =
+    frame.substringBeforeLast(".")
+
+internal const val NATIVE_SAMPLE = "jdk.NativeMethodSample"
+internal val SAMPLES = listOf("jdk.ExecutionSample", NATIVE_SAMPLE)
+private val FIELD = Regex("\\s+(\\w+) = (.*)")
+private val FRAME = Regex("\\s+([\\w.$<>\\-]+)\\(.*\\)")
+private val THREAD = Regex("\"([^\"]*)\"")

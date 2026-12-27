@@ -30,7 +30,7 @@ internal fun replyOf(reply: JsonObject): Reply {
 }
 
 internal class HookSession(
-    private val worker: Worker,
+    private val ask: (String) -> String,
     private val session: String,
     private val directory: Path,
 ) {
@@ -49,10 +49,13 @@ internal class HookSession(
                     putJsonObject("tool_input") { put("command", command) }
                 }
             }
-        val reply = replyOf(Json.parseToJsonElement(worker.ask("HOOK claude\n$event").ifEmpty { "{}" }).jsonObject)
+        val reply = replyOf(Json.parseToJsonElement(ask("HOOK claude\n$event").ifEmpty { "{}" }).jsonObject)
         interventions += reply.intervened
         return reply
     }
 }
+
+internal fun named(text: String, launcher: String): List<String> =
+    Regex(Regex.escape(launcher) + " ([a-z-]+)").findAll(text).map { it.groupValues[1] }.toList()
 
 private val INTERVENTIONS = listOf("permissionDecision", "updatedInput")

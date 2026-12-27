@@ -23,36 +23,40 @@ import kotlin.io.path.writeText
 internal class Todo(
     private val installation: Installation
 ) {
+    val fixture: Path = installation.home.resolve("regression/todo")
+    val checkouts: Path = installation.home.resolve("var/regression")
+    val main: Path = checkouts.resolve("todo")
+    val worktree: Path = checkouts.resolve("todo-work")
+
     fun prepare(): Path {
         val sdk = Path.of(androidSdk(System.getenv(), System.getProperty("user.home")))
         if (!sdk.isDirectory()) {
             throw refusal("the to-do app is an Android app: set ANDROID_HOME to an Android SDK")
         }
-        val stamp = installation.checkouts.resolve("fixture.sha256")
-        val wanted = hash(installation.fixture)
+        val stamp = checkouts.resolve("fixture.sha256")
+        val wanted = hash(fixture)
         if (!stamp.exists() || stamp.readText() != wanted) {
             create()
             stamp.writeText(wanted)
         }
-        listOf(installation.main, installation.worktree).forEach { it.resolve("local.properties").writeText("sdk.dir=$sdk\n") }
-        val built = run(listOf("./gradlew", "--console=plain", "-q") + BUILT, installation.worktree)
+        listOf(main, worktree).forEach { it.resolve("local.properties").writeText("sdk.dir=$sdk\n") }
+        val built = run(listOf("./gradlew", "--console=plain", "-q") + BUILT, worktree)
         if (built.status != 0) {
             throw refusal("the to-do app did not build:\n" + (built.output + built.errors).takeLast(BUILD_OUTPUT_KEPT))
         }
-        succeed(listOf(installation.launcher.toString(), "sync", installation.worktree.toString()))
-        return installation.worktree.toRealPath()
+        succeed(listOf(installation.launcher.toString(), "sync", worktree.toString()))
+        return worktree.toRealPath()
     }
 
     private fun create() {
-        val main = installation.main
-        deleteTree(installation.checkouts)
-        copyTree(installation.fixture, main, UNCOPIED)
+        deleteTree(checkouts)
+        copyTree(fixture, main, UNCOPIED)
         git(main, "init", "--quiet", "--initial-branch", "main")
         git(main, "add", "--all")
         git(main, "commit", "--quiet", "--message", "The to-do app")
         git(main, "update-ref", "refs/remotes/origin/main", "HEAD")
         git(main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-        git(main, "worktree", "add", "--quiet", "-b", "regression", installation.worktree.toString())
+        git(main, "worktree", "add", "--quiet", "-b", "regression", worktree.toString())
     }
 
     fun mainCheckout(worktree: Path): Path =

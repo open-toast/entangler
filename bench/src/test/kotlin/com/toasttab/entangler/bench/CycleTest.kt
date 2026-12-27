@@ -1,0 +1,67 @@
+package com.toasttab.entangler.bench
+
+import com.github.ajalt.clikt.testing.test
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+class CycleTest {
+    @Test
+    fun `shows each analyzer's median across files and for each file it checked`() {
+        val inside =
+            mapOf(
+                "lint" to mapOf("B.kt" to listOf(10.0)),
+                "detekt" to mapOf("B.kt" to listOf(5.0), "A.kt" to listOf(1.0, 3.4)),
+                "buf" to emptyMap(),
+            )
+
+        assertThat(cycleTable(listOf("A.kt", "B.kt", "C.kt"), inside))
+            .containsExactly(
+                "| Analyzer | Median ms inside, all files | By file |",
+                "|---|---|---|",
+                "| detekt | 3.4 | 2, 5 |",
+                "| lint | 10.0 | 10 |",
+            ).inOrder()
+    }
+
+    @Test
+    fun `cycles through the files until time runs out`() {
+        val fake = FakeWorker()
+        val worktree = fake.files("A.kt", "B.kt")
+
+        val result = Cycle(
+            fake.client
+        ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.2"))
+
+        val lines = result.stdout.lines()
+        assertThat(lines[0]).matches("[1-9]\\d* checks in 0 s on 1 thread\\(s\\), wall p50 \\d+ ms")
+        assertThat(lines.drop(1))
+            .containsExactly(
+                "| Analyzer | Median ms inside, all files | By file |",
+                "|---|---|---|",
+                "| spotless | 2.0 | 2, 2 |",
+                "| detekt | 2.0 | 2, 2 |",
+                ""
+            )
+            .inOrder()
+        assertThat(fake.started).isEqualTo(1)
+        assertThat(fake.checked.take(4).map { it.first.substringAfterLast("/") }).containsExactly("A.kt", "B.kt", "A.kt", "B.kt").inOrder()
+        assertThat(fake.checked.map { it.second }.toSet()).hasSize(fake.checked.size)
+    }
+
+    @Test
+    fun `each thread starts on a different file`() {
+        val fake = FakeWorker()
+        val worktree = fake.files("A.kt", "B.kt")
+
+        val result = Cycle(
+            fake.client
+        ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.1", "--threads", "2"))
+
+        assertThat(result.stdout).contains(" on 2 thread(s), ")
+        assertThat(
+            fake.checked.map {
+                it.second
+            }.filter { it.endsWith(" 1\n") }.map { it.lines().first() }
+        ).containsExactly("// A.kt", "// B.kt")
+    }
+}

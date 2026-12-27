@@ -1,0 +1,296 @@
+package com.toasttab.entangler.bench
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
+import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
+import com.toasttab.entangler.client.text
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import kotlin.io.path.readText
+import kotlin.io.path.useLines
+import kotlin.io.path.writeText
+
+internal class Hooks(
+    private val client: Client
+) : CliktCommand(name = "hooks") {
+    private val worktree by argument(help = "A worktree with no changes of its own").path()
+    private val harness by option(help = "The harness whose hooks to send").choice("claude", "codex").default("claude")
+    private val rounds by option(help = "Sessions to measure").int().default(12)
+    private val skip by option(help = "Sessions before the measured ones, by default one for each file").int()
+    private val thinkMs by option(help = "The pause before each event").int().default(2000)
+    private val files by option(help = "A list of files, one a line relative to the worktree, by default the to-do app's").path()
+
+    override fun help(context: Context): String =
+        """
+        What each hook costs as a harness sees it: the wall time of every event in a session that reads and edits one file.
+
+        Each round is a new session on the next file of the list. Events travel as the installed hooks of the harness send them.
+        For Claude Code that is the launcher for the session start and the prompt, which starts a process in a shell, and the
+        worker's HTTP endpoint for the rest. For Codex it is the launcher in a login shell for the session start and one MCP
+        connection for the rest. Each event has a pause before it, as an agent has, except the one after an edit, which follows
+        the edit at once.
+
+        The edit is real: the file gets a trailing comment and is put back when the round ends, so use a worktree with no changes
+        of its own. The sessions before the measured ones are left out: one for each file unless --skip says otherwise, so that
+        the worker has seen every module before a measured session comes to it. The first time, it reads the module's classpath
+        and builds its compiler sessions, which --skip 1 on a worker that was just started measures.
+
+        A Claude Code session ends twice: once after a shell command, when the worker has already looked through the checkout,
+        and once after a tool call that could have changed a file unseen, when it looks again. Codex sends no event after such a
+        call, so the worker looks at every end of a Codex session's turn.
+
+        The second table is the same events, with the same pauses, in a directory that is no checkout, so the worker has nothing
+        to do: what the transport alone costs.
+        """.trimIndent()
+
+    override fun run() {
+        val root = worktree.toRealPath()
+        val edited = listed(files ?: client.files, root)
+        client.start()
+        client.requireTelling()
+        val think = Duration.ofMillis(thinkMs.toLong())
+        (if (harness == "claude") Claude(client) else Codex(client, System.getenv("SHELL") ?: "/bin/zsh")).use { sender ->
+            for (quiet in listOf(false, true)) {
+                val skipped = if (quiet) 1 else skip ?: edited.size
+                val runs =
+                    List(skipped + rounds) { number ->
+                        if (quiet) session(sender, "/", null, think) else session(sender, root.toString(), edited[number % edited.size], think)
+                    }.drop(skipped)
+                pause(LOG_SETTLE)
+                val spent = insideWorker(client.events, runs.map { it.id }.toSet())
+                hookTable(if (quiet) "Hook with nothing to do" else "Hook", sender.name, runs, spent).forEach { echo(it) }
+            }
+        }
+    }
+}
+
+internal interface Harness : AutoCloseable {
+    val name: String
+
+    val reads: Boolean
+
+    val everyCall: Boolean
+
+    fun opening(event: JsonObject): Double
+
+    fun prompt(event: JsonObject): Double
+
+    fun tool(event: JsonObject): Double
+
+    fun edit(path: String, content: String?): JsonObject
+}
+
+internal class Claude(
+    private val client: Client
+) : Harness {
+    override val name = "claude"
+    override val reads = true
+    override val everyCall = true
+
+    override fun opening(event: JsonObject): Double =
+        timed { client.succeed(listOf("/bin/sh", "-c", "${client.launcher} hook claude"), input = event.toString()) }.first
+
+    override fun prompt(event: JsonObject): Double =
+        opening(event)
+
+    override fun tool(event: JsonObject): Double =
+        client.post(event)
+
+    override fun edit(path: String, content: String?): JsonObject =
+        buildJsonObject {
+            put("tool_name", "Write")
+            putJsonObject("tool_input") {
+                put("file_path", path)
+                put("content", content)
+            }
+        }
+
+    override fun close() =
+        Unit
+}
+
+internal class Codex(
+    private val client: Client,
+    private val shell: String,
+) : Harness {
+    private val server = client.connect(listOf(client.home.resolve("bin/entangle-mcp").toString()))
+    private var calls = 0
+
+    override val name = "codex"
+    override val reads = false
+    override val everyCall = false
+
+    init {
+        call(
+            "initialize",
+            buildJsonObject {
+                put("protocolVersion", "2025-03-26")
+                putJsonObject("capabilities") {}
+                putJsonObject("clientInfo") {
+                    put("name", "bench")
+                    put("version", "0")
+                }
+            },
+        )
+    }
+
+    private fun call(method: String, params: JsonObject): JsonObject {
+        calls++
+        val request =
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", calls)
+                put("method", method)
+                put("params", params)
+            }
+        return Json.parseToJsonElement(server.exchange(request.toString())).jsonObject
+    }
+
+    override fun opening(event: JsonObject): Double =
+        timed { client.succeed(listOf(shell, "-lc", "${client.launcher} hook codex"), input = event.toString()) }.first
+
+    override fun prompt(event: JsonObject): Double =
+        tool(event)
+
+    override fun tool(event: JsonObject): Double {
+        val arguments = JsonObject(event - HOOK_EVENT_NAME + ("event" to event.getValue(HOOK_EVENT_NAME)))
+        return timed {
+            call(
+                "tools/call",
+                buildJsonObject {
+                    put("name", "static_analysis")
+                    put("arguments", arguments)
+                },
+            )
+        }.first
+    }
+
+    override fun edit(path: String, content: String?): JsonObject =
+        buildJsonObject {
+            put("tool_name", "apply_patch")
+            putJsonObject("tool_input") { put("command", "*** Begin Patch\n*** Update File: $path\n@@\n+// bench\n*** End Patch") }
+        }
+
+    override fun close() =
+        server.close()
+}
+
+internal class Step(
+    val name: String,
+    val send: (JsonObject) -> Double,
+    val event: JsonObject,
+    val paused: Boolean = true,
+)
+
+internal data class Played(
+    val id: String,
+    val measured: List<Pair<String, Double>>,
+)
+
+internal fun steps(harness: Harness, common: JsonObject, path: String, content: String?): List<Step> {
+    fun event(name: String, more: JsonObject = JsonObject(emptyMap())): JsonObject =
+        JsonObject(common + (HOOK_EVENT_NAME to JsonPrimitive(name)) + more)
+
+    fun shell(name: String, command: String): JsonObject =
+        event(
+            name,
+            buildJsonObject {
+                put("tool_name", "Bash")
+                putJsonObject("tool_input") { put("command", command) }
+            },
+        )
+
+    val change = harness.edit(path, content)
+    val read =
+        buildJsonObject {
+            put("tool_name", "Read")
+            putJsonObject("tool_input") { put("file_path", path) }
+        }
+    val search =
+        buildJsonObject {
+            put("tool_name", "Grep")
+            putJsonObject("tool_input") { put("pattern", "bench") }
+        }
+    return listOfNotNull(
+        Step("Session start", harness::opening, event("SessionStart")),
+        Step("Prompt", harness::prompt, event("UserPromptSubmit", buildJsonObject { put("prompt", "bench") })),
+        Step("Read", harness::tool, event("PostToolUse", read)).takeIf { harness.reads },
+        Step("Before an edit", harness::tool, event("PreToolUse", change)),
+        Step("After an edit", harness::tool, event("PostToolUse", change), paused = false),
+        Step("Before a shell command", harness::tool, shell("PreToolUse", LOOK)),
+        Step("After a shell command", harness::tool, shell("PostToolUse", LOOK)),
+        Step("Before a shell command that runs Gradle's analyzer tasks", harness::tool, shell("PreToolUse", GRADLE)),
+        Step("Stop", harness::tool, event("Stop")),
+        Step("After a tool call the worker cannot follow", harness::tool, event("PostToolUse", search)).takeIf { harness.everyCall },
+        Step("Stop after such a call", harness::tool, event("Stop")).takeIf { harness.everyCall },
+    )
+}
+
+internal fun session(harness: Harness, cwd: String, path: Path?, think: Duration): Played {
+    val id = "bench-" + UUID.randomUUID().toString().replace("-", "")
+    val common =
+        buildJsonObject {
+            put("session_id", id)
+            put("cwd", cwd)
+        }
+    val original = path?.readText()
+    val edited = original?.let { "$it\n// hooks ${ProcessHandle.current().pid()} ${id.takeLast(SESSION_SHOWN)}\n" }
+    val measured = mutableListOf<Pair<String, Double>>()
+    try {
+        for (step in steps(harness, common, (path ?: NOWHERE).toString(), edited)) {
+            if (step.paused) {
+                pause(think)
+            } else if (path != null && edited != null) {
+                path.writeText(edited)
+            }
+            measured += step.name to step.send(step.event)
+        }
+    } finally {
+        if (path != null && original != null) {
+            path.writeText(original)
+        }
+    }
+    return Played(id, measured)
+}
+
+internal fun insideWorker(events: Path, sessions: Set<String>): Map<String, List<Double>> =
+    events.useLines { lines ->
+        lines
+            .filter { "\"session\":\"bench-" in it }
+            .map { Json.parseToJsonElement(it).jsonObject }
+            .filter { it.text("session") in sessions }
+            .groupBy({ it.text("session").orEmpty() }, { it.number("micros") / MICROS_PER_MILLI })
+    }
+
+internal fun hookTable(title: String, harness: String, runs: List<Played>, spent: Map<String, List<Double>>): List<String> {
+    val rows = linkedMapOf<String, MutableList<Double>>()
+    val worker = mutableMapOf<String, MutableList<Double>>()
+    for (run in runs) {
+        run.measured.forEachIndexed { index, (step, millis) ->
+            rows.getOrPut(step) { mutableListOf() } += millis
+            worker.getOrPut(step) { mutableListOf() } += spent[run.id].orEmpty().getOrElse(index) { 0.0 }
+        }
+    }
+    return listOf("| $title, $harness | Response time (p50 / p90) | Inside the worker (p50) |", "|---|---|---|") +
+        rows.map { (name, values) -> "| $name | ${spread(values, 1)} ms | ${median(worker.getValue(name)).fixed(1)} ms |" } + ""
+}
+
+private const val HOOK_EVENT_NAME = "hook_event_name"
+private const val GRADLE = "./gradlew spotlessCheck detekt"
+private const val LOOK = "git status --short"
+private const val SESSION_SHOWN = 8
+private val NOWHERE = Path.of("/nowhere/A.kt")
+private val LOG_SETTLE = Duration.ofSeconds(1)

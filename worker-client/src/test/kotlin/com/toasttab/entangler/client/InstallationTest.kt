@@ -45,8 +45,6 @@ class InstallationTest {
         assertThat(installation.socket.toString()).isEqualTo("/opt/entangler/var/run/worker.sock")
         assertThat(installation.launcher.toString()).isEqualTo("/opt/entangler/bin/entangle")
         assertThat(installation.events.toString()).isEqualTo("/opt/entangler/var/log/events.jsonl")
-        assertThat(installation.fixture.toString()).isEqualTo("/opt/entangler/regression/todo")
-        assertThat(installation.main.toString()).isEqualTo("/opt/entangler/var/regression/todo")
-        assertThat(installation.worktree.toString()).isEqualTo("/opt/entangler/var/regression/todo-work")
+        assertThat(installation.port.toString()).isEqualTo("/opt/entangler/var/port")
     }
 }
