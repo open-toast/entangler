@@ -108,7 +108,8 @@ internal class LintWiring(
     val config: String?,
     val baseline: String?,
     val models: List<String>,
-    val libraries: Map<String, List<String>>
+    val libraries: Map<String, List<String>>,
+    val groovy: List<String>
 )
 
 internal class SpotlessStep(
@@ -293,6 +294,7 @@ internal class WiringReader {
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
             libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
+            groovy = shared(source.strings("groovy")),
         )
 
     private fun spotless(source: JsonObject): SpotlessWiring =
@@ -425,7 +427,8 @@ internal class TaskTable(
         val suffixes = if ("lint" in analyzers) LINT_ALSO_READS else emptyList()
         val others = if (SPOTLESS in analyzers) formatted else emptyList()
         return files.firstOrNull { file ->
-            suffixes.any(file::endsWith) || trees.any { it.covers(file) } || (!isSource(file) && others.any { it.covers(file) })
+            (suffixes.any(file::endsWith) && file.substringAfterLast('/') !in PROJECT_SCRIPTS) || trees.any { it.covers(file) } ||
+                (!isSource(file) && others.any { it.covers(file) })
         }
     }
 
@@ -532,6 +535,8 @@ internal class Wiring(
 internal const val NO_SCRIPT = "none"
 internal val BUILD_SCRIPTS = listOf("build.gradle", "build.gradle.kts")
 internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
+
+internal val PROJECT_SCRIPTS = BUILD_SCRIPTS + SETTINGS
 internal const val SPOTLESS = "spotless"
 internal const val BUF = "buf"
 private val ANALYZERS = listOf(SPOTLESS, "detekt", "detekt-tr", "lint", BUF)

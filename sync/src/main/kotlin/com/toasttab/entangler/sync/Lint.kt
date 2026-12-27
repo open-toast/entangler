@@ -1,11 +1,14 @@
 package com.toasttab.entangler.sync
 
+import groovy.lang.GroovySystem
+import org.codehaus.groovy.ast.builder.AstBuilder
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
 import java.io.File
+import java.net.URI
 
 private const val LINT_TASKS = "com.android.build.gradle.internal.lint."
 private val ANALYZING = setOf("AndroidLintTask", "AndroidLintTextOutputTask", "AndroidLintGlobalTask", "AndroidLintAnalysisTask")
@@ -54,7 +57,8 @@ internal fun ProjectReader.lint(): Lint? {
             "config" to setting(dsl, "lintConfig"),
             "baseline" to setting(dsl, "baseline"),
             "models" to directories,
-            "libraries" to libraries(usual, directories)
+            "libraries" to libraries(usual, directories),
+            "groovy" to GROOVY
         ),
         usual
     )
@@ -123,6 +127,14 @@ private fun ProjectReader.libraries(usual: List<String>, directories: List<Strin
 private val UNMODELED = listOf("androidTest", "screenshotTest")
 
 private val ARTIFACT_TYPE = Attribute.of("artifactType", String::class.java)
+
+private val GROOVY: List<String> =
+    listOf(GroovySystem::class.java, AstBuilder::class.java).mapNotNull { type ->
+        val held = type.getResource("/${type.name.replace('.', '/')}.class")?.toString().orEmpty()
+        held.takeIf { it.startsWith(IN_JAR) }?.substringBefore("!/")?.let { runCatching { File(URI(it.removePrefix("jar:"))).path }.getOrNull() }
+    }.distinct()
+
+private const val IN_JAR = "jar:file:"
 
 private fun ProjectReader.directory(task: String, property: String): String =
     rel(task(task).read<Provider<FileSystemLocation>>(property).get().asFile)

@@ -70,7 +70,11 @@ class LintTest {
         project.configurations.create("lintChecks")
         project.dependencies.add("lintChecks", project.files("build-logic/lint-checks/build/libs/lint-checks.jar"))
 
-        assertThat(checkout.reported()["lint"]).isEqualTo(
+        val reported = checkout.reported().at("lint")
+
+        assertThat(reported.getValue("groovy") as List<*>).isNotEmpty()
+        assertThat((reported.getValue("groovy") as List<*>).all { java.io.File(it.toString()).isFile }).isTrue()
+        assertThat(reported - "groovy").isEqualTo(
             mapOf(
                 "agp" to "9.5.1",
                 "version" to null,

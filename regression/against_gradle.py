@@ -28,6 +28,7 @@ TASKS = {
 }
 LINT_ERRORS = ("Error", "Fatal")
 MODULE_DIRECTORY = scratch.SOURCE_DIRECTORY.split("/src/")[0]
+BUILD_SCRIPT = "build.gradle.kts"
 TEST_NAME = scratch.NAME + "Test"
 TEST_RELATIVE = scratch.RELATIVE.replace("/src/main/", "/src/test/").replace(scratch.NAME, TEST_NAME)
 
@@ -102,7 +103,8 @@ def main():
         for analyzer, report in written.items():
             if checks.expect(os.path.exists(report), "Gradle's %s wrote its report" % TASKS[analyzer][0], printed):
                 reports[analyzer] = (lint_report if analyzer == "lint" else detekt_report)(report, worktree)
-        said = checked(scratch.launcher("check", *sources, test_path))
+        script = os.path.join(worktree, MODULE_DIRECTORY, BUILD_SCRIPT)
+        said = checked(scratch.launcher("check", *sources, test_path, script))
         for analyzer, by_file in reports.items():
             task = TASKS[analyzer][0]
             differing = {}
@@ -112,6 +114,10 @@ def main():
                 if outcome != "OK" or findings != by_file.get(relative, set()):
                     differing[relative] = "the worker: %s %s, Gradle: %s" % (outcome, sorted(findings), sorted(by_file.get(relative, set())))
             checks.expect(not differing, "%s reports what Gradle's %s does in each of the module's %d files" % (analyzer, task, len(sources)), "\n".join("%s: %s" % pair for pair in differing.items()))
+        relative = os.path.relpath(script, worktree)
+        outcome, findings = said.get(relative, {}).get("lint", ("missing", set()))
+        expected = reports.get("lint", {}).get(relative, set())
+        checks.expect(outcome == "OK" and findings == expected, "lint reports what Gradle's %s does in the module's build script" % TASKS["lint"][0], "the worker: %s %s, Gradle: %s" % (outcome, sorted(findings), sorted(expected)))
         planted = {"detekt": scratch.DETEKT_RULE, "detekt-tr": scratch.TYPED_RULE, "lint": scratch.LINT_RULE}
         for analyzer, rule in planted.items():
             both = [rule in {finding[0] for finding in findings} for findings in (reports.get(analyzer, {}).get(scratch.RELATIVE, set()), said.get(scratch.RELATIVE, {}).get(analyzer, ("", set()))[1])]

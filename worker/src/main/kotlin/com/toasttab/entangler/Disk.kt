@@ -75,7 +75,7 @@ private const val MISSING = "-"
 internal fun sha256(text: String): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
-private fun sha256(file: Path): String {
+internal fun sha256(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")
     DigestInputStream(Files.newInputStream(file), digest).use { it.transferTo(OutputStream.nullOutputStream()) }
     return HexFormat.of().formatHex(digest.digest())

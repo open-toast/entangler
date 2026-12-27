@@ -23,7 +23,8 @@ import java.lang.reflect.Method
 
 /**
  * A command-line entry point for lint that caches each classpath's compiler environment in its [seat] for later runs. Lint
- * reads the Kotlin file under analysis from memory instead of the environment's source index.
+ * reads the Kotlin file under analysis from memory instead of the environment's source index. As in the standard lint CLI,
+ * each build script loads from disk in its own environment.
  *
  * Lint handles argument parsing, configuration, detectors, baseline matching and reporting.
  *
@@ -87,6 +88,11 @@ class PooledMain(
         clientName: String
     ) : MainLintClient(flags, state, clientName) {
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
+            if (!file.name.endsWith(KOTLIN)) {
+                served = true
+                super.initializeProjects(driver, knownProjects)
+                return
+            }
             val projects = knownProjects.flatMap { listOf(it) + it.allLibraries }.distinct()
             val manual = projects.filterIsInstance<ManualProject>()
             if (driver?.mode == LintDriver.DriverMode.MERGE || manual.size != projects.size) {
@@ -157,6 +163,8 @@ class PooledMain(
         }
     }
 }
+
+private const val KOTLIN = ".kt"
 
 private class Folders(
     val main: List<File>,

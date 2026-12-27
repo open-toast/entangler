@@ -398,7 +398,15 @@ internal class Wirings(
 }
 
 internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): List<String> =
-    listOf("-I", script.toString(), TASK, "-Dentangler.classpath=$logic", "-Dentangler.out=$out", "-Dentangler.root=$root")
+    listOf(
+        "-I",
+        script.toString(),
+        TASK,
+        "-Dentangler.classpath=$logic",
+        "-Dentangler.out=$out",
+        "-Dentangler.root=$root",
+        "-Dentangler.stamp=${listOf(script, logic).joinToString("") { if (it.exists()) sha256(it) else "" }}"
+    )
 
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"

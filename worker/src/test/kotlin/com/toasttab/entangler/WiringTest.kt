@@ -279,6 +279,17 @@ class WiringTest {
     }
 
     @Test
+    fun `lint also reads Gradle files except the project's own scripts`() {
+        val tasks = Synced().wiring.tasks
+
+        assertThat(
+            tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "app/build.gradle.kts", "settings.gradle", "build.gradle.kts"))
+        ).isNull()
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "gradle/publishing.gradle"))).isEqualTo("gradle/publishing.gradle")
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
+    }
+
+    @Test
     fun `tracks buf settings as task inputs even though no analyzer checks their edits`() {
         val tasks = Synced().wiring.tasks
 

@@ -4,6 +4,7 @@ import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
 import com.toasttab.entangler.parseXml
 import com.toasttab.entangler.workspace.ModuleClasspath
+import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
 import com.toasttab.entangler.workspace.Tool
 import org.w3c.dom.Element
 import java.nio.file.Path
@@ -25,6 +26,7 @@ internal class LintAnalyzer(
         val checks: List<Path>,
         val baseline: Path?,
         val classpath: ModuleClasspath,
+        val script: Boolean,
     )
 
     private class Issue(
@@ -49,11 +51,16 @@ internal class LintAnalyzer(
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
         val disk = host.disk
-        if (!target.relPath.endsWith(".kt")) {
+        val script = target.relPath.substringAfterLast('/') in PROJECT_SCRIPTS
+        if (!script && !target.relPath.endsWith(".kt")) {
             return Plan.NotApplicable
         }
         val wiring = host.wirings.of(worktree)
-        val lint = wiring.owner(target.relPath)?.lint ?: return Plan.NotApplicable
+        val owner = wiring.owner(target.relPath) ?: return Plan.NotApplicable
+        if (script && owner.dir != target.relPath.substringBeforeLast('/', "")) {
+            return Plan.NotApplicable
+        }
+        val lint = owner.lint ?: return Plan.NotApplicable
         val version = wiring.lintVersion(lint) ?: return Plan.Skip("tool", "the build does not say which lint it runs")
         val tool = host.toolchain.tool(Tool.ANDROID_LINT, version) ?: return Plan.Skip("tool", "lint is not fetched yet")
         val checks =
@@ -63,21 +70,38 @@ internal class LintAnalyzer(
                 }
                 host.toolchain.built(worktree, check) ?: return Plan.Skip("rules", "no worktree has built $check")
             }
-        val classpath = host.classpath(target) { return it }
-        if (!classpath.modeled) {
+        val groovy = lint.groovy.map(Path::of).filter(disk::exists)
+        val classpath = if (script) scripted(target, groovy) { return it } else host.classpath(target) { return it }
+        if (!script && !classpath.modeled) {
             return Plan.Skip("classpath", "the build writes no lint model for ${target.relPath.substringBeforeLast('/')}")
         }
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
-        val toolClasspath = disk.jars(tool) + listOf(bridge)
-        val toolStamp = disk.stamp(listOf(tool, bridge))
+        val toolClasspath = disk.jars(tool) + groovy + listOf(bridge)
+        val toolStamp = disk.stamp(listOf(tool, bridge) + groovy)
         val loaded = checks + classpath.checks
-        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath)
-        val settings = loaded + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
-        val fingerprint = listOf(toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
-        return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { analyze(inputs) }
+        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, script)
+        val catalog = worktree.root.resolve(CATALOG).takeIf { script }
+        val settings = loaded + listOf(config, baseline, catalog) + directoryConfigs(target).map { worktree.root.resolve(it) }
+        val fingerprint = listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
+        return Plan.Run(fingerprint, "$id:${environment(inputs)}", "$id:${classpath.origin}") { analyze(inputs) }
     }
+
+    private inline fun scripted(target: Target, groovy: List<Path>, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+        val module = target.relPath.substringBeforeLast('/', "")
+        if (module.isEmpty()) {
+            otherwise(Plan.Skip("module", "the build script of the root project is not one lint is run on here"))
+        }
+        if (target.relPath.endsWith(GROOVY_SCRIPT) && groovy.isEmpty()) {
+            otherwise(Plan.Skip("tool", "which Groovy the build runs on is not known until the build is synced again"))
+        }
+        return host.models.find(target.worktree, module, MAIN_SOURCES)
+            ?: otherwise(Plan.Skip("classpath", "no worktree has built a lint model for $module"))
+    }
+
+    private fun environment(inputs: Inputs): String =
+        if (inputs.script) "${inputs.classpath.identity}:script" else inputs.classpath.identity
 
     override fun trim(idle: Duration) {
         loaders.askCreated { it.trim(idle) }
@@ -106,12 +130,15 @@ internal class LintAnalyzer(
     }
 
     private fun run(inputs: Inputs): Report =
-        host.shadows.kept(inputs.classpath.identity, inputs.target.relPath, inputs.target.content) { shadow ->
+        host.shadows.kept(environment(inputs), inputs.target.relPath, inputs.target.content) { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
             val root = target.worktree.root
             val config = inputs.config?.let { shadow.mirror(root.resolve(it), it) }
             directoryConfigs(target).forEach { shadow.mirror(root.resolve(it), it) }
+            if (inputs.script) {
+                shadow.mirror(root.resolve(CATALOG), CATALOG)
+            }
             val report = shadow.root.resolve("lint-report.xml")
             report.deleteIfExists()
             val manifest =
@@ -124,7 +151,7 @@ internal class LintAnalyzer(
                             )}\" android:targetSdkVersion=\"${escape(facts.targetSdk)}\"/></manifest>\n",
                     )
                 }
-            val descriptor = shadow.write("lint-project.xml", descriptor(shadow, target, classpath, inputs.checks, manifest))
+            val descriptor = shadow.write("lint-project.xml", descriptor(shadow, classpath, inputs.checks, manifest, inputs.script))
             val args = mutableListOf("--project", descriptor.toString(), "--xml", report.toString())
             args += listOf("--quiet", "--offline", "--nolines", "--exitcode", "--fullpath", "--cache-dir", lintCache.toString())
             if (config != null) {
@@ -150,7 +177,7 @@ internal class LintAnalyzer(
             val request =
                 LintRequest(
                     args = args,
-                    environment = classpath.identity,
+                    environment = environment(inputs),
                     limit = host.settings.sessionLimit,
                     empty = emptyDirectory.toString(),
                     path = shadow.file.toString(),
@@ -178,7 +205,7 @@ internal class LintAnalyzer(
         }
     }
 
-    private fun descriptor(shadow: Shadow, target: Target, classpath: ModuleClasspath, checks: List<Path>, manifest: Path?): String =
+    private fun descriptor(shadow: Shadow, classpath: ModuleClasspath, checks: List<Path>, manifest: Path?, script: Boolean): String =
         buildString {
             append("<project incomplete=\"true\">\n")
             append("<root dir=\"${escape(shadow.root.toString())}\"/>\n")
@@ -192,7 +219,7 @@ internal class LintAnalyzer(
                 append(" compile-sdk-version=\"${escape(classpath.compileTarget)}\"")
             }
             append(">\n<src file=\"${escape(shadow.file.toString())}\"")
-            if (classpath.test) {
+            if (classpath.test && !script) {
                 append(" test=\"true\"")
             }
             append("/>\n")
@@ -200,7 +227,9 @@ internal class LintAnalyzer(
                 append("<manifest file=\"${escape(manifest.toString())}\"/>\n")
             }
             classpath.manifest?.merged?.let { append("<merged-manifest file=\"${escape(it.toString())}\"/>\n") }
-            classpath.entries.forEach { append("<classpath jar=\"${escape(it.toString())}\"/>\n") }
+            if (!script) {
+                classpath.entries.forEach { append("<classpath jar=\"${escape(it.toString())}\"/>\n") }
+            }
             checks.forEach { append("<lint-checks jar=\"${escape(it.toString())}\"/>\n") }
             append("</module>\n</project>\n")
         }
@@ -211,5 +240,8 @@ internal class LintAnalyzer(
 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val INTERNAL_ERROR = "LintError"
+private const val GROOVY_SCRIPT = ".gradle"
+private const val MAIN_SOURCES = "src/main"
+private const val CATALOG = "gradle/libs.versions.toml"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")

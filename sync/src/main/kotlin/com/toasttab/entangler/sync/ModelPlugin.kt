@@ -18,7 +18,7 @@ internal const val TASK = "entanglerModel"
 /**
  * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes
  * the project's static analysis configuration to the directory specified by `-Dentangler.out`. Paths inside the checkout
- * specified by `-Dentangler.root` are relative to that checkout.
+ * specified by `-Dentangler.root` are relative to that checkout. `-Dentangler.stamp` specifies the plugin version.
  */
 class ModelPlugin : Plugin<Gradle> {
     override fun apply(gradle: Gradle) {
@@ -28,6 +28,8 @@ class ModelPlugin : Plugin<Gradle> {
 
 internal class Register : IsolatedAction<Project> {
     override fun execute(project: Project) {
+        // Gradle tracks this read even though the value is unused. Changing the plugin version invalidates the configuration cache.
+        project.providers.systemProperty("entangler.stamp").orNull
         project.tasks.register(TASK, ModelTask::class.java) { task ->
             val root = project.providers.systemProperty("entangler.root").get()
             val read = lazy { ProjectReader(project, root).read() }
