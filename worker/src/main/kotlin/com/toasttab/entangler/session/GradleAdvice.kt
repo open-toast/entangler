@@ -44,7 +44,9 @@ internal class GradleAdvice(
         val files: Int,
         val findings: List<Told>?,
         val older: Int,
-        val answered: List<String>
+        val answered: List<String>,
+        val syncing: Wirings.Syncing? = null,
+        val waiting: List<Path> = emptyList()
     )
 
     fun advise(session: Session, event: Event): Advice? {
@@ -71,6 +73,9 @@ internal class GradleAdvice(
                 put("findings", findings?.size ?: 0)
             }
         stats.record("gradle tasks|${verdict.substringBefore(',')}", 1)
+        if (findings == null && review.syncing != null) {
+            return Advice(wording.syncing(covered.keys.toList(), review.syncing, review.waiting), emptyList(), record)
+        }
         if (findings == null || (findings.isEmpty() && review.older > 0)) {
             return Advice(null, emptyList(), record)
         }
@@ -114,7 +119,10 @@ internal class GradleAdvice(
         val unsynced = sources.filter { wiring.outdated(it, worktree.moduleOf(it)).isNotEmpty() }
         if (unsynced.isNotEmpty()) {
             unsynced.forEach { wirings.need(worktree, it) }
-            return unchecked("a build is not synced as the checkout is now", sources.size)
+            unsynced.firstNotNullOfOrNull { wirings.syncing(worktree, it) }?.let { syncing ->
+                return Review(NOT_SYNCED, sources.size, null, 0, emptyList(), syncing, sources.map(root::resolve))
+            }
+            return unchecked(NOT_SYNCED, sources.size)
         }
         val runs =
             sources.map { relPath ->
@@ -169,6 +177,7 @@ internal class GradleAdvice(
         Review(why, files, null, 0, emptyList())
 }
 
+private const val NOT_SYNCED = "a build is not synced as the checkout is now"
 private const val MAX_REVIEWED = 400
 private const val MAX_REVIEWED_COMPILING = 40
 private val COMPILING = setOf("detekt-tr", "lint")

@@ -26,10 +26,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -55,6 +57,11 @@ internal class Wirings(
         val asked: String
     )
 
+    class Syncing(
+        val elapsed: Duration,
+        val usual: Duration?
+    )
+
     private class Failure(
         val asked: String,
         val said: String
@@ -72,6 +79,8 @@ internal class Wirings(
             .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val failures = ConcurrentHashMap<String, Failure>()
+    private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
+    private val took = ConcurrentHashMap<String, Duration>()
     private val syncing = Executors.newFixedThreadPool(SYNCS_AT_ONCE, Thread.ofVirtual().name("sync-", 1).factory())
 
     fun of(worktree: Worktree): Wiring =
@@ -80,6 +89,23 @@ internal class Wirings(
     fun need(worktree: Worktree, relPath: String) {
         val module = worktree.moduleOf(relPath)
         of(worktree).outdated(relPath, module).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
+    }
+
+    fun syncing(worktree: Worktree, relPath: String): Syncing? =
+        of(worktree).outdated(relPath, worktree.moduleOf(relPath)).firstNotNullOfOrNull { (build, _) ->
+            val key = "${worktree.root}|$build"
+            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, Instant.now()), took[key]) }
+        }
+
+    fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
+        val under = of(worktree).outdated(relPath, worktree.moduleOf(relPath)).mapNotNull { (build, _) -> finishing["${worktree.root}|$build"] }
+        for (sync in under) {
+            try {
+                sync.get(limit.toMillis(), TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+            }
+        }
+        return under.isNotEmpty()
     }
 
     fun failure(worktree: Worktree, relPath: String): String? {
@@ -203,6 +229,7 @@ internal class Wirings(
             return
         }
         log("sync of ${worktree.root} ${build.ifEmpty { "." }} asked for: $reason")
+        finishing.computeIfAbsent("${worktree.root}|$build") { CompletableFuture() }
         syncing.execute { run(worktree, build, asked) }
     }
 
@@ -241,7 +268,11 @@ internal class Wirings(
         } else {
             attempts[key] = Attempt(started, running = false, failed = failed, asked)
         }
+        if (!failed) {
+            took[key] = Duration.between(started, Instant.now())
+        }
         views.clear()
+        finishing.remove(key)?.complete(Unit)
         val told = result ?: "a build file changed during the sync, so nothing was stored"
         val line = "${build.ifEmpty { "." }}: $told in ${Duration.between(started, Instant.now()).toSeconds()} s"
         log("sync of $root $line")

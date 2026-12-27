@@ -6,6 +6,7 @@ import com.toasttab.entangler.workspace.Tool
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
@@ -131,6 +132,25 @@ class WiringsTest {
         assertThat(synced.home.logs.resolve("sync.log").readText()).contains("> Not allowed here")
         synced.main.resolve("app/build.gradle").writeText("// allowed\n")
         assertThat(wirings.failure(synced.worktree, source)).isNull()
+    }
+
+    @Test
+    fun `waits for the file's build to finish syncing and returns immediately if no sync is running`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        val source = "app/src/main/kotlin/A.kt"
+        wirings.sync(synced.worktree)
+        assertThat(wirings.settle(synced.worktree, source, Duration.ofSeconds(20))).isFalse()
+
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN.replace("echo run", "sleep 0.3; echo run"))
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        wirings.need(synced.worktree, source)
+
+        assertThat(wirings.syncing(synced.worktree, source)).isNotNull()
+        assertThat(wirings.settle(synced.worktree, source, Duration.ofSeconds(20))).isTrue()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(wirings.of(synced.worktree).outdated(source, "app")).isEmpty()
+        assertThat(wirings.syncing(synced.worktree, source)).isNull()
     }
 
     @Test

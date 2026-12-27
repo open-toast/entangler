@@ -2,6 +2,7 @@ package com.toasttab.entangler.session
 
 import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.UNFORMATTED
+import com.toasttab.entangler.workspace.Wirings
 import java.nio.file.Path
 
 internal data class Told(
@@ -32,6 +33,13 @@ internal class Wording(
             findings,
             later
         )
+
+    fun syncing(tasks: List<String>, syncing: Wirings.Syncing, files: List<Path>): String {
+        val usual = syncing.usual?.let { "That took ${it.toSeconds()} s the last time and has" } ?: "It has"
+        return "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, nothing can " +
+            "be said of what ${tasks.joinToString(", ")} would find. $usual run for ${syncing.elapsed.toSeconds()} s. This waits for it " +
+            "and then says in seconds what those tasks would: $command check ${files.joinToString(" ") { word(it.toString()) }}\n"
+    }
 
     fun unconfigured(said: String): String =
         "entangler: Gradle cannot configure this build as the checkout is now, so no Gradle task will run and the analyzers here read " +

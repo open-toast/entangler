@@ -26,6 +26,7 @@ internal class Check(
         val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
         val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
         wirings.need(worktree, relPath)
+        wirings.settle(worktree, relPath, LIMIT)
         val analyses = scheduler.submit(Target(worktree, relPath, content))
         return buildString {
             append(relPath).append('\n')

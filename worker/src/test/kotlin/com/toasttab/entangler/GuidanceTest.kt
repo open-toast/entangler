@@ -27,6 +27,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
@@ -671,13 +672,23 @@ class GuidanceTest {
     }
 
     @Test
-    fun `skips Gradle advice when a build script has changed since sync`() {
+    fun `returns the command to wait for sync when asked for Gradle tasks during a build script sync`() {
         sync()
         branchFromHere()
         synced.main.resolve("app/src/C.kt").writeText(CLEAN)
         synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
+        go.deleteExisting()
 
-        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
+        val advised = said(hook("PreToolUse", GRADLE))
+
+        assertThat(advised).contains("nothing can be said of what detekt would find")
+        assertThat(advised).containsMatch("That took \\d+ s the last time and has run for \\d+ s\\.")
+        assertThat(
+            advised
+        ).contains("${home.launcher} check ${synced.main.resolve("app/build.gradle")} ${synced.main.resolve("app/src/C.kt")}\n")
+        letSync()
+        await { wirings.syncing(synced.worktree, "app/src/C.kt") == null }
+        assertThat(hook("PreToolUse", GRADLE)).contains("found no problems")
     }
 
     @Test
