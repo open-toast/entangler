@@ -145,6 +145,16 @@ class LauncherTest {
     }
 
     @Test
+    fun `shows help without syncing, checking or formatting when an option replaces a file`() {
+        listen()
+
+        run("", "sync", "--help")
+        run("", "check", "-h", "One.kt")
+
+        assertThat(commands).containsExactly(listOf("help"), listOf("help")).inOrder()
+    }
+
+    @Test
     fun `sync uses the current directory or a path relative to it`() {
         listen()
 

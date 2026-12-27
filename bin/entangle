@@ -137,6 +137,10 @@ case "${1:-}" in
         files=""
         for file in "$@"; do
             case "$file" in
+                -*)
+                    ask "CMD help"
+                    exit
+                    ;;
                 /*) ;;
                 *) file="$PWD/$file" ;;
             esac
