@@ -108,13 +108,19 @@ internal class DetektAnalyzer(
     private fun uncompiled(target: Target, classpath: ModuleClasspath): List<DetektSource> {
         val root = target.worktree.root
         val own = root.resolve(target.relPath)
-        return classpath.sources
-            .flatMap { directory ->
+        val beside =
+            classpath.sources.flatMap { directory ->
                 runCatching {
                     Files.find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
                         .use { found -> found.map { it to Files.getLastModifiedTime(it) }.toList() }
                 }.getOrDefault(emptyList())
             }
+        val used =
+            host.differing(target.worktree)
+                .filter { file -> file.endsWith(".kt") && MAIN_SOURCES in file && classpath.uses.any { file.startsWith("$it/") } }
+                .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
+        return (beside + used)
+            .distinctBy { it.first }
             .sortedByDescending { it.second }
             .take(MAX_BESIDE)
             .mapNotNull { (file, _) -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
@@ -163,3 +169,4 @@ internal class DetektAnalyzer(
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24
+private const val MAIN_SOURCES = "/src/main/"

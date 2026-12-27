@@ -43,6 +43,7 @@ internal class ModuleClasspath(
     val stamp: String,
     val sources: List<Path>,
     val compiled: Long,
+    val uses: List<String>,
     val modeled: Boolean,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
@@ -298,6 +299,7 @@ internal class ModuleModels(
             stamp,
             visible.map(worktree.root.resolve(module)::resolve),
             compiled,
+            (known + added).toList(),
             beyond == null,
         )
     }

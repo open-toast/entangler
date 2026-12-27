@@ -1,12 +1,17 @@
 package com.toasttab.entangler.engine
 
 import com.toasttab.entangler.Disk
+import com.toasttab.entangler.FRESH
+import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktree
+import com.toasttab.entangler.workspace.readTreeState
+import java.nio.file.Path
 
 internal class Host(
     val home: Home,
@@ -18,6 +23,11 @@ internal class Host(
     val shadows: Shadows,
     val disk: Disk,
 ) {
+    private val differing = Fresh<Path, List<String>>(FRESH)
+
+    fun differing(worktree: Worktree): List<String> =
+        differing.get(worktree.root) { readTreeState(it)?.present.orEmpty() }
+
     /**
      * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is
      * unavailable.
