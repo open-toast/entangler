@@ -8,7 +8,7 @@ Measured 2026-12-25 on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Cor
 
 ### Hooks as Claude Code sends them
 
-`bench/hooks.py <worktree> --harness claude` plays 24 sessions that each edit one file, and measures the last 12, so that each measured session comes to a module the worker has seen. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
+`bench hooks <worktree> --harness claude` plays 24 sessions that each edit one file, and measures the last 12, so that each measured session comes to a module the worker has seen. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
 
 | Hook | Response time (p50 / p90) | Inside the worker (p50) |
 |---|---|---|
@@ -32,7 +32,7 @@ In a session outside any checkout, where the worker has nothing to do, session s
 
 ### Hooks as Codex sends them
 
-`bench/hooks.py <worktree> --harness codex` plays the same sessions as Codex sends them: session start through a login shell, everything else over one MCP connection that stays open. Codex has no read hook. It tells the worker of shell commands and patches only, so the worker looks through the checkout at every stop.
+`bench hooks <worktree> --harness codex` plays the same sessions as Codex sends them: session start through a login shell, everything else over one MCP connection that stays open. Codex has no read hook. It tells the worker of shell commands and patches only, so the worker looks through the checkout at every stop.
 
 | Hook | Response time (p50 / p90) | Inside the worker (p50) |
 |---|---|---|
@@ -49,7 +49,7 @@ With nothing to do, session start took 141.3 ms and an MCP hook 0.8 to 2.2 ms.
 
 ### Analyzers by kind of file
 
-`bench/analyzers.py --warm-up 2` sends content the worker has not seen. A file's first check has to load the analyzer or build a compiler session. After two more checks of each file and the worker's own warm-up, each check follows a 2 s pause, because sessions do not send checks back to back: in 226 local transcripts, 99% of edits came more than a second after the previous event. Those are the response times: a file's fourth to ninth checks. The last column is the same after 30 more checks of each file, back to back, which is the default of `bench/analyzers.py`.
+`bench analyzers --warm-up 2` sends content the worker has not seen. A file's first check has to load the analyzer or build a compiler session. After two more checks of each file and the worker's own warm-up, each check follows a 2 s pause, because sessions do not send checks back to back: in 226 local transcripts, 99% of edits came more than a second after the previous event. Those are the response times: a file's fourth to ninth checks. The last column is the same after 30 more checks of each file, back to back, which is the default of `bench analyzers`.
 
 | Project, kind of file | Analyzer | First check | Response time (p50 / p90) | After 30 more checks (p50 / p90) |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ The small project's two Kotlin files have 745 and 399 lines; the large project's
 
 ### Git commands behind the hooks
 
-`bench/git.py <worktree>` runs each command seven times, each after a 0.5 s pause.
+`bench git <worktree>` runs each command seven times, each after a 0.5 s pause. Ten unmeasured runs of `git --version` come first.
 
 | Command, and when the worker runs it | Median | Fastest | Slowest |
 |---|---|---|---|
@@ -94,7 +94,7 @@ From 1 ms samples of the worker on build `18087ae` (`bench/profile.sh`).
 
 ### After a stretch without edits
 
-`bench/idle.py <the 12 files> --gaps 0,1200 --rounds 1 --settle 0 --hooks 10` checks the 12 files, 2 s apart, before and after 20 minutes in which the worker hears only of a shell command, every 10 s.
+`bench idle <the 12 files> --gaps 0,1200 --rounds 1 --settle 0 --hooks 10` checks the 12 files, 2 s apart, before and after 20 minutes in which the worker hears only of a shell command, every 10 s.
 
 | Checks | Spotless (ktlint) | detekt | detekt with type resolution | Android lint | Compiled code held |
 |---|---|---|---|---|---|
@@ -118,7 +118,7 @@ These are earlier builds. Rows named ktlint measured the bridge that Spotless re
 
 Session *i* checks file *i* of a list of twelve of the large project's files, 81 to 596 lines. Checked alone, the ten files took 36, 17, 44, 22, 65, 9, 43, 13, 56 and 21 ms. This was before the heap started at its limit.
 
-Sessions sending their next check as soon as the last one returns (`bench/load.py`):
+Sessions sending their next check as soon as the last one returns (`bench load`):
 
 | Sessions | Checks/s | Wall p50 / p90 / p99 ms | Slowdown against alone, median / worst session | CPU cores | Resident MB |
 |---|---|---|---|---|---|
@@ -131,7 +131,7 @@ Sessions sending their next check as soon as the last one returns (`bench/load.p
 
 `e02949d` matched within run-to-run noise: 28.1, 81.4, 114.0, 156.9, 192.8 and 193.4 checks/s; wall p50 / p90 / p99: 35/37/42, 19/37/42, 28/56/85, 31/83/126, 30/96/139 and 37/119/174 ms.
 
-One file, by analyzer, back to back and after the worker has been idle (`bench/idle.py`):
+One file, by analyzer, back to back and after the worker has been idle (`bench idle`):
 
 | Idle before the check | Wall ms | ktlint | detekt | detekt with type resolution | lint |
 |---|---|---|---|---|---|
@@ -156,7 +156,7 @@ The earlier load runs used 3.0 to 3.2 GB resident memory, a 2 GB heap and 240 to
 
 ### Coverage by source set
 
-`bench/coverage.py` on 120 files per source set in one worktree, before Spotless replaced the ktlint bridge:
+`bench coverage` on 120 files per source set in one worktree, before Spotless replaced the ktlint bridge:
 
 | Source set | Lint | Detekt with type resolution |
 |---|---|---|
@@ -234,7 +234,7 @@ Before dependency jars, new-session medians were detekt with type resolution 130
 
 Across 60 modules, classpaths had a median about 280 jar roots and 300 dependency class directories, with up to about 1,500 directories. Up-to-date build jars existed for nearly all Android jars and all JVM jars.
 
-One thread, 60 files from 60 modules, 12 cached sessions, 45 s after a 75 s warm-up, fresh worker per row (`cycle.py`):
+One thread, 60 files from 60 modules, 12 cached sessions, 45 s after a 75 s warm-up, fresh worker per row (`bench cycle`):
 
 | Dependency roots | Checks in 45 s | Wall p50 | Detekt with type resolution median | Lint median | Files whose median exceeded 400 ms |
 |---|---|---|---|---|---|
@@ -305,7 +305,7 @@ Earlier build, ten sessions:
 The detailed tables below are from the build before that one.
 
 ```sh
-bench/rules.py <worktree> [--sessions 10] [--seconds 30] [--rows 20]
+bench rules <worktree> [--sessions 10] [--seconds 30] [--rows 20]
 ```
 
 The worker is profiled with JFR at one sample a millisecond. A sample belongs to the first rule on its stack, so a rule is charged for what it calls, including type resolution that it is the first to ask for. Milliseconds per check are the rule's share of samples times the analyzer's median.
@@ -490,7 +490,7 @@ Alternating fresh workers on `911cd61` and `d5041d6` gave equal paced latency: 5
 | Stream an event to the socket without retaining it | Reduce launcher work | 32 ms on sh, 17 ms on dash; dropped because events are lost while the worker is down | |
 | One socket per harness, making a command hook one `nc` | Reduce process starts | About 26 ms warm; not adopted because it adds sockets and changes hooks that Codex users must trust again | |
 
-Earlier paced workload: 0.5 to 1.5 s between checks (`bench/load.py --think-ms 1000`), with and without the removed `ENTANGLER_KEEP_WARM_SECONDS=30` setting:
+Earlier paced workload: 0.5 to 1.5 s between checks (`bench load --think-ms 1000`), with and without the removed `ENTANGLER_KEEP_WARM_SECONDS=30` setting:
 
 | Sessions | Wall p50 / p90 / p99 ms | With one thread kept busy | CPU cores, default and kept busy |
 |---|---|---|---|
@@ -519,29 +519,44 @@ The large project's `lint.xml` ignores one regular expression under `all`. Lint 
 
 ## Tools
 
-Most scripts send content over the worker's socket without editing files. `hooks.py` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `var/tmp/`.
+The `bench` module holds the commands. Run one through Gradle:
 
-| Script | Answers |
+```sh
+./gradlew -q :bench:run --args="git <worktree>"
+```
+
+Or install the program once and run it from anywhere in the checkout, on JDK 21 or later:
+
+```sh
+./gradlew :bench:installDist
+bench/build/install/bench/bin/bench git <worktree>
+```
+
+In this record `bench` is that program, and `--help` on a command describes it. `profile.sh` and `jvm.sh` run the installed program.
+
+Most commands send content over the worker's socket without editing files. `bench hooks` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `var/tmp/`.
+
+| Command | Answers |
 |---|---|
-| `client.py` | Shared socket requests, analyzer discovery and process measurements |
-| `cycle.py <worktree>` | Steady analysis and per-analyzer timing; rotating through the module list builds new compiler sessions |
-| `hooks.py <worktree> [--harness claude\|codex] [--skip N]` | Hook wall time and time inside the worker; [procedure](#hooks-as-claude-code-sends-them) |
-| `analyzers.py <file>... [--label NAME] [--warm-up N]` | First-check and paused analyzer times; [procedure](#analyzers-by-kind-of-file) |
-| `load.py <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
-| `burst.py <worktree> <probe file> <module file>...` | Simultaneous checks, with file paths relative to the worktree: module completion, analyzer times, a probe elsewhere and agreement with checks alone |
-| `idle.py <file>... [--hooks S]` | What checks cost after the worker has been idle, or has only heard of shell commands every S seconds, and how much compiled code the JVM still holds |
-| `consistency.py <worktree>` | Whether analyses running at once give the same findings as each alone |
-| `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>"...` | `load.py` under different JVM settings |
-| `threads.py` | Cores in use per kind of thread, from a native sample |
-| `rules.py <worktree>` | Estimated cost of lint detectors, detekt rules and Spotless's ktlint rules from sampled stacks while sessions check files |
-| `coverage.py <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED or FAILED, with reasons |
-| `git.py <worktree>` | What the git commands behind a hook cost in a worktree |
-| `profile.sh`, `jfr_tree.py`, `jfr_owners.py` | JFR call trees per analyzer, and time by the code that owns it |
-| `profile.sh lock-start`, `locks.py` | Time threads spend blocked, by the code that was waiting |
-| `jfr_samples.py` | Shared parser for `jfr_tree.py`, `jfr_owners.py` and `locks.py` |
+| `bench cycle <worktree>` | Steady analysis and per-analyzer timing; rotating through the module list builds new compiler sessions |
+| `bench hooks <worktree> [--harness claude\|codex] [--skip N]` | Hook wall time and time inside the worker; [procedure](#hooks-as-claude-code-sends-them) |
+| `bench analyzers <file>... [--label NAME] [--warm-up N]` | First-check and paused analyzer times; [procedure](#analyzers-by-kind-of-file) |
+| `bench load <worktree>` | Throughput, latency, slowdown against alone, CPU and memory for 1 to 10 sessions, back to back or with `--think-ms` |
+| `bench burst <worktree> <probe file> <module file>...` | Simultaneous checks, with file paths relative to the worktree: module completion, analyzer times, a probe elsewhere and agreement with checks alone |
+| `bench idle <file>... [--hooks S]` | What checks cost after the worker has been idle, or has only heard of shell commands every S seconds, and how much compiled code the JVM still holds |
+| `bench consistency <worktree>` | Whether analyses running at once give the same findings as each alone |
+| `jvm.sh <worktree> <sessions> <seconds> <think ms> "<label>;<JVM options>"...` | `bench load` under different JVM settings |
+| `bench threads` | Cores in use per kind of thread, from a native sample |
+| `bench rules <worktree>` | Estimated cost of lint detectors, detekt rules and Spotless's ktlint rules from sampled stacks while sessions check files |
+| `bench coverage <worktree>` | How each analyzer fares on a sample of files from every source set: OK, DEGRADED, SKIPPED or FAILED, with reasons |
+| `bench git <worktree>` | What the git commands behind a hook cost in a worktree |
+| `profile.sh`, `bench jfr-tree`, `bench jfr-owners` | JFR call trees per analyzer, and time by the code that owns it |
+| `profile.sh lock-start`, `bench locks` | Time threads spend blocked, by the code that was waiting |
 | `Holders.java` | What keeps instances of a class alive, from a heap dump |
-| `Cores.java`, `Ramp.java`, `pulse.py` | The machine alone: per-thread speed with N threads busy, and speed after idle |
+| `Cores.java`, `Ramp.java`, `bench pulse` | The machine alone: per-thread speed with N threads busy, and speed after idle |
 | `./gradlew :worker:benchmark` | JMH: baseline slices, file facts, short-lived caches, version catalogs and hook parsing |
+
+Each command is a file of its own under `bench/src`. They share `Client.kt`, which holds the socket requests, analyzer discovery and process measurements, `JfrSamples.kt`, which reads `jfr print` listings, and `Statistics.kt`, which holds the percentiles and number formats. Every command reaches the worker and other processes through the functions its `Client` is given, so the tests need no worker.
 
 ## Environment
 
