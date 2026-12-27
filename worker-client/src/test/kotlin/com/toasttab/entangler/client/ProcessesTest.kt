@@ -1,4 +1,4 @@
-package com.toasttab.entangler.regression
+package com.toasttab.entangler.client
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
@@ -53,6 +53,34 @@ class ProcessesTest {
     }
 
     @Test
+    fun `a command reads the supplied input and then sees EOF`() {
+        assertThat(run(sh("cat; echo done"), input = "one\ntwo é\n").output).isEqualTo("one\ntwo é\ndone\n")
+        assertThat(run(sh("wc -c"), input = "é").output.trim()).isEqualTo("2")
+    }
+
+    @Test
+    fun `a streaming echo command returns all input even when it exceeds pipe capacity`() {
+        val input = "line of input\n".repeat(50000)
+
+        assertThat(run(listOf("cat"), input = input)).isEqualTo(Ran(0, input, ""))
+    }
+
+    @Test
+    fun `a command can exit without reading its input`() {
+        val input = "x".repeat(1_000_000)
+
+        assertThat(run(sh("echo done"), input = input)).isEqualTo(Ran(0, "done\n", ""))
+        assertThat(run(sh("head -c 3; exit 4"), input = input)).isEqualTo(Ran(4, "xxx", ""))
+    }
+
+    @Test
+    fun `runs a command with stdin in the specified directory on time`() {
+        val directory = Files.createTempDirectory("processes").toRealPath()
+
+        assertThat(run(sh("cat; pwd"), directory, Duration.ofMinutes(1), "in ").output).isEqualTo("in $directory\n")
+    }
+
+    @Test
     fun `reads all of stdout and stderr even when both exceed pipe capacity`() {
         val ran = run(sh("head -c 300000 /dev/zero | tr '\\0' o; head -c 300000 /dev/zero | tr '\\0' e >&2"))
 
@@ -71,6 +99,40 @@ class ProcessesTest {
 
         assertThat(thrown).hasMessageThat().isEqualTo("/bin/sh did not end within PT0.2S")
         assertThat(childrenLeft(Duration.ofSeconds(30))).isEmpty()
+    }
+
+    @Test
+    fun `a custom environment replaces the inherited environment`() {
+        assertThat(run(sh("echo \"\$GREETING:\$HOME\""), environment = mapOf("GREETING" to "hello")).output).isEqualTo("hello:\n")
+        assertThat(run(sh("echo \"\$HOME\"")).output.trim()).isEqualTo(System.getenv("HOME"))
+    }
+
+    @Test
+    fun `merging preserves stdout and stderr order and leaves stderr empty`() {
+        assertThat(run(sh("echo one; echo two >&2; echo three; exit 3"), merged = true)).isEqualTo(Ran(3, "one\ntwo\nthree\n", ""))
+    }
+
+    @Test
+    fun `merged output returns without waiting for a background process`() {
+        val began = Instant.now()
+
+        val ran = run(sh("sleep 20 & echo started"), merged = true)
+
+        assertThat(ran).isEqualTo(Ran(0, "started\n", ""))
+        assertThat(Duration.between(began, Instant.now())).isLessThan(Duration.ofSeconds(15))
+    }
+
+    @Test
+    fun `a timeout preserves the merged output written so far`() {
+        val thrown = assertThrows<TimedOut> { run(sh("echo started; exec sleep 600"), limit = Duration.ofMillis(500), merged = true) }
+
+        assertThat(thrown.output).isEqualTo("started\n")
+        assertThat(thrown).hasMessageThat().isEqualTo("/bin/sh did not end within PT0.5S")
+    }
+
+    @Test
+    fun `a timeout discards output when stdout and stderr are separate`() {
+        assertThat(assertThrows<TimedOut> { run(sh("exec sleep 600"), limit = Duration.ofMillis(200)) }.output).isEmpty()
     }
 
     @Test

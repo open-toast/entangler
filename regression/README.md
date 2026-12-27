@@ -60,4 +60,4 @@ The first three comparisons cover every Kotlin file in the scratch module's main
 | `CheckOutput.kt`, `GradleReports.kt` | What `check` printed and what Gradle's detekt and lint reports hold |
 | `Checks.kt` | The `ok` and `FAIL` lines and the exit status |
 
-The worker's socket, launcher and event log, the process runner and the JSON accessors are in the `worker-client` module, which the `bench` module uses as well.
+The worker's socket, launcher and event log, the process runner, the JSON accessors and the tree copy are in the `worker-client` module, which the `bench` and `evals` modules use as well.

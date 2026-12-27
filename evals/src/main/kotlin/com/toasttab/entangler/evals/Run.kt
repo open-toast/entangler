@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.varargValues
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
+import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.androidSdk
 import com.toasttab.entangler.client.copyTree
 import com.toasttab.entangler.client.deleteTree
@@ -135,7 +136,7 @@ internal class Run(
 }
 
 internal fun hookEvents(places: Places, events: List<Timed>): List<JsonObject> =
-    sessionOf(events.map { it.event })?.let { places.installed.eventsOf(it) }.orEmpty()
+    sessionOf(events.map { it.event })?.let { Worker(places.installed).eventsOf(it) }.orEmpty()
 
 internal fun template(machine: Machine, places: Places) {
     val template = places.template
@@ -147,7 +148,7 @@ internal fun template(machine: Machine, places: Places) {
         throw refusal("the to-do app is an Android app: set ANDROID_HOME to an Android SDK")
     }
     deleteTree(template)
-    copyTree(places.checkout.fixture, template, UNCOPIED)
+    copyTree(places.fixture, template, UNCOPIED)
     template.resolve("local.properties").writeText("sdk.dir=$sdk\n")
     git(machine, template, "init", "--quiet", "--initial-branch", "main")
     git(machine, template, "add", "--all")

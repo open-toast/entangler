@@ -1,20 +1,18 @@
 package com.toasttab.entangler.evals
 
 import com.toasttab.entangler.client.Ran
+import com.toasttab.entangler.client.TimedOut
 import com.toasttab.entangler.client.objects
 import com.toasttab.entangler.client.run
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.lang.management.ManagementFactory
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.io.path.deleteIfExists
-import kotlin.io.path.readText
 
 internal data class Outcome(
     val code: Int,
@@ -87,20 +85,11 @@ internal object Host : Machine {
 
     override fun timed(command: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Outcome {
         val started = Instant.now()
-        val output = Files.createTempFile("evals", ".out")
-        try {
-            val process = builder(
-                command,
-                directory,
-                environment
-            ).redirectInput(NOTHING).redirectErrorStream(true).redirectOutput(output.toFile()).start()
-            val ended = process.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)
-            if (!ended) {
-                process.destroyForcibly()
-            }
-            return Outcome(if (ended) process.exitValue() else TIMED_OUT, output.readText(), since(started))
-        } finally {
-            output.deleteIfExists()
+        return try {
+            val ran = run(command, directory, limit, environment = environment, merged = true)
+            Outcome(ran.status, ran.output, since(started))
+        } catch (ended: TimedOut) {
+            Outcome(TIMED_OUT, ended.output, since(started))
         }
     }
 

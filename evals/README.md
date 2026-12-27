@@ -79,6 +79,7 @@ Results go to `evals/var/results.jsonl`, one line a session, and each session's 
 | `Sessions.kt`, `Usage.kt` | A session's home and command line, and its tokens, cost and shell commands from what the harness printed |
 | `Machine.kt` | The clock, the load and every process the commands start, which tests replace |
 | `Rows.kt`, `Format.kt`, `Places.kt` | Results files, number formats and tables, and where the checkout's files are |
+| `Machine.kt` aside, the process runner, the worker's event log and the tree copy | In the [worker-client](../worker-client/README.md) module |
 | `Project*.kt`, `Homes.kt`, `Steps.kt`, `Stop.kt`, `Watch.kt`, `Listing.kt` | The [project](project/README.md) commands |
 
 A Codex session in the `on` arm copies the trust that the named home already records for entangler's hooks into the session's own home, because Codex runs no hook it was not told to trust.

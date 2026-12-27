@@ -1,6 +1,8 @@
 package com.toasttab.entangler.regression
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.client.child
+import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
