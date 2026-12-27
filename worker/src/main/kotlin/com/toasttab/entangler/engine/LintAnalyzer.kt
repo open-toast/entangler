@@ -72,8 +72,9 @@ internal class LintAnalyzer(
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
         val toolClasspath = disk.jars(tool) + listOf(bridge)
         val toolStamp = disk.stamp(listOf(tool, bridge))
-        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, checks, baseline, classpath)
-        val settings = checks + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
+        val loaded = checks + classpath.checks
+        val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath)
+        val settings = loaded + listOf(config, baseline) + directoryConfigs(target).map { worktree.root.resolve(it) }
         val fingerprint = listOf(toolStamp, disk.identity(settings), classpath.identity).joinToString("#")
         return Plan.Run(fingerprint, "$id:${classpath.identity}", "$id:${classpath.origin}") { analyze(inputs) }
     }

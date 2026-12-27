@@ -45,6 +45,7 @@ internal class ModuleClasspath(
     val compiled: Long,
     val uses: List<String>,
     val modeled: Boolean,
+    val checks: List<Path>,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
@@ -71,6 +72,7 @@ internal class ModuleModels(
         val android: Boolean,
         val boot: List<Path>,
         val libraries: List<Library>,
+        val checks: List<Path>,
         val compileTarget: String,
         val manifest: ManifestFacts?,
         val lint: LintOptions,
@@ -206,12 +208,13 @@ internal class ModuleModels(
         val options = moduleElement.children("lintOptions").firstOrNull()
         val variantElement = parseXml(directory.resolve("$variant.xml"))
         val android = moduleElement.getAttribute("type") != "JAVA_LIBRARY"
+        val described = parseXml(directory.resolve("$variant-artifact-libraries.xml")).children("library")
         return Model(
             place = place,
             android = android,
             boot = moduleElement.getAttribute("bootClassPath").split(':').filter { it.isNotEmpty() }.map(Path::of),
             libraries =
-            parseXml(directory.resolve("$variant-artifact-libraries.xml")).children("library").filter {
+            described.filter {
                 it.getAttribute("name") in
                     compileNames
             }.mapNotNull { library ->
@@ -223,6 +226,12 @@ internal class ModuleModels(
                     else -> null
                 }
             },
+            checks =
+            described.mapNotNull { library ->
+                val folder = library.getAttribute("folder")
+                val jar = library.getAttribute("lintJar")
+                if (folder.isEmpty() || jar.isEmpty()) null else Path.of(folder).resolve(jar).takeIf { it.exists() }
+            }.distinct(),
             compileTarget = moduleElement.getAttribute("compileTarget"),
             manifest =
             if (android) {
@@ -266,11 +275,13 @@ internal class ModuleModels(
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val libraries = wiring(worktree).at(module)?.lint?.libraries.orEmpty()
         val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
-        val (projects, jars) = synced.partition { it.startsWith(PROJECT) }
+        val (projects, files) = synced.partition { it.startsWith(PROJECT) }
+        val (shipped, jars) = files.partition { it.startsWith(LINT_CHECKS) }
+        val checks = (model.checks + shipped.map { Path.of(it.removePrefix(LINT_CHECKS)) }.filter { it.exists() }).distinct()
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
         val added = projects.map { it.removePrefix(PROJECT).trim(':').replace(':', '/') }.filter { it !in known && it != module }.distinct()
         val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + jars.map(Path::of).filter { it.exists() }
-        val stamp = "${place.stamp}|$written|${newer.hashCode()}|${beyond?.directory}"
+        val stamp = "${place.stamp}|$written|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}"
         val main =
             wiring(worktree).at(module)?.lint?.models.orEmpty().firstNotNullOfOrNull { location ->
                 coverage(place.root.resolve(location))?.main?.takeIf { it.isNotEmpty() }
@@ -301,6 +312,7 @@ internal class ModuleModels(
             compiled,
             (known + added).toList(),
             beyond == null,
+            checks,
         )
     }
 
@@ -381,6 +393,7 @@ internal class ModuleModels(
 }
 
 private const val PROJECT = "project:"
+private const val LINT_CHECKS = "lint:"
 private const val MAIN = "src/main"
 private const val UNIT_TEST = "UnitTest"
 private const val JVM_MAIN = "main"

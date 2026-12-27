@@ -8,11 +8,27 @@ import com.android.build.gradle.internal.lint.AndroidLintTextOutputTask
 import com.android.build.gradle.internal.lint.LintModelWriterTask
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.Project
+import org.gradle.api.artifacts.transform.InputArtifact
+import org.gradle.api.artifacts.transform.TransformAction
+import org.gradle.api.artifacts.transform.TransformOutputs
+import org.gradle.api.artifacts.transform.TransformParameters
+import org.gradle.api.attributes.Attribute
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
 import org.junit.jupiter.api.Test
 
 internal class Android(
     val lint: LintSettings
 )
+
+internal abstract class ShippedChecks : TransformAction<TransformParameters.None> {
+    @get:InputArtifact
+    abstract val library: Provider<FileSystemLocation>
+
+    override fun transform(outputs: TransformOutputs) {
+        outputs.file(library.get().asFile)
+    }
+}
 
 internal class LintSettings(
     val lintConfig: Any?,
@@ -101,6 +117,25 @@ class LintTest {
         checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
 
         assertThat(checkout.reported().at("lint")["libraries"]).isEqualTo(mapOf("screenshotTest" to listOf("project::beside")))
+    }
+
+    @Test
+    fun `reports lint checks bundled in Android libraries alongside compile dependencies`() {
+        androidLint(project)
+        project.extensions.add("android", Android(LintSettings(null, null)))
+        val jar = checkout.file("repository/lib/added/1/added-1.jar").path
+        checkout.file("repository/lib/added/1/added-1.pom", POM)
+        project.repositories.maven { it.url = checkout.file("repository/marker").parentFile.toURI() }
+        val type = Attribute.of("artifactType", String::class.java)
+        project.dependencies.registerTransform(ShippedChecks::class.java) {
+            it.from.attribute(type, "jar")
+            it.to.attribute(type, "android-lint")
+        }
+        project.configurations.create("debugScreenshotTestCompileClasspath")
+        project.dependencies.add("debugScreenshotTestCompileClasspath", "lib:added:1")
+        checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
+
+        assertThat(checkout.reported().at("lint")["libraries"]).isEqualTo(mapOf("screenshotTest" to listOf("lint:$jar")))
     }
 
     @Test

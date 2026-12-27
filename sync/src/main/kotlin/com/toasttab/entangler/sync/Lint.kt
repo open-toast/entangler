@@ -95,7 +95,17 @@ private fun ProjectReader.libraries(usual: List<String>, directories: List<Strin
                             view.componentFilter { it is ModuleComponentIdentifier }
                             view.attributes { it.attribute(ARTIFACT_TYPE, type) }
                         }.files.files.map { it.path }
-                    projects + jars
+                    val checks =
+                        if (android) {
+                            configuration.incoming.artifactView { view ->
+                                view.isLenient = true
+                                view.componentFilter { it is ModuleComponentIdentifier }
+                                view.attributes { it.attribute(ARTIFACT_TYPE, "android-lint") }
+                            }.files.files.map { "lint:${it.path}" }
+                        } else {
+                            emptyList()
+                        }
+                    projects + jars + checks
                 } catch (_: Exception) {
                     null
                 }

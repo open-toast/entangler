@@ -36,7 +36,10 @@ private class Checkout(
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root))
     val added: Path = file("external/added.jar", COMPILED)
-    val model = MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
+    val shipped: Path = file("external/later/lint.jar", COMPILED)
+    val model =
+        MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
+            .replace("SHIPPED", shipped.toString())
     val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }, { emptyMap() }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run) { wiring }
@@ -69,6 +72,8 @@ private class Checkout(
               <library name=":@@:plain::debug" project=":plain"/>
               <library name="external" jars="$external"/>
               <library name="unused" jars="${root.resolve("external/unused.jar")}"/>
+              <library name="ships checks" folder="${root.resolve("external/ships")}" lintJar="lint.jar"/>
+              <library name="ships none" folder="${root.resolve("external/plain")}" lintJar="lint.jar"/>
             </libraries>"""
         )
         model.resolve("debug.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36">$variant</variant>""")
@@ -114,6 +119,19 @@ class ModuleModelsTest {
         assertThat(checkout.entries().take(2)).containsExactly("extra/build/libs/extra.jar", "external/added.jar").inOrder()
         assertThat(checkout.entries()).containsAtLeast("external/external.jar", "app/build/classes")
         assertThat(checkout.entries().none { it.endsWith("missing.jar") }).isTrue()
+    }
+
+    @Test
+    fun `includes existing lint checks from the model and checks found by sync since then`() {
+        val modeled = Checkout()
+        modeled.file("external/ships/lint.jar", COMPILED)
+        val synced = Checkout(""""libraries": {"main": ["lint:SHIPPED", "lint:/gone/lint.jar"], "test": []}, """)
+        synced.file("external/ships/lint.jar", COMPILED)
+
+        assertThat(modeled.find().checks.map { modeled.root.relativize(it).toString() }).containsExactly("external/ships/lint.jar")
+        assertThat(synced.find().checks.map { synced.root.relativize(it).toString() })
+            .containsExactly("external/ships/lint.jar", "external/later/lint.jar").inOrder()
+        assertThat(synced.entries().none { it.endsWith("lint.jar") }).isTrue()
     }
 
     @Test
