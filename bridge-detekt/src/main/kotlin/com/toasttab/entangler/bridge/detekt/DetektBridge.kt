@@ -123,7 +123,7 @@ class DetektBridge :
 
     private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>): List<Issue> {
         PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
-            errors += error(it, it.errorDescription)
+            errors += error(it, it.errorDescription, CompileError.SYNTAX)
             return emptyList()
         }
         try {
@@ -131,7 +131,7 @@ class DetektBridge :
                 target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
                     it.severity == KaSeverity.ERROR &&
                         it.factoryName !in ONE_FILE_ERRORS
-                }.forEach { errors += error(it.psi, it.defaultMessage) }
+                }.forEach { errors += error(it.psi, it.defaultMessage, it.factoryName) }
                 if (errors.isEmpty()) setup.run(target) else emptyList()
             }
         } finally {
@@ -139,9 +139,9 @@ class DetektBridge :
         }
     }
 
-    private fun error(element: PsiElement, message: String): CompileError {
+    private fun error(element: PsiElement, message: String, kind: String): CompileError {
         val start = getLineAndColumnRangeInPsiFile(element.containingFile, element.textRange).start
-        return CompileError(start.line, start.column, message)
+        return CompileError(start.line, start.column, message, kind)
     }
 
     private fun create(request: DetektRequest): Setup {

@@ -133,7 +133,7 @@ internal class Scheduler(
                 attempt { onError("${analyzer.id} on ${target.relPath}", failure) }
                 Verdict(Outcome.FAILED, emptyList(), failure.toString().take(300))
             }
-        return Analysis(verdict.outcome, verdict.findings, verdict.note, monotonic() - started, false, verdict.cold)
+        return Analysis(verdict.outcome, verdict.findings, verdict.note, monotonic() - started, false, verdict.cold, verdict.errors)
     }
 
     /** If [block] throws past this point, the scheduler can wait forever for the run's thread to mark it finished. */

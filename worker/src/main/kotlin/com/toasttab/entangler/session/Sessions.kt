@@ -59,6 +59,9 @@ internal class Snapshot(
 
     fun introduced(analyzer: String, baseline: Snapshot?, deadline: Duration, alone: Boolean): Reading {
         val now = reading(analyzer, deadline)
+        if (analyzer == TYPED && now is Reading.Unreliable) {
+            return uncompiled(baseline, deadline) ?: now
+        }
         if (now !is Reading.Findings || (!alone && analyzer in ACROSS_FILES)) {
             return now
         }
@@ -68,6 +71,15 @@ internal class Snapshot(
             is Reading.Findings -> Reading.Findings(introduced(now.list, content, before.list, baseline?.content))
         }
     }
+}
+
+private fun Snapshot.uncompiled(baseline: Snapshot?, deadline: Duration): Reading? {
+    val errors = analyses[TYPED]?.getNow(null)?.errors.orEmpty()
+    if (errors.isEmpty()) {
+        return null
+    }
+    val before = baseline?.let { await(it.analyses[TYPED] ?: return null, deadline) ?: return Reading.Pending }
+    return if (baseline == null || before?.outcome == Outcome.OK) Reading.Findings(errors) else null
 }
 
 internal class FileState(

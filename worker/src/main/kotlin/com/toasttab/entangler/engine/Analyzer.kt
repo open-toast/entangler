@@ -27,10 +27,11 @@ internal class Analysis(
     val note: String?,
     val took: Duration,
     val cached: Boolean,
-    val cold: Boolean = false
+    val cold: Boolean = false,
+    val errors: List<Finding> = emptyList()
 ) {
     fun asCached(): Analysis =
-        Analysis(outcome, findings, note, took, true)
+        Analysis(outcome, findings, note, took, true, errors = errors)
 }
 
 internal class Target(
@@ -76,5 +77,6 @@ internal class Verdict(
     val outcome: Outcome,
     val findings: List<Finding>,
     val note: String? = null,
-    val cold: Boolean = false
+    val cold: Boolean = false,
+    val errors: List<Finding> = emptyList()
 )
