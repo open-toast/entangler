@@ -6,6 +6,7 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.antRegex
 import com.toasttab.entangler.workspace.composeDetektVersion
+import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.lintVersion
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -287,6 +288,19 @@ class WiringTest {
         ).isNull()
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "gradle/publishing.gradle"))).isEqualTo("gradle/publishing.gradle")
         assertThat(tasks.alsoReads(setOf("lint"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
+    }
+
+    @Test
+    fun `lint also reads resources except values files in a source set`() {
+        val tasks = Synced().wiring.tasks
+        val values =
+            listOf("app/src/main/res/values/strings.xml", "app/src/debug/res/values-fr-rCA/strings.xml", "src/main/res/values/dimens.xml")
+
+        assertThat(tasks.alsoReads(setOf("lint"), values)).isNull()
+        assertThat(values.all(::isSource)).isTrue()
+        assertThat(tasks.alsoReads(setOf("lint"), values + "app/src/main/res/layout/a.xml")).isEqualTo("app/src/main/res/layout/a.xml")
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/values/strings.xml"))).isEqualTo("app/values/strings.xml")
+        assertThat(isSource("app/src/main/res/layout/a.xml")).isFalse()
     }
 
     @Test

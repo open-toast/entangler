@@ -37,7 +37,10 @@ internal class Survey(
 }
 
 internal fun isSource(relPath: String): Boolean =
-    SOURCE_SUFFIXES.any(relPath::endsWith)
+    SOURCE_SUFFIXES.any(relPath::endsWith) || isValues(relPath)
+
+internal fun isValues(relPath: String): Boolean =
+    VALUES_FILE.containsMatchIn(relPath)
 
 internal fun readSource(file: Path): String? =
     runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_FILE_BYTES }?.readText() }.getOrNull()
@@ -236,6 +239,7 @@ private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val MAX_DISCOVERED = 40
 private const val MAX_FILE_BYTES = 1_000_000L
+private val VALUES_FILE = Regex("""(^|/)src/[^/]+/res/values[^/]*/[^/]+\.xml$""")
 private val SOURCE_SUFFIXES = listOf(".kt", ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "

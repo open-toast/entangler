@@ -427,7 +427,8 @@ internal class TaskTable(
         val suffixes = if ("lint" in analyzers) LINT_ALSO_READS else emptyList()
         val others = if (SPOTLESS in analyzers) formatted else emptyList()
         return files.firstOrNull { file ->
-            (suffixes.any(file::endsWith) && file.substringAfterLast('/') !in PROJECT_SCRIPTS) || trees.any { it.covers(file) } ||
+            (suffixes.any(file::endsWith) && file.substringAfterLast('/') !in PROJECT_SCRIPTS && !isValues(file)) ||
+                trees.any { it.covers(file) } ||
                 (!isSource(file) && others.any { it.covers(file) })
         }
     }
