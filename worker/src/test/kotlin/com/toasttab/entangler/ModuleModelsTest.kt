@@ -5,6 +5,7 @@ import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.SourceKind
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
@@ -79,8 +80,10 @@ private class Checkout(
               <library name=":@@:plain::debug" project=":plain"/>
               <library name="external" jars="$external"/>
               <library name="unused" jars="${root.resolve("external/unused.jar")}"/>
-              <library name="ships checks" folder="${root.resolve("external/ships")}" lintJar="lint.jar"/>
+              <library name="ships checks" folder="${root.resolve("external/ships")}" lintJar="lint.jar" externalAnnotations="annotations.zip"/>
               <library name="ships none" folder="${root.resolve("external/plain")}" lintJar="lint.jar"/>
+              <library name="annotated" folder="${root.resolve("external/annotated")}" externalAnnotations="annotations.zip"/>
+              <library name="bare" folder="${root.resolve("external/bare")}" externalAnnotations="annotations.zip"/>
             </libraries>"""
         )
         model.resolve("$of.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36" $more>$variant</variant>""")
@@ -418,6 +421,95 @@ class ModuleModelsTest {
 
         checkout.file("app/build/fixtures/META-INF/app_fixtures.kotlin_module", COMPILED + 9_000)
         assertThat(checkout.find("src/testFixtures")!!.identity).isNotEqualTo(fixtures.identity)
+    }
+
+    @Test
+    fun `uses the source kind from the matching model`() {
+        val checkout = Checkout()
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/>
+               <sourceProvider javaDirectories="src/androidTest/kotlin" androidTest="true"/>
+               <sourceProvider javaDirectories="src/sharedTest/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>""",
+        )
+        checkout.model(
+            "debugTestFixtures",
+            """<testFixturesSourceProviders><sourceProvider javaDirectories="src/testFixtures/kotlin" testFixture="true"/></testFixturesSourceProviders>
+               <artifact classOutputs="build/fixtures" type="TEST_FIXTURES"/>""",
+        )
+
+        val kinds = listOf("main", "test", "androidTest", "sharedTest", "testFixtures").map { checkout.find("src/$it")!!.facts.kind }
+
+        assertThat(kinds)
+            .containsExactly(
+                SourceKind.MAIN,
+                SourceKind.UNIT_TESTS,
+                SourceKind.INSTRUMENTATION_TESTS,
+                SourceKind.UNKNOWN_TEST,
+                SourceKind.TEST_FIXTURES,
+            ).inOrder()
+    }
+
+    @Test
+    fun `includes module and generated resource directories for main sources only`() {
+        val checkout = Checkout()
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin" resDirectories="src/main/res:src/debug/res"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN" generatedResourceFolders="build/generated/res"/>""",
+        )
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" resDirectories="src/test/res" unitTest="true"/>
+               </testSourceProviders><artifact type="UNIT_TEST"/>""",
+        )
+
+        val resources = checkout.find().facts.resources.map { checkout.root.relativize(it).toString() }
+
+        assertThat(resources).containsExactly("app/src/main/res", "app/src/debug/res", "app/build/generated/res").inOrder()
+        assertThat(checkout.find("src/test")!!.facts.resources).isEmpty()
+    }
+
+    @Test
+    fun `lists existing annotation archives from Android libraries on the classpath`() {
+        val checkout = Checkout()
+        val archive = checkout.file("external/annotated/annotations.zip", COMPILED)
+        checkout.file("external/ships/annotations.zip", COMPILED)
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders><artifact classOutputs="build/classes" type="MAIN"/>""",
+            roots = "external,annotated,bare",
+        )
+
+        assertThat(checkout.find().facts.annotations).containsExactly(archive)
+    }
+
+    @Test
+    fun `reports core library desugaring and lists desugared method files only for main sources`() {
+        val plain = Checkout().find().facts
+        val checkout = Checkout()
+        val listed = checkout.file("external/desugared.txt", COMPILED)
+        val gone = checkout.root.resolve("external/gone.txt")
+        checkout.model(
+            "debug",
+            """<buildFeatures coreLibraryDesugaring="true"/>
+               <sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN" desugaredMethodsFiles="$listed:$gone"/>""",
+        )
+        checkout.model(
+            "debugUnitTest",
+            """<buildFeatures coreLibraryDesugaring="true"/>
+               <testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/></testSourceProviders>
+               <artifact type="UNIT_TEST" desugaredMethodsFiles="$listed"/>""",
+        )
+
+        val main = checkout.find().facts
+        val test = checkout.find("src/test")!!.facts
+
+        assertThat(listOf(plain.desugaring, main.desugaring, test.desugaring)).containsExactly(null, "full", "full").inOrder()
+        assertThat(plain.backported).isEmpty()
+        assertThat(main.backported).containsExactly(listed)
+        assertThat(test.backported).isEmpty()
     }
 
     @Test
