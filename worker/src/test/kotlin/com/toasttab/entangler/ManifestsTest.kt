@@ -7,6 +7,8 @@ import com.toasttab.entangler.engine.withFacts
 import com.toasttab.entangler.workspace.LintOptions
 import com.toasttab.entangler.workspace.ManifestFacts
 import com.toasttab.entangler.workspace.ModuleClasspath
+import com.toasttab.entangler.workspace.SourceFacts
+import com.toasttab.entangler.workspace.SourceKind
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -44,7 +46,15 @@ private class Manifests(
 
     fun given(library: Boolean, sources: List<String> = listOf("src/main/AndroidManifest.xml"), android: Boolean = true): LintManifest? {
         val facts = ManifestFacts("com.example.app", "26", "36", built.resolve(MERGED), built, sources)
-        val options = LintOptions(emptyList(), warningsAsErrors = false, checkTestSources = false, severities = emptyMap())
+        val options =
+            LintOptions(
+                emptyList(),
+                warningsAsErrors = false,
+                checkTestSources = false,
+                severities = emptyMap(),
+                ignoreTestSources = false,
+                ignoreTestFixtures = false,
+            )
         val classpath =
             ModuleClasspath(
                 module = "app",
@@ -65,6 +75,7 @@ private class Manifests(
                 checks = emptyList(),
                 variant = "debug",
                 library = library,
+                facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList()),
             )
         return lintManifest(root, classpath, disk, seen)
     }
