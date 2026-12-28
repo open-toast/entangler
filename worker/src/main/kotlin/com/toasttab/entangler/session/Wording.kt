@@ -89,7 +89,7 @@ internal class Wording(
         val reason = if (said.isEmpty()) "" else ": ${said.trimEnd('.')}"
         val run = if (tasks.isEmpty()) "Their Gradle tasks check it." else "These Gradle tasks check it: ${tasks.joinToString(", ")}."
         return "entangler: static analysis could not be completed here for $named$reason. When that is not an error in the " +
-            "change, the classes it names are not built in this checkout, and what the analyzers would find is not known. $run\n"
+            "change, the classes it names have not been built here, and what the analyzers would find is not known. $run\n"
     }
 
     fun unconfigured(said: String): String =

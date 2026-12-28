@@ -81,12 +81,12 @@ class WordingTest {
 
         assertThat(wording.unanalyzed(files, said, listOf("lint", "detektMain"), Path.of("/work"))).isEqualTo(
             "entangler: static analysis could not be completed here for app/A.kt app/B.kt: 2 compiler errors, first at 3:1 " +
-                "Unresolved reference 'x'. When that is not an error in the change, the classes it names are not built in this " +
-                "checkout, and what the analyzers would find is not known. These Gradle tasks check it: lint, detektMain.\n"
+                "Unresolved reference 'x'. When that is not an error in the change, the classes it names have not been built " +
+                "here, and what the analyzers would find is not known. These Gradle tasks check it: lint, detektMain.\n"
         )
         assertThat(wording.unanalyzed(files.take(1), "", emptyList(), null)).isEqualTo(
             "entangler: static analysis could not be completed here for /work/app/A.kt. When that is not an error in the change, " +
-                "the classes it names are not built in this checkout, and what the analyzers would find is not known. Their " +
+                "the classes it names have not been built here, and what the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
         )
     }
