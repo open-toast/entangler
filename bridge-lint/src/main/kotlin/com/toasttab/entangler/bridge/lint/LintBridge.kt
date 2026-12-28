@@ -1,7 +1,9 @@
 package com.toasttab.entangler.bridge.lint
 
+import com.android.ide.common.resources.ResourceRepository
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
+import com.android.tools.lint.checks.DesugaredMethodLookup
 import com.toasttab.entangler.bridge.EventThread
 import com.toasttab.entangler.bridge.Place
 import com.toasttab.entangler.bridge.Places
@@ -57,6 +59,7 @@ class LintBridge :
                         request.checkTestSources,
                         request.everyResource,
                         request.mergedManifest,
+                        Surroundings(request.sourceSet, request.resources.map(::File), request.resourcesStamp, request.backported.map(::File)),
                     )
                 val exit = main.run(request.args.toTypedArray())
                 check(main.served) { "lint did not analyze the in-memory content" }
@@ -78,9 +81,32 @@ class Seat internal constructor(
     @Volatile
     var environment: UastEnvironment? = null
 
+    @Volatile
+    internal var resources: Pair<String, ResourceRepository>? = null
+
+    @Volatile
+    internal var backported: Pair<List<File>, DesugaredMethodLookup>? = null
+
     /** Disposes of the compiler environment if a run left one behind. */
     fun dispose() {
         environment?.dispose()
         environment = null
+        resources = null
+        backported = null
     }
 }
+
+/**
+ * Lint inputs the build supplies for a Kotlin file in addition to its classpath.
+ *
+ * @property sourceSet lint's name for the source set, or an empty string if there's no Kotlin file
+ * @property resources directories where lint looks for the module's resources
+ * @property resourcesStamp identifier for the contents of [resources]
+ * @property backported files listing what the build desugars when core library desugaring is enabled
+ */
+class Surroundings(
+    val sourceSet: String,
+    val resources: List<File>,
+    val resourcesStamp: String,
+    val backported: List<File>,
+)

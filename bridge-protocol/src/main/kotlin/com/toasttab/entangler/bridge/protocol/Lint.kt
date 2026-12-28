@@ -29,6 +29,10 @@ interface LintProtocol {
  * @property checkTestSources whether the build's lint options enable every check on test sources too
  * @property everyResource whether the lint project lists all XML files the module's cross-resource checks read
  * @property mergedManifest whether the lint project lists the merged manifest the build would produce for the module
+ * @property sourceSet lint's name for the kind of source set the Kotlin file belongs to
+ * @property resources directories lint searches for module resources when analyzing a Kotlin file
+ * @property resourcesStamp identifier for the contents of [resources]
+ * @property backported files listing the APIs the build desugars when core library desugaring is enabled
  */
 class LintRequest(
     val args: List<String>,
@@ -41,6 +45,10 @@ class LintRequest(
     val checkTestSources: Boolean,
     val everyResource: Boolean,
     val mergedManifest: Boolean,
+    val sourceSet: String,
+    val resources: List<String>,
+    val resourcesStamp: String,
+    val backported: List<String>,
 )
 
 /** The contents of the file at [path]. */

@@ -1,5 +1,7 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.FRESH
+import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintRequest
 import com.toasttab.entangler.bridge.protocol.LintSource
@@ -12,6 +14,7 @@ import com.toasttab.entangler.workspace.LINT
 import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
+import com.toasttab.entangler.workspace.SourceKind
 import com.toasttab.entangler.workspace.isResource
 import com.toasttab.entangler.workspace.readSource
 import java.nio.file.Path
@@ -41,6 +44,7 @@ internal class LintAnalyzer(
         val beside: List<String>,
         val manifest: LintManifest?,
         val named: List<LintSource>,
+        val resources: String,
     )
 
     private enum class Kind {
@@ -71,6 +75,7 @@ internal class LintAnalyzer(
     private val lintCache = host.home.cache.resolve("lint").createDirectories()
     private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
     private val mergedFrom = ConcurrentHashMap<Path, String>()
+    private val heldResources = Fresh<List<Path>, String>(FRESH)
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
@@ -102,7 +107,11 @@ internal class LintAnalyzer(
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
         val classpaths =
-            if (kind == Kind.KOTLIN) host.classpaths(target) { return it } else listOf(uncompiled(target, owner.dir, groovy) { return it })
+            if (kind == Kind.KOTLIN) {
+                host.classpaths(target) { return it }.filter(::checked).ifEmpty { return Plan.NotApplicable }
+            } else {
+                listOf(uncompiled(target, owner.dir, groovy) { return it })
+            }
         val baseline = lint.baseline?.let { worktree.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { worktree.root.resolve(it) }
         val bridge = host.home.bridges.resolve("bridge-lint.jar")
@@ -115,12 +124,28 @@ internal class LintAnalyzer(
                 val loaded = checks + classpath.checks
                 val manifest = lintManifest(worktree.root, classpath, disk, mergedFrom)
                 val named = if (kind == Kind.KOTLIN) named(target, classpath) else emptyList()
+                val resources = if (kind == Kind.KOTLIN) held(classpath.facts.resources) else ""
                 val inputs =
-                    Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside, manifest, named)
+                    Inputs(
+                        target,
+                        lint.config,
+                        toolClasspath,
+                        toolStamp,
+                        loaded,
+                        baseline,
+                        classpath,
+                        kind,
+                        around,
+                        beside,
+                        manifest,
+                        named,
+                        resources,
+                    )
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) } + manifest?.reads.orEmpty()
                 val read = sha256(named.joinToString("|") { "${it.path}:${sha256(it.content)}" })
-                inputs to listOf(toolStamp, disk.identity(settings), manifest?.unsure.orEmpty(), environment(inputs), read).joinToString("#")
+                val parts = listOf(toolStamp, disk.identity(settings), manifest?.unsure.orEmpty(), environment(inputs), read, resources)
+                inputs to parts.joinToString("#")
             }
         val first = runs.first().first
         val kept = Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}", runs.map { environment(it.first) })
@@ -131,6 +156,23 @@ internal class LintAnalyzer(
         named(target.worktree.root.resolve(target.relPath), target.content, classpath.sources) { host.disk.names(it, ::topLevelNames) }
             .take(MAX_NAMED_SOURCES)
             .mapNotNull { file -> readSource(file)?.let { LintSource(file.toString(), it) } }
+
+    private fun checked(classpath: ModuleClasspath): Boolean =
+        when {
+            classpath.facts.kind == SourceKind.TEST_FIXTURES -> !classpath.lint.ignoreTestFixtures
+            classpath.facts.kind.tests -> !classpath.lint.ignoreTestSources
+            else -> true
+        }
+
+    private fun held(directories: List<Path>): String =
+        heldResources.get(directories) { roots ->
+            val files =
+                roots.flatMapIndexed { index, root ->
+                    entries(root).flatMap { type -> entries(type).map { "$index/${type.name}/${it.name}" to it } }
+                }.sortedBy { it.first }
+            val contents = host.disk.identity(files.map { (_, file) -> file.takeIf { it.name.endsWith(XML) } })
+            sha256(files.joinToString("|") { it.first } + "#" + contents)
+        }
 
     private fun together(verdicts: List<Verdict>): Verdict =
         verdicts.firstOrNull { it.outcome != Outcome.OK }
@@ -251,6 +293,10 @@ internal class LintAnalyzer(
                     checkTestSources = options.checkTestSources,
                     everyResource = inputs.kind == Kind.RESOURCE,
                     mergedManifest = inputs.manifest?.unsure == null,
+                    sourceSet = if (inputs.kind == Kind.KOTLIN) classpath.facts.kind.name else "",
+                    resources = if (inputs.kind == Kind.KOTLIN) classpath.facts.resources.map { it.toString() } else emptyList(),
+                    resourcesStamp = inputs.resources,
+                    backported = classpath.facts.backported.map { it.toString() },
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
             Report(
@@ -295,6 +341,7 @@ internal class LintAnalyzer(
             if (classpath.compileTarget.isNotEmpty()) {
                 append(" compile-sdk-version=\"${escape(classpath.compileTarget)}\"")
             }
+            classpath.facts.desugaring?.let { append(" desugar=\"${escape(it)}\"") }
             if (inputs.kind == Kind.RESOURCE) {
                 (listOf(shadow.file) + beside).forEach { append(">\n<resource file=\"${escape(it.toString())}\"/") }
                 append(">\n")
@@ -311,6 +358,9 @@ internal class LintAnalyzer(
             }
             if (resolved) {
                 classpath.entries.forEach { append("<classpath jar=\"${escape(it.toString())}\"/>\n") }
+            }
+            if (compiled) {
+                classpath.facts.annotations.forEach { append("<annotations file=\"${escape(it.toString())}\"/>\n") }
             }
             inputs.checks.forEach { append("<lint-checks jar=\"${escape(it.toString())}\"/>\n") }
             append("</module>\n</project>\n")

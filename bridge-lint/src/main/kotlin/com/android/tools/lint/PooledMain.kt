@@ -1,14 +1,25 @@
 package com.android.tools.lint
 
+import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.ide.common.resources.ResourceRepository
+import com.android.resources.ResourceType
+import com.android.tools.lint.checks.DesugaredMethodLookup
+import com.android.tools.lint.checks.LayoutInflationDetector
 import com.android.tools.lint.client.api.LintDriver
 import com.android.tools.lint.client.api.LintListener
 import com.android.tools.lint.client.api.LintRequest
+import com.android.tools.lint.client.api.ResourceReference
+import com.android.tools.lint.client.api.ResourceRepositoryScope
 import com.android.tools.lint.client.api.UastParser
+import com.android.tools.lint.detector.api.Context
+import com.android.tools.lint.detector.api.Incident
 import com.android.tools.lint.detector.api.Issue
 import com.android.tools.lint.detector.api.JavaContext
 import com.android.tools.lint.detector.api.PartialResult
 import com.android.tools.lint.detector.api.Project
 import com.android.tools.lint.detector.api.Scope
+import com.android.tools.lint.detector.api.SourceSetType
+import com.android.tools.lint.detector.api.TextFormat
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.kotlinFile
@@ -16,6 +27,7 @@ import com.toasttab.entangler.bridge.lint.DirectoryReaders
 import com.toasttab.entangler.bridge.lint.InMemoryClasses
 import com.toasttab.entangler.bridge.lint.InMemoryResolution
 import com.toasttab.entangler.bridge.lint.Seat
+import com.toasttab.entangler.bridge.lint.Surroundings
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.analyze
@@ -25,6 +37,7 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.uast.UCallExpression
 import org.jetbrains.uast.UFile
 import org.jetbrains.uast.UastFacade
 import org.w3c.dom.Document
@@ -58,6 +71,7 @@ import java.nio.file.Path
  * @param checkTestSources whether to run every check on test sources too
  * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
  * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
+ * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
  */
 class PooledMain(
     private val seat: Seat,
@@ -68,6 +82,7 @@ class PooledMain(
     private val checkTestSources: Boolean,
     private val everyResource: Boolean,
     private val mergedManifest: Boolean,
+    private val surroundings: Surroundings,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -92,6 +107,8 @@ class PooledMain(
         private set
 
     private val canonical = file.canonicalFile
+    private val kotlin = file.name.endsWith(KOTLIN)
+    private val sourceSet = SourceSetType.entries.firstOrNull { it.name == surroundings.sourceSet }
     private var pooled = false
     private var pin: Any? = null
     private var loaded: KtFile? = null
@@ -206,6 +223,42 @@ class PooledMain(
             }
             InMemoryResolution.install()
             pooled = true
+            if (kotlin && sourceSet != null && surroundings.backported.isNotEmpty()) {
+                projects.forEach { it.putClientProperty(sourceSet, backported()) }
+            }
+        }
+
+        private fun backported(): DesugaredMethodLookup {
+            val files = surroundings.backported
+            return seat.backported?.takeIf { it.first == files }?.second
+                ?: DesugaredMethodLookup.createDesugaredMethodLookup(files).also { seat.backported = files to it }
+        }
+
+        override fun getResources(project: Project, scope: ResourceRepositoryScope): ResourceRepository {
+            if (!kotlin || scope == ResourceRepositoryScope.ANDROID) {
+                return super.getResources(project, scope)
+            }
+            return seat.resources?.takeIf { it.first == surroundings.resourcesStamp }?.second
+                ?: LintResourceRepository.createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
+                    .also { seat.resources = surroundings.resourcesStamp to it }
+        }
+
+        /**
+         * When lint runs on a Kotlin file alone, the inflation check reports every layout it can't find. In a build it reports
+         * only layouts it has read.
+         */
+        override fun report(context: Context, incident: Incident, format: TextFormat) {
+            if (kotlin && incident.issue == LayoutInflationDetector.ISSUE && !declared(context.project, incident)) {
+                return
+            }
+            super.report(context, incident, format)
+        }
+
+        private fun declared(project: Project, incident: Incident): Boolean {
+            val inflated = (incident.scope as? UCallExpression)?.valueArguments?.firstOrNull()
+            val layout = inflated?.let { ResourceReference.get(it) }?.name ?: return true
+            val resources = getResources(project, ResourceRepositoryScope.LOCAL_DEPENDENCIES)
+            return resources.hasResources(ResourceNamespace.TODO(), ResourceType.LAYOUT, layout)
         }
 
         override fun disposeProjects(knownProjects: Collection<Project>) {
@@ -227,6 +280,10 @@ class PooledMain(
             }
 
             override fun parse(context: JavaContext): UFile? {
+                if (sourceSet != null) {
+                    context.sourceSetType = sourceSet
+                    context.isTestSource = sourceSet != SourceSetType.MAIN
+                }
                 if (context.uastFile != null) {
                     return context.uastFile
                 }

@@ -111,6 +111,7 @@ An analyzer's first complete run on a `.kt` file is repeated in the background, 
 |---|---|
 | detekt setup | Mode, rule jars, configs, default-config choice, classpath and JVM target |
 | Lint environment | Classpath, including lint-model and build-output timestamps |
+| Lint's view of a module's resources | The file names in the module's resource directories and the contents of the XML files |
 
 A Spotless run is named by its steps, the files they name and every `.editorconfig` from the file's directory up to the top of the file system, present or not. A change to one of those names a new run, and the [bridge](../bridge-spotless/README.md#settings-files) has its formatters read them again while the class loader stays.
 
@@ -132,7 +133,16 @@ Type-aware runs take turns within a setup or environment. Lint also locks its ke
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
-A lint model identifies source directories and tests; test fixtures count as main sources. It also names the module's kind, which lint is told: a library, or an application or another module built into one. The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
+A lint model identifies source directories and their kind: main sources, unit tests, instrumented tests, other tests or test fixtures. Lint is told the kind, as the build's lint task tells it. Test fixtures compile like main sources and count as test sources for lint's checks. The model also names the module's kind, which lint is told: a library, or an application or another module built into one, and what else that task gives lint:
+
+| From the lint model | Given to lint |
+|---|---|
+| The main source providers' resource directories and the artifact's generated ones | The module's resources, for a Kotlin file of the main sources |
+| `annotations.zip` of each Android library on the compile classpath | Typedefs and other annotations kept outside the library's classes |
+| `coreLibraryDesugaring` and the artifact's lists of desugared methods | Full desugaring with those lists, in place of lint's default |
+| `ignoreTestSources`, `ignoreTestFixturesSources` | Lint is not run on a file of those sources |
+
+The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
 
 | Cached data | Refresh and retention |
 |---|---|
@@ -189,6 +199,8 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 - A file is linted as its own module's lint task lints it: against that module's manifest, SDK levels and lint settings. A project that sets `checkDependencies` lints the modules it depends on again as part of itself, and may find there what their own tasks do not. That second judgment is not repeated here, and no advice is given about such a project's lint task when the branch changes files outside it.
 - A check that gathers what it finds across files and judges an application by all of it has gathered from one file here, so its issue's findings are left out. A check that judges an application by its build, such as its ProGuard files or its dependencies' manifests and rules, sees none of that here.
 - Lint's project holds the file under analysis and nothing else of its module. A lint check whose detector lists the files of the module's directory or source directories is left out, and when a build fails on its issue the analysis says `not checked, because they list the module's files:` with the issues. A lint task finds those. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
+- For a Kotlin file of a module's main sources lint looks resources up in the module's own resource directories, as the module's lint task does: string formats, view ids and layouts of another module or a library are not there. A file of test sources or test fixtures gets no resources, as it gets none in the build. `InflateParams` is left out for a layout the module's resources do not have, which the lint task also leaves out.
+- The build's own list of desugared methods is used only when it desugars the core library. Otherwise lint's bundled list of backported methods stands in for it.
 - Lint is told the scope of what it was given, inferred as an editor's lint infers it for an open file. Each lint issue declares the scopes it can be told from, so lint leaves out the checks that need more: for a Kotlin file or a resource file, those that need a module's sources and resources together, such as `InconsistentLayout` and `UnusedResources`. A lint task finds those.
 - A resource file is given with the other XML resource files of its source set and of `main`, and lint is told it has all the module's resources. Checks across them, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set, and only findings in the file itself are reported. Ids that only a dependency declares are not there, as they are not for a module's lint task. The classes a resource file names are looked up on the module's classpath. A `MissingClass` whose class a source file of the module is named after is left out, because lint is given no sources with a resource file.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
