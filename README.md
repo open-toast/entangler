@@ -174,7 +174,7 @@ flowchart TB
 
 | Check | How it runs here | What it reads from the checkout |
 |---|---|---|
-| Spotless | The steps the build configured (ktlint, buf format and so on), on the build's own Spotless | `.editorconfig` and any rule set jars a step names |
+| Spotless | The steps the build configured (ktlint, buf format and so on), on the build's own Spotless | Every `.editorconfig` from the file's directory up, and any settings file or rule set jar a step names |
 | buf | `buf lint`, and `buf format` where the build enforces it, with the build's buf executable | buf's configuration and the rest of the workspace's protobuf |
 | detekt | In memory, syntax only | Configs, baseline, custom and Compose rules |
 | detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |

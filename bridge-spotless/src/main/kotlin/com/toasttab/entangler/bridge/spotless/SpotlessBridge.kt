@@ -18,10 +18,17 @@ import java.io.ObjectInputStream
 import java.io.ObjectStreamClass
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * A formatter that runs the steps of one Spotless format in the order configured by the build. It uses the build's version of
  * Spotless and deserializes the steps saved during sync. Calls may overlap.
+ *
+ * Both the steps and the code Spotless loads for them cache settings. If a request reports different settings file contents
+ * from the previous request, the bridge waits until no requests are using the cached steps or Spotless class loaders, then
+ * discards both and deserializes the steps again.
  */
 class SpotlessBridge :
     SpotlessProtocol,
@@ -34,8 +41,18 @@ class SpotlessBridge :
     )
 
     private val idle = ConcurrentHashMap<String, ConcurrentLinkedQueue<FormatterStep>>()
+    private val configs = ConcurrentHashMap<String, String>()
+    private val running = ReentrantReadWriteLock()
 
     override fun format(request: SpotlessRequest): SpotlessReply {
+        val changed = request.configs.count { (file, holds) -> configs.put(file, holds).let { it != null && it != holds } }
+        if (changed > 0) {
+            running.write(::forget)
+        }
+        return running.read { formatted(request) }
+    }
+
+    private fun formatted(request: SpotlessRequest): SpotlessReply {
         val asked = mutableListOf<Asked>()
         try {
             for (step in request.steps) {
@@ -146,12 +163,16 @@ class SpotlessBridge :
         }
     }
 
-    override fun close() {
+    private fun forget() {
         release()
         try {
             SpotlessCache.clearOnce(Any())
         } catch (_: LinkageError) {
         }
+    }
+
+    override fun close() {
+        forget()
     }
 }
 

@@ -12,6 +12,8 @@ interface SpotlessProtocol {
  * @property root checkout containing the file
  * @property ending line ending to use in the formatted file
  * @property steps formatting steps in execution order
+ * @property configs additional settings files that steps may read for this file, keyed by path with an identifier for each file's
+ *     current contents. Excludes files the steps name explicitly.
  */
 class SpotlessRequest(
     val content: String,
@@ -19,6 +21,7 @@ class SpotlessRequest(
     val root: String,
     val ending: String,
     val steps: List<Step>,
+    val configs: Map<String, String>,
 ) {
     /**
      * A Spotless formatting step and the files it needs.

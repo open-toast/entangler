@@ -112,6 +112,8 @@ An analyzer's first complete run on a `.kt` file is repeated in the background, 
 | detekt setup | Mode, rule jars, configs, default-config choice, classpath and JVM target |
 | Lint environment | Classpath, including lint-model and build-output timestamps |
 
+A Spotless run is named by its steps, the files they name and every `.editorconfig` from the file's directory up to the top of the file system, present or not. A change to one of those names a new run, and the [bridge](../bridge-spotless/README.md#settings-files) has its formatters read them again while the class loader stays.
+
 Type-aware runs take turns within a setup or environment. Lint also locks its kept tree. Syntax-only detekt and Spotless can serve concurrent requests; buf starts a process per run. Compiler-session limits are in [bin](../bin/README.md#settings), and bridge details are in [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md).
 
 ### Baselines and git

@@ -7,10 +7,13 @@ import com.toasttab.entangler.engine.Formatting
 import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.SpotlessAnalyzer
+import com.toasttab.entangler.engine.editorConfigs
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private val LONG_LINE = "val text = \"${"a".repeat(60)}\"\n"
@@ -98,6 +101,45 @@ class SpotlessAnalyzerTest {
 
         assertThat(findings("src/main/kotlin/Wrong.kt", "class Other\n")).isEmpty()
         assertThat(findings("src/main/kotlin/Wrong.kt", "class Other\n", linked).map { it.rule }).containsExactly("standard:filename")
+    }
+
+    @Test
+    fun `reloads editorconfig in the file's directory when added or changed`() {
+        val nested = formatted.worktree.root.resolve("src/main/kotlin/nested").createDirectories().resolve(".editorconfig")
+        val before = assertInstanceOf(Plan.Run::class.java, plan("src/main/kotlin/nested/Wrong.kt", "class Other\n"))
+        val without = findings("src/main/kotlin/nested/Wrong.kt", "class Other\n")
+
+        nested.writeText("[*.kt]\nktlint_standard_filename = enabled\n")
+        val after = assertInstanceOf(Plan.Run::class.java, plan("src/main/kotlin/nested/Wrong.kt", "class Other\n"))
+        val enabled = findings("src/main/kotlin/nested/Wrong.kt", "class Other\n")
+        nested.writeText("[*.kt]\nktlint_standard_filename = disabled\n")
+        val disabled = findings("src/main/kotlin/nested/Wrong.kt", "class Other\n")
+
+        assertThat(without).isEmpty()
+        assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+        assertThat(enabled.map { it.rule }).containsExactly("standard:filename")
+        assertThat(disabled).isEmpty()
+    }
+
+    @Test
+    fun `reloads the step's editorconfig when it changes`() {
+        val linked = formatted.linked()
+        linked.root.resolve(".editorconfig").writeText("root = true\n")
+        val enabled = findings("src/main/kotlin/Wrong.kt", "class Other\n", linked)
+
+        linked.root.resolve(".editorconfig").writeText("root = true\n\n[*.kt]\nktlint_standard_filename = disabled\n")
+        val disabled = findings("src/main/kotlin/Wrong.kt", "class Other\n", linked)
+
+        assertThat(enabled.map { it.rule }).containsExactly("standard:filename")
+        assertThat(disabled).isEmpty()
+    }
+
+    @Test
+    fun `checks for editorconfig in the file's directory and its parents`() {
+        val configs = editorConfigs(Path.of("/checkout/app/src/A.kt")).map { it.toString() }
+
+        assertThat(configs).containsExactly("/checkout/app/src/.editorconfig", "/checkout/app/.editorconfig", "/checkout/.editorconfig", "/.editorconfig")
+            .inOrder()
     }
 
     @Test
