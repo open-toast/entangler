@@ -63,7 +63,7 @@ Codex's hooks carry no subagent id, so every file is the session's.
 - A reply after a tool call holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies.
 - An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
 - Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
-- Type-resolution detekt compiles a file with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins, as the [sync](../sync/README.md#what-the-model-holds) reports them. A compiler error that a plugin [the bridge could not load](../bridge-detekt/README.md#compiler-plugins) may account for is no error: it is not told, and neither detekt's findings nor lint's are withheld for it.
+- Type-resolution detekt compiles a file with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins, as the [sync](../sync/README.md#what-the-model-holds) reports them. A compiler error that a plugin [detekt's tool half could not load](../analyzer-detekt/README.md#compiler-plugins) may account for is no error: it is not told, and neither detekt's findings nor lint's are withheld for it.
 - While a build may have code yet to generate for the file's module, no compiler error is told for a file with an unresolved reference, because what the compiler cannot type for want of the missing code gives errors of other kinds on other lines. A file whose references all resolve has every error told.
 - A Kotlin file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is told as a `kotlin` finding that names the variant: `does not compile for release: Unresolved reference 'tooling'.` What the other variant compiles against is the usual variant's classpath without what a [sync](../sync/README.md#what-the-model-holds) found only the usual variant to have, and with what it found only the other to have, so it is as current as the sync and needs no lint model of that variant.
 - While a sync that a changed Kotlin file waits on is under way, what type-resolution detekt says of the file is withheld as pending. The agent is told once that Gradle is being asked how the build is set up, how long that has run and took the last time, and the `check` command that waits for it. Once the sync ends the file is analyzed again and its findings go out with the next reply. A stop waits for the sync within `ENTANGLER_STOP_WAIT_MS`, and holds once with the same line when the sync outlasts that.
@@ -101,27 +101,19 @@ When the only findings predate the branch, the advice says nothing: the Gradle t
 
 ### Scheduling and results
 
-`Scheduler` plans `lint`, `detekt-tr`, `detekt`, `buf` and `spotless` in that order and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, excluding the worker's build identity. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
+`Main` finds the [analyzers](../analyzer-api/README.md) with `ServiceLoader`, each named by its module in `META-INF/services`, and hands them an `AnalyzerHost`, through which they reach the workspace and nothing else of the worker. `Scheduler` plans them costliest first and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, excluding the worker's build identity. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
 
 An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker. A hung run blocks requests sharing its compiler session until restart.
 
-### Class loaders and bridges
+### Tool halves
 
-`Loaders` isolates each tool classpath behind a parent that exposes only the JDK and [bridge-protocol](../bridge-protocol/README.md). Both detekt modes share loaders. Each loader creates its bridge on first use, and each loader pool keeps the two most recently used classpaths, closing older loaders and their bridges once unused. Status and trimming do not create bridges.
+`Loaders` isolates each tool classpath behind a parent that exposes only the JDK, the [tool-half contract](../analyzer-api/README.md#the-two-halves-of-an-analyzer) and the analyzer's settings package. A loader finds the tool half its jars name with `ServiceLoader` and makes it on first use, once for each analyzer that asks, so the two detekt analyzers share loaders. Each loader pool keeps the two most recently used classpaths, closing older loaders and their tool halves once unused. Status and trimming do not create tool halves.
 
-| Kept compiler state | Key |
-|---|---|
-| detekt setup | Mode, rule jars, configs, default-config choice, classpath, JVM target, and with type resolution the compiler arguments, plugins and plugin options |
-| Lint environment | Classpath, including lint-model and build-output timestamps |
-| Lint's view of a module's resources | The file names in the module's resource directories and the contents of the XML files |
-
-A Spotless run is named by its steps, the files they name and every `.editorconfig` from the file's directory up to the top of the file system, present or not. A change to one of those names a new run, and the [bridge](../bridge-spotless/README.md#settings-files) has its formatters read them again while the class loader stays.
-
-Type-aware runs take turns within a setup or environment. Lint also locks its kept tree. Syntax-only detekt and Spotless can serve concurrent requests; buf starts a process per run. Compiler-session limits are in [bin](../bin/README.md#settings), and bridge details are in [detekt](../bridge-detekt/README.md), [lint](../bridge-lint/README.md) and [Spotless](../bridge-spotless/README.md).
+Type-aware runs take turns within a kept compiler session, and syntax-only and formatting runs can overlap. Compiler-session limits are in [bin](../bin/README.md#settings). What each analyzer keeps, and under which key, is in [lint](../analyzer-lint/README.md), [detekt](../analyzer-detekt/README.md), [Spotless](../analyzer-spotless/README.md) and [buf](../analyzer-buf/README.md).
 
 ### Baselines and git
 
-- `Baselines` extracts matching entries from detekt and lint baseline files into reusable slices; files with no entries share an empty slice.
+- `BaselineSlices` copies the entries of a baseline that an analyzer's index lists for a file into a reusable slice; files with no entries share an empty slice.
 - Git status asks for whole untracked directories, then lists their files. Committed content comes through one `git cat-file --batch` process per batch.
 - Every git command has a ten-second limit covering its output too, and processes it started are ended with it on timeout.
 - Git answers for an unreadable object as for a path absent from the commit. The worker checks such paths in the commit's tree, which a clone without that tree cannot do.
@@ -157,18 +149,7 @@ Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-
 
 detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
 
-### The manifest lint reads
-
-A lint task reads the manifest its build has just merged. The worker runs no build, so it gives lint one of these:
-
-| Module | Manifest given | Sure |
-|---|---|---|
-| A library with one manifest or none | The manifest as it is in the checkout, with the package and SDK levels the lint model names | Always: nothing else is merged into a library's manifest |
-| Any other module: an application, or a library with a manifest per build type or flavor | What a build last merged, in this worktree or another | While its own manifests, and for a module that is not a library the main manifests of the modules it uses, hold what they did in the checkout that merged them and were not written after the merge, or hold again what the worker saw them hold when they had not been |
-
-When it is not sure, lint is not told that it was given a manifest, so the checks that need one beside the file are left out, and a run in which a check reads the merged manifest is `DEGRADED` with the reason: the file's lint findings are withheld until a build merges the manifests again. Every manifest that decides this is part of the run's fingerprint.
-
-Lint models and lint reports use the same XML parser, which refuses a document type.
+Lint models are read with an XML parser that refuses a document type.
 
 ## Stats
 
@@ -195,17 +176,8 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 - Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
-- The Compose compiler plugin is not loaded, so the errors only it reports, such as a composable call outside a composable function, are not told.
-- The compile check for another variant goes by what the file names. It misses a use of something only the usual variant has that names no package of it, such as a member of a type reached through another library, and it covers no variant that no lint-only task builds. A module the project depends on stands for every variant as its usual variant built it.
 - A Kotlin file sees the other files of its module as the classes the build last compiled, which hold no function bodies, no initializers of properties that are not constants and none of the annotations the compiler drops. Lint and type-resolution detekt are therefore given, as source, up to 24 of the module's Kotlin files that declare at the top level something the file names: first those an import names, then those of its own package and of packages it imports whole. Type-resolution detekt takes the files its module's classes may be behind first, and tries the file alone when it does not compile beside the others. Still read as classes: Java files, a declaration in a directory not named after its package, a member reached without naming anything its file declares at the top level, what those files use of further files, and files beyond the 24. The contents of the files given are part of what a result is kept under.
 - A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
-- A file is linted as its own module's lint task lints it: against that module's manifest, SDK levels and lint settings. A project that sets `checkDependencies` lints the modules it depends on again as part of itself, and may find there what their own tasks do not. That second judgment is not repeated here, and no advice is given about such a project's lint task when the branch changes files outside it.
-- A check that gathers what it finds across files and judges an application by all of it has gathered from one file here, so its issue's findings are left out. A check that judges an application by its build, such as its ProGuard files or its dependencies' manifests and rules, sees none of that here.
-- Lint's project holds the file under analysis and nothing else of its module. A lint check whose detector lists the files of the module's directory or source directories is left out, and when a build fails on its issue the analysis says `not checked, because they list the module's files:` with the issues. A lint task finds those. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
-- For a Kotlin file of a module's main sources lint looks resources up in the module's own resource directories, as the module's lint task does: string formats, view ids and layouts of another module or a library are not there. A file of test sources or test fixtures gets no resources, as it gets none in the build. `InflateParams` is left out for a layout the module's resources do not have, which the lint task also leaves out.
-- The build's own list of desugared methods is used only when it desugars the core library. Otherwise lint's bundled list of backported methods stands in for it.
-- Lint is told the scope of what it was given, inferred as an editor's lint infers it for an open file. Each lint issue declares the scopes it can be told from, so lint leaves out the checks that need more: for a Kotlin file or a resource file, those that need a module's sources and resources together, such as `InconsistentLayout` and `UnusedResources`. A lint task finds those.
-- A resource file is given with the other XML resource files of its source set and of `main`, and lint is told it has all the module's resources. Checks across them, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set, and only findings in the file itself are reported. Ids that only a dependency declares are not there, as they are not for a module's lint task. The classes a resource file names are looked up on the module's classpath. A `MissingClass` whose class a source file of the module is named after is left out, because lint is given no sources with a resource file.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
-See [sync limits](../sync/README.md#limits) for unsupported wiring.
+See [lint](../analyzer-lint/README.md#limits) and [detekt](../analyzer-detekt/README.md#limits) for what each leaves out, and [sync limits](../sync/README.md#limits) for unsupported wiring.

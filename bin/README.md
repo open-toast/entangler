@@ -23,7 +23,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean. A note on an `OK` lint line names issues lint [did not check](../worker/README.md#limits).
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean. A note on an `OK` lint line names issues lint [did not check](../analyzer-lint/README.md#limits).
 
 `format` keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again.
 
@@ -104,7 +104,7 @@ The launcher and the worker tell the two apart by what is beside the launcher's 
 
 | Shape | Layout | Built and updated |
 |---|---|---|
-| Distribution | `bin/entangle`, `bin/entangle-mcp`, `lib/*.jar`, `bridges/`, `sync/` | Unpacked from the archive that `./gradlew :worker:distTar` or `:worker:distZip` writes to `worker/build/distributions`. No source and no Gradle build of entangler |
+| Distribution | `bin/entangle`, `bin/entangle-mcp`, `lib/*.jar`, `tools/`, `sync/` | Unpacked from the archive that `./gradlew :worker:distTar` or `:worker:distZip` writes to `worker/build/distributions`. No source and no Gradle build of entangler |
 | Source checkout | `bin/entangle` at the repository's root, the same distribution under `build/install/worker` | `bin/entangle build`, `bin/entangle update` |
 
 In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is set. Distributions ignore `var/port`. The regression commands keep fixture checkouts under the source installation's `var/regression`; see [regression](../regression/README.md).

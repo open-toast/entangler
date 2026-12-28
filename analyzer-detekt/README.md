@@ -1,6 +1,35 @@
-# Detekt bridge
+# detekt analyzer
 
-Runs detekt on in-memory Kotlin content using the build's rules, suppression, path filters and baseline matching.
+Runs detekt on one Kotlin file, set up as the project's own detekt task for the file is. Registered as two analyzers that share one class loader: `detekt`, the task without type resolution, and `detekt-tr`, the task with it, against the module's classpath.
+
+| Half | Sources | Runs in |
+|---|---|---|
+| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
+| Settings: `DetektSettings` | `src`, package `settings` | The worker's class loader, shared with the tool half |
+| Tool: `DetektTool`, `CompilerPlugins` | `tool`, built as `analyzer-detekt-tool.jar` | A class loader over the detekt jars the build resolved |
+
+See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) for how the halves talk.
+
+## Planning
+
+The task that covers the file supplies its configs, baseline, default-config choice and JVM target, as the [sync](../sync/README.md#which-detekt-task-answers-for-a-file) reports them. The baseline is a [slice](../worker/README.md#baselines-and-git) of the task's: the ids that name a file of the same name.
+
+| Kept | Key |
+|---|---|
+| detekt setup | Mode, rule jars, configs, default-config choice, classpath, JVM target, and with type resolution the compiler arguments, plugins and plugin options |
+
+A setup belongs to one configuration and classpath, not to one worktree, so worktrees with equal rules and build outputs share it.
+
+With type resolution:
+
+- The file compiles with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins.
+- The module's Kotlin files written since its classes were compiled go along as source, with the main sources the checkout has changed in the modules it uses, then the module's files that the file names, up to 24 in all.
+- A file with compiler errors is `DEGRADED`. Its errors are vouched for, and told as `kotlin` findings, when the build is synced as the checkout is, a lint model covers the sources and the classpath has not changed under the run. While a build may have code yet to generate, a file with an unresolved reference has none told.
+- A file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is a `kotlin` finding that names the variant.
+
+## Tool half
+
+`DetektTool` runs detekt on in-memory Kotlin content using the build's rules, suppression, path filters and baseline matching.
 
 - Cache setups by configuration, plugins and compiler inputs. Syntax-only requests can share a setup; type-resolution requests within a setup take turns.
 - Rebuild a failed setup on its next request.
@@ -8,11 +37,11 @@ Runs detekt on in-memory Kotlin content using the build's rules, suppression, pa
 - With type resolution, return syntax or compiler errors without running rules. Ignore `SEALED_INHERITOR_IN_DIFFERENT_MODULE`.
 - With type resolution, compile with the request's language and API versions, compiler arguments and compiler plugins, which are those of the Kotlin compile task of the file's sources.
 - If content fails to compile beside supplied sibling sources, retry against the classpath alone and use that result if it compiles.
-- An `errorsOnly` request checks compilation without running rules.
+- A request whose settings say `errorsOnly` checks compilation without running rules.
 
-## Compiler plugins
+### Compiler plugins
 
-detekt's own task loads no compiler plugins and runs its rules whatever the compiler reports. The bridge loads them so that a compiler error here is one the compile task reports.
+detekt's own task loads no compiler plugins and runs its rules whatever the compiler reports. The tool half loads them so that a compiler error here is one the compile task reports.
 
 - Plugin jars load in a class loader of their own beside the compiler detekt runs on. Each `CompilerPluginRegistrar` they name registers its extensions for the setup's analysis session, after each `CommandLineProcessor` has taken its options.
 - `kotlin.scripting` and `androidx.compose.compiler.plugins.kotlin` are not loaded. Scripting does nothing for a Kotlin source file. Compose declares nothing a source needs, and with it loaded a call to a composable function of the file is ambiguous with the function's compiled copy on the classpath. The errors only the Compose plugin reports, such as a composable call outside a composable function, are not returned.
@@ -25,4 +54,11 @@ detekt's own task loads no compiler plugins and runs its rules whatever the comp
 | `org.jetbrains.kotlin.parcelize` | `ABSTRACT_MEMBER_NOT_IMPLEMENTED`, `ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED` |
 | Any other, plugins whose jars are not all there, and plugins closed after a failure | All |
 
-Implements [DetektProtocol](../bridge-protocol/src/main/kotlin/com/toasttab/entangler/bridge/protocol/Detekt.kt). See [shared helpers](../bridge-shared/README.md) and [worker limits](../worker/README.md#limits) for compiler state and source coverage.
+See [shared helpers](../tool-shared/README.md) for compiler state.
+
+## Limits
+
+- The Compose compiler plugin is not loaded, so the errors only it reports, such as a composable call outside a composable function, are not told.
+- The compile check for another variant goes by what the file names. It misses a use of something only the usual variant has that names no package of it, such as a member of a type reached through another library, and it covers no variant that no lint-only task builds. A module the project depends on stands for every variant as its usual variant built it.
+
+Limits that type resolution shares with lint are with the [worker](../worker/README.md#limits).

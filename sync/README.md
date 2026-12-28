@@ -66,7 +66,7 @@ Trees are represented by paths and include/exclude patterns. A source directory 
 
 ### Spotless steps
 
-The sync serializes the configured step objects; the [bridge](../bridge-spotless/README.md) reads them with the build's own Spotless libraries. Identical steps are stored once by content hash.
+The sync serializes the configured step objects; the Spotless analyzer's [tool half](../analyzer-spotless/README.md#tool-half) reads them with the build's own Spotless libraries. Identical steps are stored once by content hash.
 
 - Checkout paths are replaced with paths in the worktree being checked. Settings come from that worktree; rule jars can come from another worktree's [build outputs](../worker/README.md#workspace-workspace).
 - External paths, including path strings, remain absolute. If a Gradle-cache jar or the buf executable disappears, sync again.
@@ -84,7 +84,7 @@ The worker sends buf a workspace archive on standard input, replacing the checke
 
 Files come from the current worktree. Extracted dependency protobuf can come from another worktree. If missing dependencies prevent compilation, the result is degraded and reports no findings. With the protobuf plugin, the generated config is a sync-time snapshot: changing its local config skips buf until another sync. Without it, configuration is read as it is.
 
-When the build enforces formatting, the buf analyzer also runs `buf format` on the file. Spotless's buf step runs separately through its bridge. A format failure fails the check even when lint succeeded.
+When the build enforces formatting, the buf analyzer also runs `buf format` on the file. Spotless's buf step runs separately, in the Spotless analyzer. A format failure fails the check even when lint succeeded.
 
 ## Which model a worktree uses
 

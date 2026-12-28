@@ -112,7 +112,7 @@ From 1 ms samples of the worker on build `18087ae` (`bench/profile.sh`).
 
 ## Earlier measurements
 
-These are earlier builds. Rows named ktlint measured the bridge that Spotless replaced.
+These are earlier builds. Rows named ktlint measured the ktlint analyzer that Spotless replaced.
 
 ### Load
 
@@ -156,7 +156,7 @@ The earlier load runs used 3.0 to 3.2 GB resident memory, a 2 GB heap and 240 to
 
 ### Coverage by source set
 
-`bench coverage` on 120 files per source set in one worktree, before Spotless replaced the ktlint bridge:
+`bench coverage` on 120 files per source set in one worktree, before Spotless replaced the ktlint analyzer:
 
 | Source set | Lint | Detekt with type resolution |
 |---|---|---|
@@ -198,7 +198,7 @@ Outside analyzers, a check cost about 20 µs: hook parsing 4 µs, content hashin
 
 ### Where analysis time went
 
-One session rotating through 12 files, by share of the samples on analysis threads: lint 41.0%, detekt with type resolution 34.5%, ktlint 12.0%, detekt 11.9%, outside the bridges 0.7%.
+One session rotating through 12 files, by share of the samples on analysis threads: lint 41.0%, detekt with type resolution 34.5%, ktlint 12.0%, detekt 11.9%, outside the analyzers 0.7%.
 
 ### Lint
 
@@ -215,7 +215,7 @@ One session rotating through 12 files, by share of the samples on analysis threa
 
 ### Ktlint
 
-This is the ktlint bridge that Spotless has since replaced.
+This is the ktlint analyzer that Spotless has since replaced.
 
 | Own share | Work on the profiled build |
 |---|---|
@@ -411,7 +411,7 @@ Oldest first within each group. Each row describes its experiment's build, inclu
 | Attempt | Why | Result | Commit |
 |---|---|---|---|
 | Keep detekt compiler sessions and analyze in-memory files | Real classpath setup cost 236 ms warm with 196 jars, 422 ms with 779 | The later JDK 27 profile measured detekt with type resolution at 32 ms. Stock comparisons checked findings with and without baselines. | `537990e` |
-| Keep lint's compiler environment | Re-resolving libraries took about 70 to 80% of warm lint time | Replaced the environment that stock lint builds for every run with one that is kept. Before the bridge, the JDK 27 profile was 188 ms p50. Not measured on its own afterwards. | `537990e` |
+| Keep lint's compiler environment | Re-resolving libraries took about 70 to 80% of warm lint time | Replaced the environment that stock lint builds for every run with one that is kept. Before that, the JDK 27 profile was 188 ms p50. Not measured on its own afterwards. | `537990e` |
 | Slice repository baselines per file | Both tools require a baseline path; repository baselines are large | Each file gets a slice of the baseline. Not measured on its own. | `537990e` |
 | Shared analysis pool with lanes | One thread per analyzer serialized unrelated sessions | Ten back-to-back sessions went from 3.7 to about 100 checks/s. | `e992b1d` |
 | Share cached sessions across worktrees by rules, configuration and classpath | Equivalent worktrees can reuse compiler state | Kept, as part of the shared-pool rewrite. Not measured on its own. | `e992b1d` |
@@ -440,11 +440,11 @@ Oldest first within each group. Each row describes its experiment's build, inclu
 
 | Attempt | Why | Result | Commit |
 |---|---|---|---|
-| Run the build's own Spotless steps in place of the ktlint bridge | Do what Spotless does by running it, instead of porting how it calls ktlint | About the same speed: 15.1 ms after a 2 s pause in the current numbers, against 18 ms after 1 s idle for the bridge in the earlier ones, though Spotless makes a ktlint engine for every call. | `2eec84b` |
+| Run the build's own Spotless steps in place of the ktlint analyzer | Do what Spotless does by running it, instead of porting how it calls ktlint | About the same speed: 15.1 ms after a 2 s pause in the current numbers, against 18 ms after 1 s idle for the ktlint analyzer in the earlier ones, though Spotless makes a ktlint engine for every call. | `2eec84b` |
 | JDK loopback HTTP and Unix socket; harness JSON and a line protocol | Use harness-native hooks without starting a JVM for each event | Kept the JDK's transport classes. Other transports and wire formats were not measured. Stored results then used protokt. | `537990e` |
 | Run and profile on JDK 27 | Match the repository's build toolchain | JDK 27 and 21 gave the same findings on 60 comparisons with the stock tools. No speed difference measured. | `537990e` |
 | SQLite result store with protokt and expiry | Per-result JSON files reached 515 MB without expiry | Rows and retention were bounded, with writes batched off the request thread. No speed difference measured. | `e992b1d` |
-| Register a retired event dispatch thread per bridge | Analysis API repeatedly entered shared AWT locks | Contended entries fell to one in ten seconds; throughput did not move because locks were too brief outside profiling. | `076cf7f` |
+| Register a retired event dispatch thread per tool class loader | Analysis API repeatedly entered shared AWT locks | Contended entries fell to one in ten seconds; throughput did not move because locks were too brief outside profiling. | `076cf7f` |
 | `ThreadPoolExecutor` with lanes | Reuse Java concurrency instead of owning threads and wakeups | Lone p50 stayed 35 ms; ten-session throughput 195 to 182 checks/s in one run, which is within noise. | `1c3123f` |
 | Pool with lanes over a fixed thread pool | Simpler lane scheduling: the executor gets a job only when a thread and the job's lane are free | Handoff 5.4 versus 5.2 to 5.5 µs; ten-session throughput 185 versus 182 checks/s. Same speed. | `911cd61` |
 | tomlj instead of regex catalog parsing | Regex skipped rich versions | Parsing went from 146 µs to 2.7 ms, once per catalog change. Kept because it reads rich versions correctly. | `85f9b77` |
@@ -508,7 +508,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 |---|---|---|
 | Sibling sources that are not compiled | In the [coverage sample](#coverage-by-source-set), 68 of 120 Android tests and 20 of 120 unit tests lost their type-aware findings | Passing sibling sources to the analyzers is not done |
 | Process starts in command hooks | 70 to 156 ms for Claude Code's session start and prompt and Codex's session start. About 30 ms of that is the shell the harness starts before the launcher runs | HTTP and MCP hooks start no process, but they cannot start a worker that is not running |
-| Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the bridges and the settings files |
+| Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars that Spotless's steps name, the tool-half jars and the settings files |
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | Nothing that was tried changed it |
 | A stop that looks through the checkout | 195 ms, nearly all of it `git status`, which takes 199 ms run alone: about 20 ms starting git and reading the index, 90 ms scanning tracked files, 80 ms untracked directories | Every stop in Codex, and in Claude Code a stop after a tool call other than a shell command, an edit or a read. The tree has about 60,000 files. `core.fsmonitor` would cut the scan and is the repository owner's call |
 | A file's first checks | Lint takes 66 ms on a file's fourth to ninth checks and 57 ms after 30 more; detekt with type resolution 51 and 44 ms | The JIT compiles the code a file reaches as it runs. The worker repeats each analyzer's first run in the background, which covers the code that one file reaches. [Compiling sooner](#tried-and-dropped) did not help |

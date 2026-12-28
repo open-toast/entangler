@@ -133,13 +133,22 @@ flowchart TB
         HTTP["Loopback HTTP"]
         GUIDE["Guidance<br/>per session: each file before its first change,<br/>what has been reported, what to say now"]
         SCHED["Scheduler<br/>results kept in memory, identical requests share one run,<br/>a virtual thread per run"]
-        subgraph ANALYZERS["Analyzers: the tools' own code, kept apart from the worker's"]
-            LI["lint bridge<br/>cached compiler sessions,<br/>one run in each at a time"]
-            DT["detekt bridge<br/>syntax only: concurrent requests<br/>type resolution: cached compiler sessions,<br/>one run in each at a time"]
-            SP["Spotless bridge<br/>the build's own steps and libraries"]
-            BU["buf<br/>the build's executable,<br/>one process per run"]
-        end
+        HOST["Analyzer host<br/>what an analyzer may ask of the worker:<br/>files, the synced build, class loaders, scratch trees"]
         WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
+    end
+
+    subgraph ANALYZERS["Analyzer modules, found on the worker's class path"]
+        subgraph PLAN["Planning halves, in the worker's class loader"]
+            LI["analyzer-lint"]
+            DT["analyzer-detekt<br/>with type resolution and without"]
+            SP["analyzer-spotless"]
+            BU["analyzer-buf<br/>the build's executable,<br/>one process per run"]
+        end
+        subgraph TOOLS["Tool halves, each in a class loader over the tool's own jars"]
+            LT["lint<br/>cached compiler sessions,<br/>one run in each at a time"]
+            DTT["detekt<br/>syntax only: concurrent requests<br/>type resolution: cached compiler sessions,<br/>one run in each at a time"]
+            ST["Spotless<br/>the build's own steps and libraries"]
+        end
     end
 
     subgraph REPO["A checkout and its repository's other worktrees"]
@@ -161,10 +170,14 @@ flowchart TB
     SCHED --> DT
     SCHED --> SP
     SCHED --> BU
-    LI --> WS
-    DT --> WS
-    SP --> WS
-    BU --> WS
+    LI --> LT
+    DT --> DTT
+    SP --> ST
+    LI --> HOST
+    DT --> HOST
+    SP --> HOST
+    BU --> HOST
+    HOST --> WS
     WS -- "sync" --> GR
     WS --> SRC
     WS --> OUT
@@ -187,8 +200,9 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [bin](bin/README.md): commands, settings and JVM options.
 - [worker](worker/README.md): session tracking, scheduling, classpaths, stats and limits.
 - [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md): the harness contract and its implementations.
+- [analyzer-api](analyzer-api/README.md): the analyzer contract, what an analyzer asks of the worker, and how the two halves of an analyzer talk.
+- [analyzer-lint](analyzer-lint/README.md), [analyzer-detekt](analyzer-detekt/README.md), [analyzer-spotless](analyzer-spotless/README.md), [analyzer-buf](analyzer-buf/README.md): how each analyzer plans a run and drives its tool. [tool-shared](tool-shared/README.md) is what the tool halves of detekt and lint share.
 - [sync](sync/README.md): what is read from Gradle, and when.
-- [bridge-detekt](bridge-detekt/README.md), [bridge-lint](bridge-lint/README.md), [bridge-spotless](bridge-spotless/README.md): how each analyzer is driven. [bridge-protocol](bridge-protocol/README.md) is what they share with the worker, [bridge-shared](bridge-shared/README.md) what detekt and lint share with each other.
 - [bench](bench/README.md): measurements and profiles.
 - [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.

@@ -1,6 +1,6 @@
 # Shared compiler helpers
 
-The detekt and lint bridges compile these sources against their own compiler libraries. This directory is not a Gradle module.
+The tool halves of [detekt](../analyzer-detekt/README.md) and [lint](../analyzer-lint/README.md) compile these sources against their own compiler libraries. This directory is not a Gradle module.
 
 | Helper | Contract |
 |---|---|
