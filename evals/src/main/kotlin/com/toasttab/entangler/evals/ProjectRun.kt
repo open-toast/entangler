@@ -111,8 +111,7 @@ internal class ProjectRun(
         val sandbox = if (full) "danger-full-access" else WORKSPACE
         val words = words(harness, model, task.need("prompt") + project.closing, worktree.toString(), machine.home, PROJECT_TOOLS, sandbox)
         val limit = Duration.ofSeconds(project.settings.number("timeout")?.toLong() ?: DEFAULT_TIMEOUT)
-        val advice = "name its own executable as the stream's command"
-        val finished = attend(machine, places.rates, harness.name, model, directory, words, worktree, environment, limit, advice)
+        val finished = attend(machine, places.rates, harness.name, model, directory, words, worktree, environment, limit)
         val ended = finished.ended
         val usage = finished.usage
         machine.run(listOf("git", "-C", worktree.toString(), "add", "--all", "--intent-to-add"), null)

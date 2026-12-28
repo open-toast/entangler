@@ -137,13 +137,12 @@ internal fun attend(
     repo: Path,
     environment: Map<String, String>,
     limit: Duration,
-    advice: String,
 ): Finished {
     val home = directory.resolve("home")
     val given = home.listDirectoryEntries().map { it.name }.toSet()
     val ended = machine.session(words, repo, environment, limit)
     if (home.listDirectoryEntries().map { it.name }.toSet() == given) {
-        throw refusal(UNTOUCHED + advice)
+        throw refusal(UNTOUCHED)
     }
     writeTranscript(directory.resolve("transcript.jsonl"), ended.events)
     val usage = usage(harness, ended.events)
@@ -204,7 +203,8 @@ internal const val TOOLS = "Bash,Read,Edit,Write,MultiEdit,Glob,Grep"
 
 internal const val WORKSPACE = "workspace-write"
 
-internal const val UNTOUCHED = "the harness left the home it was given untouched, so it ran in another: "
+private const val UNTOUCHED =
+    "the harness left the home it was given untouched, so it ran in another: name its own executable as the stream's command"
 
 internal const val DEFAULT_CAP = 1000.0
 private const val SECONDS_WIDTH = 6

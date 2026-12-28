@@ -80,7 +80,7 @@ internal class Worker(
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, scheduler::released)
     private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
     private val updates =
-        Updates(BuildConfig.COMMIT.ifEmpty { null }, home.update, home.launcher, InstantSource.system()) {
+        Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {
             if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null
         }
     private val check = Check(worktrees, wirings, scheduler)

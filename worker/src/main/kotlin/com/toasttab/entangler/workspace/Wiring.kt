@@ -114,10 +114,7 @@ internal class Wiring(
 
     private fun current(model: BuildModel, dir: String): ProjectWiring? {
         val synced = model.at(dir)
-        if (synced.isEmpty()) {
-            return null
-        }
-        return synced.firstOrNull { it.scriptHash == hashOf(it) } ?: synced.first()
+        return synced.firstOrNull { it.scriptHash == hashOf(it) } ?: synced.firstOrNull()
     }
 
     private fun hashOf(project: ProjectWiring): String =

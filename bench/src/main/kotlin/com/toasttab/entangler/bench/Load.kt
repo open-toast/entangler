@@ -123,9 +123,7 @@ internal class Sessions(
                     val pace = Random(index)
                     var round = 0
                     gate.await()
-                    if (thinkMs > 0) {
-                        client.time.pause(millis(pace.nextDouble() * thinkMs))
-                    }
+                    client.time.pause(millis(pace.nextDouble() * thinkMs))
                     while (client.time.nanos() < deadline.get()) {
                         round++
                         val content = contents.getValue(path) + "\n// load $salt $index $round\n"
@@ -140,9 +138,7 @@ internal class Sessions(
                                 }
                             }
                         }
-                        if (thinkMs > 0) {
-                            client.time.pause(millis((THINK_LEAST + pace.nextDouble()) * thinkMs))
-                        }
+                        client.time.pause(millis((THINK_LEAST + pace.nextDouble()) * thinkMs))
                     }
                 }
             }
@@ -212,7 +208,7 @@ internal fun loadCells(
         if (slowdown.isEmpty()) "" else "${median(slowdown).fixed(2)} / ${slowdown.max().fixed(2)}",
         if (expected == 0.0) "" else (stage.cores * stage.elapsed / expected).fixed(2),
     ) +
-        analyzers.map { "${spread(stage.total[it] ?: listOf(0.0))} (${median(stage.inside[it] ?: listOf(0.0)).fixed(0)})" } +
+        analyzers.map { "${spread(stage.total[it].orEmpty())} (${median(stage.inside[it].orEmpty()).fixed(0)})" } +
         listOf(stage.cores.fixed(1), "${stage.collecting.fixed(1)}%")
 }
 

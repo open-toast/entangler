@@ -82,7 +82,6 @@ internal class Updates(
                 }.toString() + "\n"
             )
         } catch (_: IOException) {
-            return
         }
     }
 }
