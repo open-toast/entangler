@@ -10,9 +10,15 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.extensions.ExtensionPointDescriptor
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.ClassWriter
+import org.jetbrains.org.objectweb.asm.commons.ClassRemapper
+import org.jetbrains.org.objectweb.asm.commons.Remapper
+import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCompilerApi::class, KaPlatformInterface::class)
 internal class CompilerPlugins(
@@ -22,8 +28,7 @@ internal class CompilerPlugins(
     load: Boolean
 ) : KotlinCompilerPluginsProvider,
     AutoCloseable {
-    private val loader =
-        URLClassLoader(LOADER, jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), CompilerPluginRegistrar::class.java.classLoader)
+    private val loader = CompilerPluginLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), CompilerPluginRegistrar::class.java.classLoader)
     private val extensions = mutableListOf<FirExtensionRegistrarAdapter>()
     private val disposables = mutableListOf<CompilerPluginRegistrar.PluginDisposable>()
 
@@ -90,15 +95,36 @@ internal class CompilerPlugins(
             null
         }
 
-    companion object {
-        fun threw(failure: Throwable): Boolean =
-            generateSequence(failure) { it.cause }.take(CAUSES).any { cause -> cause.stackTrace.any { it.classLoaderName == LOADER } }
+}
+
+private class CompilerPluginLoader(
+    jars: Array<URL>,
+    parent: ClassLoader
+) : URLClassLoader(jars, parent) {
+    private val renamed = ConcurrentHashMap<String, String>()
+    private val names =
+        object : Remapper() {
+            override fun map(internalName: String): String =
+                renamed.computeIfAbsent(internalName, ::own)
+        }
+
+    override fun findClass(name: String): Class<*> {
+        val found = findResource("${name.replace('.', '/')}.class") ?: throw ClassNotFoundException(name)
+        val writer = ClassWriter(0)
+        ClassReader(found.openStream().use { it.readBytes() }).accept(ClassRemapper(writer, names), 0)
+        val bytes = writer.toByteArray()
+        return defineClass(name, bytes, 0, bytes.size)
+    }
+
+    private fun own(name: String): String {
+        val bare = name.removePrefix(BUNDLED)
+        val bundled = bare != name && parent.getResource("$name.class") == null && parent.getResource("$bare.class") != null
+        return if (bundled) bare else name
     }
 }
 
-private const val LOADER = "compiler plugins"
+private const val BUNDLED = "org/jetbrains/kotlin/"
 private const val OPTION = "plugin:"
-private const val CAUSES = 20
 
 private val UNUSED = setOf("kotlin.scripting")
 

@@ -16,7 +16,8 @@ detekt's own task loads no compiler plugins and runs its rules whatever the comp
 
 - Plugin jars load in a class loader of their own beside the compiler detekt runs on. Each `CompilerPluginRegistrar` they name registers its extensions for the setup's analysis session, after each `CommandLineProcessor` has taken its options.
 - `kotlin.scripting` is not loaded: it does nothing for a Kotlin source file.
-- A plugin is built for one compiler version. One that fails to register is left out. One that fails when the compiler first calls it closes the setup, which is built again without plugins for as long as it is kept.
+- A plugin a build tool loads names the libraries the compiler bundles under the compiler's package, such as `org.jetbrains.kotlin.com.intellij`. Where detekt's compiler has such a library under its own name, the plugin's classes are loaded naming that.
+- A plugin is built for one compiler version. One that fails to register is left out. A request that fails with plugins loaded closes the setup and is answered by one built without them, which is kept. If that fails too, the failure is the request's.
 - An error that a plugin left out may account for is not returned, and the rules run.
 
 | Plugin left out | Errors it accounts for |

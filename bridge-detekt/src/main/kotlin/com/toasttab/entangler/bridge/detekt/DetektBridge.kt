@@ -99,12 +99,10 @@ class DetektBridge :
             return try {
                 answer(slot, request)
             } catch (failure: Throwable) {
-                if (slot.unplugged || !CompilerPlugins.threw(failure)) {
+                if (slot.unplugged || !request.full || request.compiler.plugins.isEmpty() || !request.compiler.pluginsWhole) {
                     throw failure
                 }
-                dispose(slot)
-                slot.unplugged = true
-                answer(slot, request)
+                unplugged(slot, request, failure)
             }
         } catch (failure: Throwable) {
             if (turn == null) {
@@ -116,6 +114,17 @@ class DetektBridge :
         } finally {
             turn?.unlock()
             slots.leave(slot, request.limit)
+        }
+    }
+
+    private fun unplugged(slot: Slot, request: DetektRequest, failure: Throwable): DetektReply {
+        dispose(slot)
+        slot.unplugged = true
+        try {
+            return answer(slot, request)
+        } catch (_: Throwable) {
+            slot.unplugged = false
+            throw failure
         }
     }
 
