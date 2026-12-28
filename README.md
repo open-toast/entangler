@@ -114,38 +114,19 @@ Measured on an Apple M5 Max with JDK 27. Hook times cover 12 sessions, each edit
 
 ## Architecture
 
-Hooks reach one background process per installation, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket.
+Hooks reach one background process per installation, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
-```mermaid
-flowchart TB
-    H["Agent harness<br/>Claude Code or Codex"]
-    G["Guidance<br/>what the session changed<br/>and what it has been told"]
-    S["Scheduler<br/>runs each analysis once<br/>and keeps the result"]
-    L["lint"]
-    D["detekt"]
-    P["Spotless"]
-    B["buf"]
-    W["Workspace<br/>the synced build, classpaths<br/>and baselines"]
-    C["Checkout<br/>sources, build outputs, Gradle"]
+## Supported analyzers
 
-    H -- "hooks" --> G
-    G --> S
-    S --> L & D & P & B
-    L & D & P & B --> W
-    W --> C
-```
+- [Android lint](analyzer-lint/README.md)
+- [detekt](analyzer-detekt/README.md), with and without type resolution
+- [Spotless](analyzer-spotless/README.md), running the steps the build configures, such as ktlint and buf format
+- [buf lint](analyzer-buf/README.md)
 
-## What it runs
+## Supported harnesses
 
-| Check | How it runs here | What it reads from the checkout |
-|---|---|---|
-| Spotless | The steps the build configured (ktlint, buf format and so on), on the build's own Spotless | Every `.editorconfig` from the file's directory up, and any settings file or rule set jar a step names |
-| buf | `buf lint`, and `buf format` where the build enforces it, with the build's buf executable | buf's configuration and the rest of the workspace's protobuf |
-| detekt | In memory, syntax only | Configs, baseline, custom and Compose rules |
-| detekt with type resolution | In memory, on a cached compiler session | The same, and the module's classpath |
-| Android lint | Lint's command-line flow for one file, or for a resource file with its module's other XML resources, on a cached compiler session | Lint config, baseline, custom checks and lint models |
-
-A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
+- [Claude Code](harness-claude/README.md)
+- [Codex](harness-codex/README.md)
 
 ## Where to read more
 
