@@ -41,7 +41,7 @@ Fixture setup:
 
 Coverage:
 
-- Main Kotlin sources: planted findings and baseline filtering for detekt and lint.
+- Main Kotlin sources: planted findings and baseline filtering for detekt and lint, and a lint finding told from what a reference to the file's own property resolves to.
 - Test Kotlin sources: the planted lint error.
 - Module build script: lint findings.
 - XML resources: error severity, warning exclusion, resource variants, missing defaults and references across layouts.

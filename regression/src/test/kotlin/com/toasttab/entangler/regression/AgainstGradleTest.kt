@@ -18,6 +18,7 @@ private const val GRADLE_PRINTED = "FAILURE: Build failed with an exception.\n3 
 private val UNDOCUMENTED = Finding("UndocumentedPublicClass", 3, 7)
 private val SAFE_CALL = Finding("UnnecessarySafeCall", 6, 42)
 private val NEW_API = Finding("NewApi", 4, 38)
+private val NO_STRING = Finding("ResourceType", 8, 60)
 private val OLD_DEPENDENCY = Finding("GradleDependency", 12, 5)
 private val MAGIC = Finding("MagicNumber", 9, 20)
 private const val LAYOUT = "app/src/main/res/layout/entangler_regression.xml"
@@ -43,6 +44,7 @@ private val FOUND =
         "lint" to
             mapOf(
                 SCRATCH to setOf(NEW_API),
+                Scratch.REFERENCE_RELATIVE to setOf(NO_STRING),
                 TEST_SCRATCH to setOf(NEW_API),
                 SCRIPT to setOf(OLD_DEPENDENCY),
                 LAYOUT to setOf(UNDESCRIBED, TWICE, HARDCODED),
@@ -55,9 +57,9 @@ private val HELD =
         "ok    Gradle's detekt wrote its report",
         "ok    Gradle's detektDebug wrote its report",
         "ok    Gradle's lintDebug wrote its report",
-        "ok    detekt reports what Gradle's detekt does in each of the module's 2 files",
-        "ok    detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
-        "ok    lint reports what Gradle's lintDebug does in each of the module's 2 files",
+        "ok    detekt reports what Gradle's detekt does in each of the module's 3 files",
+        "ok    detekt-tr reports what Gradle's detektDebug does in each of the module's 3 files",
+        "ok    lint reports what Gradle's lintDebug does in each of the module's 3 files",
         "ok    lint reports what Gradle's lintDebug does in the module's build script",
         "ok    lint reports what Gradle's lintDebug does in each of the module's 4 resource files",
         "ok    and both report UndocumentedPublicClass in the scratch file",
@@ -70,6 +72,7 @@ private val HELD =
         "ok    and both report MissingDefaultResource in layout-land/entangler_regression_alone.xml",
         "ok    and both report NotSibling in layout/entangler_regression_ids.xml",
         "ok    and both report UnknownId in layout/entangler_regression_ids.xml",
+        "ok    and both report ResourceType in the scratch file that refers to its own property",
     )
 private const val RESOURCES_FAILED = "FAIL  lint reports what Gradle's lintDebug does in each of the module's 4 resource files"
 private const val SCRIPT_FAILED = "FAIL  lint reports what Gradle's lintDebug does in the module's build script"
@@ -140,6 +143,7 @@ private class Module(
         (
             listOf(
                 SCRATCH to Scratch.TYPED_PROBLEMS,
+                Scratch.REFERENCE_RELATIVE to Scratch.REFERENCE,
                 NEIGHBOR to "",
                 TEST_SCRATCH to Scratch.PROBLEMS,
                 SCRIPT to "",
@@ -220,7 +224,9 @@ class AgainstGradleTest {
         assertThat(module.launched)
             .containsExactly(
                 listOf("check") +
-                    listOf(SCRATCH, NEIGHBOR, TEST_SCRATCH, SCRIPT, WIDE, ALONE, LAYOUT, IDS).map { module.worktree.resolve(it).toString() }
+                    listOf(SCRATCH, Scratch.REFERENCE_RELATIVE, NEIGHBOR, TEST_SCRATCH, SCRIPT, WIDE, ALONE, LAYOUT, IDS).map {
+                        module.worktree.resolve(it).toString()
+                    }
             )
     }
 
@@ -254,6 +260,7 @@ class AgainstGradleTest {
                 HELD[15],
                 HELD[16],
                 HELD[17],
+                HELD[18],
             ).inOrder()
     }
 
@@ -264,7 +271,7 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files")
+        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 3 files")
         assertThat(module.printed.subList(4, 6))
             .containsExactly(
                 "        $SCRATCH: the worker: OK [('MagicNumber', 9, 20), $UNDOCUMENTED], Gradle: [$UNDOCUMENTED]",
@@ -281,8 +288,8 @@ class AgainstGradleTest {
 
         assertThat(module.failed())
             .containsExactly(
-                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
-                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 2 files",
+                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 3 files",
+                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 3 files",
             ).inOrder()
         assertThat(module.printed).contains("        $NEIGHBOR: the worker: OK [], Gradle: [('MagicNumber', 9, 20)]")
         assertThat(module.printed).contains("        $SCRATCH: the worker: OK [('NewApi', 4, 38)], Gradle: [('NewApi', 4, 39)]")
@@ -295,7 +302,7 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files")
+        assertThat(module.failed()).containsExactly("FAIL  detekt reports what Gradle's detekt does in each of the module's 3 files")
         assertThat(module.printed).contains("        $SCRATCH: the worker: STALE [$UNDOCUMENTED], Gradle: [$UNDOCUMENTED]")
         assertThat(module.printed).contains("        $NEIGHBOR: the worker: STALE [], Gradle: []")
     }
@@ -309,9 +316,9 @@ class AgainstGradleTest {
 
         assertThat(module.failed())
             .containsExactly(
-                "FAIL  detekt reports what Gradle's detekt does in each of the module's 2 files",
-                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 2 files",
-                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 2 files",
+                "FAIL  detekt reports what Gradle's detekt does in each of the module's 3 files",
+                "FAIL  detekt-tr reports what Gradle's detektDebug does in each of the module's 3 files",
+                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 3 files",
             ).inOrder()
         assertThat(module.printed.filter { it == "        $NEIGHBOR: the worker: missing [], Gradle: []" }).hasSize(3)
     }
@@ -363,9 +370,24 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.printed.takeLast(9))
+        assertThat(module.printed.takeLast(10))
             .containsExactlyElementsIn(listOf("FAIL  and both report NewApi in the scratch file", "        [true, false]") + HELD.drop(11))
             .inOrder()
+    }
+
+    @Test
+    fun `a Gradle-only finding on a same-file property reference fails both lint and reference checks`() {
+        val module = module()
+        module.workerFound = FOUND.with("lint", Scratch.REFERENCE_RELATIVE)
+
+        module.comparison.analyzers()
+
+        assertThat(module.failed())
+            .containsExactly(
+                "FAIL  lint reports what Gradle's lintDebug does in each of the module's 3 files",
+                "FAIL  and both report ResourceType in the scratch file that refers to its own property",
+            ).inOrder()
+        assertThat(module.printed).contains("        ${Scratch.REFERENCE_RELATIVE}: the worker: OK [], Gradle: [$NO_STRING]")
     }
 
     @Test
@@ -380,7 +402,7 @@ class AgainstGradleTest {
             .inOrder()
         assertThat(module.printed).contains("        $WIDE: the worker: OK [$HARDCODED], Gradle: []")
         assertThat(module.printed).contains("        $ALONE: the worker: OK [], Gradle: [$NO_DEFAULT]")
-        assertThat(module.printed.dropLast(2).last()).isEqualTo("        [true, false]")
+        assertThat(module.printed.dropLast(3).last()).isEqualTo("        [true, false]")
     }
 
     @Test

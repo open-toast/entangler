@@ -9,6 +9,7 @@ import com.android.tools.lint.detector.api.Scope
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.kotlinFile
+import com.toasttab.entangler.bridge.lint.InMemoryResolution
 import com.toasttab.entangler.bridge.lint.Seat
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.analyze
@@ -146,6 +147,7 @@ class PooledMain(
                 }
                 seat.environment = checkNotNull(uastEnvironment)
             }
+            InMemoryResolution.install()
             pooled = true
         }
 

@@ -102,6 +102,15 @@ internal object Scratch {
 
     const val VARIANT_TASK = "compileReleaseKotlin"
     const val VARIANT_TOLD = "release"
+    const val REFERENCE_NAME = NAME + "Reference"
+    const val REFERENCE_RELATIVE = "$SOURCE_DIRECTORY/$REFERENCE_NAME.kt"
+
+    const val REFERENCE =
+        "package $PACKAGE\n\nimport android.content.Context\n\n/** Names a color. */\nclass $REFERENCE_NAME {\n" +
+            "    /** The name [context] has for a color. */\n" +
+            "    fun name(context: Context): String = context.getString(COLOR)\n}\n\n" +
+            "private val COLOR = android.R.color.black\n"
+    const val REFERENCE_RULE = "ResourceType"
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")
