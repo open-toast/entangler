@@ -113,10 +113,9 @@ internal class Wording(
                 1 -> "This Gradle task builds them: ${tasks.single()}"
                 else -> "These Gradle tasks build them: ${tasks.joinToString(", ")}"
             }
+        val lacking = unbuilt.joinToString(", ") { it.named }
         return "entangler: $named ${if (files.size == 1) "uses" else "use"} classes that no worktree of this repository has built: " +
-            "${unbuilt.joinToString(", ") {
-                it.named
-            }}. The analyzers that resolve types cannot check ${if (files.size == 1) "it" else "them"} " +
+            "$lacking. The analyzers that resolve types cannot check ${if (files.size == 1) "it" else "them"} " +
             "until those are built, and the unresolved references are not errors in your change. $build\n"
     }
 
