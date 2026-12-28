@@ -18,11 +18,9 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
-import com.toasttab.entangler.client.child
-import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.items
 import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.JsonObject
+import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.log.TasksAsked
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
@@ -98,7 +96,7 @@ internal class Replay(
     private val launcher: String,
     private val worktree: Path,
     private val launch: (List<String>) -> String,
-    private val events: () -> List<JsonObject>,
+    private val events: () -> List<LoggedEvent>,
     private val clock: Clock,
     private val pause: (Duration) -> Unit,
 ) {
@@ -128,10 +126,16 @@ internal class Replay(
         repeat(CONFLICT_LOOKS) {
             told += look()
         }
-        val analyses = events().flatMap { it.items("analyses") }.filterIsInstance<JsonObject>()
-        val analyzed = analyses.filter { it.text("analyzer") == "spotless" }
-        val failed = analyzed.any { it.text("outcome") == "FAILED" }
-        checks.expect(told.isEmpty() && failed, "nothing is told about a file with conflict markers in it", "$told $analyzed")
+        val analyses = events().flatMap { it.analyses }
+        val analyzed = analyses.filter { it.analyzer == "spotless" }
+        val failed = analyzed.any { it.outcome == "FAILED" }
+        checks.expect(
+            told.isEmpty() && failed,
+            "nothing is told about a file with conflict markers in it",
+            "$told ${analyzed.map {
+                "${it.analyzer} ${it.outcome}"
+            }}"
+        )
     }
 
     fun problems() {
@@ -215,7 +219,7 @@ internal class Replay(
         val stop = session.hook("Stop")
         checks.expect(stop.effect != Effect.BLOCKED, "a stop is not blocked once the file is clean", stop.text)
         checks.expect(session.intervened.isEmpty(), "no reply refused or changed a command", session.intervened)
-        val verdicts = events().filter { it.has("tasks") }.map { it.child("tasks").text("verdict").orEmpty() }.sorted()
+        val verdicts = events().mapNotNull { it.tasks }.filter { it != TasksAsked() }.map { it.verdict }.sorted()
         val what = "the event log records what the analyzers found at each of the seven requests"
         checks.expect(verdicts == VERDICTS, what, verdicts)
     }

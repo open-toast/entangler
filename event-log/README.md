@@ -1,0 +1,12 @@
+# Event log
+
+The format of a line of the worker's event log, `events.jsonl`: what handling one hook event did. The [worker](../worker/README.md) writes the lines, and its report, [worker-client](../worker-client/README.md), [bench](../bench/README.md) and [regression](../regression/README.md) read them.
+
+| Type | Holds |
+|---|---|
+| `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released |
+| `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count and the start of a failure's note |
+| `ToldFinding` | File, analyzer, rule and line of a finding the agent was told |
+| `TasksAsked` | The Gradle tasks a shell command asked for and what the analyzers said in their place |
+
+`LoggedEvent.read` returns null for a line that is not an event. Fields a line leaves out read as absent, and fields it adds are ignored. A line never holds a file's content.

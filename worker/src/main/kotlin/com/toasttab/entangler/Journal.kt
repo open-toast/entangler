@@ -15,7 +15,6 @@
 
 package com.toasttab.entangler
 
-import kotlinx.serialization.json.JsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -33,13 +32,13 @@ internal class Journal(
     private val earlier = directory.resolve("$name.1.jsonl")
     private val appending = ReentrantLock()
 
-    fun append(entry: JsonObject) {
+    fun append(line: String) {
         appending.withLock {
             directory.createDirectories()
             if (file.exists() && Files.size(file) > ROTATE_BYTES) {
                 Files.move(file, earlier, StandardCopyOption.REPLACE_EXISTING)
             }
-            Files.writeString(file, "$entry\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            Files.writeString(file, "$line\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
         }
     }
 

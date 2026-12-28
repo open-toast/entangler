@@ -28,6 +28,7 @@ import com.toasttab.entangler.client.hookEvent
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.tableLines
+import com.toasttab.entangler.log.LoggedEvent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -275,9 +276,9 @@ internal fun session(harness: Harness, cwd: String, path: Path?, think: Duration
     return Played(id, measured)
 }
 
-internal fun insideWorker(eventsOf: (String) -> List<JsonObject>, sessions: Set<String>): Map<String, List<Double>> =
+internal fun insideWorker(eventsOf: (String) -> List<LoggedEvent>, sessions: Set<String>): Map<String, List<Double>> =
     sessions
-        .associateWith { id -> eventsOf(id).map { (it.number("micros") ?: 0.0) / MICROS_PER_MILLI } }
+        .associateWith { id -> eventsOf(id).map { it.micros / MICROS_PER_MILLI } }
         .filterValues { it.isNotEmpty() }
 
 internal fun hookTable(title: String, harness: String, runs: List<Played>, spent: Map<String, List<Double>>): List<String> {

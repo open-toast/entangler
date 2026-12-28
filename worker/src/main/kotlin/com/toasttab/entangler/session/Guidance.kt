@@ -167,7 +167,7 @@ internal class Guidance(
                     }
                 }
             }
-            log.append(record.entry(event, started, fresh, blocked != null))
+            log.append(record.entry(event, started, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             if (blocked != null) {

@@ -15,10 +15,11 @@
 
 package com.toasttab.entangler
 
-import com.toasttab.entangler.analyzer.api.long
-import com.toasttab.entangler.analyzer.api.str
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import org.HdrHistogram.Histogram
 import org.HdrHistogram.Recorder
 import java.nio.ByteBuffer
@@ -52,16 +53,8 @@ internal class Stats(
                 if (interval.totalCount == 0L) {
                     continue
                 }
-                log.append(
-                    buildJsonObject {
-                        put("at", at)
-                        put("series", name)
-                        put("count", interval.totalCount)
-                        put("mean", interval.mean)
-                        put("highest", interval.maxValue)
-                        put("histogram", encode(interval))
-                    }
-                )
+                val line = Flushed(at, name, interval.totalCount, interval.mean, interval.maxValue, encode(interval))
+                log.append(Json.encodeToString(line))
             }
         } catch (failure: Exception) {
             onError("stats", failure)
@@ -77,8 +70,8 @@ internal class Stats(
         val merged = sortedMapOf<String, Histogram>()
         for (file in files) {
             file.useLines { lines ->
-                lines.mapNotNull(::parseObject).filter { Instant.ofEpochMilli(it.long("at") ?: 0) > since }.forEach { line ->
-                    merged.getOrPut(line.str("series").orEmpty()) { Histogram(SIGNIFICANT_DIGITS) }.add(decode(line.str("histogram").orEmpty()))
+                lines.mapNotNull(::flushed).filter { Instant.ofEpochMilli(it.at) > since }.forEach { line ->
+                    merged.getOrPut(line.series) { Histogram(SIGNIFICANT_DIGITS) }.add(decode(line.histogram))
                 }
             }
         }
@@ -101,6 +94,13 @@ internal class Stats(
         flush()
     }
 
+    private fun flushed(line: String): Flushed? =
+        try {
+            LINES.decodeFromString<Flushed>(line)
+        } catch (_: SerializationException) {
+            null
+        }
+
     private fun encode(histogram: Histogram): String {
         val buffer = ByteBuffer.allocate(histogram.neededByteBufferCapacity)
         return Base64.getEncoder().encodeToString(buffer.array().copyOf(histogram.encodeIntoCompressedByteBuffer(buffer)))
@@ -113,6 +113,21 @@ internal class Stats(
         getValueAtPercentile(percentile).toDouble()
 }
 
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+private class Flushed(
+    @EncodeDefault val at: Long = 0,
+    @EncodeDefault val series: String = "",
+    @EncodeDefault val count: Long = 0,
+    @EncodeDefault val mean: Double = 0.0,
+    @EncodeDefault val highest: Long = 0,
+    @EncodeDefault val histogram: String = "",
+)
+
+private val LINES =
+    Json {
+        ignoreUnknownKeys = true
+    }
 private const val SIGNIFICANT_DIGITS = 2
 private const val MICROS = " µs"
 private const val MILLIS = " ms"

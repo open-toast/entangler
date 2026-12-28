@@ -18,6 +18,7 @@ package com.toasttab.entangler.evals
 import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.number
+import com.toasttab.entangler.log.LoggedEvent
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -232,10 +233,10 @@ class SessionsTest {
     fun `counts entangler activity from session events`() {
         val events =
             listOf(
-                """{"micros": 1500, "analyses": [{"micros": 2500000, "cached": false}, {"micros": 9, "cached": true}], "told": [1, 2], "blocked": true}""",
+                """{"micros": 1500, "analyses": [{"micros": 2500000, "cached": false}, {"micros": 9, "cached": true}], "told": [{}, {}], "blocked": true}""",
                 """{"micros": 2499, "told": []}""",
                 """{"analyses": [{"micros": 1234}]}""",
-            ).map { json(it) }
+            ).map { LoggedEvent.read(it)!! }
         val expected =
             """{"hooks": 3, "hook_seconds": 0.004, "analyses": 3, "analyses_cached": 1, "analysis_seconds": 2.501, "findings_told": 2, "stops_held": 1}"""
 

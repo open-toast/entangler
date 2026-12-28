@@ -15,6 +15,7 @@
 
 plugins {
     id("entangler.kotlin")
+    id("entangler.serialization")
     id("entangler.benchmarks")
     id("com.github.gmazzo.buildconfig")
     application
@@ -43,6 +44,7 @@ val bufFixture = bufExecutable("bufFixture")
 
 dependencies {
     implementation(project(":analyzer-api"))
+    implementation(project(":event-log"))
     implementation(project(":harness-api"))
     implementation(libs.caffeine)
     implementation(libs.hdrhistogram)

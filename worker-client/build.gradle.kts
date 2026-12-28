@@ -18,6 +18,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":event-log"))
     api(libs.kotlinx.serialization.json)
 
     implementation(libs.clikt)

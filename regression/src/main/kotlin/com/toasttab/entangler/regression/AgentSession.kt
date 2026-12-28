@@ -24,14 +24,11 @@ import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.Headless
 import com.toasttab.entangler.client.Ran
-import com.toasttab.entangler.client.child
-import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.items
 import com.toasttab.entangler.client.objects
 import com.toasttab.entangler.client.run
 import com.toasttab.entangler.client.sessionOf
-import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.JsonObject
+import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.log.TasksAsked
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.exists
@@ -76,15 +73,15 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
 internal fun agent(harness: String, command: String?, model: String?): List<String> =
     Headless(harness, command, model, tools = "Bash", budget = "1.00").words(PROMPT)
 
-internal fun judge(checks: Checks, harness: String, ran: Ran, path: Path, eventsOf: (String) -> List<JsonObject>, check: (Path) -> String) {
+internal fun judge(checks: Checks, harness: String, ran: Ran, path: Path, eventsOf: (String) -> List<LoggedEvent>, check: (Path) -> String) {
     val session = sessionOf(objects(ran.output.lineSequence()))
     checks.expect(ran.status == 0 && session != null, "the $harness session ran", ran.errors.takeLast(ERRORS_KEPT))
     val events = session?.let { eventsOf(it) }.orEmpty()
-    val asked = events.filter { it.has("tasks") }.map { it.child("tasks") }.map { "${it["asked"]}: ${it.text("verdict")}" }
-    val heard = events.filter { it.has("tool") }.mapNotNull { it.text("event") }.toSortedSet()
+    val asked = events.mapNotNull { it.tasks }.filter { it != TasksAsked() }.map { "\"${it.asked}\": ${it.verdict}" }
+    val heard = events.filter { !it.tool.isNullOrEmpty() }.map { it.event }.toSortedSet()
     checks.expect("PostToolUse" in heard, "the worker heard of its shell commands", "tool events recorded for session $session: $heard")
-    val told = events.sumOf { it.items("told").size }
-    checks.print("      findings told: $told; stops blocked: ${events.count { it.has("blocked") }}")
+    val told = events.sumOf { it.told.size }
+    checks.print("      findings told: $told; stops blocked: ${events.count { it.blocked }}")
     checks.expect(asked.isEmpty(), "the agent did not ask Gradle for the tasks the analyzers repeat", asked)
     val report = if (path.exists()) check(path) else "the agent left no file"
     val analyses = checked(report).values.firstOrNull().orEmpty()

@@ -18,8 +18,7 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import com.toasttab.entangler.log.LoggedEvent
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -56,7 +55,7 @@ private class Judged(
             harness,
             ran,
             path,
-            { session -> events.map { Json.parseToJsonElement(it).jsonObject }.also { sessions += session } },
+            { session -> events.map { LoggedEvent.read(it)!! }.also { sessions += session } },
             { file -> report.also { checked += listOf(file) } },
         )
 
@@ -195,12 +194,12 @@ class AgentSessionTest {
 
     @Test
     fun `reports the command and reply when an agent asks Gradle to run tasks the analyzers cover`() {
-        val judged = judged(PASSING, HEARD, """{"event": "PreToolUse", "tasks": {"asked": ["detekt"], "verdict": "problems found"}}""")
+        val judged = judged(PASSING, HEARD, """{"event": "PreToolUse", "tasks": {"asked": "detekt", "verdict": "problems found"}}""")
 
         judged.judge("claude", Ran(0, STARTED, ""))
 
         assertThat(judged.failed()).containsExactly("FAIL  the agent did not ask Gradle for the tasks the analyzers repeat")
-        assertThat(judged.printed).contains("        [[\"detekt\"]: problems found]")
+        assertThat(judged.printed).contains("        [\"detekt\": problems found]")
     }
 
     @Test

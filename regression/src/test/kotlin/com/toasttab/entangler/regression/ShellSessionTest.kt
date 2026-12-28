@@ -18,8 +18,10 @@ package com.toasttab.entangler.regression
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.log.LoggedAnalysis
+import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.log.TasksAsked
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -50,7 +52,7 @@ private const val LAYOUT_NEVER_TOLD = "FAIL  a later shell command is told what 
 private const val LINT_UNTOLD = "FAIL  a command that asks Gradle for lintDebug is told what lint finds in the layout"
 private const val LINT_STILL_NEEDED = "FAIL  once the layout is deleted the agent is told lintDebug was not needed"
 private const val DENIAL = """{"hookSpecificOutput": {"permissionDecision": "deny"}}"""
-private val FAILED_ANALYSIS = Json.parseToJsonElement("""{"analyses": [{"analyzer": "spotless", "outcome": "FAILED"}, 1]}""").jsonObject
+private val FAILED_ANALYSIS = LoggedEvent(analyses = listOf(LoggedAnalysis(analyzer = "spotless", outcome = "FAILED")))
 private const val NEVER_TOLD =
     "FAIL  a later shell command is told that Spotless would rewrite an unformatted file, with the command that formats it"
 private val HELD =
@@ -84,8 +86,8 @@ private val HELD =
 private fun told(context: String): String =
     if (context.isEmpty()) "" else buildJsonObject { putJsonObject("hookSpecificOutput") { put("additionalContext", context) } }.toString()
 
-private fun verdict(found: String): JsonObject =
-    buildJsonObject { putJsonObject("tasks") { put("verdict", found) } }
+private fun verdict(found: String): LoggedEvent =
+    LoggedEvent(tasks = TasksAsked(verdict = found))
 
 private class Ticking : Clock() {
     var now: Instant = Instant.EPOCH
@@ -108,7 +110,7 @@ private class Session(
     val printed = mutableListOf<String>()
     val hooks = mutableListOf<Pair<String, String?>>()
     val launched = mutableListOf<List<String>>()
-    val events = mutableListOf<JsonObject>()
+    val events = mutableListOf<LoggedEvent>()
     val pauses = mutableListOf<Duration>()
     var replying: (String, String?) -> String? = { _, _ -> null }
     var printing: (List<String>) -> String? = { null }
@@ -301,7 +303,7 @@ class ShellSessionTest {
         session.replay.conflict()
 
         assertThat(session.printed.first()).isEqualTo("FAIL  nothing is told about a file with conflict markers in it")
-        assertThat(session.printed[1]).startsWith("        NewApiNewApiNewApiNewApi [{\"analyzer\":\"spotless\",\"outcome\":\"FAILED\"}]")
+        assertThat(session.printed[1]).startsWith("        NewApiNewApiNewApiNewApi [spotless FAILED]")
     }
 
     @Test
@@ -636,7 +638,7 @@ class ShellSessionTest {
     @Test
     fun `fails with the logged verdicts unless three are clean and four report problems`() {
         val session = session()
-        val asked = JsonObject(mapOf("tasks" to JsonObject(emptyMap())))
+        val asked = LoggedEvent(tasks = TasksAsked())
         session.events += listOf(verdict("problems found"), FAILED_ANALYSIS, verdict("nothing found"), asked)
 
         session.replay.stop()

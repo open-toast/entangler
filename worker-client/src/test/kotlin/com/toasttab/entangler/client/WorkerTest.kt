@@ -188,7 +188,7 @@ class WorkerTest {
 
         val events = Worker(installation).eventsOf("one")
 
-        assertThat(events.map { it.text("event") }).containsExactly("SessionStart", "PreToolUse").inOrder()
+        assertThat(events.map { it.event }).containsExactly("SessionStart", "PreToolUse").inOrder()
         assertThat(Worker(installation).eventsOf("four")).isEmpty()
     }
 

@@ -26,6 +26,7 @@ import com.toasttab.entangler.client.items
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.run
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.log.LoggedEvent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -66,7 +67,7 @@ internal class Client(
     private val ask: (String) -> String,
     val start: () -> Unit,
     val requireTelling: () -> Unit,
-    val eventsOf: (String) -> List<JsonObject>,
+    val eventsOf: (String) -> List<LoggedEvent>,
     private val runner: (List<String>, Path?, String) -> Ran,
     private val http: (URI, String) -> Unit,
     val connect: (List<String>) -> Exchange,

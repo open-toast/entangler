@@ -1,0 +1,135 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.log
+
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+
+/**
+ * A log entry for one hook event and how the worker handled it. It includes file paths and analyzer results but never
+ * file contents.
+ *
+ * @property at time the worker handled the event, in milliseconds since the epoch
+ * @property event event name, such as `PostToolUse`
+ * @property agent subagent that produced the event, or null for the session's main agent
+ * @property micros time spent handling the event, in microseconds
+ * @property pending number of analyses still running or pending when the reply was due
+ * @property withheld number of findings omitted because the worker couldn't trust the analyzer's results
+ * @property later number of findings that didn't fit in the reply
+ * @property blocked whether the reply prevented a turn or subagent from ending
+ * @property unresolved number of findings introduced by the session that remained at the end of the turn
+ * @property resolved number of previously reported findings that were gone by the end of the turn
+ * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the turn
+ * @property listed background tasks the harness listed, each with its type, status and ID
+ * @property released subagents the worker considered stopped at the end of the turn
+ * @property tasks results for the Gradle tasks requested by a shell command
+ * @property analyses analyses used to prepare the reply
+ * @property told findings the reply reported to the agent for the first time
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class LoggedEvent(
+    @EncodeDefault val at: Long = 0,
+    @EncodeDefault val session: String = "",
+    @EncodeDefault val harness: String = "",
+    @EncodeDefault val event: String = "",
+    val agent: String? = null,
+    @EncodeDefault val tool: String? = null,
+    @EncodeDefault val micros: Long = 0,
+    @EncodeDefault val pending: Int = 0,
+    @EncodeDefault val withheld: Int = 0,
+    @EncodeDefault val later: Int = 0,
+    @EncodeDefault val blocked: Boolean = false,
+    val unresolved: Int? = null,
+    val resolved: Int? = null,
+    val unanalyzed: Int? = null,
+    val listed: List<String>? = null,
+    val released: List<String>? = null,
+    val tasks: TasksAsked? = null,
+    @EncodeDefault val analyses: List<LoggedAnalysis> = emptyList(),
+    @EncodeDefault val told: List<ToldFinding> = emptyList(),
+) {
+    /** Serializes the event as a log line without a line ending. */
+    fun line(): String =
+        FORMAT.encodeToString(this)
+
+    companion object {
+        /** Parses an event from [line], or returns null if the line doesn't contain an event. */
+        fun read(line: String): LoggedEvent? =
+            try {
+                FORMAT.decodeFromString<LoggedEvent>(line)
+            } catch (_: SerializationException) {
+                null
+            }
+    }
+}
+
+/**
+ * One analyzer's result for a single file.
+ *
+ * @property micros analysis time in microseconds
+ * @property cached whether the worker already had the result cached
+ * @property findings the number of findings the analyzer reported
+ * @property note the start of the analyzer's error message, or null if there was no error
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class LoggedAnalysis(
+    @EncodeDefault val file: String = "",
+    @EncodeDefault val analyzer: String = "",
+    @EncodeDefault val outcome: String = "",
+    @EncodeDefault val micros: Long = 0,
+    @EncodeDefault val cached: Boolean = false,
+    @EncodeDefault val findings: Int = 0,
+    @EncodeDefault val note: String? = null,
+)
+
+/** A finding reported to the agent, including its location and the rule and analyzer that reported it. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ToldFinding(
+    @EncodeDefault val file: String = "",
+    @EncodeDefault val analyzer: String = "",
+    @EncodeDefault val rule: String = "",
+    @EncodeDefault val line: Int = 0,
+)
+
+/**
+ * Results for the Gradle tasks requested by a shell command.
+ *
+ * @property asked space-separated names of requested tasks that duplicate analyzer checks
+ * @property verdict the result the analyzers returned in place of those tasks
+ * @property about space-separated names of the tasks the verdict covers
+ * @property files the number of source files changed on the branch
+ * @property findings the number of findings introduced on the branch
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class TasksAsked(
+    @EncodeDefault val asked: String = "",
+    @EncodeDefault val verdict: String = "",
+    @EncodeDefault val about: String = "",
+    @EncodeDefault val files: Int = 0,
+    @EncodeDefault val findings: Int = 0,
+)
+
+private val FORMAT =
+    Json {
+        ignoreUnknownKeys = true
+    }

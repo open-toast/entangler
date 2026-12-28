@@ -17,19 +17,17 @@ package com.toasttab.entangler.session
 
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.log.LoggedAnalysis
+import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.log.TasksAsked
+import com.toasttab.entangler.log.ToldFinding
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import java.time.Duration
 import java.time.Instant
 
 internal class Record {
-    private val analyses = mutableListOf<JsonObject>()
+    private val analyses = mutableListOf<LoggedAnalysis>()
     val late = sortedSetOf<String>()
     var pending = 0
     var withheld = 0
@@ -38,61 +36,46 @@ internal class Record {
     var resolved = -1
     var unanalyzed = 0
     val released = mutableListOf<String>()
-    var tasks: JsonObject? = null
+    var tasks: TasksAsked? = null
 
     val analyzed: Boolean
         get() = analyses.isNotEmpty() || pending > 0
 
     fun note(relPath: String, analyzer: String, analysis: Analysis) {
         analyses +=
-            buildJsonObject {
-                put("file", relPath)
-                put("analyzer", analyzer)
-                put("outcome", analysis.verdict.outcome.name)
-                put("micros", analysis.took.toMicros())
-                put("cached", analysis.cached)
-                put("findings", analysis.verdict.findings.size)
-                put("note", analysis.verdict.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT))
-            }
+            LoggedAnalysis(
+                file = relPath,
+                analyzer = analyzer,
+                outcome = analysis.verdict.outcome.name,
+                micros = analysis.took.toMicros(),
+                cached = analysis.cached,
+                findings = analysis.verdict.findings.size,
+                note = analysis.verdict.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT),
+            )
     }
 
-    fun entry(event: Event, started: Duration, fresh: List<Told>, blocked: Boolean): JsonObject =
-        buildJsonObject {
-            put("at", Instant.now().toEpochMilli())
-            put("session", event.session)
-            put("harness", event.harness.name)
-            put("event", event.moment.label)
-            event.agent?.let { put("agent", it) }
-            put("tool", event.tool)
-            put("micros", (monotonic() - started).toMicros())
-            put("pending", pending)
-            put("withheld", withheld)
-            put("later", later)
-            put("blocked", blocked)
-            if (unresolved >= 0) {
-                put("unresolved", unresolved)
-                put("resolved", resolved)
-                put("unanalyzed", unanalyzed)
-            }
-            if (event.listed.isNotEmpty()) {
-                putJsonArray("listed") { event.listed.forEach { add(it) } }
-            }
-            if (released.isNotEmpty()) {
-                putJsonArray("released") { released.forEach { add(it) } }
-            }
-            tasks?.let { put("tasks", it) }
-            putJsonArray("analyses") { analyses.forEach(::add) }
-            putJsonArray("told") {
-                fresh.forEach { told ->
-                    addJsonObject {
-                        put("file", told.relPath)
-                        put("analyzer", told.finding.analyzer)
-                        put("rule", told.finding.rule)
-                        put("line", told.finding.line)
-                    }
-                }
-            }
-        }
+    fun entry(event: Event, started: Duration, fresh: List<Told>, blocked: Boolean): LoggedEvent =
+        LoggedEvent(
+            at = Instant.now().toEpochMilli(),
+            session = event.session,
+            harness = event.harness.name,
+            event = event.moment.label,
+            agent = event.agent,
+            tool = event.tool,
+            micros = (monotonic() - started).toMicros(),
+            pending = pending,
+            withheld = withheld,
+            later = later,
+            blocked = blocked,
+            unresolved = unresolved.takeIf { it >= 0 },
+            resolved = resolved.takeIf { unresolved >= 0 },
+            unanalyzed = unanalyzed.takeIf { unresolved >= 0 },
+            listed = event.listed.ifEmpty { null },
+            released = released.toList().ifEmpty { null },
+            tasks = tasks,
+            analyses = analyses.toList(),
+            told = fresh.map { ToldFinding(it.relPath, it.finding.analyzer, it.finding.rule, it.finding.line) },
+        )
 }
 
 private const val NOTE_KEPT = 300
