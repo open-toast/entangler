@@ -19,9 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.Moment
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.ServiceLoader
@@ -30,7 +29,7 @@ private val DEVIN = Devin()
 
 private fun event(tool: String, input: String): Event =
     DEVIN.event(
-        Json.parseToJsonElement("""{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""") as JsonObject
+        HookPayload.read("""{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""")!!
     )!!
 
 class DevinTest {
@@ -46,7 +45,7 @@ class DevinTest {
 
     @Test
     fun `blocking a turn at stop includes a reason`() {
-        val stop = DEVIN.event(Json.parseToJsonElement("""{"hook_event_name":"Stop","session_id":"s"}""") as JsonObject)!!
+        val stop = DEVIN.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
 
         assertThat(DEVIN.reply(stop, Answer(hold = "r"))).isEqualTo("""{"decision":"block","reason":"r"}""")
     }
@@ -162,4 +161,4 @@ class DevinTest {
 }
 
 private fun raw(json: String): Event =
-    DEVIN.event(Json.parseToJsonElement(json) as JsonObject)!!
+    DEVIN.event(HookPayload.read(json)!!)!!

@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.engine.Analysis
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.session.Record
 import kotlinx.serialization.json.JsonObject
@@ -34,7 +35,7 @@ class RecordTest {
         val said = "could not parse ${"x".repeat(400)}\n    val secret = \"from the file\""
         record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.FAILED, emptyList(), said), Duration.ZERO, false))
 
-        val event = ClaudeCode().event(parseObject("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
+        val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
         val noted = record.entry(event, monotonic(), emptyList(), false).list("analyses").filterIsInstance<JsonObject>().single().str("note")
 
         assertThat(noted).isEqualTo(said.take(300))

@@ -21,6 +21,7 @@ import com.toasttab.entangler.harness.HookHarness
 import com.toasttab.entangler.harness.Http
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Setup
+import com.toasttab.entangler.harness.ToolCall
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -52,29 +53,13 @@ class ClaudeCode : HookHarness() {
 
     override val holdsWithContext = true
 
-    override fun written(tool: String, input: JsonObject): List<String> =
-        if (tool in EDITORS) listOfNotNull(input.text("file_path")) else emptyList()
-
-    override fun read(tool: String, input: JsonObject): String? =
-        if (tool == "Read") input.text("file_path") else null
-
-    override fun proposed(tool: String, input: JsonObject, current: String?): String? =
+    override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
-            "Write" -> input.text("content")
-            "Edit" -> current?.let { replace(it, input) }
-            "MultiEdit" -> input.objects("edits").fold(current) { text, edit -> text?.let { replace(it, edit) } }
-            else -> null
+            "Bash" -> shell(input)
+            "Read" -> read(input)
+            "Write" -> write(input)
+            "Edit" -> edit(input)
+            "MultiEdit" -> multiEdit(input)
+            else -> ToolCall.Other
         }
-
-    private fun replace(text: String, edit: JsonObject): String? {
-        val old = edit.text("old_string") ?: return null
-        val new = edit.text("new_string") ?: return null
-        return when {
-            old !in text -> null
-            edit.flag("replace_all") -> text.replace(old, new)
-            else -> text.replaceFirst(old, new)
-        }
-    }
 }
-
-private val EDITORS = setOf("Edit", "Write", "MultiEdit")

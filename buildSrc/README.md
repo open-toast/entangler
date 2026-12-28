@@ -5,6 +5,7 @@ Convention plugins configure the modules. The root build enables configuration c
 | Plugin | Configuration |
 |---|---|
 | `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth and `entangler.lint` |
+| `entangler.serialization` | The Kotlin serialization compiler plugin, for a module with `@Serializable` classes |
 | `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, a 145-character line limit, ktlint rules and the license header |
 | `entangler.program` | `entangler.kotlin`, the `application` plugin with native access enabled, `worker-client` and Clikt; the module names its main class |
 | `entangler.analyzer` | `entangler.kotlin`, `analyzer-api` and its signature checks for tests |

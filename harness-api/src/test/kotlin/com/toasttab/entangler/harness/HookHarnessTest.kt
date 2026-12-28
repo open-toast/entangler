@@ -16,7 +16,7 @@
 package com.toasttab.entangler.harness
 
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -32,14 +32,23 @@ private class Plain(
     override val title = "Plain"
     override val setup = Setup("", "", false, listOf(Hook(Moment.AFTER_TOOL, tools, Http(1))), null, "")
 
-    override fun written(tool: String, input: JsonObject): List<String> =
-        if (tool == "Put") listOfNotNull(input.text("to")) else emptyList()
+    override fun call(tool: String, input: JsonObject): ToolCall =
+        when (tool) {
+            "Bash" -> shell(input)
+            "Put" -> ToolCall.Change(listOfNotNull(decode(Put.serializer(), input)?.to))
+            else -> ToolCall.Other
+        }
 }
+
+@Serializable
+private class Put(
+    val to: String? = null
+)
 
 private val PLAIN = Plain(null)
 
 private fun event(payload: String): Event =
-    PLAIN.event(Json.parseToJsonElement(payload) as JsonObject)!!
+    PLAIN.event(HookPayload.read(payload)!!)!!
 
 class HookHarnessTest {
     @Test
@@ -50,8 +59,8 @@ class HookHarnessTest {
 
     @Test
     fun `ignores payloads without a supported event type`() {
-        assertThat(PLAIN.event(Json.parseToJsonElement("""{"hook_event_name":"Notification","session_id":"s"}""") as JsonObject)).isNull()
-        assertThat(PLAIN.event(JsonObject(emptyMap()))).isNull()
+        assertThat(PLAIN.event(HookPayload.read("""{"hook_event_name":"Notification","session_id":"s"}""")!!)).isNull()
+        assertThat(PLAIN.event(HookPayload())).isNull()
     }
 
     @Test
@@ -98,7 +107,7 @@ class HookHarnessTest {
     @Test
     fun `a harness that uses context to block a turn returns the reason as advice without a decision`() {
         val quiet = Plain(null, holdsWithContext = true)
-        val ending = quiet.event(Json.parseToJsonElement("""{"hook_event_name":"SubagentStop","agent_id":"a"}""") as JsonObject)!!
+        val ending = quiet.event(HookPayload.read("""{"hook_event_name":"SubagentStop","agent_id":"a"}""")!!)!!
 
         assertThat(quiet.reply(event(STOP), Answer(advice = "a", hold = "r")))
             .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
@@ -156,22 +165,44 @@ class HookHarnessTest {
                 override val name = "custom"
                 override val title = "Custom"
                 override val setup = Setup("", "", false, emptyList(), null, "")
-                override val shell = "exec"
 
-                override fun workdir(tool: String, input: JsonObject): String? =
-                    if (tool == shell) input.text("workdir") else null
-
-                override fun written(tool: String, input: JsonObject): List<String> =
-                    emptyList()
+                override fun call(tool: String, input: JsonObject): ToolCall =
+                    decode(Exec.serializer(), input)?.takeIf { tool == "exec" }?.let { ToolCall.Shell(it.command, it.workdir) } ?: ToolCall.Other
             }
         val payload =
-            Json.parseToJsonElement(
-                """{"event":"PreToolUse","cwd":"/session","tool_name":"exec","tool_input":{"command":"ls","workdir":"/other"}}"""
-            ) as JsonObject
+            HookPayload.read("""{"event":"PreToolUse","cwd":"/session","tool_name":"exec","tool_input":{"command":"ls","workdir":"/other"}}""")!!
 
         val event = custom.event(payload)!!
 
         assertThat(event.command).isEqualTo("ls")
         assertThat(event.cwd).isEqualTo(Path.of("/other"))
     }
+
+    @Test
+    fun `rejects payloads with mistyped fields but treats malformed tool input as a call with no edits`() {
+        val odd = event("""{"event":"PreToolUse","cwd":"/repo","tool_name":"Put","tool_input":{"to":["a"]}}""")
+        val bare = event("""{"event":"PreToolUse","cwd":"/repo","tool_name":"Put","tool_input":"text"}""")
+
+        assertThat(HookPayload.read("""{"event":"Stop","session_id":{"id":"s"}}""")).isNull()
+        assertThat(HookPayload.read("""{"event":"Stop","background_tasks":"none"}""")).isNull()
+        assertThat(HookPayload.read("not json")).isNull()
+        assertThat(odd.edited).isEmpty()
+        assertThat(bare.edited).isEmpty()
+        assertThat(bare.tool).isEqualTo("Put")
+    }
+
+    @Test
+    fun `uses the default value for a null field`() {
+        val stop = event("""{"event":"Stop","stop_hook_active":null,"agent_id":null,"background_tasks":null}""")
+
+        assertThat(stop.held).isFalse()
+        assertThat(stop.agent).isNull()
+        assertThat(stop.running).isNull()
+    }
 }
+
+@Serializable
+private class Exec(
+    val command: String? = null,
+    val workdir: String? = null
+)

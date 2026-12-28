@@ -35,6 +35,7 @@ dependencies {
     implementation(libs.buildconfig.gradlePlugin)
     implementation(libs.kotlin.allopen)
     implementation(libs.kotlin.gradlePlugin)
+    implementation(libs.kotlin.serialization)
     implementation(libs.kotlinx.benchmark.plugin)
     implementation(libs.spotless.gradlePlugin)
 }

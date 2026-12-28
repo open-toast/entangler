@@ -19,9 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.Moment
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.ServiceLoader
@@ -31,7 +30,7 @@ private const val PATCH =
 private val CODEX = Codex()
 
 private fun event(tool: String, input: String): Event =
-    CODEX.event(Json.parseToJsonElement("""{"event":"PostToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""") as JsonObject)!!
+    CODEX.event(HookPayload.read("""{"event":"PostToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""")!!)!!
 
 class CodexTest {
     @Test
@@ -46,7 +45,7 @@ class CodexTest {
 
     @Test
     fun `blocks the turn from ending and registers no subagent stop hook`() {
-        val stop = CODEX.event(Json.parseToJsonElement("""{"event":"Stop","session_id":"s"}""") as JsonObject)!!
+        val stop = CODEX.event(HookPayload.read("""{"event":"Stop","session_id":"s"}""")!!)!!
 
         assertThat(CODEX.reply(stop, Answer(hold = "r"))).isEqualTo("""{"decision":"block","reason":"r"}""")
         assertThat(CODEX.setup.hooks.map { it.moment }).doesNotContain(Moment.SUBAGENT_STOP)

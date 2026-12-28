@@ -20,6 +20,8 @@ import com.toasttab.entangler.harness.Hook
 import com.toasttab.entangler.harness.HookHarness
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Setup
+import com.toasttab.entangler.harness.ToolCall
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -50,36 +52,22 @@ class Devin : HookHarness() {
             changed = "Devin: no additional setup. New sessions pick the hooks up.",
         )
 
-    override val shell = "exec"
-
-    override fun workdir(tool: String, input: JsonObject): String? =
-        if (tool == shell) input.text("workdir") else null
-
-    override fun written(tool: String, input: JsonObject): List<String> =
-        if (tool in EDITORS) listOfNotNull(input.text("file_path")) else emptyList()
-
-    override fun read(tool: String, input: JsonObject): String? =
-        if (tool == "read") input.text("file_path") else null
-
-    override fun proposed(tool: String, input: JsonObject, current: String?): String? =
+    override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
-            "write" -> input.text("content")
-            "edit" -> current?.let { replace(it, input) }
-            "MultiEdit" -> input.objects("edits").fold(current) { text, edit -> text?.let { replace(it, edit) } }
-            else -> null
+            "exec" -> decode(ExecInput.serializer(), input)?.let { ToolCall.Shell(it.command, it.workdir) } ?: ToolCall.Shell(null)
+            "read" -> read(input)
+            "write" -> write(input)
+            "edit" -> edit(input)
+            "MultiEdit" -> multiEdit(input)
+            else -> ToolCall.Other
         }
-
-    private fun replace(text: String, edit: JsonObject): String? {
-        val old = edit.text("old_string") ?: return null
-        val new = edit.text("new_string") ?: return null
-        return when {
-            old !in text -> null
-            edit.flag("replace_all") -> text.replace(old, new)
-            else -> text.replaceFirst(old, new)
-        }
-    }
 }
 
+@Serializable
+private class ExecInput(
+    val command: String? = null,
+    val workdir: String? = null
+)
+
 private const val PROJECT_DIRECTORY = "DEVIN_PROJECT_DIR"
-private val EDITORS = setOf("edit", "write", "MultiEdit")
 private const val BEFORE_TOOLS = "^(edit|write|MultiEdit|exec)$"

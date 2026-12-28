@@ -34,6 +34,7 @@ import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
@@ -286,7 +287,7 @@ class GuidanceTest {
         session: String = "s",
         guidance: Guidance = this.guidance
     ): String {
-        val event = harness.event(parseObject("""{"hook_event_name":"$name","session_id":"$session","cwd":"${synced.main}"$more}""")!!)!!
+        val event = harness.event(HookPayload.read("""{"hook_event_name":"$name","session_id":"$session","cwd":"${synced.main}"$more}""")!!)!!
         return harness.reply(event, guidance.handle(event))
     }
 
@@ -1258,7 +1259,7 @@ class GuidanceTest {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
-        val stop = CLAUDE.event(parseObject("""{"hook_event_name":"Stop","session_id":"s","cwd":"${synced.main.resolve("gradle")}"}""")!!)!!
+        val stop = CLAUDE.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s","cwd":"${synced.main.resolve("gradle")}"}""")!!)!!
 
         assertThat(guidance.handle(stop).hold).isEqualTo(naming(synced.main.resolve(SOURCE).toString()))
     }

@@ -22,13 +22,13 @@ import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.readJsonObject
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -121,7 +121,7 @@ internal class Fronts(
                     exchange.sendResponseHeaders(403, -1)
                     return@createContext
                 }
-                val payload = parseObject(exchange.requestBody.readAllBytes().toString(Charsets.UTF_8))
+                val payload = HookPayload.read(exchange.requestBody.readAllBytes().toString(Charsets.UTF_8))
                 val reply = (payload?.let { answer(harness, it) } ?: NOTHING).toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/json")
                 exchange.sendResponseHeaders(200, reply.size.toLong())
@@ -211,7 +211,7 @@ internal class Fronts(
 
                     "tools/call" -> {
                         val arguments = message.obj("params")?.obj("arguments") ?: JsonObject(emptyMap())
-                        val reply = answer(caller, arguments)
+                        val reply = HookPayload.read(arguments)?.let { answer(caller, it) } ?: NOTHING
                         buildJsonObject {
                             putJsonArray("content") {
                                 addJsonObject {
@@ -254,12 +254,11 @@ internal class Fronts(
         val parts = line.removePrefix("HOOK").trimStart().split('\t', limit = 2)
         val harness = byName[parts.firstOrNull()]
         val cwd = parts.getOrNull(1)?.takeIf { it.isNotEmpty() }
-        val payload = readJsonObject(input)?.let(::parseObject) ?: return NOTHING
-        val withCwd = if (cwd != null && "cwd" !in payload) JsonObject(payload + ("cwd" to JsonPrimitive(cwd))) else payload
-        return answer(harness, withCwd)
+        val payload = readJsonObject(input)?.let(HookPayload::read) ?: return NOTHING
+        return answer(harness, if (payload.cwd == null) payload.copy(cwd = cwd) else payload)
     }
 
-    private fun answer(harness: Harness?, payload: JsonObject): String =
+    private fun answer(harness: Harness?, payload: HookPayload): String =
         try {
             harness?.event(payload)?.let { harness.reply(it, hook(it)) } ?: NOTHING
         } catch (failure: Exception) {

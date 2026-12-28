@@ -19,9 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.Moment
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.ServiceLoader
@@ -30,7 +29,7 @@ private val CLAUDE = ClaudeCode()
 
 private fun event(tool: String, input: String): Event =
     CLAUDE.event(
-        Json.parseToJsonElement("""{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""") as JsonObject
+        HookPayload.read("""{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""")!!
     )!!
 
 class ClaudeCodeTest {
@@ -46,9 +45,9 @@ class ClaudeCodeTest {
 
     @Test
     fun `returns turn and subagent block reasons as context without a user-visible decision`() {
-        val stop = CLAUDE.event(Json.parseToJsonElement("""{"hook_event_name":"Stop","session_id":"s"}""") as JsonObject)!!
+        val stop = CLAUDE.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
         val ending = CLAUDE.event(
-            Json.parseToJsonElement("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""") as JsonObject
+            HookPayload.read("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""")!!
         )!!
 
         assertThat(

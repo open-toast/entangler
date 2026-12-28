@@ -22,6 +22,8 @@ import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Server
 import com.toasttab.entangler.harness.Setup
+import com.toasttab.entangler.harness.ToolCall
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -47,13 +49,22 @@ class Codex : HookHarness() {
             changed = TRUST,
         )
 
-    override fun written(tool: String, input: JsonObject): List<String> =
-        if (tool == PATCH) {
-            PATCH_FILE.findAll(input.text("command") ?: input.text("patch").orEmpty()).map { it.groupValues[1].trim() }.toList()
-        } else {
-            emptyList()
+    override fun call(tool: String, input: JsonObject): ToolCall =
+        when (tool) {
+            "Bash" -> shell(input)
+            PATCH -> ToolCall.Change(PATCH_FILE.findAll(patch(input)).map { it.groupValues[1].trim() }.toList())
+            else -> ToolCall.Other
         }
+
+    private fun patch(input: JsonObject): String =
+        decode(PatchInput.serializer(), input)?.let { it.command ?: it.patch }.orEmpty()
 }
+
+@Serializable
+private class PatchInput(
+    val command: String? = null,
+    val patch: String? = null
+)
 
 private const val PATCH = "apply_patch"
 private const val TOOLS = "Bash|$PATCH"

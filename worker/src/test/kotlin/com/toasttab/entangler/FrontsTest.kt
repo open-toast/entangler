@@ -24,6 +24,7 @@ import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.Hook
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.NOTHING
@@ -87,9 +88,9 @@ private class Stand(
     override val title = name
     override val setup = Setup("", "", false, listOfNotNull(Hook(Moment.STOP, null, McpTool(1)).takeIf { calls }), null, "")
 
-    override fun event(payload: JsonObject): Event? =
-        payload.str("session_id")?.let {
-            Event(this, Moment.STOP, it, null, payload.str("cwd")?.let(Path::of), null, null, emptyList(), null, false, null, emptyList()) {
+    override fun event(payload: HookPayload): Event? =
+        payload.sessionId?.let {
+            Event(this, Moment.STOP, it, null, payload.cwd?.let(Path::of), null, null, emptyList(), null, false, null, emptyList()) {
                 null
             }
         }
