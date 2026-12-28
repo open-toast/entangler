@@ -254,11 +254,25 @@ class LauncherTest {
     fun `accepts a complete empty reply`() {
         said = ""
         listen()
+        Files.writeString(elsewhere.resolve("A.kt"), "")
 
         val ran = run("", "check", "A.kt")
 
         assertThat(ran.output + ran.errors).isEmpty()
         assertThat(ran.exit).isEqualTo(0)
+    }
+
+    @Test
+    fun `check prints the worker's reply and fails for a missing file`() {
+        said = "$elsewhere/Gone.kt: no such file\n"
+        listen()
+        Files.writeString(elsewhere.resolve("A.kt"), "")
+
+        val ran = run("", "check", "A.kt", "Gone.kt")
+
+        assertThat(ran.output).isEqualTo(said)
+        assertThat(ran.exit).isEqualTo(1)
+        assertThat(commands).containsExactly(listOf("check", "$elsewhere/A.kt", "$elsewhere/Gone.kt"))
     }
 
     @Test

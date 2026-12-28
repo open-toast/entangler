@@ -34,6 +34,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 
@@ -43,6 +44,9 @@ internal class Check(
     private val scheduler: Scheduler,
 ) {
     fun print(file: Path): String {
+        if (!file.exists()) {
+            return "$file: no such file\n"
+        }
         if (file.isDirectory()) {
             val changed = changed(file) ?: return outside(file)
             return changed.joinToString("") { print(it) }.ifEmpty { "$file: the branch changes no source file here\n" }

@@ -1112,6 +1112,13 @@ class GuidanceTest {
     }
 
     @Test
+    fun `check reports that the file does not exist`() {
+        val missing = synced.main.resolve("Gone.kt")
+
+        assertThat(Check(Worktrees(), wirings, scheduler).print(missing)).isEqualTo("$missing: no such file\n")
+    }
+
+    @Test
     fun `skips Gradle advice when the list of new files is incomplete`() {
         sync()
         branchFromHere()

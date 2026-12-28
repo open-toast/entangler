@@ -288,6 +288,7 @@ case "${1:-}" in
             set -- "$PWD"
         fi
         files=""
+        missing=""
         for file in "$@"; do
             case "$file" in
                 -*)
@@ -303,9 +304,13 @@ case "${1:-}" in
                     exit 2
                     ;;
             esac
+            if [ "$command" = check ] && [ ! -e "$file" ]; then
+                missing=1
+            fi
             files="$files$tab$file"
         done
-        ask "CMD $command$files"
+        ask "CMD $command$files" || exit 1
+        [ -z "$missing" ] || exit 1
         ;;
     "")
         ask "CMD help"
