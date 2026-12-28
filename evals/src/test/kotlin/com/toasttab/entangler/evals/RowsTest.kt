@@ -47,15 +47,24 @@ class RowsTest {
         val rows =
             listOf("""{"run": "a", "turns": 3}""", """{"run": "b", "turns": 3, "ran": true}""", """{"run": "c", "turns": 0}""")
                 .plus(listOf("""{"run": "d", "turns": 3, "ran": false}""", """{"run": "e", "turns": 3, "ran": null}""", """{"run": "f"}"""))
-                .map { json(it) }
+                .mapNotNull { row<ResultRow>(it) }
 
-        assertThat(ran(rows).map { it.need("run") }).containsExactly("a", "b").inOrder()
+        assertThat(ran(rows).map { it.run }).containsExactly("a", "b").inOrder()
     }
 
     @Test
     fun `sums known session costs`() {
         assertThat(
-            spent(listOf(json("""{"cost_usd": 1.5}"""), json("""{"cost_usd": null}"""), json("{}"), json("""{"cost_usd": 2}""")))
+            spent(
+                listOf(
+                    """{"run": "a", "cost_usd": 1.5}""",
+                    """{"run": "b", "cost_usd": null}""",
+                    """{"run": "c"}""",
+                    """{"run": "d", "cost_usd": 2}"""
+                ).map {
+                    row<ResultRow>(it)!!
+                }
+            )
         ).isEqualTo(3.5)
     }
 

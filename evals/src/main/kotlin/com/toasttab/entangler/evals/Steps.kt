@@ -20,7 +20,6 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.refusal
 import java.time.Duration
@@ -84,12 +83,12 @@ internal class Steps(
         daemons(processes(machine), project.gradleHomes().map { it.toString() }).forEach { machine.run(listOf("kill", it), null) }
         machine.pause(SETTLING)
         val sampling =
-            machine.every(SAMPLED) { record(project.variable.resolve("load.log"), "${machine.now().epochSecond} ${machine.load().fixed(2)}") }
+            machine.every(SAMPLED) { note(project.variable.resolve("load.log"), "${machine.now().epochSecond} ${machine.load().fixed(2)}") }
         sampling.use {
             for (step in steps(project).filter { it.number in first..last }) {
                 val note = { edge: String ->
                     val at = machine.now().epochSecond
-                    record(project.variable.resolve("steps.log"), StepNote(at, step.number, step.arm, edge, step.task, step.repeat))
+                    note(project.variable.resolve("steps.log"), StepNote(at, step.number, step.arm, edge, step.task, step.repeat))
                 }
                 note("start")
                 val exits = together(project, listOf("--tasks", step.task, "--arms", step.arm, "--defer-grading"))
@@ -115,8 +114,8 @@ internal class Steps(
 }
 
 internal fun steps(project: ProjectFile): List<Step> {
-    val repeats = project.settings.number("repeats")?.toInt() ?: 1
-    val each = (1..repeats).flatMap { repeat -> project.tasks.flatMap { task -> ARMS.map { arm -> Triple(repeat, task.need("id"), arm) } } }
+    val repeats = project.settings.repeats?.toInt() ?: 1
+    val each = (1..repeats).flatMap { repeat -> project.tasks.flatMap { task -> ARMS.map { arm -> Triple(repeat, task.id, arm) } } }
     return each.mapIndexed { index, (repeat, task, arm) -> Step(index + 1, repeat, task, arm) }
 }
 

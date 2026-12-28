@@ -97,13 +97,13 @@ class ProjectReportTest {
         recorded(variable)
 
         assertThat(
-            projectReport(ran(records(variable.resolve("results.jsonl"))), records(variable.resolve("grades.jsonl")), variable)
+            projectReport(ran(rows(variable.resolve("results.jsonl"))), rows(variable.resolve("grades.jsonl")), variable)
         ).isEqualTo(REPORT)
     }
 
     @Test
     fun `marks sessions without grades, transcripts, changes or steps as ungraded`() {
-        val report = projectReport(ran(RESULTS.map { json(it) }), emptyList(), temporary())
+        val report = projectReport(ran(RESULTS.map { row<ResultRow>(it)!! }), emptyList(), temporary())
 
         assertThat(report).contains("| m | easy | $1.50 / $2.50 | 5.0 min / 10.0 min | 0.5 min / 2.0 min | 1 / 3 | 0 / 0 | 0.0 min / 0.0 min |")
         assertThat(report).contains("| 0 of 0 / 0 of 0 | 0 / 0 |")
@@ -124,7 +124,7 @@ class ProjectReportTest {
             "diff --git a/lint-Baseline.xml b/lint-Baseline.xml\n+++ b/x\n-    <issue/>\n+   \n"
         )
 
-        val report = projectReport(ran(records(variable.resolve("results.jsonl"))), records(variable.resolve("grades.jsonl")), variable)
+        val report = projectReport(ran(rows(variable.resolve("results.jsonl"))), rows(variable.resolve("grades.jsonl")), variable)
 
         assertThat(report).contains("| 1 of 1 / 0 of 1 | 0 / 0 |")
     }
@@ -134,7 +134,7 @@ class ProjectReportTest {
         val variable = temporary()
         variable.file("steps.log", "900 step 1 off start a 1\n")
 
-        val report = projectReport(RESULTS.take(1).map { json(it) }, emptyList(), variable)
+        val report = projectReport(RESULTS.take(1).map { row<ResultRow>(it)!! }, emptyList(), variable)
 
         assertThat(report).contains("| m | easy | n/a / $2.50 | n/a / 10.0 min |")
         assertThat(report).contains("| 1 | a | without | 1 | 11.7 min | 10 min | 2 min | $2.50 | n/a | 0 of 0 |")

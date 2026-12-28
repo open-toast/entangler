@@ -17,6 +17,7 @@ package com.toasttab.entangler.evals
 
 import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
+import com.toasttab.entangler.client.objects
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +27,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Collections
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.useLines
 import kotlin.io.path.writeText
 
 internal const val SETTINGS =
@@ -167,3 +170,9 @@ internal class FakeMachine(
 
 internal const val NOW = 1766000000L
 private const val LOAD = 2.5
+
+internal inline fun <reified T> written(row: T): JsonObject =
+    Json.parseToJsonElement(line(row)).jsonObject
+
+internal fun records(file: Path): List<JsonObject> =
+    if (file.exists()) file.useLines { objects(it) } else emptyList()

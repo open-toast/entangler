@@ -26,7 +26,6 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.deleteTree
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.refusal
@@ -35,8 +34,6 @@ import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -89,11 +86,11 @@ internal class ProjectQuality(
         if (!project.results.exists()) {
             throw refusal("no results at ${project.results}")
         }
-        val prompts = project.tasks.associate { it.need("id") to it.need("prompt") }
+        val prompts = project.tasks.associate { it.id to it.prompt.needed("prompt") }
         val changes =
-            ran(records(project.results)).mapNotNull { row ->
-                val diff = project.runs.resolve(row.need("run")).resolve("change.diff")
-                Change(row.need("run"), prompts[row.need("task")], diff).takeIf { diff.exists() }
+            ran(rows<ResultRow>(project.results)).mapNotNull { row ->
+                val diff = project.runs.resolve(row.run).resolve("change.diff")
+                Change(row.run, prompts[row.task], diff).takeIf { diff.exists() }
             }
         val seats = checkouts.map { real(it) }
         seats.firstOrNull { !it.isDirectory() }?.let { throw refusal("no checkout at $it") }
@@ -101,7 +98,7 @@ internal class ProjectQuality(
     }
 }
 
-internal fun applied(machine: Machine, checkout: Path, change: Change, judged: () -> JsonObject): JsonObject {
+internal fun applied(machine: Machine, checkout: Path, change: Change, judged: () -> QualityGrade): QualityGrade {
     if (change.diff.readText().isBlank()) {
         return judged()
     }
@@ -118,7 +115,7 @@ internal fun applied(machine: Machine, checkout: Path, change: Change, judged: (
 }
 
 internal fun judge(machine: Machine, judging: Judging, grades: Path, changes: List<Change>, seats: List<Path>, print: (String) -> Unit) {
-    val done = records(grades).filter { it.number("pass")?.toInt() == judging.pass }.mapNotNull { it.text("run") }.toSet()
+    val done = rows<QualityGrade>(grades).filter { it.pass == judging.pass }.map { it.run }.toSet()
     val pending = changes.filter { it.run !in done }.let { waiting -> judging.limit?.let { waiting.take(it) } ?: waiting }
     if (pending.isEmpty()) {
         return
@@ -138,8 +135,8 @@ internal fun judge(machine: Machine, judging: Judging, grades: Path, changes: Li
                             val line = applied(machine, seat, change) { grade(machine, judging, words, seat, environment, change) }
                             synchronized(writing) {
                                 record(grades, line)
-                                val cost = line.number("cost_usd")?.let(::dollars) ?: "n/a"
-                                print("${change.run.padEnd(NAME_WIDTH)} overall ${line.number("overall")?.fixed(0)}  $cost")
+                                val cost = line.cost?.let(::dollars) ?: "n/a"
+                                print("${change.run.padEnd(NAME_WIDTH)} overall ${line.overall}  $cost")
                             }
                         } catch (failed: IllegalStateException) {
                             synchronized(writing) { print("FAILED ${change.run}: ${failed.message.orEmpty().take(FAILURE_KEPT)}") }
@@ -175,26 +172,26 @@ internal fun scores(reply: String): JsonObject {
     return scores
 }
 
-internal fun qualityReport(rows: List<JsonObject>, grades: List<JsonObject>): String {
-    val sessions = rows.associateBy { it.need("run") }
-    val passes = grades.filter { it.text("run") in sessions }.groupBy { it.number("pass")?.toInt() }
+internal fun qualityReport(rows: List<ResultRow>, grades: List<QualityGrade>): String {
+    val sessions = rows.associateBy { it.run }
+    val passes = grades.filter { it.run in sessions }.groupBy { it.pass }
     val first = passes[1].orEmpty()
     if (first.isEmpty()) {
         return ""
     }
     val cells =
         first.groupBy { grade ->
-            val row = sessions.getValue(grade.need("run"))
-            short(row.need("model")) to row.need("arm")
+            val row = sessions.getValue(grade.run)
+            short(row.model) to row.arm
         }
     val each =
         cells.toSortedMap(compareBy({ it.first }, { ARMS.keys.indexOf(it.second) })).map { (cell, group) ->
             listOf(cell.first, ARMS[cell.second] ?: cell.second, group.map(::score).average().fixed(1)) +
-                SCORED.map { key -> group.mapNotNull { it.number(key) }.average().fixed(2) } +
-                listOf(group.size, group.sumOf { it.number("suppressions")?.toInt() ?: 0 })
+                (0..DIMENSIONS.size).map { place -> group.map { (it.dimensions + it.overall)[place] }.average().fixed(2) } +
+                listOf(group.size, group.sumOf { it.suppressions })
         }
-    val second = passes[2].orEmpty().associateBy { it.need("run") }
-    val twice = first.mapNotNull { grade -> second[grade.need("run")]?.let { abs(score(grade) - score(it)) } }
+    val second = passes[2].orEmpty().associateBy { it.run }
+    val twice = first.mapNotNull { grade -> second[grade.run]?.let { abs(score(grade) - score(it)) } }
     val disagreement =
         if (twice.isEmpty()) {
             emptyList()
@@ -214,7 +211,7 @@ private fun grade(
     code: Path,
     environment: Map<String, String>,
     change: Change,
-): JsonObject {
+): QualityGrade {
     val prompt = change.prompt ?: error("its task is not in the tasks file")
     val diff = change.diff.readText()
     val ran = machine.fed(words, code, environment, judgeInput(prompt, diff), JUDGE_LIMIT)
@@ -223,23 +220,29 @@ private fun grade(
         runCatching { Json.parseToJsonElement(ran.output) }.getOrNull() as? JsonObject
             ?: error("the judge did not print JSON: ${ran.output.take(REPLY_KEPT)}")
     val scores = scores(reply.text("result").orEmpty())
-    return buildJsonObject {
-        put("run", change.run)
-        put("pass", judging.pass)
-        put("judge", judging.judge)
-        put("access", "checkout")
-        put("diff_bytes", diff.length)
-        put("truncated", diff.length > DIFF_LIMIT)
-        put("cost_usd", reply.number("total_cost_usd"))
-        SCORED.forEach { put(it, scores.getValue(it)) }
-        put("suppressions", scores.number("suppressions")?.toInt() ?: 0)
-        put("defect", scores.text("defect").orEmpty())
-        put("reason", scores.text("reason").orEmpty())
-    }
+    val whole = { key: String -> scores.number(key)?.toInt() ?: 0 }
+    return QualityGrade(
+        run = change.run,
+        pass = judging.pass,
+        judge = judging.judge,
+        access = "checkout",
+        diffBytes = diff.length,
+        truncated = diff.length > DIFF_LIMIT,
+        cost = reply.number("total_cost_usd"),
+        correctness = whole("correctness"),
+        completeness = whole("completeness"),
+        idiom = whole("idiom"),
+        scope = whole("scope"),
+        tests = whole("tests"),
+        overall = whole("overall"),
+        suppressions = whole("suppressions"),
+        defect = scores.text("defect").orEmpty(),
+        reason = scores.text("reason").orEmpty(),
+    )
 }
 
-private fun score(grade: JsonObject): Double =
-    (DIMENSIONS.mapNotNull { grade.number(it) }.average() - SCALE.first) / (SCALE.last - SCALE.first) * HUNDRED
+private fun score(grade: QualityGrade): Double =
+    (grade.dimensions.average() - SCALE.first) / (SCALE.last - SCALE.first) * HUNDRED
 
 internal const val QUALITY = "quality.jsonl"
 

@@ -24,22 +24,7 @@ import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.toasttab.entangler.client.GRADLE
-import com.toasttab.entangler.client.child
-import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.items
-import com.toasttab.entangler.client.need
-import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.orFail
-import com.toasttab.entangler.client.text
-import com.toasttab.entangler.client.texts
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -84,7 +69,7 @@ internal class ProjectRun(
         val stream = project.stream(stream)
         val worktree = project.worktree(stream)
         val environment = machine.environment + project.gradle(stream)
-        val wanted = project.tasks.filter { tasks?.contains(it.need("id")) != false }
+        val wanted = project.tasks.filter { tasks?.contains(it.id) != false }
         project.runs.createDirectories()
         if (gradePending) {
             gradePending(machine, project, stream, worktree, environment, ::echo)
@@ -93,12 +78,12 @@ internal class ProjectRun(
         if (gradeOnly) {
             for (task in wanted) {
                 reset(machine, worktree, project.base)
-                val checks = grade(machine, project, worktree, environment, task, tests(worktree, task)).child("checks")
-                echo("${task.need("id")} " + JsonObject(checks.mapValues { (_, check) -> brief(check.jsonObject) }))
+                val checks = grade(machine, project, worktree, environment, task, tests(worktree, task)).checks
+                echo("${task.id} " + line(checks.mapValues { (_, check) -> check.copy(note = check.note.takeLast(BRIEF_NOTE)) }))
             }
             return
         }
-        val cap = project.settings.number("cap") ?: DEFAULT_CAP
+        val cap = project.settings.cap ?: DEFAULT_CAP
         repeat(repeats) {
             for (task in wanted) {
                 for (arm in arms) {
@@ -110,22 +95,22 @@ internal class ProjectRun(
         reset(machine, worktree, project.base)
     }
 
-    private fun session(project: ProjectFile, stream: JsonObject, worktree: Path, task: JsonObject, arm: String) {
+    private fun session(project: ProjectFile, stream: Stream, worktree: Path, task: Task, arm: String) {
         val harness = project.harness(stream)
-        val model = stream.need("model")
-        val name = runName(task.need("id"), harness.name, model, arm, machine.now())
+        val model = stream.model.needed("model")
+        val name = runName(task.id, harness.name, model, arm, machine.now())
         val directory = project.runs.resolve(name)
         directory.resolve("gh").createDirectories()
         reset(machine, worktree, project.base)
         val before = tests(worktree, task)
         val home = directory.resolve("home")
         val given = machine.environment + project.gradle(stream) + offline(directory) +
-            harnessHome(home, harness.name, source(harness.name, stream.text("home"), machine.home), arm)
-        val environment = given - (WITHHELD + project.settings.texts("withheld_environment")).toSet()
-        val full = project.settings["codex_full_access"] == null || project.settings.has("codex_full_access")
-        val sandbox = if (full) "danger-full-access" else WORKSPACE
-        val words = words(harness, model, task.need("prompt") + project.closing, worktree.toString(), machine.home, PROJECT_TOOLS, sandbox)
-        val limit = Duration.ofSeconds(project.settings.number("timeout")?.toLong() ?: DEFAULT_TIMEOUT)
+            harnessHome(home, harness.name, source(harness.name, stream.home, machine.home), arm)
+        val environment = given - (WITHHELD + project.settings.withheld).toSet()
+        val sandbox = if (project.settings.codexFullAccess) "danger-full-access" else WORKSPACE
+        val words =
+            words(harness, model, task.prompt.needed("prompt") + project.closing, worktree.toString(), machine.home, PROJECT_TOOLS, sandbox)
+        val limit = Duration.ofSeconds(project.settings.timeout?.toLong() ?: DEFAULT_TIMEOUT)
         val finished = attend(machine, places.rates, harness.name, model, directory, words, worktree, environment, limit)
         val ended = finished.ended
         val usage = finished.usage
@@ -135,26 +120,36 @@ internal class ProjectRun(
         ).writeText(machine.run(listOf("git", "-C", worktree.toString(), "diff", "--binary", project.base), null).output)
         val grade = if (deferGrading) null else grade(machine, project, worktree, environment, task, before)
         val row =
-            buildJsonObject {
-                put("run", name)
-                put("stream", stream.need("name"))
-                put("task", task.need("id"))
-                put("level", task.need("level"))
-                put("kind", task["kind"] ?: JsonNull)
-                put("harness", harness.name)
-                put("model", model)
-                put("arm", arm)
-                measures(ended.seconds, finished.cost, usage)
-                put("gradle_commands", JsonArray(usage.gradle.map { JsonPrimitive(it.command.takeLast(COMMAND_KEPT)) }))
-                ending(ended, usage.turns)
-                if (grade == null) {
-                    put("deferred", true)
-                    put("tests_before", before)
-                } else {
-                    grade.forEach { (key, value) -> put(key, value) }
-                }
-                entangler(places, arm, ended.events)
-            }
+            ResultRow(
+                run = name,
+                stream = stream.name,
+                task = task.id,
+                level = task.level.needed("level"),
+                kind = task.kind,
+                harness = harness.name,
+                model = model,
+                arm = arm,
+                seconds = rounded(ended.seconds, 1),
+                cost = finished.cost,
+                tokens = usage.tokens,
+                turns = usage.turns,
+                shells = usage.shells,
+                gradleRuns = usage.gradle.size,
+                gradleSeconds = rounded(usage.gradle.sumOf { it.seconds }, 1),
+                gradleCommands = usage.gradle.map { it.command.takeLast(COMMAND_KEPT) },
+                exit = ended.exit,
+                errors = if (ended.exit != 0) ended.errors else "",
+                ran = usage.turns > 0,
+                deferred = if (grade == null) true else null,
+                shapePasses = grade?.shapePasses,
+                shapeNote = grade?.shapeNote,
+                testsBefore = if (grade == null) before else grade.testsBefore,
+                testsAfter = grade?.testsAfter,
+                filesChanged = grade?.filesChanged,
+                checks = grade?.checks,
+                passes = grade?.passes,
+                entangler = if (arm == "on") inHooks(hookEvents(places, ended.events)) else null,
+            )
         record(project.results, row)
         echo("${name.padEnd(NAME_WIDTH)} ${finished.took}  ${finished.gradle}  ${if (grade == null) "to grade" else verdict(grade)}")
     }
@@ -167,34 +162,19 @@ internal fun reset(machine: Machine, worktree: Path, base: String) {
     }
 }
 
-internal fun tests(worktree: Path, task: JsonObject): Int =
-    task.texts("tests").flatMap { sources(worktree, it) }.sumOf { TEST.findAll(it.readText()).count() }
+internal fun tests(worktree: Path, task: Task): Int =
+    task.tests.flatMap { sources(worktree, it) }.sumOf { TEST.findAll(it.readText()).count() }
 
-internal fun shape(worktree: Path, task: JsonObject): JsonObject {
+internal fun shape(worktree: Path, task: Task): Pair<Boolean, ShapeNote> {
     val found = { pair: List<String> -> sources(worktree, pair[0]).any { Regex(pair[1]).containsMatchIn(it.readText()) } }
-    val pairs = { key: String -> task.items(key).map { pair -> (pair as JsonArray).map { (it as JsonPrimitive).content } } }
-    val missing = pairs("must_match").filterNot(found).map { it[1] }
-    val present = pairs("must_not_match").filter(found).map { it[1] }
-    val kept = task.texts("must_be_gone").filter { worktree.resolve(it).exists() }
-    return buildJsonObject {
-        put("shape_passes", missing.isEmpty() && present.isEmpty() && kept.isEmpty())
-        putJsonObject("shape_note") {
-            put("missing", JsonArray(missing.map(::JsonPrimitive)))
-            put("present", JsonArray(present.map(::JsonPrimitive)))
-            put("kept", JsonArray(kept.map(::JsonPrimitive)))
-        }
-    }
+    val missing = task.mustMatch.filterNot(found).map { it[1] }
+    val present = task.mustNotMatch.filter(found).map { it[1] }
+    val kept = task.mustBeGone.filter { worktree.resolve(it).exists() }
+    return (missing.isEmpty() && present.isEmpty() && kept.isEmpty()) to ShapeNote(missing, present, kept)
 }
 
-internal fun grade(
-    machine: Machine,
-    project: ProjectFile,
-    worktree: Path,
-    environment: Map<String, String>,
-    task: JsonObject,
-    before: Int
-): JsonObject {
-    val shape = shape(worktree, task)
+internal fun grade(machine: Machine, project: ProjectFile, worktree: Path, environment: Map<String, String>, task: Task, before: Int): Grade {
+    val (shaped, note) = shape(worktree, task)
     val after = tests(worktree, task)
     val changed = machine.run(listOf("git", "-C", worktree.toString(), "status", "--porcelain", "--untracked-files=all"), null).output.lines()
     val checks =
@@ -208,57 +188,34 @@ internal fun grade(
                 } else {
                     first
                 }
-            name to
-                buildJsonObject {
-                    put("passes", ran.code == 0)
-                    put("seconds", rounded(ran.seconds, 1))
-                    put("failed", JsonArray(failed(ran.output).map(::JsonPrimitive)))
-                    put("note", if (ran.code == 0) "" else ran.output.takeLast(NOTE_KEPT))
-                }
+            name to Check(ran.code == 0, rounded(ran.seconds, 1), failed(ran.output), if (ran.code == 0) "" else ran.output.takeLast(NOTE_KEPT))
         }
-    return buildJsonObject {
-        shape.forEach { (key, value) -> put(key, value) }
-        put("tests_before", before)
-        put("tests_after", after)
-        put("files_changed", changed.count { it.isNotEmpty() })
-        put("checks", JsonObject(checks))
-        put("passes", shape.has("shape_passes") && checks.values.all { it.has("passes") })
-    }
+    return Grade(shaped, note, before, after, changed.count { it.isNotEmpty() }, checks, shaped && checks.values.all { it.passes })
 }
-
-internal fun failing(row: JsonObject): List<String> =
-    row.child("checks").filterValues { !it.jsonObject.has("passes") }.keys.toList() +
-        if (row.has("shape_passes")) emptyList() else listOf("shape")
 
 internal fun gradePending(
     machine: Machine,
     project: ProjectFile,
-    stream: JsonObject,
+    stream: Stream,
     worktree: Path,
     environment: Map<String, String>,
     print: (String) -> Unit,
 ) {
-    val graded = records(project.grades).mapNotNull { it.text("run") }.toSet()
-    val pending = records(project.results).filter { it.text("run") !in graded && it.text("stream") == stream.need("name") && it.has("deferred") }
+    val graded = rows<Grade>(project.grades).mapNotNull { it.run }.toSet()
+    val pending = rows<ResultRow>(project.results).filter { it.run !in graded && it.stream == stream.name && it.deferred == true }
     for (row in pending) {
-        val run = row.need("run")
-        val task = project.tasks.first { it.need("id") == row.need("task") }
-        val diff = project.runs.resolve(run).resolve("change.diff")
+        val task = project.tasks.first { it.id == row.task }
+        val diff = project.runs.resolve(row.run).resolve("change.diff")
         reset(machine, worktree, project.base)
         val applied = machine.run(listOf("git", "-C", worktree.toString(), "apply", "--binary", "--whitespace=nowarn", diff.toString()), null)
-        val result =
-            if (applied.status == 0 || diff.readText().isBlank()) {
-                grade(machine, project, worktree, environment, task, row.number("tests_before")?.toInt() ?: 0)
-            } else {
-                buildJsonObject {
-                    put("passes", false)
-                    put("apply_error", applied.errors.takeLast(ERROR_KEPT))
-                    putJsonObject("checks") {}
-                    put("shape_passes", false)
-                }
-            }
-        record(project.grades, JsonObject(result + ("run" to JsonPrimitive(run))))
-        print("graded ${run.padEnd(NAME_WIDTH)} ${verdict(result)}")
+        if (applied.status == 0 || diff.readText().isBlank()) {
+            val grade = grade(machine, project, worktree, environment, task, row.testsBefore ?: 0).copy(run = row.run)
+            record(project.grades, grade)
+            print("graded ${row.run.padEnd(NAME_WIDTH)} ${verdict(grade)}")
+        } else {
+            record(project.grades, Unapplied(false, applied.errors.takeLast(ERROR_KEPT), emptyMap(), false, row.run))
+            print("graded ${row.run.padEnd(NAME_WIDTH)} FAILS shape")
+        }
     }
     reset(machine, worktree, project.base)
 }
@@ -266,11 +223,8 @@ internal fun gradePending(
 internal fun failed(output: String): List<String> =
     FAILED.findAll(output).map { it.groupValues[1] }.toSortedSet().toList()
 
-private fun verdict(graded: JsonObject): String =
-    if (graded.has("passes")) "passes" else "FAILS " + failing(graded).joinToString(",")
-
-private fun brief(check: JsonObject): JsonObject =
-    JsonObject(check + ("note" to JsonPrimitive(check.text("note").orEmpty().takeLast(BRIEF_NOTE))))
+private fun verdict(graded: Grade): String =
+    if (graded.passes) "passes" else "FAILS " + graded.failing().joinToString(",")
 
 private fun offline(directory: Path): Map<String, String> =
     mapOf(

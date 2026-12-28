@@ -17,7 +17,6 @@ package com.toasttab.entangler.evals
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.client.need
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -42,7 +41,7 @@ class ProjectFileTest {
         assertThat(project.grades).isEqualTo(directory.resolve("var/grades.jsonl"))
         assertThat(project.runs).isEqualTo(directory.resolve("var/runs"))
         assertThat(project.closing).isEqualTo("\n\nClose.")
-        assertThat(project.tasks.map { it.need("id") }).containsExactly("a", "b").inOrder()
+        assertThat(project.tasks.map { it.id }).containsExactly("a", "b").inOrder()
         assertThat(project(temporary(), ", \"var\": \"~/out\"").variable.toString()).endsWith("/out")
     }
 

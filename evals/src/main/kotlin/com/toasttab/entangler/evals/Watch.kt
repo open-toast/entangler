@@ -19,10 +19,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.items
-import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -84,9 +81,9 @@ internal fun notes(project: ProjectFile, home: String, worktree: String, text: S
     if (JAVA.containsMatchIn(text)) {
         return emptyList()
     }
-    val flags = project.settings.items("flags").filterIsInstance<JsonObject>().map { it.need("pattern") to it.need("note") }
+    val flags = project.settings.flags.map { it.pattern to it.note }
     val others = project.streams.values.map { project.worktree(it).toString() }.filter { it != worktree && it in text }
-    val main = project.settings.text("main_checkout")?.takeIf { it.isNotEmpty() }?.let { Regex(Regex.escape(expand(it, home)) + "(?![\\w.-])") }
+    val main = project.settings.mainCheckout?.takeIf { it.isNotEmpty() }?.let { Regex(Regex.escape(expand(it, home)) + "(?![\\w.-])") }
     return (FLAGS + flags).filter { Regex(it.first).containsMatchIn(text) }.map { it.second } +
         others.take(1).map { "reaches into another stream's checkout" } +
         listOfNotNull("reaches into the main checkout".takeIf { main?.containsMatchIn(text) == true })
@@ -95,7 +92,7 @@ internal fun notes(project: ProjectFile, home: String, worktree: String, text: S
 internal fun standing(project: ProjectFile, load: Double): String {
     val log = project.variable.resolve("steps.log")
     val last = if (log.exists()) log.readLines().lastOrNull()?.let { StepNote.parse(it) } else null
-    val rows = records(project.results)
+    val rows = rows<ResultRow>(project.results)
     val step = if (last == null) "not started" else "step ${last.step} ${last.arm} ${last.task} (${last.edge})"
     val graded = if (project.grades.exists()) project.grades.readLines().size else 0
     return "$step: ${rows.size} sessions recorded, $graded graded, load ${load.fixed(1)}, ${dollars(spent(rows))} spent"

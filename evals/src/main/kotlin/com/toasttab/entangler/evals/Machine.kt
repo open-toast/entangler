@@ -19,6 +19,9 @@ import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.TimedOut
 import com.toasttab.entangler.client.objects
 import com.toasttab.entangler.client.run
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.lang.management.ManagementFactory
@@ -37,9 +40,11 @@ internal data class Outcome(
     val seconds: Double,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
 internal data class Timed(
-    val at: Double,
-    val event: JsonObject,
+    @EncodeDefault val at: Double = 0.0,
+    @EncodeDefault val event: JsonObject = JsonObject(emptyMap()),
 )
 
 internal data class Ended(

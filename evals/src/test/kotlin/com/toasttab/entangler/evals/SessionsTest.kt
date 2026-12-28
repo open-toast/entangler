@@ -17,9 +17,7 @@ package com.toasttab.entangler.evals
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.client.number
 import com.toasttab.entangler.log.LoggedEvent
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -196,37 +194,7 @@ class SessionsTest {
         assertThat(
             file.readText()
         ).isEqualTo("{\"at\":0.13,\"event\":{\"type\":\"system\"}}\n{\"at\":2.0,\"event\":{\"type\":\"result\",\"n\":1}}\n")
-        assertThat(readTranscript(records(file))).containsExactly(Timed(0.13, events[0].event), events[1]).inOrder()
-    }
-
-    @Test
-    fun `records session duration, cost, tokens, turns and Gradle runs`() {
-        val usage = Usage(mapOf("input" to 6L, "output" to 15L), 1.25, 7, 2, listOf(Shell("./gradlew a", 3.25), Shell("./gradlew b", 1.01)))
-
-        val row = buildJsonObject { measures(12.345, 1.25, usage) }
-
-        assertThat(row).isEqualTo(
-            json(
-                """{"seconds": 12.3, "cost_usd": 1.25, "tokens": {"input": 6, "output": 15}, "turns": 7, "shell_commands": 2, "gradle_runs": 2, "gradle_seconds": 4.3}"""
-            )
-        )
-        assertThat(
-            row.keys
-        ).containsExactly("seconds", "cost_usd", "tokens", "turns", "shell_commands", "gradle_runs", "gradle_seconds").inOrder()
-    }
-
-    @Test
-    fun `records whether the session took a turn and keeps errors only on failure`() {
-        assertThat(
-            buildJsonObject {
-                ending(Ended(emptyList(), 1.0, 3, "boom"), 0)
-            }
-        ).isEqualTo(json("""{"exit": 3, "errors": "boom", "ran": false}"""))
-        assertThat(
-            buildJsonObject {
-                ending(Ended(emptyList(), 1.0, 0, "noise"), 2)
-            }
-        ).isEqualTo(json("""{"exit": 0, "errors": "", "ran": true}"""))
+        assertThat(readTranscript(file)).containsExactly(Timed(0.13, events[0].event), events[1]).inOrder()
     }
 
     @Test
@@ -240,7 +208,8 @@ class SessionsTest {
         val expected =
             """{"hooks": 3, "hook_seconds": 0.004, "analyses": 3, "analyses_cached": 1, "analysis_seconds": 2.501, "findings_told": 2, "stops_held": 1}"""
 
-        assertThat(inHooks(events)).isEqualTo(json(expected))
-        assertThat(inHooks(emptyList()).number("hooks")).isEqualTo(0.0)
+        assertThat(written(inHooks(events))).isEqualTo(json(expected))
+        assertThat(written(inHooks(events)).keys.toList()).isEqualTo(json(expected).keys.toList())
+        assertThat(inHooks(emptyList()).hooks).isEqualTo(0)
     }
 }

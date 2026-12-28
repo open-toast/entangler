@@ -18,7 +18,6 @@ package com.toasttab.entangler.evals
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
-import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.refusal
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -49,7 +48,7 @@ internal class Homes(
     override fun run() {
         val project = project()
         val source = real(Path.of(expand(from, machine.home)))
-        val cache = project.path(project.settings.need("dependency_cache")).createDirectories()
+        val cache = project.path(project.settings.dependencyCache.needed("dependency_cache")).createDirectories()
         val modules =
             source.resolve("caches").listDirectoryEntries().map { it.name }.filter { it.startsWith("modules-") }.maxOrNull()
                 ?: throw refusal("$source has no downloaded modules to copy")

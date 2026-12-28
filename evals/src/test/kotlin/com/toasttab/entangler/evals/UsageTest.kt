@@ -16,9 +16,10 @@
 package com.toasttab.entangler.evals
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 
-private val RATED = json(RATES)
+private val RATED: Map<String, Map<String, Double>> = Json.decodeFromString(RATES)
 
 class UsageTest {
     @Test

@@ -117,9 +117,8 @@ class ProjectRunTest {
         val project = project(directory, "")
         changed(directory)
 
-        assertThat(shape(directory.resolve("one"), project.tasks[0]))
-            .isEqualTo(json("""{"shape_passes": true, "shape_note": {"missing": [], "present": [], "kept": []}}"""))
-        assertThat(shape(directory.resolve("one"), project.tasks[1]).has("shape_passes")).isTrue()
+        assertThat(shape(directory.resolve("one"), project.tasks[0])).isEqualTo(true to ShapeNote(emptyList(), emptyList(), emptyList()))
+        assertThat(shape(directory.resolve("one"), project.tasks[1]).first).isTrue()
     }
 
     @Test
@@ -129,8 +128,9 @@ class ProjectRunTest {
         directory.file("one/src/main/A.kt", "import rx.Single\n")
         directory.file("one/gone.txt", "")
 
-        assertThat(shape(directory.resolve("one"), project.tasks[0]))
-            .isEqualTo(json("""{"shape_passes": false, "shape_note": {"missing": ["val x"], "present": ["rx"], "kept": ["gone.txt"]}}"""))
+        assertThat(
+            shape(directory.resolve("one"), project.tasks[0])
+        ).isEqualTo(false to ShapeNote(listOf("val x"), listOf("rx"), listOf("gone.txt")))
     }
 
     @Test
@@ -142,7 +142,8 @@ class ProjectRunTest {
         machine.outcome =
             { if (":m:lint" in it) Outcome(1, "x".repeat(1600) + "Execution failed for task ':m:lint'.", 0.5) else Outcome(0, "", 7.06) }
 
-        val graded = grade(machine, project, directory.resolve("one"), mapOf("A" to "1"), project.tasks[0], 1)
+        val grade = grade(machine, project, directory.resolve("one"), mapOf("A" to "1"), project.tasks[0], 1)
+        val graded = written(grade)
 
         assertThat(
             graded.keys
@@ -162,7 +163,7 @@ class ProjectRunTest {
             listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":c:compileKotlin"),
         ).inOrder()
         assertThat(machine.pauses).containsExactly(Duration.ofSeconds(20))
-        assertThat(failing(graded)).containsExactly("lint")
+        assertThat(grade.failing()).containsExactly("lint")
     }
 
     @Test
@@ -173,9 +174,9 @@ class ProjectRunTest {
         val graded = grade(machine, project(directory, ""), directory.resolve("one"), emptyMap(), project(directory, "").tasks[1], 0)
 
         assertThat(machine.timed).isEmpty()
-        assertThat(graded.has("passes")).isTrue()
-        assertThat(failing(graded)).isEmpty()
-        assertThat(failing(json("""{"shape_passes": false, "checks": {"lint": {"passes": false}, "unit_tests": {"passes": true}}}""")))
+        assertThat(graded.passes).isTrue()
+        assertThat(graded.failing()).isEmpty()
+        assertThat(row<Grade>("""{"shape_passes": false, "checks": {"lint": {"passes": false}, "unit_tests": {"passes": true}}}""")!!.failing())
             .containsExactly("lint", "shape")
             .inOrder()
     }

@@ -19,18 +19,13 @@ import com.toasttab.entangler.client.Headless
 import com.toasttab.entangler.client.Worker
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.refusal
 import com.toasttab.entangler.client.sessionOf
 import com.toasttab.entangler.log.LoggedEvent
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -93,7 +88,7 @@ internal fun harnessHome(directory: Path, harness: String, source: String, arm: 
     directory.createDirectories()
     if (harness == "claude") {
         val settings =
-            claudeSettings(parsed(Path.of(source, "settings.json")).jsonObject, arm)
+            claudeSettings(Json.parseToJsonElement(Path.of(source, "settings.json").readText()).jsonObject, arm)
                 ?: throw refusal("$source has no entangler hooks: install entangler first")
         directory.resolve("settings.json").writeText(settings.toString())
         return "CLAUDE_CONFIG_DIR" to directory.toString()
@@ -135,7 +130,7 @@ internal class Finished(
 }
 
 internal fun refuseSpent(results: Path, cap: Double) {
-    val spent = spent(records(results))
+    val spent = spent(rows(results))
     if (spent >= cap) {
         throw refusal("stopped: ${dollars(spent)} is already spent, and the cap is ${dollars(cap)}")
     }
@@ -160,57 +155,30 @@ internal fun attend(
     }
     writeTranscript(directory.resolve("transcript.jsonl"), ended.events)
     val usage = usage(harness, ended.events)
-    return Finished(ended, usage, priced(model, usage.tokens, usage.cost, parsed(rates).jsonObject))
+    return Finished(ended, usage, priced(model, usage.tokens, usage.cost, rates(rates)))
 }
 
 internal fun writeTranscript(file: Path, events: List<Timed>) {
-    file.writeLines(
-        events.map {
-            buildJsonObject {
-                put("at", rounded(it.at, 2))
-                put("event", it.event)
-            }.toString()
-        }
-    )
+    file.writeLines(events.map { line(it.copy(at = rounded(it.at, 2))) })
 }
 
-internal fun readTranscript(lines: List<JsonObject>): List<Timed> =
-    lines.map { Timed(it.number("at") ?: 0.0, it.child("event")) }
-
-internal fun JsonObjectBuilder.measures(seconds: Double, cost: Double?, usage: Usage) {
-    put("seconds", rounded(seconds, 1))
-    put("cost_usd", cost)
-    putJsonObject("tokens") { usage.tokens.forEach { (kind, count) -> put(kind, count) } }
-    put("turns", usage.turns)
-    put("shell_commands", usage.shells)
-    put("gradle_runs", usage.gradle.size)
-    put("gradle_seconds", rounded(usage.gradle.sumOf { it.seconds }, 1))
-}
-
-internal fun JsonObjectBuilder.ending(ended: Ended, turns: Int) {
-    put("exit", ended.exit)
-    put("errors", if (ended.exit != 0) ended.errors else "")
-    put("ran", turns > 0)
-}
+internal fun readTranscript(file: Path): List<Timed> =
+    rows(file)
 
 internal fun hookEvents(places: Places, events: List<Timed>): List<LoggedEvent> =
     sessionOf(events.map { it.event })?.let { Worker(places.installed).eventsOf(it) }.orEmpty()
 
-internal fun JsonObjectBuilder.entangler(places: Places, arm: String, events: List<Timed>) {
-    put("entangler", if (arm == "on") inHooks(hookEvents(places, events)) else JsonNull)
-}
-
-internal fun inHooks(events: List<LoggedEvent>): JsonObject {
+internal fun inHooks(events: List<LoggedEvent>): InHooks {
     val analyses = events.flatMap { it.analyses }
-    return buildJsonObject {
-        put("hooks", events.size)
-        put("hook_seconds", rounded(events.sumOf { it.micros } / MICROS, 3))
-        put("analyses", analyses.size)
-        put("analyses_cached", analyses.count { it.cached })
-        put("analysis_seconds", rounded(analyses.filterNot { it.cached }.sumOf { it.micros } / MICROS, 3))
-        put("findings_told", events.sumOf { it.told.size })
-        put("stops_held", events.count { it.blocked })
-    }
+    return InHooks(
+        hooks = events.size,
+        hookSeconds = rounded(events.sumOf { it.micros } / MICROS, 3),
+        analyses = analyses.size,
+        analysesCached = analyses.count { it.cached },
+        analysisSeconds = rounded(analyses.filterNot { it.cached }.sumOf { it.micros } / MICROS, 3),
+        findingsTold = events.sumOf { it.told.size },
+        stopsHeld = events.count { it.blocked },
+    )
 }
 
 internal const val TOOLS = "Bash,Read,Edit,Write,MultiEdit,Glob,Grep"

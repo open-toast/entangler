@@ -16,16 +16,10 @@
 package com.toasttab.entangler.evals
 
 import com.github.ajalt.clikt.core.Context
-import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.refusal
 import com.toasttab.entangler.client.table
-import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -42,15 +36,15 @@ internal class ProjectReport(
         if (!project.results.exists()) {
             throw refusal("no results at ${project.results}")
         }
-        val rows = ran(records(project.results))
-        val quality = qualityReport(rows, records(project.quality))
-        echo(projectReport(rows, records(project.grades), project.variable) + quality, trailingNewline = false)
+        val rows = ran(rows<ResultRow>(project.results))
+        val quality = qualityReport(rows, rows(project.quality))
+        echo(projectReport(rows, rows(project.grades), project.variable) + quality, trailingNewline = false)
     }
 }
 
-internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, variable: Path): String {
-    val graded = grades.associateBy { it.text("run") }
-    val sessions = rows.map { Session(JsonObject(it + graded[it.text("run")].orEmpty()), variable.resolve("runs").resolve(it.need("run"))) }
+internal fun projectReport(rows: List<ResultRow>, grades: List<Grade>, variable: Path): String {
+    val graded = grades.associateBy { it.run }
+    val sessions = rows.map { Session(it, graded[it.run], variable.resolve("runs").resolve(it.run)) }
     val cells = sessions.groupBy { Triple(it.model, it.level, it.arm) }
     val models = sessions.map { it.model }.toSortedSet()
     val each =
@@ -62,10 +56,10 @@ internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, var
             listOf(
                 short(model),
                 level,
-                pair.joinToString(" / ") { group -> middle(group) { it.row.number("cost_usd") }?.let(::dollars) ?: "n/a" },
+                pair.joinToString(" / ") { group -> middle(group) { it.row.cost }?.let(::dollars) ?: "n/a" },
                 both(1, " min") { it.seconds / MINUTE },
                 both(1, " min") { it.gradleSeconds / MINUTE },
-                both(0, "") { it.row.number("gradle_runs") },
+                both(0, "") { it.row.gradleRuns.toDouble() },
                 both(0, "") { it.static.size.toDouble() },
                 both(1, " min") { session -> session.static.sumOf { it.seconds } / MINUTE },
                 both(2, " M") { session -> session.tokens.values.sum() / MILLION },
@@ -82,18 +76,18 @@ internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, var
         }
     val inside =
         models.flatMap { model -> LEVELS.map { model to it } }.mapNotNull { (model, level) ->
-            val group = cells[Triple(model, level, "on")].orEmpty().filter { it.row.has("entangler") }
-            val of = { key: String -> median(group.mapNotNull { it.row.child("entangler").number(key) }) }
+            val group = cells[Triple(model, level, "on")].orEmpty().mapNotNull { it.row.entangler }
+            val of = { measure: (InHooks) -> Number -> median(group.map { measure(it).toDouble() }) }
             if (group.isEmpty()) {
                 null
             } else {
                 listOf(
                     short(model),
                     level,
-                    of("hook_seconds").fixed(1) + " s",
-                    "${of("analyses").fixed(0)} (${of("analyses_cached").fixed(0)})",
-                    of("findings_told").fixed(0),
-                    of("stops_held").fixed(0),
+                    of { it.hookSeconds }.fixed(1) + " s",
+                    "${of { it.analyses }.fixed(0)} (${of { it.analysesCached }.fixed(0)})",
+                    of { it.findingsTold }.fixed(0),
+                    of { it.stopsHeld }.fixed(0),
                 )
             }
         }
@@ -109,22 +103,23 @@ internal fun projectReport(rows: List<JsonObject>, grades: List<JsonObject>, var
 }
 
 private class Session(
-    val row: JsonObject,
+    val row: ResultRow,
+    grade: Grade?,
     directory: Path
 ) {
-    val model = row.need("model")
-    val level = row.need("level")
-    val arm = row.need("arm")
-    val task = row.need("task")
-    val graded = "passes" in row
-    val passes = row.has("passes")
-    val shapePasses = row.has("shape_passes")
-    val checks = row.child("checks")
-    val seconds = row.number("seconds") ?: 0.0
-    val gradleSeconds = row.number("gradle_seconds") ?: 0.0
-    val tokens = row.child("tokens").mapValues { row.child("tokens").number(it.key) ?: 0.0 }
+    val model = row.model
+    val level = row.level
+    val arm = row.arm
+    val task = row.task
+    val graded = grade != null || row.passes != null
+    val passes = grade?.passes ?: row.passes ?: false
+    val shapePasses = grade?.shapePasses ?: row.shapePasses ?: false
+    val checks = grade?.checks ?: row.checks.orEmpty()
+    val seconds = row.seconds
+    val gradleSeconds = row.gradleSeconds
+    val tokens = row.tokens.mapValues { it.value.toDouble() }
     val uncached = (tokens["input"] ?: 0.0) + (tokens["cache_write"] ?: 0.0) + (tokens["output"] ?: 0.0)
-    val started = row.need("run").substringAfterLast("-").toLong()
+    val started = row.run.substringAfterLast("-").toLong()
 
     val baselined: Boolean by lazy {
         var inside = false
@@ -137,13 +132,13 @@ private class Session(
     }
 
     val static: List<Shell> by lazy {
-        usage(row.need("harness"), readTranscript(records(directory.resolve("transcript.jsonl")))).gradle.filter {
+        usage(row.harness, readTranscript(directory.resolve("transcript.jsonl"))).gradle.filter {
             STATIC.containsMatchIn(it.command)
         }
     }
 
     fun fails(check: String): Boolean =
-        check in checks && !checks.getValue(check).jsonObject.has("passes")
+        checks[check]?.passes == false
 }
 
 private fun steps(sessions: List<Session>, log: List<String>, samples: List<String>): List<List<Any>> {
@@ -166,7 +161,7 @@ private fun steps(sessions: List<Session>, log: List<String>, samples: List<Stri
                 ((ended - start.at) / MINUTE).fixed(1) + " min",
                 (inside.sumOf { it.seconds } / MINUTE).fixed(0) + " min",
                 (inside.sumOf { it.gradleSeconds } / MINUTE).fixed(0) + " min",
-                dollars(inside.sumOf { it.row.number("cost_usd") ?: 0.0 }),
+                dollars(inside.sumOf { it.row.cost ?: 0.0 }),
                 if (during.isEmpty()) "n/a" else during.average().fixed(0),
                 clean(inside),
             )
