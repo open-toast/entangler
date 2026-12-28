@@ -21,16 +21,10 @@ import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.Worker
-import com.toasttab.entangler.client.has
-import com.toasttab.entangler.client.items
-import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.run
-import com.toasttab.entangler.client.text
+import com.toasttab.entangler.harness.HookPayload
+import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.log.LoggedEvent
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
@@ -42,13 +36,13 @@ internal data class Analysis(
     val cached: Boolean,
     val total: Double,
     val inside: Double,
-    val found: List<JsonElement>,
+    val found: List<String>,
     val note: String?,
 )
 
 internal data class Verdict(
     val outcome: String,
-    val found: List<JsonElement>,
+    val found: List<String>,
 )
 
 internal data class Memory(
@@ -108,8 +102,8 @@ internal class Client(
     fun resident(): Int =
         (run(listOf("ps", "-o", "rss=", "-p", pid())).output.trim().toIntOrNull() ?: 0) / KB_PER_MB
 
-    fun post(event: JsonObject): Double =
-        time.timed { http(hookUrl, event.toString()) }.first
+    fun post(event: HookPayload): Double =
+        time.timed { http(hookUrl, event.print()) }.first
 }
 
 internal fun clientOf(installation: Installation): Client {
@@ -119,16 +113,8 @@ internal fun clientOf(installation: Installation): Client {
 }
 
 internal fun analysesOf(reply: String): List<Analysis> =
-    Json.parseToJsonElement(reply).jsonObject.items("analyses").filterIsInstance<JsonObject>().map { analysis ->
-        Analysis(
-            analyzer = analysis.text("analyzer").orEmpty(),
-            outcome = analysis.text("outcome").orEmpty(),
-            cached = analysis.has("cached"),
-            total = (analysis.number("totalMicros") ?: 0.0) / MICROS_PER_MILLI,
-            inside = (analysis.number("runMicros") ?: 0.0) / MICROS_PER_MILLI,
-            found = analysis.items("found"),
-            note = analysis.text("note"),
-        )
+    CheckTimings.read(reply)?.analyses.orEmpty().map {
+        Analysis(it.analyzer, it.outcome, it.cached, it.totalMicros / MICROS_PER_MILLI, it.runMicros / MICROS_PER_MILLI, it.found, it.note)
     }
 
 internal fun List<Analysis>.verdicts(): Map<String, Verdict> =

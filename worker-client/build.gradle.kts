@@ -15,10 +15,12 @@
 
 plugins {
     id("entangler.kotlin")
+    id("entangler.serialization")
 }
 
 dependencies {
     api(project(":event-log"))
+    api(project(":harness-api"))
     api(libs.kotlinx.serialization.json)
 
     implementation(libs.clikt)

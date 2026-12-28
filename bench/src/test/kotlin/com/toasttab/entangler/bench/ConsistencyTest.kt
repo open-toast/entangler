@@ -17,7 +17,6 @@ package com.toasttab.entangler.bench
 
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -40,7 +39,7 @@ class ConsistencyTest {
     fun `counts files, findings and non-OK analyses in the reference run`() {
         val reference =
             listOf(
-                mapOf("detekt" to Verdict("OK", listOf(JsonPrimitive(1), JsonPrimitive(2))), "lint" to Verdict("SKIPPED", emptyList())),
+                mapOf("detekt" to Verdict("OK", listOf("1", "2")), "lint" to Verdict("SKIPPED", emptyList())),
                 mapOf("detekt" to Verdict("OK", emptyList())),
             )
 
@@ -69,7 +68,7 @@ class ConsistencyTest {
     fun `shows results that differ under load and exits with 1`() {
         val fake = fake()
         val calls = AtomicInteger()
-        fake.answer = { _, _ -> reply(analysis("detekt", found = if (calls.incrementAndGet() > 4) """[{"rule": "Late"}]""" else "[]")) }
+        fake.answer = { _, _ -> reply(analysis("detekt", found = if (calls.incrementAndGet() > 4) """["1:1 Late m"]""" else "[]")) }
 
         val result = fake.consistency("--threads", "1")
 
@@ -85,7 +84,7 @@ class ConsistencyTest {
     fun `skips files with inconsistent solo checks and exits with 1`() {
         val fake = fake()
         val calls = AtomicInteger()
-        fake.answer = { path, _ -> reply(analysis("detekt", found = if (path.endsWith("A.kt")) "[${calls.incrementAndGet()}]" else "[]")) }
+        fake.answer = { path, _ -> reply(analysis("detekt", found = if (path.endsWith("A.kt")) "[\"${calls.incrementAndGet()}\"]" else "[]")) }
 
         val result = fake.consistency()
 

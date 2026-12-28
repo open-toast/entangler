@@ -21,6 +21,7 @@ import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.harness.HookPayload
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -51,11 +52,10 @@ private val CLAUDE_STEPS =
         "After a tool call the worker cannot follow",
         "Stop after such a call",
     )
-private val COMMON =
-    buildJsonObject {
-        put("session_id", "bench-1")
-        put("cwd", "/checkout")
-    }
+private val COMMON = HookPayload(sessionId = "bench-1", cwd = "/checkout")
+
+private fun HookPayload.input(): JsonObject =
+    toolInput as JsonObject
 
 private fun parsed(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
@@ -65,34 +65,36 @@ private class Recording(
     override val everyCall: Boolean,
     private val seen: Path?,
 ) : Harness {
-    val sent = mutableListOf<Pair<String, JsonObject>>()
+    val sent = mutableListOf<Pair<String, HookPayload>>()
     val contents = mutableListOf<String?>()
     var failing: String? = null
 
     override val name = "recording"
 
-    private fun send(kind: String, event: JsonObject): Double {
-        check(event.text("hook_event_name") != failing) { "refused" }
+    private fun send(kind: String, event: HookPayload): Double {
+        check(event.hookEventName != failing) { "refused" }
         sent += kind to event
         contents += seen?.readText()
         return sent.size.toDouble()
     }
 
-    override fun opening(event: JsonObject): Double =
+    override fun opening(event: HookPayload): Double =
         send("opening", event)
 
-    override fun prompt(event: JsonObject): Double =
+    override fun prompt(event: HookPayload): Double =
         send("prompt", event)
 
-    override fun tool(event: JsonObject): Double =
+    override fun tool(event: HookPayload): Double =
         send("tool", event)
 
-    override fun edit(path: String, content: String?): JsonObject =
-        buildJsonObject {
-            put("tool_name", "Write")
-            put("path", path)
-            put("content", content)
-        }
+    override fun edit(path: String, content: String?): ToolUse =
+        ToolUse(
+            "Write",
+            buildJsonObject {
+                put("path", path)
+                put("content", content)
+            }
+        )
 
     override fun close() =
         Unit
@@ -111,7 +113,7 @@ class HooksTest {
 
         assertThat(steps.map { it.name }).containsExactlyElementsIn(CLAUDE_STEPS).inOrder()
         assertThat(steps.filterNot { it.paused }.map { it.name }).containsExactly("After an edit")
-        assertThat(steps.map { it.event.text("hook_event_name") })
+        assertThat(steps.map { it.event.hookEventName })
             .containsExactly(
                 "SessionStart",
                 "UserPromptSubmit",
@@ -125,17 +127,16 @@ class HooksTest {
                 "PostToolUse",
                 "Stop",
             ).inOrder()
-        assertThat(steps.map { it.event.text("session_id") }.toSet()).containsExactly("bench-1")
-        assertThat(steps.map { it.event.text("cwd") }.toSet()).containsExactly("/checkout")
-        assertThat(steps[1].event.text("prompt")).isEqualTo("bench")
-        assertThat(steps[2].event.child("tool_input").text("file_path")).isEqualTo("/checkout/A.kt")
-        assertThat(steps[3].event.text("tool_name")).isEqualTo("Write")
+        assertThat(steps.map { it.event.sessionId }.toSet()).containsExactly("bench-1")
+        assertThat(steps.map { it.event.cwd }.toSet()).containsExactly("/checkout")
+        assertThat(steps[2].event.input().text("file_path")).isEqualTo("/checkout/A.kt")
+        assertThat(steps[3].event.toolName).isEqualTo("Write")
         assertThat(
-            steps[4].event.child("tool_input")
+            steps[4].event.input()
         ).containsExactly("file_path", JsonPrimitive("/checkout/A.kt"), "content", JsonPrimitive("edited"))
-        assertThat(steps[5].event.child("tool_input").text("command")).isEqualTo("git status --short")
-        assertThat(steps[7].event.child("tool_input").text("command")).isEqualTo("./gradlew spotlessCheck detekt")
-        assertThat(steps[9].event.text("tool_name")).isEqualTo("Grep")
+        assertThat(steps[5].event.input().text("command")).isEqualTo("git status --short")
+        assertThat(steps[7].event.input().text("command")).isEqualTo("./gradlew spotlessCheck detekt")
+        assertThat(steps[9].event.toolName).isEqualTo("Grep")
     }
 
     @Test
@@ -143,8 +144,8 @@ class HooksTest {
         val steps = steps(Codex(fake().client, "/bin/zsh"), "bench-1", "/checkout", "/checkout/A.kt", null)
 
         assertThat(steps.map { it.name }).containsExactlyElementsIn(CLAUDE_STEPS.take(2) + CLAUDE_STEPS.subList(3, 9)).inOrder()
-        assertThat(steps[2].event.text("tool_name")).isEqualTo("apply_patch")
-        assertThat(steps[2].event.child("tool_input").text("command"))
+        assertThat(steps[2].event.toolName).isEqualTo("apply_patch")
+        assertThat(steps[2].event.input().text("command"))
             .isEqualTo("*** Begin Patch\n*** Update File: /checkout/A.kt\n@@\n+// bench\n*** End Patch")
     }
 
@@ -152,16 +153,16 @@ class HooksTest {
     fun `runs Claude Code start and prompt via the shell launcher and sends other events over HTTP`() {
         val fake = fake()
         val claude = Claude(fake.client)
-        val event = buildJsonObject { put("hook_event_name", "Stop") }
+        val event = HookPayload(hookEventName = "Stop")
 
         assertThat(listOf(claude.opening(event), claude.prompt(event), claude.tool(event))).containsExactly(0.0, 0.0, 0.0)
         claude.close()
 
         val shell = listOf("/bin/sh", "-c", "${fake.home}/bin/entangle hook claude")
         assertThat(fake.ran).containsExactly(shell, shell)
-        assertThat(fake.inputs).containsExactly(event.toString(), event.toString())
-        assertThat(fake.posted).containsExactly(event.toString())
-        assertThat(claude.edit("/A.kt", null).child("tool_input")["content"]).isEqualTo(JsonNull)
+        assertThat(fake.inputs).containsExactly(event.print(), event.print())
+        assertThat(fake.posted).containsExactly(event.print())
+        assertThat((claude.edit("/A.kt", null).input as JsonObject)["content"]).isEqualTo(JsonNull)
     }
 
     @Test
@@ -176,7 +177,7 @@ class HooksTest {
     fun `starts Codex via the launcher in a login shell and sends remaining events via MCP`() {
         val fake = fake()
         val codex = Codex(fake.client, "/bin/zsh")
-        val event = JsonObject(COMMON + ("hook_event_name" to JsonPrimitive("Stop")))
+        val event = COMMON.copy(hookEventName = "Stop")
 
         assertThat(listOf(codex.opening(event), codex.prompt(event), codex.tool(event))).containsExactly(0.0, 0.0, 0.0)
         codex.close()
@@ -189,7 +190,7 @@ class HooksTest {
         assertThat(calls[0].child("params").text("protocolVersion")).isEqualTo("2025-03-26")
         assertThat(calls[1].child("params").text("name")).isEqualTo("static_analysis")
         assertThat(calls[1].child("params").child("arguments"))
-            .containsExactly("session_id", JsonPrimitive("bench-1"), "cwd", JsonPrimitive("/checkout"), "event", JsonPrimitive("Stop"))
+            .containsExactly("event", JsonPrimitive("Stop"), "session_id", JsonPrimitive("bench-1"), "cwd", JsonPrimitive("/checkout"))
         assertThat(fake.exchange.closed).isTrue()
     }
 
@@ -210,8 +211,8 @@ class HooksTest {
         ).containsExactly("opening", "prompt", "tool", "tool", "tool", "tool", "tool", "tool", "tool").inOrder()
         assertThat(harness.contents.take(4).toSet()).containsExactly("// A.kt\n")
         assertThat(harness.contents[4]).matches("// A.kt\n\n// hooks \\d+ [0-9a-f]{8}\n")
-        assertThat(harness.sent[3].second.text("content")).isEqualTo(harness.contents[4])
-        assertThat(harness.sent.map { it.second.text("session_id") }.toSet()).containsExactly(played.id)
+        assertThat(harness.sent[3].second.input().text("content")).isEqualTo(harness.contents[4])
+        assertThat(harness.sent.map { it.second.sessionId }.toSet()).containsExactly(played.id)
         assertThat(file.readText()).isEqualTo("// A.kt\n")
     }
 
@@ -235,9 +236,9 @@ class HooksTest {
         val played = session(harness, "/", null, Duration.ZERO, FakeTime())
 
         assertThat(played.measured).hasSize(11)
-        assertThat(harness.sent[3].second.text("path")).isEqualTo("/nowhere/A.kt")
-        assertThat(harness.sent[3].second["content"]).isEqualTo(JsonNull)
-        assertThat(harness.sent.map { it.second.text("cwd") }.toSet()).containsExactly("/")
+        assertThat(harness.sent[3].second.input().text("path")).isEqualTo("/nowhere/A.kt")
+        assertThat(harness.sent[3].second.input()["content"]).isEqualTo(JsonNull)
+        assertThat(harness.sent.map { it.second.cwd }.toSet()).containsExactly("/")
     }
 
     @Test

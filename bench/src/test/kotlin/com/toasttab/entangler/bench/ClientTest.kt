@@ -17,7 +17,7 @@ package com.toasttab.entangler.bench
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
-import kotlinx.serialization.json.JsonObject
+import com.toasttab.entangler.harness.HookPayload
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -37,7 +37,7 @@ class ClientTest {
     fun `reads outcomes, findings and times in ms for each analysis`() {
         val analyses =
             analysesOf(
-                reply(analysis("lint", "SKIPPED", cached = true, found = """[{"rule": "NewApi"}]""", note = "no model"), analysis("detekt"))
+                reply(analysis("lint", "SKIPPED", cached = true, found = """["3:1 NewApi m"]""", note = "no model"), analysis("detekt"))
             )
 
         assertThat(analyses.map { it.analyzer }).containsExactly("lint", "detekt").inOrder()
@@ -57,9 +57,9 @@ class ClientTest {
 
     @Test
     fun `verdicts match when outcomes and findings match`() {
-        val one = analysesOf(reply(analysis("lint", found = """[{"rule": "NewApi", "line": 3}]"""))).verdicts()
-        val same = analysesOf(reply(analysis("lint", found = """[{"line": 3, "rule": "NewApi"}]"""))).verdicts()
-        val other = analysesOf(reply(analysis("lint", found = """[{"rule": "NewApi", "line": 4}]"""))).verdicts()
+        val one = analysesOf(reply(analysis("lint", found = """["3:1 NewApi m"]"""))).verdicts()
+        val same = analysesOf(reply(analysis("lint", cached = true, found = """["3:1 NewApi m"]"""))).verdicts()
+        val other = analysesOf(reply(analysis("lint", found = """["4:1 NewApi m"]"""))).verdicts()
 
         assertThat(one).isEqualTo(same)
         assertThat(one).isNotEqualTo(other)
@@ -154,7 +154,7 @@ class ClientTest {
     fun `posts events to the worker's recorded port and times the request with the client clock`() {
         val fake = fake()
 
-        assertThat(fake.client.post(JsonObject(emptyMap()))).isEqualTo(0.0)
+        assertThat(fake.client.post(HookPayload())).isEqualTo(0.0)
 
         assertThat(fake.posted).containsExactly("{}")
         assertThat(fake.client.hookUrl).isEqualTo(URI("http://127.0.0.1:47915/hook/claude"))

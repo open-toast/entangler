@@ -67,7 +67,7 @@ class BurstTest {
     fun `counts differences from solo findings and shows the first four`() {
         val fake = fake()
         val worktree = fake.files("A.kt", "B.kt", "probe/P.kt")
-        fake.answer = { _, content -> reply(analysis("detekt", found = if ("burst" in content) """[{"rule": "Late"}]""" else "[]")) }
+        fake.answer = { _, content -> reply(analysis("detekt", found = if ("burst" in content) """["1:1 Late m"]""" else "[]")) }
 
         val result = Burst(fake.client).test(listOf(worktree.toString()) + ARGUMENTS)
 

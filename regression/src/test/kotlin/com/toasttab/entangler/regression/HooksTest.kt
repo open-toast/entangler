@@ -52,7 +52,7 @@ class HooksTest {
 
         assertThat(asked.requests.single().lines().first()).isEqualTo("HOOK claude")
         assertThat(asked.requests.single().substringAfter("\n"))
-            .isEqualTo("""{"session_id":"session-1","cwd":"/repositories/todo","hook_event_name":"SessionStart"}""")
+            .isEqualTo("""{"hook_event_name":"SessionStart","session_id":"session-1","cwd":"/repositories/todo"}""")
     }
 
     @Test

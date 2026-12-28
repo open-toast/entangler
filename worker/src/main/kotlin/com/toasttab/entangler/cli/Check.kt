@@ -18,6 +18,8 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.MICROS_PER_MILLI
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.log.CheckTimings
+import com.toasttab.entangler.log.TimedAnalysis
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Wirings
@@ -25,11 +27,6 @@ import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readTreeState
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -78,27 +75,25 @@ internal class Check(
 
     fun timings(path: String, content: String): String {
         val (worktree, relPath) = worktrees.find(Path.of(path))
-            ?: return buildJsonObject { put("error", outside(Path.of(path)).trim()) }.toString()
+            ?: return CheckTimings(error = outside(Path.of(path)).trim()).print()
         val start = monotonic()
         val analyses = scheduler.submit(Target(worktree, relPath, content))
         val finished = ConcurrentHashMap<String, Duration>()
         analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = monotonic() } }
-        return buildJsonObject {
-            putJsonArray("analyses") {
-                for ((analyzer, future) in analyses) {
-                    val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
-                    addJsonObject {
-                        put("analyzer", analyzer)
-                        put("outcome", analysis.verdict.outcome.name)
-                        put("cached", analysis.cached)
-                        put("runMicros", analysis.took.toMicros())
-                        put("totalMicros", ((finished[analyzer] ?: monotonic()) - start).toMicros())
-                        put("note", analysis.verdict.note)
-                        putJsonArray("found") { analysis.verdict.findings.forEach { add("${it.line}:${it.column} ${it.rule} ${it.message}") } }
-                    }
-                }
+        return CheckTimings(
+            analyses.map { (analyzer, future) ->
+                val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
+                TimedAnalysis(
+                    analyzer = analyzer,
+                    outcome = analysis.verdict.outcome.name,
+                    cached = analysis.cached,
+                    runMicros = analysis.took.toMicros(),
+                    totalMicros = ((finished[analyzer] ?: monotonic()) - start).toMicros(),
+                    note = analysis.verdict.note,
+                    found = analysis.verdict.findings.map { "${it.line}:${it.column} ${it.rule} ${it.message}" },
+                )
             }
-        }.toString()
+        ).print()
     }
 }
 

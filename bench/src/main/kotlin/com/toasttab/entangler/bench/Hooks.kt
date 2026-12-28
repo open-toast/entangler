@@ -28,13 +28,14 @@ import com.toasttab.entangler.client.hookEvent
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.tableLines
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.log.LoggedEvent
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.serializer
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -101,13 +102,13 @@ internal interface Harness : AutoCloseable {
 
     val everyCall: Boolean
 
-    fun opening(event: JsonObject): Double
+    fun opening(event: HookPayload): Double
 
-    fun prompt(event: JsonObject): Double
+    fun prompt(event: HookPayload): Double
 
-    fun tool(event: JsonObject): Double
+    fun tool(event: HookPayload): Double
 
-    fun edit(path: String, content: String?): JsonObject
+    fun edit(path: String, content: String?): ToolUse
 }
 
 internal class Claude(
@@ -117,25 +118,19 @@ internal class Claude(
     override val reads = true
     override val everyCall = true
 
-    override fun opening(event: JsonObject): Double {
+    override fun opening(event: HookPayload): Double {
         val command = listOf("/bin/sh", "-c", "${client.installation.launcher} hook claude")
-        return client.time.timed { client.run(command, input = event.toString()).orFail(command) }.first
+        return client.time.timed { client.run(command, input = event.print()).orFail(command) }.first
     }
 
-    override fun prompt(event: JsonObject): Double =
+    override fun prompt(event: HookPayload): Double =
         opening(event)
 
-    override fun tool(event: JsonObject): Double =
+    override fun tool(event: HookPayload): Double =
         client.post(event)
 
-    override fun edit(path: String, content: String?): JsonObject =
-        buildJsonObject {
-            put("tool_name", "Write")
-            putJsonObject("tool_input") {
-                put("file_path", path)
-                put("content", content)
-            }
-        }
+    override fun edit(path: String, content: String?): ToolUse =
+        toolUse("Write", WriteInput(path, content))
 
     override fun close() =
         Unit
@@ -153,57 +148,32 @@ internal class Codex(
     override val everyCall = false
 
     init {
-        call(
-            "initialize",
-            buildJsonObject {
-                put("protocolVersion", "2025-03-26")
-                putJsonObject("capabilities") {}
-                putJsonObject("clientInfo") {
-                    put("name", "bench")
-                    put("version", "0")
-                }
-            },
-        )
+        call("initialize", Json.encodeToJsonElement(Initialize.serializer(), Initialize("2025-03-26", emptyMap(), ClientInfo("bench", "0"))))
     }
 
-    private fun call(method: String, params: JsonObject): JsonObject {
+    private fun call(method: String, params: JsonElement) {
         calls++
-        val request =
-            buildJsonObject {
-                put("jsonrpc", "2.0")
-                put("id", calls)
-                put("method", method)
-                put("params", params)
-            }
-        return Json.parseToJsonElement(server.exchange(request.toString())).jsonObject
+        val request = Json.encodeToString(Request.serializer(), Request("2.0", calls, method, params))
+        val reply = Json.parseToJsonElement(server.exchange(request))
+        check(reply is JsonObject) { "the MCP server answered $reply" }
     }
 
-    override fun opening(event: JsonObject): Double {
+    override fun opening(event: HookPayload): Double {
         val command = listOf(shell, "-lc", "${client.installation.launcher} hook codex")
-        return client.time.timed { client.run(command, input = event.toString()).orFail(command) }.first
+        return client.time.timed { client.run(command, input = event.print()).orFail(command) }.first
     }
 
-    override fun prompt(event: JsonObject): Double =
+    override fun prompt(event: HookPayload): Double =
         tool(event)
 
-    override fun tool(event: JsonObject): Double {
-        val arguments = JsonObject(event - HOOK_EVENT_NAME + ("event" to event.getValue(HOOK_EVENT_NAME)))
-        return client.time.timed {
-            call(
-                "tools/call",
-                buildJsonObject {
-                    put("name", "static_analysis")
-                    put("arguments", arguments)
-                },
-            )
-        }.first
+    override fun tool(event: HookPayload): Double {
+        val arguments = event.copy(hookEventName = null, event = event.hookEventName)
+        val params = Json.encodeToJsonElement(ToolCall.serializer(), ToolCall("static_analysis", Json.parseToJsonElement(arguments.print())))
+        return client.time.timed { call("tools/call", params) }.first
     }
 
-    override fun edit(path: String, content: String?): JsonObject =
-        buildJsonObject {
-            put("tool_name", "apply_patch")
-            putJsonObject("tool_input") { put("command", "*** Begin Patch\n*** Update File: $path\n@@\n+// bench\n*** End Patch") }
-        }
+    override fun edit(path: String, content: String?): ToolUse =
+        toolUse("apply_patch", PatchInput("*** Begin Patch\n*** Update File: $path\n@@\n+// bench\n*** End Patch"))
 
     override fun close() =
         server.close()
@@ -211,8 +181,8 @@ internal class Codex(
 
 internal class Step(
     val name: String,
-    val send: (JsonObject) -> Double,
-    val event: JsonObject,
+    val send: (HookPayload) -> Double,
+    val event: HookPayload,
     val paused: Boolean = true,
 )
 
@@ -222,26 +192,18 @@ internal data class Played(
 )
 
 internal fun steps(harness: Harness, session: String, cwd: String, path: String, content: String?): List<Step> {
-    fun event(name: String, more: JsonObject = JsonObject(emptyMap())): JsonObject =
-        JsonObject(hookEvent(session, cwd, name) + more)
+    fun event(name: String, use: ToolUse? = null): HookPayload =
+        hookEvent(session, cwd, name).copy(toolName = use?.name, toolInput = use?.input)
 
-    fun shell(name: String, command: String): JsonObject =
+    fun shell(name: String, command: String): HookPayload =
         hookEvent(session, cwd, name, command)
 
     val change = harness.edit(path, content)
-    val read =
-        buildJsonObject {
-            put("tool_name", "Read")
-            putJsonObject("tool_input") { put("file_path", path) }
-        }
-    val search =
-        buildJsonObject {
-            put("tool_name", "Grep")
-            putJsonObject("tool_input") { put("pattern", "bench") }
-        }
+    val read = toolUse("Read", ReadInput(path))
+    val search = toolUse("Grep", GrepInput("bench"))
     return listOfNotNull(
         Step("Session start", harness::opening, event("SessionStart")),
-        Step("Prompt", harness::prompt, event("UserPromptSubmit", buildJsonObject { put("prompt", "bench") })),
+        Step("Prompt", harness::prompt, event("UserPromptSubmit")),
         Step("Read", harness::tool, event("PostToolUse", read)).takeIf { harness.reads },
         Step("Before an edit", harness::tool, event("PreToolUse", change)),
         Step("After an edit", harness::tool, event("PostToolUse", change), paused = false),
@@ -301,3 +263,59 @@ private const val ANALYZER_TASKS = "./gradlew spotlessCheck detekt"
 private const val LOOK = "git status --short"
 private const val SESSION_SHOWN = 8
 private val NOWHERE = Path.of("/nowhere/A.kt")
+
+internal class ToolUse(
+    val name: String,
+    val input: JsonElement
+)
+
+private inline fun <reified T> toolUse(name: String, input: T): ToolUse =
+    ToolUse(name, Json.encodeToJsonElement(serializer<T>(), input))
+
+@Serializable
+private class WriteInput(
+    @SerialName("file_path") val path: String,
+    val content: String?
+)
+
+@Serializable
+private class ReadInput(
+    @SerialName("file_path") val path: String
+)
+
+@Serializable
+private class GrepInput(
+    val pattern: String
+)
+
+@Serializable
+private class PatchInput(
+    val command: String
+)
+
+@Serializable
+private class Request(
+    val jsonrpc: String,
+    val id: Int,
+    val method: String,
+    val params: JsonElement
+)
+
+@Serializable
+private class Initialize(
+    val protocolVersion: String,
+    val capabilities: Map<String, String>,
+    val clientInfo: ClientInfo
+)
+
+@Serializable
+private class ClientInfo(
+    val name: String,
+    val version: String
+)
+
+@Serializable
+private class ToolCall(
+    val name: String,
+    val arguments: JsonElement
+)

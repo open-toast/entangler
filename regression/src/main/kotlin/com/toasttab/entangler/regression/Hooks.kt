@@ -54,7 +54,7 @@ internal class HookSession(
 
     fun hook(name: String, command: String? = null): Reply {
         val event = hookEvent(session, directory.toString(), name, command)
-        val reply = replyOf(Json.parseToJsonElement(ask("HOOK claude\n$event").ifEmpty { "{}" }).jsonObject)
+        val reply = replyOf(Json.parseToJsonElement(ask("HOOK claude\n${event.print()}").ifEmpty { "{}" }).jsonObject)
         interventions += reply.intervened
         return reply
     }

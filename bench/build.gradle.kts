@@ -15,6 +15,7 @@
 
 plugins {
     id("entangler.program")
+    id("entangler.serialization")
 }
 
 application {

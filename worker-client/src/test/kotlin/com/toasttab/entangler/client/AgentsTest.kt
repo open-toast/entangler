@@ -87,11 +87,11 @@ class AgentsTest {
 
     @Test
     fun `hook events include the session, directory, event name and shell command when applicable`() {
-        assertThat(hookEvent("session-1", "/repositories/todo", "SessionStart").toString())
-            .isEqualTo("""{"session_id":"session-1","cwd":"/repositories/todo","hook_event_name":"SessionStart"}""")
-        assertThat(hookEvent("s", "/w", "PreToolUse", "git status").toString())
+        assertThat(hookEvent("session-1", "/repositories/todo", "SessionStart").print())
+            .isEqualTo("""{"hook_event_name":"SessionStart","session_id":"session-1","cwd":"/repositories/todo"}""")
+        assertThat(hookEvent("s", "/w", "PreToolUse", "git status").print())
             .isEqualTo(
-                """{"session_id":"s","cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"""
+                """{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/w","tool_name":"Bash","tool_input":{"command":"git status"}}"""
             )
     }
 }

@@ -15,11 +15,10 @@
 
 package com.toasttab.entangler.client
 
-import kotlinx.serialization.json.JsonObject
+import com.toasttab.entangler.harness.HookPayload
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 
 /**
  * Settings for a headless session with [harness] (`claude` or `codex`). The executable defaults to the harness name. Claude
@@ -65,15 +64,18 @@ data class Headless(
  * Builds the [name] hook event as the harness would send it for session [session] started in [cwd]. Includes the shell
  * [command] if supplied.
  */
-fun hookEvent(session: String, cwd: String, name: String, command: String? = null): JsonObject =
-    buildJsonObject {
-        put("session_id", session)
-        put("cwd", cwd)
-        put("hook_event_name", name)
-        if (command != null) {
-            put("tool_name", "Bash")
-            putJsonObject("tool_input") { put("command", command) }
-        }
-    }
+fun hookEvent(session: String, cwd: String, name: String, command: String? = null): HookPayload =
+    HookPayload(
+        hookEventName = name,
+        sessionId = session,
+        cwd = cwd,
+        toolName = command?.let { "Bash" },
+        toolInput = command?.let { Json.encodeToJsonElement(ShellInput.serializer(), ShellInput(it)) },
+    )
+
+@Serializable
+private class ShellInput(
+    val command: String
+)
 
 private val CACHES = listOf(".gradle", ".android", ".kotlin")
