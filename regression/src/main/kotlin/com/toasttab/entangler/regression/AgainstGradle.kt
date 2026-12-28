@@ -66,7 +66,8 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
             withTodo(
                 telling = false,
                 scratch =
-                MAIN_SCRATCH + TEST_SCRATCH +
+                MAIN_SCRATCH +
+                    TEST_SCRATCH +
                     listOf(Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE, Scratch.MANIFEST_RELATIVE) +
                     Scratch.LAYOUTS.keys
             ) { prepared ->
@@ -220,10 +221,11 @@ internal class GradleComparison(
         path.writeText(Scratch.MANIFEST_USES)
         val without = linted(path)
         val reported = lintTask()
-        val both = listOf(Scratch.PERMISSION_RULE, Scratch.APPLICATION_RULE).all { rule ->
-            without.reports(rule) &&
-                reported.any { it.rule == rule }
-        }
+        val both =
+            listOf(Scratch.PERMISSION_RULE, Scratch.APPLICATION_RULE).all { rule ->
+                without.reports(rule) &&
+                    reported.any { it.rule == rule }
+            }
         val first = "lint reports ${Scratch.PERMISSION_RULE} and ${Scratch.APPLICATION_RULE} in an application's file as Gradle's $task does"
         checks.expect(both && without.outcome == "OK" && without.findings == reported, first, compared(without, reported))
         manifest.writeText(manifest.readText().replace("</manifest>", "${Scratch.PERMISSION}</manifest>"))
@@ -272,7 +274,9 @@ internal data class CompilerError(
 }
 
 internal fun compilerErrors(printed: String, file: Path): Set<CompilerError> =
-    COMPILER_ERROR.findAll(printed).filter { Path.of(it.groupValues[1]) == file }
+    COMPILER_ERROR
+        .findAll(printed)
+        .filter { Path.of(it.groupValues[1]) == file }
         .map { CompilerError(it.groupValues[2].toInt(), it.groupValues[3].toInt(), it.groupValues[4].trim()) }
         .toSet()
 
@@ -291,9 +295,12 @@ private fun ran(worktree: Path, tasks: List<String>) =
     run(listOf("./gradlew", "--continue", "--console=plain", "-q") + tasks.map { "${Scratch.MODULE}:$it" }, worktree)
 
 private fun files(directory: Path, suffix: String): List<Path> =
-    Files.walk(directory).use { paths ->
-        paths.filter { it.isRegularFile() && it.toString().endsWith(suffix) }.toList()
-    }.sortedBy { it.toString() }
+    Files
+        .walk(directory)
+        .use { paths ->
+            paths.filter { it.isRegularFile() && it.toString().endsWith(suffix) }.toList()
+        }
+        .sortedBy { it.toString() }
 
 private fun compared(analysis: Analysis, expected: Set<Finding>): String =
     "the worker: ${analysis.outcome} ${analysis.findings.sorted()}, Gradle: ${expected.sorted()}"

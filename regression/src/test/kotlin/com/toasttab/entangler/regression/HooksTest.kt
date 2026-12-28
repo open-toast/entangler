@@ -135,7 +135,8 @@ class HooksTest {
 
         assertThat(
             reply("""{"hookSpecificOutput": $specific}""")
-        ).isEqualTo(Reply(Effect.TOLD, "No.", listOf("permissionDecision", "updatedInput")))
+        )
+            .isEqualTo(Reply(Effect.TOLD, "No.", listOf("permissionDecision", "updatedInput")))
         assertThat(reply("""{"hookSpecificOutput": {"updatedInput": null}}""").intervened).containsExactly("updatedInput")
         assertThat(reply("""{"permissionDecision": "deny"}""").intervened).isEmpty()
     }

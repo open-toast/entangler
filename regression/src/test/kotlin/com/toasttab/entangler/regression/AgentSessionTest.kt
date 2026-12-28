@@ -89,7 +89,8 @@ class AgentSessionTest {
                 "--no-session-persistence",
                 "--max-budget-usd",
                 "1.00",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(command.indexOf("-p")).isEqualTo(command.indexOfFirst { Scratch.RELATIVE in it } - 1)
     }
 
@@ -155,7 +156,8 @@ class AgentSessionTest {
                 "      findings told: 2; stops blocked: 1",
                 "ok    the agent did not ask Gradle for the tasks the analyzers repeat",
                 "ok    every analyzer checked the file the agent left and found no problems",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(judged.sessions).containsExactly("session-1")
         assertThat(judged.checked).containsExactly(judged.path)
     }

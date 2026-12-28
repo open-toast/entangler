@@ -266,7 +266,8 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  a session that starts in the repository is told which Gradle tasks the analyzers repeat",
                 "FAIL  and which commands check and format a file, both of which are tried below",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(session.printed.filter { it == "        Skip detekt and spotlessApply." }).hasSize(2)
     }
 
@@ -344,7 +345,8 @@ class ShellSessionTest {
                 "        ",
                 HELD[5],
                 HELD[6],
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -374,7 +376,8 @@ class ShellSessionTest {
                 "          lint OK 1.0 ms ",
                 "          detekt OK 1.0 ms ",
                 "            3:7 UndocumentedPublicClass: Missing.",
-            ).inOrder()
+            )
+            .inOrder()
         val both = listOf("check", session.path.toString(), session.worktree.resolve(NEIGHBOR).toString())
         assertThat(session.launched).containsExactly(both.take(2), both).inOrder()
     }
@@ -402,7 +405,8 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  which is detekt's findings and not those of lint, which was not asked for",
                 "FAIL  the same command again is told nothing, the findings having been told",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -417,13 +421,15 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  a command that asks Gradle for spotlessCheck, detekt is told what their analyzers find",
                 "FAIL  which is detekt's findings and not those of lint, which was not asked for",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(untold.printed).contains("        Reply(effect=NOTHING, text=, intervened=[])")
         assertThat(partial.failed())
             .containsExactly(
                 "FAIL  a command that asks Gradle for spotlessCheck, detekt is told what their analyzers find",
                 "FAIL  the same command again is told nothing, the findings having been told",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -488,7 +494,8 @@ class ShellSessionTest {
                 "PreToolUse" to remove,
                 "PostToolUse" to remove,
                 "PreToolUse" to lint,
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(session.printed).containsExactlyElementsIn(HELD.subList(13, 16)).inOrder()
         assertThat(session.layout.exists()).isFalse()
     }
@@ -506,10 +513,11 @@ class ShellSessionTest {
 
     @Test
     fun `fails if a layout report misses an issue or the lint task gets no findings`() {
-        val partly = session().also {
-            it.replying =
-                { _, command -> told(LINTED.replace("DuplicateIds", "")).takeIf { "git status" in command.orEmpty() } }
-        }
+        val partly =
+            session().also {
+                it.replying =
+                    { _, command -> told(LINTED.replace("DuplicateIds", "")).takeIf { "git status" in command.orEmpty() } }
+            }
         val untold = session().also { it.replying = { name, command -> "".takeIf { name == "PreToolUse" && "lintDebug" in command.orEmpty() } } }
 
         partly.replay.layout()
@@ -562,7 +570,8 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  spotlessApply on an unformatted file is told that Spotless would rewrite it",
                 "FAIL  and the command that formats the file",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(session.commands("PreToolUse").last()).isEqualTo("cd ${session.worktree} && ./gradlew :app:spotlessApply")
     }
 
@@ -577,7 +586,8 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  which rewrites the file as Spotless would",
                 "FAIL  after which the agent is told spotlessApply was not needed",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(session.printed)
             .containsAtLeast("        formatted ${Scratch.RELATIVE}", "        Reply(effect=TOLD, text=spotlessApply:")
             .inOrder()
@@ -632,7 +642,8 @@ class ShellSessionTest {
                 "        [permissionDecision, permissionDecision]",
                 "FAIL  the event log records what the analyzers found at each of the seven requests",
                 "        []",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -647,6 +658,7 @@ class ShellSessionTest {
             .containsExactly(
                 "FAIL  the event log records what the analyzers found at each of the seven requests",
                 "        [nothing found, problems found]",
-            ).inOrder()
+            )
+            .inOrder()
     }
 }

@@ -24,10 +24,13 @@ internal fun detektReport(path: Path, worktree: Path): Map<String, Set<Finding>>
     elements(path, "file")
         .flatMap { file ->
             val name = relative(worktree, worktree, file.getAttribute("name"))
-            file.getElementsByTagName("error").elements()
+            file
+                .getElementsByTagName("error")
+                .elements()
                 .filter { it.getAttribute("severity") == "error" }
                 .map { name to Finding(it.getAttribute("source").substringAfterLast('.'), it.number("line"), it.number("column")) }
-        }.groupBy({ it.first }, { it.second })
+        }
+        .groupBy({ it.first }, { it.second })
         .mapValues { it.value.toSet() }
 
 internal fun lintReport(path: Path, worktree: Path, module: String): Map<String, Set<Finding>> =
@@ -37,7 +40,8 @@ internal fun lintReport(path: Path, worktree: Path, module: String): Map<String,
         .groupBy(
             { (_, location) -> relative(worktree, worktree.resolve(module), location.getAttribute("file")) },
             { (issue, location) -> Finding(issue.getAttribute("id"), location.number("line"), location.number("column")) },
-        ).mapValues { it.value.toSet() }
+        )
+        .mapValues { it.value.toSet() }
 
 private fun elements(path: Path, tag: String): List<Element> =
     DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(path.toFile()).getElementsByTagName(tag).elements()

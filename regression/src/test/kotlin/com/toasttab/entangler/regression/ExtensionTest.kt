@@ -69,7 +69,8 @@ class ExtensionTest {
                 }
             },
             greeted = { told(there()) },
-        ).run()
+        )
+            .run()
         return checks.finish()
     }
 
@@ -82,16 +83,18 @@ class ExtensionTest {
 
         val scratch = worktree.resolve("app/note.sample").toString()
         assertThat(status).isEqualTo(0)
-        assertThat(launched).containsExactly(
-            listOf("stop"),
-            listOf("sync", worktree.toString()),
-            listOf("check", scratch),
-            listOf("status"),
-            listOf("stop"),
-            listOf("sync", worktree.toString()),
-            listOf("check", scratch),
-            listOf("stop")
-        ).inOrder()
+        assertThat(launched)
+            .containsExactly(
+                listOf("stop"),
+                listOf("sync", worktree.toString()),
+                listOf("check", scratch),
+                listOf("status"),
+                listOf("stop"),
+                listOf("sync", worktree.toString()),
+                listOf("check", scratch),
+                listOf("stop")
+            )
+            .inOrder()
         assertThat(seen.map { it.first }).containsExactly(true, true, true, true, false, false, false, false).inOrder()
         assertThat(seen.map { it.second }).containsExactly(true, true, true, true, true, true, true, false).inOrder()
         assertThat(home.resolve("extensions/sample-tool").exists()).isFalse()

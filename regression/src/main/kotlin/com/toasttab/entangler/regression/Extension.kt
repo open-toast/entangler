@@ -67,7 +67,8 @@ internal class Extension : CliktCommand(name = "extension") {
                     checks = prepared.checks,
                     launch = { worker.launcher(*it.toTypedArray()) },
                     greeted = { session -> HookSession(worker::ask, session, prepared.worktree).hook("SessionStart").text },
-                ).run()
+                )
+                    .run()
             }
         throw ProgramResult(status)
     }

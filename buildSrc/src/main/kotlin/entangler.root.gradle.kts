@@ -17,7 +17,8 @@ lintKotlin("buildSrc", "tool-shared")
 lintVersionCatalog("gradle/libs.versions.toml")
 licenseHeaders(
     blockCommented = listOf("sync/*.gradle", "regression/todo/**/*.kt", "regression/todo/**/*.kts"),
-    hashCommented = listOf(
+    hashCommented =
+    listOf(
         "bin/entangle*",
         "bench/*.sh",
         "gradle.properties",

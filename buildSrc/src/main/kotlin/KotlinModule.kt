@@ -56,7 +56,8 @@ fun Project.kotlinModule() {
 }
 
 private fun Project.utf8Locale(): Boolean =
-    listOf("LC_ALL", "LC_CTYPE", "LANG").firstNotNullOfOrNull { providers.environmentVariable(it).orNull?.takeIf(String::isNotEmpty) }
+    listOf("LC_ALL", "LC_CTYPE", "LANG")
+        .firstNotNullOfOrNull { providers.environmentVariable(it).orNull?.takeIf(String::isNotEmpty) }
         ?.contains(Regex("utf-?8", RegexOption.IGNORE_CASE)) == true
 
 internal fun Project.bytecode(version: String) {

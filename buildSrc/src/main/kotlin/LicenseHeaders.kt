@@ -61,4 +61,5 @@ private val HASH_COMMENTED_DELIMITER =
         "WITHOUT WARRANTIES",
         "See the License for",
         "limitations under the License"
-    ).joinToString("|", "(?!#\\n|# (", "))\\S")
+    )
+        .joinToString("|", "(?!#\\n|# (", "))\\S")
