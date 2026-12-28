@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.Moment
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
@@ -119,4 +120,46 @@ class DevinTest {
         assertThat(search.edited).isEmpty()
         assertThat(search.proposed("x")).isNull()
     }
+
+    @Test
+    fun `parses payloads in Devin's format`() {
+        val start = raw(
+            """{"hook_event_name":"SessionStart","source":"resume","session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+        val write = raw(
+            """{"hook_event_name":"PreToolUse","tool_name":"write","tool_input":{"content":"package demo\n\nfun hello() = \"a\"\nfun world() = \"b\"\n","file_path":"/tmp/entangler-hook-sample.kt"},"tool_use_id":"call_1","session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+        val read = raw(
+            """{"hook_event_name":"PostToolUse","tool_name":"read","tool_input":{"file_path":"/tmp/entangler-hook-sample.kt"},"tool_use_id":"call_1","tool_response":{"success":true,"output":"<file-view path=\"/tmp/entangler-hook-sample.kt\" start_line=\"1\" end_line=\"4\" total_lines=\"4\">\n  1|package demo\n</file-view>","error":null},"session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+        val edit = raw(
+            """{"hook_event_name":"PostToolUse","tool_name":"edit","tool_input":{"file_path":"/tmp/entangler-hook-sample.kt","new_string":"fun hello() = \"x\"","old_string":"fun hello() = \"a\""},"tool_use_id":"call_1","tool_response":{"success":true,"output":"The file /tmp/entangler-hook-sample.kt has been updated.","error":null},"session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+        val multi = raw(
+            """{"hook_event_name":"PreToolUse","tool_name":"MultiEdit","tool_input":{"edits":[{"new_string":"fun hello() = \"y\"","old_string":"fun hello() = \"x\""},{"new_string":"fun world() = \"z\"","old_string":"fun world() = \"b\""}],"file_path":"/tmp/entangler-hook-sample.kt"},"tool_use_id":"call_1","session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+        val exec = raw(
+            """{"hook_event_name":"PreToolUse","tool_name":"exec","tool_input":{"command":"echo ok","workdir":"/home/ubuntu/repos/entangler"},"tool_use_id":"call_1","session_id":"devin-0123456789abcdef0123456789abcdef","prompt_id":"00000000-0000-4000-8000-000000000000"}"""
+        )
+
+        assertThat(start.moment).isEqualTo(Moment.SESSION_START)
+        assertThat(start.session).isEqualTo("devin-0123456789abcdef0123456789abcdef")
+        assertThat(start.cwd).isNull()
+        assertThat(write.moment).isEqualTo(Moment.BEFORE_TOOL)
+        assertThat(write.edited).containsExactly(Path.of("/tmp/entangler-hook-sample.kt"))
+        assertThat(write.proposed(null)).contains("fun hello() = \"a\"")
+        assertThat(read.moment).isEqualTo(Moment.AFTER_TOOL)
+        assertThat(read.read).isEqualTo(Path.of("/tmp/entangler-hook-sample.kt"))
+        assertThat(edit.moment).isEqualTo(Moment.AFTER_TOOL)
+        assertThat(edit.edited).containsExactly(Path.of("/tmp/entangler-hook-sample.kt"))
+        assertThat(edit.proposed("fun hello() = \"a\"")).isEqualTo("fun hello() = \"x\"")
+        assertThat(multi.moment).isEqualTo(Moment.BEFORE_TOOL)
+        assertThat(multi.proposed("fun hello() = \"x\"\nfun world() = \"b\""))
+            .isEqualTo("fun hello() = \"y\"\nfun world() = \"z\"")
+        assertThat(exec.command).isEqualTo("echo ok")
+        assertThat(exec.cwd).isEqualTo(Path.of("/home/ubuntu/repos/entangler"))
+    }
 }
+
+private fun raw(json: String): Event =
+    DEVIN.event(Json.parseToJsonElement(json) as JsonObject)!!
