@@ -68,5 +68,12 @@ private val LISTING =
         "kotlin/io/FilesKt__FileTreeWalkKt" to setOf("walk", "walk\$default", "walkTopDown", "walkBottomUp"),
         "java/nio/file/Files" to setOf("walk", "list", "find", "newDirectoryStream", "walkFileTree"),
         "kotlin/io/path/PathsKt" to
-            setOf("listDirectoryEntries", "listDirectoryEntries\$default", "walk", "useDirectoryEntries", "forEachDirectoryEntry", "visitFileTree"),
+            setOf(
+                "listDirectoryEntries",
+                "listDirectoryEntries\$default",
+                "walk",
+                "useDirectoryEntries",
+                "forEachDirectoryEntry",
+                "visitFileTree"
+            ),
     )

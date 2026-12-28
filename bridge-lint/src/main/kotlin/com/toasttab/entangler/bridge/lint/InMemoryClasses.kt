@@ -13,15 +13,17 @@ import org.jetbrains.kotlin.fileClasses.javaFileFacadeFqName
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.resolve.jvm.KotlinFinderMarker
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Set [files] before each run and clear them afterwards, both while no analysis is running. The project shares one finder
- * across runs.
+ * across runs. The Kotlin finder marker keeps the compiler from using this finder for Java lookups.
  */
 internal class InMemoryClasses private constructor(
     private val project: Project
-) : PsiElementFinder() {
+) : PsiElementFinder(),
+    KotlinFinderMarker {
     private var declared: Map<String, KtClassOrObject> = emptyMap()
     private var facades: Map<String, KtFile> = emptyMap()
 
