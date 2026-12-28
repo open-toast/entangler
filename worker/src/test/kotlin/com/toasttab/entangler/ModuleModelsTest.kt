@@ -127,6 +127,32 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `the next request uses the synced classpath even if the cache is fresh`() {
+        val before = Checkout()
+        val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
+        var wiring = before.wiring
+        val models = ModuleModels(Duration.ofHours(1), Duration.ofHours(1), Runnable::run, { emptyList() }) { wiring }
+        val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
+        wiring =
+            Wiring(
+                listOf(
+                    WiringReader().build("", parseObject(after.model.replace(after.added.toString(), before.added.toString()))!!)
+                ),
+                emptyList(),
+                {
+                    NO_SCRIPT
+                }
+            ) {
+                Instant.EPOCH
+            }
+
+        val synced = models.find(before.worktree, "app", "src/main")!!.entries
+
+        assertThat(unsynced).doesNotContain(before.added)
+        assertThat(synced).contains(before.added)
+    }
+
+    @Test
     fun `includes existing lint checks from the model and checks found by sync since then`() {
         val modeled = Checkout()
         modeled.file("external/ships/lint.jar", COMPILED)
@@ -257,26 +283,67 @@ class ModuleModelsTest {
     }
 
     @Test
-    fun `uses the variant's lint model for its classpath and returns none without a model`() {
-        val checkout = Checkout()
-        val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin:src/release/kotlin"/></sourceProviders>
-               <artifact classOutputs="build/classes" type="MAIN"/>"""
+    fun `builds the other variant's classpath by removing and adding dependencies based on sync results`() {
+        val checkout =
+            Checkout(
+                """"libraries": {"main": ["ADDED"], "test": []}, "apart": {"from": "debug", "main": {"Release":
+                {"lacks": ["library:external", "library:lib:added", "project::plain", "ADDED"], "has": ["project::extra", "SHIPPED"]}}}, """
+            )
+        val usual = checkout.find()
 
-        fun of(sources: String): ModuleClasspath? =
-            checkout.models.of(checkout.worktree, "app", sources, "Release")
-        val unwritten = of("src/main")
-        checkout.model("release", main, of = "release", roots = ":@@:lib::debug,external")
-        val written = of("src/main")!!
+        val release = checkout.models.of(checkout.worktree, "app", "src/main", "release")!!
 
-        assertThat(unwritten).isNull()
-        assertThat(checkout.models.of(checkout.worktree, "app", "src/main", "Staging")).isNull()
-        assertThat(written.variant).isEqualTo("release")
-        assertThat(written.origin).isEqualTo(checkout.root.resolve("app/build/model/release"))
-        assertThat(written.written).isEqualTo(written.origin.resolve("module.xml").toFile().lastModified())
-        assertThat((checkout.find().entries - written.entries.toSet()).map { checkout.root.relativize(it).toString() })
-            .containsExactly("plain/build/libs/plain.jar")
-        assertThat(of("src/debug")).isNull()
-        assertThat(checkout.find().variant).isEqualTo("debug")
+        assertThat(checkout.entries()).containsAtLeast("external/added.jar", "plain/build/libs/plain.jar", "external/external.jar")
+        assertThat(release.entries.map { checkout.root.relativize(it).toString() })
+            .containsExactly(
+                "extra/build/libs/extra.jar",
+                "external/later/lint.jar",
+                "lib/build/jar/debug/classes.jar",
+                "lib/build/jar/debug/R.jar",
+                "app/build/classes",
+            ).inOrder()
+        assertThat(release.variant).isEqualTo("release")
+        assertThat(release.friends).isEqualTo(usual.friends)
+        assertThat(release.identity).isNotEqualTo(usual.identity)
+        assertThat(checkout.models.of(checkout.worktree, "app", "src/main", "release")!!.stamp).isEqualTo(release.stamp)
+    }
+
+    @Test
+    fun `no variant classpath without synced differences, for unshared sources or if a jar is missing`() {
+        val apart = """"apart": {"from": "debug", "main": {"Release": {"lacks": ["library:external"], "has": []}}}, """
+
+        fun of(checkout: Checkout, sources: String = "src/main", variant: String = "Release"): ModuleClasspath? =
+            checkout.models.of(checkout.worktree, "app", sources, variant)
+        val told = Checkout(apart)
+        told.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
+        )
+
+        assertThat(of(told)).isNotNull()
+        assertThat(of(Checkout())).isNull()
+        assertThat(of(told, variant = "Staging")).isNull()
+        assertThat(of(told, sources = "src/debug")).isNull()
+        assertThat(of(told, sources = "src/test")).isNull()
+        assertThat(of(Checkout(apart.replace(""""from": "debug"""", """"from": "staging"""")))).isNull()
+        assertThat(of(Checkout(apart.replace(""""has": []""", """"has": ["/gone/missing.jar"]""")))).isNull()
+    }
+
+    @Test
+    fun `uses synced unit test differences for the other variant's test classpath`() {
+        val checkout =
+            Checkout(""""apart": {"from": "debug", "test": {"Release": {"lacks": ["project::plain"], "has": []}}}, """)
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin"/></testSourceProviders><artifact type="UNIT_TEST"/>"""
+        )
+
+        val release = checkout.models.of(checkout.worktree, "app", "src/test", "Release")!!
+
+        assertThat(release.test).isTrue()
+        assertThat(release.entries.map { checkout.root.relativize(it).toString() }).doesNotContain("plain/build/libs/plain.jar")
+        assertThat(release.entries).contains(checkout.external)
+        assertThat(checkout.models.of(checkout.worktree, "app", "src/main", "Release")).isNull()
     }
 
     @Test

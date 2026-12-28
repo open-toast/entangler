@@ -12,6 +12,7 @@ import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.workspace.DETEKT_TYPED
 import com.toasttab.entangler.workspace.LINT
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wirings
@@ -142,7 +143,13 @@ internal class Guidance(
             if (blocked != null) {
                 return Answer(hold = blocked)
             }
-            val notes = listOfNotNull(advice, unconfigured(session), wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() })
+            val notes =
+                listOfNotNull(
+                    advice,
+                    unconfigured(session),
+                    if (heard && event.moment in DURING) awaiting(session, actor, event) else null,
+                    wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }
+                )
             return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() })
         }
     }
@@ -185,6 +192,27 @@ internal class Guidance(
     private fun unconfigured(session: Session): String? {
         val said = session.files.values.filter { it.edited }.firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
         return if (session.unconfigured.add(said)) wording.unconfigured(said) else null
+    }
+
+    private fun syncing(state: FileState): Wirings.Syncing? =
+        state.current?.takeIf { DETEKT_TYPED in it.analyses }?.let { wirings.syncing(state.worktree, state.relPath) }
+
+    private fun awaiting(session: Session, actor: String?, event: Event): String? {
+        val waiting = mine(session, actor).mapNotNull { state -> syncing(state)?.let { state to it } }
+        val told = session.awaiting
+        session.awaiting = waiting.isNotEmpty()
+        return if (told || waiting.isEmpty()) null else awaiting(waiting, event, finishing = false)
+    }
+
+    private fun awaiting(waiting: List<Pair<FileState, Wirings.Syncing>>, event: Event, finishing: Boolean): String {
+        val states = waiting.map { it.first }
+        return wording.awaiting(
+            states.map { it.worktree.root.resolve(it.relPath) },
+            states.map { it.worktree.root }.distinct(),
+            waiting.first().second,
+            event.cwd,
+            finishing
+        )
     }
 
     private fun greet(session: Session, concerned: List<Checkout>): String? =
@@ -253,7 +281,12 @@ internal class Guidance(
         stats.record("tree state at stop µs", monotonic() - asked)
         val edited = mine(session, actor)
         edited.forEach(::refresh)
-        fresh += gather(session, actor, monotonic() + settings.stopWait, record)
+        val deadline = monotonic() + settings.stopWait
+        edited.filter { syncing(it) != null }.forEach { state ->
+            wirings.settle(state.worktree, state.relPath, (deadline - monotonic()).coerceAtLeast(Duration.ZERO))
+        }
+        recheck(session)
+        fresh += gather(session, actor, deadline, record)
         val alone = alone(session)
         val byState = edited.associateWith { unresolved(it, alone) }
         val unresolved = byState.flatMap { (state, findings) -> findings.values.flatten().map { told(state, it) } }
@@ -261,10 +294,14 @@ internal class Guidance(
         record.resolved = byState.entries.sumOf { (state, findings) -> resolved(state, findings) }
         session.left = unresolved
         val holding = byState.filterValues { found -> found.values.any { it.isNotEmpty() } }.keys
-        return if (holding.isEmpty()) {
-            null
-        } else {
-            wording.remaining(holding.map { it.worktree.root.resolve(it.relPath) }, holding.map { it.worktree.root }.distinct(), event.cwd)
+        val waiting = edited.mapNotNull { state -> syncing(state)?.let { state to it } }
+        return when {
+            holding.isNotEmpty() ->
+                wording.remaining(holding.map { it.worktree.root.resolve(it.relPath) }, holding.map { it.worktree.root }.distinct(), event.cwd)
+
+            waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
+
+            else -> null
         }
     }
 
@@ -278,7 +315,13 @@ internal class Guidance(
         for (state in mine(session, actor)) {
             val current = state.current ?: continue
             val lines by lazy { current.content.lines() }
+            val unsynced = unsynced(state, current)
             for (analyzer in current.analyses.keys - current.folded) {
+                if (analyzer == DETEKT_TYPED && unsynced) {
+                    record.pending++
+                    record.late += analyzer
+                    continue
+                }
                 when (val reading = current.introduced(analyzer, state.baseline, deadline, alone)) {
                     Reading.Pending -> {
                         record.pending++
@@ -329,8 +372,12 @@ internal class Guidance(
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
         val now = monotonic()
-        return current.analyses.keys.associateWith { (current.introduced(it, state.baseline, now, alone) as? Reading.Findings)?.list.orEmpty() }
+        val said = if (unsynced(state, current)) current.analyses.keys - DETEKT_TYPED else current.analyses.keys
+        return said.associateWith { (current.introduced(it, state.baseline, now, alone) as? Reading.Findings)?.list.orEmpty() }
     }
+
+    private fun unsynced(state: FileState, current: Snapshot): Boolean =
+        syncing(state) != null || current.wiring !== wirings.of(state.worktree)
 
     private fun alone(session: Session): Boolean =
         session.files.values.count { it.edited } <= 1
@@ -474,3 +521,5 @@ internal class Guidance(
     private fun told(state: FileState, finding: Finding): Told =
         Told(state.relPath, state.worktree.root.resolve(state.relPath), finding)
 }
+
+private val DURING = setOf(Moment.BEFORE_TOOL, Moment.AFTER_TOOL, Moment.PROMPT)

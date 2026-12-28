@@ -85,6 +85,6 @@ private fun git(directory: Path, words: List<String>) {
     run(command).orFail(command)
 }
 
-private val BUILT = listOf(":app:compileDebugKotlin", ":app:lintDebug", ":app:generateReleaseLintModel", "--rerun")
+private val BUILT = listOf(":app:compileDebugKotlin", ":app:lintDebug", ":labels:compileKotlin", "--rerun")
 private const val BUILD_OUTPUT_KEPT = 2000
 private const val CHANGES_SHOWN = 400

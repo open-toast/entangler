@@ -29,8 +29,10 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         resources too, so it also holds for lint on every XML resource of the module's main sources, which are four scratch
         layouts: one with three problems, the same layout for a wide screen with none, one for a wide screen alone, which is
         a problem, and one that names a view of the first layout and a view no layout has. Then holds when the worker's format command leaves an unformatted scratch file as the module's Spotless task
-        leaves it. Last, holds when the worker says a scratch file that uses what only the debug variant compiles against does
-        not compile for release, with the errors the module's release compilation reports, at the same places.
+        leaves it. Then holds when the worker says a scratch file that uses what only the debug variant compiles against does
+        not compile for release, with the errors the module's release compilation reports, at the same places. Last, gives the
+        module's build script a dependency for every variant, after lint last ran, and holds when the worker says the same of a
+        scratch file that uses that dependency too, and nothing of its use of it. The build script is put back afterwards.
 
         Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs
         an Android SDK, and takes as long as those Gradle tasks do.
@@ -40,7 +42,9 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         val status =
             withTodo(
                 telling = false,
-                scratch = listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, TEST_RELATIVE, Scratch.VARIANT_RELATIVE) + Scratch.LAYOUTS.keys
+                scratch =
+                listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, TEST_RELATIVE, Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE) +
+                    Scratch.LAYOUTS.keys
             ) { prepared ->
                 val worktree = prepared.worktree
                 val testPath = worktree.resolve(TEST_RELATIVE)
@@ -59,8 +63,8 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
                 Scratch.LAYOUTS.keys.forEach { worktree.resolve(it).deleteExisting() }
                 comparison.format()
                 worktree.resolve(Scratch.RELATIVE).deleteExisting()
-                worktree.resolve(Scratch.VARIANT_RELATIVE).writeText(Scratch.VARIANT)
                 comparison.variant()
+                comparison.edited()
             }
         throw ProgramResult(status)
     }
@@ -134,14 +138,29 @@ internal class GradleComparison(
         }
 
     fun variant() {
-        val path = worktree.resolve(Scratch.VARIANT_RELATIVE)
+        worktree.resolve(Scratch.VARIANT_RELATIVE).writeText(Scratch.VARIANT)
+        elsewhere(Scratch.VARIANT_RELATIVE, "the file that uses what only debug has")
+    }
+
+    fun edited() {
+        val script = worktree.resolve(MODULE_DIRECTORY).resolve(BUILD_SCRIPT)
+        val before = script.readText()
+        script.writeText(before + Scratch.ADDED)
+        try {
+            worktree.resolve(Scratch.EDITED_RELATIVE).writeText(Scratch.EDITED)
+            elsewhere(Scratch.EDITED_RELATIVE, "after its build script gained a dependency, the file that uses that and what only debug has")
+        } finally {
+            script.writeText(before)
+        }
+    }
+
+    private fun elsewhere(relative: String, named: String) {
+        val path = worktree.resolve(relative)
         val said = launcher(listOf("check", path.toString()))
         val told = TOLD.findAll(said).map { CompilerError(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3]) }.toSet()
         val printed = failing(listOf(Scratch.VARIANT_TASK))
         val reported = compilerErrors(printed, path)
-        val what =
-            "the worker says the file that uses what only debug has does not compile for ${Scratch.VARIANT_TOLD}, " +
-                "as Gradle's ${Scratch.VARIANT_TASK} does"
+        val what = "the worker says $named does not compile for ${Scratch.VARIANT_TOLD}, as Gradle's ${Scratch.VARIANT_TASK} does"
         checks.expect(told.isNotEmpty() && told == reported, what, "the worker: ${told.sorted()}, Gradle: ${reported.sorted()}\n$said")
     }
 

@@ -102,6 +102,15 @@ internal object Scratch {
 
     const val VARIANT_TASK = "compileReleaseKotlin"
     const val VARIANT_TOLD = "release"
+    const val EDITED_NAME = NAME + "Edited"
+    const val EDITED_RELATIVE = "$SOURCE_DIRECTORY/$EDITED_NAME.kt"
+
+    const val ADDED = "\ndependencies {\n    implementation(project(\":labels\"))\n}\n"
+
+    const val EDITED =
+        "package $PACKAGE\n\nimport com.example.todo.debugtools.Probe\nimport com.example.todo.labels.Labels\n\n" +
+            "/** Names the build. */\nclass $EDITED_NAME {\n" +
+            "    /** What the build calls itself. */\n    fun name(): String = Labels.PREFIX + Probe.NAME\n}\n"
     const val REFERENCE_NAME = NAME + "Reference"
     const val REFERENCE_RELATIVE = "$SOURCE_DIRECTORY/$REFERENCE_NAME.kt"
 

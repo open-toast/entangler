@@ -145,10 +145,6 @@ internal class Wirings(
         return attempt.saidFor(asked(worktree, build, worktree.moduleOf(relPath)))
     }
 
-    fun logicWritten(worktree: Worktree, build: String): Long =
-        logicFiles(worktree.root, build, find(worktree, build).newest?.included.orEmpty()).orEmpty()
-            .maxOfOrNull { worktree.root.resolve(it).toFile().lastModified() } ?: 0
-
     private fun key(worktree: Worktree, build: String): String =
         "${worktree.root}|$build"
 

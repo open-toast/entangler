@@ -3,7 +3,6 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.bridge.protocol.CompileError
 import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.current
 import com.toasttab.entangler.engine.elsewhere
 import com.toasttab.entangler.engine.names
 import org.junit.jupiter.api.Test
@@ -19,8 +18,6 @@ import kotlin.io.path.writeText
 private val TOOLING = Path.of("/cache/ui-tooling-preview.jar")
 private val LEAKS = Path.of("/cache/leaks.jar")
 private val PACKAGES = mapOf(TOOLING to setOf("androidx.compose.ui.tooling.preview"), LEAKS to setOf("leaks", "leaks.internal"))
-private const val MINUTE = 60_000L
-private const val WRITTEN = 100 * MINUTE
 
 private fun named(content: String, vararg entries: Path): Boolean =
     names(content, entries.toList()) { PACKAGES.getValue(it) }
@@ -62,14 +59,6 @@ class VariantsTest {
             Finding("kotlin", "UNRESOLVED_REFERENCE", "does not compile for release: Unresolved reference 'Preview'.", 12, 5),
         ).inOrder()
         assertThat(elsewhere(errors.take(1), "DefaultRelease").single().message).startsWith("does not compile for defaultRelease: ")
-    }
-
-    @Test
-    fun `uses a variant's lint model only if neither the build script nor build logic is newer`() {
-        assertThat(current(WRITTEN, script = WRITTEN - MINUTE, logic = WRITTEN - MINUTE)).isTrue()
-        assertThat(current(WRITTEN, script = WRITTEN, logic = 0)).isTrue()
-        assertThat(current(WRITTEN, script = WRITTEN + 1, logic = 0)).isFalse()
-        assertThat(current(WRITTEN, script = 0, logic = WRITTEN + 1)).isFalse()
     }
 
     @Test

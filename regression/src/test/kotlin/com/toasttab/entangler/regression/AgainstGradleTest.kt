@@ -83,6 +83,10 @@ private const val VARIANT = "$SOURCES/EntanglerRegressionVariant.kt"
 private const val VARIANT_HELD =
     "ok    the worker says the file that uses what only debug has does not compile for release, as Gradle's compileReleaseKotlin does"
 private val VARIANT_FAILED = VARIANT_HELD.replace("ok  ", "FAIL")
+private const val EDITED_HELD =
+    "ok    the worker says after its build script gained a dependency, the file that uses that and what only debug has does not compile " +
+        "for release, as Gradle's compileReleaseKotlin does"
+private val EDITED_FAILED = EDITED_HELD.replace("ok  ", "FAIL")
 
 private const val TOLD =
     "$VARIANT\n  detekt-tr  OK        31.0 ms   \n" +
@@ -127,6 +131,9 @@ private class Module(
     val launched = mutableListOf<List<String>>()
     val tasks = mutableListOf<List<String>>()
     val formatting = mutableListOf<String>()
+
+    val scripts = mutableListOf<String>()
+    private var asked = worktree.resolve(VARIANT)
     var gradleFound = FOUND
     var workerFound = FOUND
     var unwritten = emptySet<String>()
@@ -162,12 +169,14 @@ private class Module(
 
     private fun fail(names: List<String>): String {
         tasks += names
-        return gradleFails.replace("FILE", worktree.resolve(VARIANT).toString())
+        return gradleFails.replace("FILE", asked.toString())
     }
 
     private fun launch(words: List<String>): String {
         launched += words
-        if (words.last().endsWith(VARIANT)) {
+        if (words.last().endsWith(VARIANT) || words.last().endsWith(Scratch.EDITED_RELATIVE)) {
+            asked = Path.of(words.last())
+            scripts += worktree.resolve(SCRIPT).readText()
             return workerTells
         }
         if (words.first() == "format") {
@@ -480,6 +489,31 @@ class AgainstGradleTest {
         ).inOrder()
         assertThat(elsewhere.printed.first()).isEqualTo(VARIANT_FAILED)
         assertThat(compiling.printed.first()).isEqualTo(VARIANT_FAILED)
+    }
+
+    @Test
+    fun `checks a file using a newly added dependency and restores the build script`() {
+        val module = module()
+
+        module.comparison.edited()
+
+        assertThat(module.printed).containsExactly(EDITED_HELD)
+        assertThat(module.launched).containsExactly(listOf("check", module.worktree.resolve(Scratch.EDITED_RELATIVE).toString()))
+        assertThat(module.scripts).containsExactly(Scratch.ADDED)
+        assertThat(module.worktree.resolve(SCRIPT).readText()).isEmpty()
+        assertThat(module.worktree.resolve(Scratch.EDITED_RELATIVE).readText()).isEqualTo(Scratch.EDITED)
+        assertThat(module.tasks).containsExactly(listOf("compileReleaseKotlin"))
+    }
+
+    @Test
+    fun `fails and restores the script if the worker flags a dependency just added to all variants`() {
+        val module = module()
+        module.workerTells = TOLD + "    4:25 UNRESOLVED_REFERENCE: does not compile for release: Unresolved reference 'labels'.\n"
+
+        module.comparison.edited()
+
+        assertThat(module.printed.first()).isEqualTo(EDITED_FAILED)
+        assertThat(module.worktree.resolve(SCRIPT).readText()).isEmpty()
     }
 
     @Test

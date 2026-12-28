@@ -118,18 +118,12 @@ internal class DetektAnalyzer(
     }
 
     private fun others(target: Target, wiring: Wiring, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
-        val worktree = target.worktree
         val owner = wiring.owner(target.relPath) ?: return emptyList()
-        val script = owner.script?.let { worktree.root.resolve(it).toFile().lastModified() } ?: 0
         val sources = sourcesOf(target.relPath, usual.module)
         return owner.lint?.variants.orEmpty().values.flatten().distinct()
             .filter { !it.equals(usual.variant, ignoreCase = true) }
-            .mapNotNull { variant -> host.models.of(worktree, usual.module, sources, variant)?.let { variant to it } }
-            .distinctBy { (_, classpath) -> classpath.origin }
-            .filter { (_, classpath) ->
-                names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages) &&
-                    current(classpath.written, script, host.wirings.logicWritten(worktree, owner.build))
-            }
+            .mapNotNull { variant -> host.models.of(target.worktree, usual.module, sources, variant)?.let { variant to it } }
+            .filter { (_, classpath) -> names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages) }
     }
 
     override fun trim(idle: Duration) {

@@ -95,11 +95,25 @@ internal class WiringReader {
             baseline = source.str("baseline")?.let(::shared),
             models = source.strings("models"),
             libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
+            apart = source.obj("apart")?.let(::apart),
             variants = source.obj("variants")?.let { reported -> reported.keys.associateWith { shared(reported.strings(it)) } }.orEmpty(),
             groovy = shared(source.strings("groovy")),
             classpath = jars(source.strings("classpath")),
             unable = source.str("unable"),
         )
+
+    private fun apart(source: JsonObject): VariantsApart? {
+        val from = source.str("from") ?: return null
+        val kinds =
+            (source.keys - "from").associateWith { kind ->
+                source.obj(kind)?.let { variants ->
+                    variants.keys.mapNotNull { variant ->
+                        variants.obj(variant)?.let { variant to Apart(it.strings("lacks"), it.strings("has")) }
+                    }.toMap()
+                }.orEmpty()
+            }
+        return VariantsApart(from, kinds)
+    }
 
     private fun spotless(source: JsonObject): SpotlessWiring =
         SpotlessWiring(

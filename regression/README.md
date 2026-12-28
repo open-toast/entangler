@@ -1,6 +1,6 @@
 # Local regression commands
 
-The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. Its `debugtools` module is on the app's debug classpath alone. Its commands are separate from the modules' test tasks, and `todo` is a Gradle build of its own, not part of entangler's.
+The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. Its `debugtools` module is on the app's debug classpath alone, and its `labels` module is on none until `against-gradle` adds it. Its commands are separate from the modules' test tasks, and `todo` is a Gradle build of its own, not part of entangler's.
 
 Build and run:
 
@@ -38,6 +38,7 @@ Fixture setup:
 | Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report |
 | Spotless | `spotlessApply` | The file as the task leaves it, against the file as `entangle format` leaves it |
 | The compile check for another variant | `compileReleaseKotlin` | Line, column and message of every compiler error in a scratch file that uses what only the debug variant compiles against, which entangler tells as `does not compile for release` |
+| The same after a build script edit | `compileReleaseKotlin` | The same for a scratch file that also uses a dependency the app's build script has just been given for every variant, with no lint run since. The build script is put back afterwards |
 
 Coverage:
 
@@ -45,4 +46,4 @@ Coverage:
 - Test Kotlin sources: the planted lint error.
 - Module build script: lint findings.
 - XML resources: error severity, warning exclusion, resource variants, missing defaults and references across layouts.
-- Variant classpaths: a debug-only dependency referenced by a source compiled for release.
+- Variant classpaths: a debug-only dependency referenced by a source compiled for release, before and after the build script gains a dependency for every variant.

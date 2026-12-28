@@ -34,6 +34,7 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 | Lint version, config, baseline, custom checks and lint-model locations | Android lint tasks, DSL and `lintChecks` |
 | The jars lint runs from | `lintTool.classpath` of the project's first task that runs lint, which the Android Gradle plugin fills from its `androidLintTool` configuration (`com.android.tools.lint:lint-gradle`). Without such a task, that configuration |
 | Libraries and the lint checks they ship, for a build script newer than the lint model | The compile classpaths |
+| What an Android project's usual variant compiles against and another variant it lints does not, and the reverse, for main sources and unit tests | Both variants' compile classpaths, resolved only when the configurations behind them declare different dependencies. A variant Gradle cannot resolve whole is left out |
 | Spotless formats, encoding, line endings, targets, exclusions, steps and libraries | Spotless's extension and format tasks |
 | buf executable, config, formatting requirement and generated workspace | `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` |
 | Published jars and main class directories | API-element configurations and the `main` source set |

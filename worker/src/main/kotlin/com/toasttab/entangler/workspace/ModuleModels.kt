@@ -50,10 +50,30 @@ internal class ModuleClasspath(
     val modeled: Boolean,
     val checks: List<Path>,
     val variant: String,
-    val written: Long,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
+
+    fun of(variant: String, entries: List<Path>): ModuleClasspath =
+        ModuleClasspath(
+            module,
+            test,
+            android,
+            boot,
+            entries,
+            friends,
+            compileTarget,
+            manifest,
+            lint,
+            origin,
+            "$stamp|$variant|${entries.hashCode()}",
+            sources,
+            compiled,
+            uses,
+            modeled,
+            checks,
+            variant,
+        )
 }
 
 internal class ModuleModels(
@@ -66,7 +86,8 @@ internal class ModuleModels(
     private sealed interface Library
 
     private class Jars(
-        val paths: List<Path>
+        val paths: List<Path>,
+        val key: String
     ) : Library
 
     private class Dependency(
@@ -131,7 +152,8 @@ internal class ModuleModels(
 
     private class Resolved(
         val model: Model?,
-        val classpath: ModuleClasspath?
+        val classpath: ModuleClasspath?,
+        val wiring: Wiring
     )
 
     private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, ::monotonic, ::look)
@@ -148,21 +170,57 @@ internal class ModuleModels(
         find(worktree, module, sources, null)
 
     private fun find(worktree: Worktree, module: String, sources: String, variant: String?): ModuleClasspath? =
-        Sources(worktree, module, sources, variant).let { key -> resolved.get(key).classpath ?: resolved.again(key).classpath }
+        seen(Sources(worktree, module, sources, variant)).classpath
+
+    private fun seen(sources: Sources): Resolved =
+        resolved.get(sources).takeIf { it.classpath != null && it.wiring === wiring(sources.worktree) } ?: resolved.again(sources)
 
     fun asked(worktree: Worktree, module: String, sources: String): List<ModuleClasspath> =
         preferred(worktree).mapNotNull { find(worktree, module, sources, it) }.distinctBy { it.origin }
 
-    fun of(worktree: Worktree, module: String, sources: String, variant: String): ModuleClasspath? =
-        find(worktree, module, sources, variant)?.takeIf { it.modeled && it.variant.equals(variant, ignoreCase = true) }
+    fun of(worktree: Worktree, module: String, sources: String, variant: String): ModuleClasspath? {
+        val kind = KINDS[sources] ?: return null
+        val found = seen(Sources(worktree, module, sources, null))
+        val model = found.model ?: return null
+        val usual = found.classpath?.takeIf { it.modeled && it.test == (kind == TEST_KIND) } ?: return null
+        val apart = found.wiring.at(module)?.lint?.apart?.takeIf { it.from.equals(usual.variant, ignoreCase = true) } ?: return null
+        val difference = apart.kinds[kind]?.entries?.firstOrNull { it.key.equals(variant, ignoreCase = true) }?.value ?: return null
+        val lacked = difference.lacks.toSet()
+        val removed = difference.lacks.mapNotNullTo(mutableSetOf(), ::jar)
+        model.libraries.forEach { library ->
+            when (library) {
+                is Jars -> if (library.key in lacked) {
+                    removed += library.paths
+                }
+
+                is Dependency -> if ("$PROJECT:${library.module.replace('/', ':')}" in lacked) {
+                    removed += offer(worktree, model.place.root, library.module).entries
+                }
+            }
+        }
+        difference.lacks.mapNotNull(::directory).forEach { removed += offer(worktree, worktree.root, it).entries }
+        val jars = difference.has.mapNotNull(::jar)
+        if (!jars.all { it.exists() }) {
+            return null
+        }
+        val gained = difference.has.mapNotNull(::directory).flatMap { offer(worktree, worktree.root, it).entries } + jars
+        return usual.of(variant, (gained + usual.entries.filter { it !in removed }).distinct())
+    }
+
+    private fun jar(reported: String): Path? =
+        reported.takeIf { it.startsWith('/') }?.let(Path::of)
+
+    private fun directory(reported: String): String? =
+        reported.takeIf { it.startsWith(PROJECT) }?.removePrefix(PROJECT)?.trim(':')?.replace(':', '/')
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
-        val project = wiring(sources.worktree).at(sources.module)
+        val wired = wiring(sources.worktree)
+        val project = wired.at(sources.module)
         val covering = locate(sources, project, sources.directory)
         val beyond = if (covering == null) beyond(sources, project) else null
         val place = covering ?: beyond?.let { locate(sources, project, MAIN_SOURCES) }
         val model = place?.let { known?.model?.takeIf { last -> last.place.stamp == it.stamp } ?: parse(it, sources.module) }
-        return Resolved(model, model?.let { assemble(sources.worktree, project, sources.module, it, known?.classpath, beyond) })
+        return Resolved(model, model?.let { assemble(sources.worktree, project, sources.module, it, known?.classpath, beyond) }, wired)
     }
 
     private fun beyond(sources: Sources, project: ProjectWiring?): Beyond? {
@@ -242,9 +300,10 @@ internal class ModuleModels(
                     compileNames
             }.mapNotNull { library ->
                 val jars = library.getAttribute("jars")
+                val named = library.getAttribute("name")
                 val project = library.getAttribute("project")
                 when {
-                    jars.isNotEmpty() -> Jars(jars.split(':').filter { it.isNotEmpty() }.map(Path::of).filter { it.exists() })
+                    jars.isNotEmpty() -> Jars(jars.split(':').filter { it.isNotEmpty() }.map(Path::of).filter { it.exists() }, keyOf(named))
                     project.isNotEmpty() -> Dependency(project.trim(':').replace(':', '/'))
                     else -> null
                 }
@@ -342,7 +401,6 @@ internal class ModuleModels(
             beyond == null,
             checks,
             place.coverage.variant,
-            place.coverage.stamp,
         )
     }
 
@@ -416,10 +474,23 @@ internal class ModuleModels(
 }
 
 private const val PROJECT = "project:"
+private const val LIBRARY = "library:"
 private const val LINT_CHECKS = "lint:"
+
+private const val LOCAL = ":@@"
+
+private fun keyOf(name: String): String =
+    if (name.startsWith(LOCAL)) {
+        PROJECT + name.removePrefix(LOCAL).substringBeforeLast("::")
+    } else {
+        LIBRARY + name.split(':').take(2).joinToString(":")
+    }
 
 internal const val MAIN_SOURCES = "src/main"
 private const val UNIT_TEST = "UnitTest"
 private const val JVM_MAIN = "main"
 private const val JVM_TEST = "test"
 private val MODELED = setOf("main", "test")
+private const val TEST_KIND = "test"
+
+private val KINDS = mapOf(MAIN_SOURCES to "main", "src/test" to TEST_KIND)

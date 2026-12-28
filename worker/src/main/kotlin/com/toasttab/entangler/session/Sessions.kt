@@ -152,6 +152,8 @@ internal class Session(
 
     val unconfigured = mutableSetOf<String>()
 
+    var awaiting = false
+
     fun rest() {
         resting = true
         files.values.removeIf { !it.edited }

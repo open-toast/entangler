@@ -5,14 +5,39 @@ import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.session.Told
 import com.toasttab.entangler.session.Wording
+import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.time.Duration
 
 private fun told(relPath: String, rule: String, line: Int): Told =
     Told(relPath, Path.of("/work/$relPath"), Finding("detekt", rule, "says so", line, 3))
 
 class WordingTest {
     private val wording = Wording(Path.of("/opt/my tools/bin/entangle"))
+
+    @Test
+    fun `lists waiting files, elapsed sync time, previous duration and the command to wait for sync`() {
+        val first = Wirings.Syncing(Duration.ofSeconds(3), null)
+        val later = Wirings.Syncing(Duration.ofSeconds(12), Duration.ofSeconds(40))
+        val files = (1..6).map { Path.of("/work/app/F$it.kt") }
+        val work = listOf(Path.of("/work"))
+        val changed =
+            "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, it cannot be " +
+                "said whether"
+
+        assertThat(wording.awaiting(files.take(1), work, first, Path.of("/work"), finishing = false)).isEqualTo(
+            "$changed app/F1.kt compiles for every variant the build has. It has run for 3 s. What is found then reaches you with a later " +
+                "tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
+        )
+        assertThat(wording.awaiting(files.take(2), work, later, null, finishing = true)).isEqualTo(
+            "$changed /work/app/F1.kt /work/app/F2.kt compile for every variant the build has. That took 40 s the last time and has run " +
+                "for 12 s. Before you finish, run this, which waits for it and then prints what the analyzers find: " +
+                "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt\n"
+        )
+        assertThat(wording.awaiting(files, work, first, null, finishing = true)).contains("/work/app/F5.kt and 1 more compile for every variant")
+        assertThat(wording.awaiting(files, work, first, null, finishing = true)).endsWith("'/opt/my tools/bin/entangle' check /work\n")
+    }
 
     @Test
     fun `groups findings by file and counts the rest`() {

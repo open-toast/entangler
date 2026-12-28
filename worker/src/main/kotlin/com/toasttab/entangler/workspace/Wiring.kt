@@ -98,6 +98,16 @@ internal class DetektWiring(
         if (typed) this.typed else plain
 }
 
+internal class Apart(
+    val lacks: List<String>,
+    val has: List<String>
+)
+
+internal class VariantsApart(
+    val from: String,
+    val kinds: Map<String, Map<String, Apart>>
+)
+
 internal class LintWiring(
     val agp: String?,
     val version: String?,
@@ -106,6 +116,7 @@ internal class LintWiring(
     val baseline: String?,
     val models: List<String>,
     val libraries: Map<String, List<String>>,
+    val apart: VariantsApart?,
     val variants: Map<String, List<String>>,
     val groovy: List<String>,
     val classpath: List<String>,

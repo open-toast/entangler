@@ -11,7 +11,4 @@ internal fun names(content: String, entries: List<Path>, packages: (Path) -> Set
 internal fun elsewhere(errors: List<CompileError>, variant: String): List<Finding> =
     compilerFindings(errors, false).map { it.copy(message = "does not compile for ${variant.replaceFirstChar(Char::lowercase)}: ${it.message}") }
 
-internal fun current(written: Long, script: Long, logic: Long): Boolean =
-    written >= script && written >= logic
-
 private val PACKAGE = Regex("""(?m)^package\s+([\w.]+)""")

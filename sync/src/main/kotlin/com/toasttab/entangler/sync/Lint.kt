@@ -2,8 +2,10 @@ package com.toasttab.entangler.sync
 
 import groovy.lang.GroovySystem
 import org.codehaus.groovy.ast.builder.AstBuilder
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileSystemLocation
@@ -72,6 +74,7 @@ internal fun ProjectReader.lint(): Lint? {
             "baseline" to setting(dsl, "baseline"),
             "models" to directories,
             "libraries" to libraries(variants, kinds, directories),
+            "apart" to apart(variants, lintTypes),
             "groovy" to GROOVY
         )
     try {
@@ -154,7 +157,89 @@ private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>,
     return reported
 }
 
+private fun ProjectReader.apart(variants: List<String>, lintTypes: Map<String, String>): Entry? {
+    if (android() == null) {
+        return null
+    }
+    val configurations = project.configurations
+    val from = variants.firstOrNull { configurations.findByName(it + COMPILE_CLASSPATH) != null } ?: return null
+    val others =
+        lintTypes.filter { (name, type) -> type.endsWith(".AndroidLintAnalysisTask") && lintTypes[name.replaceFirst(ANALYSIS, "lint")] != null }
+            .keys.map { it.removePrefix(ANALYSIS) }
+            .filter { it.isNotEmpty() && !it.equals(from, ignoreCase = true) }
+            .sorted()
+    val reported = entry("from" to from)
+    for ((kind, suffix) in APART) {
+        val usual = configurations.findByName(from + suffix) ?: continue
+        val differing = entry()
+        for (other in others) {
+            val compiled = configurations.findByName(other.replaceFirstChar(Char::lowercase) + suffix) ?: continue
+            if (declaredAlike(usual, compiled)) {
+                continue
+            }
+            val difference =
+                try {
+                    difference(usual, compiled)
+                } catch (_: Exception) {
+                    null
+                }
+            if (difference != null) {
+                differing[other] = difference
+            }
+        }
+        if (differing.isNotEmpty()) {
+            reported[kind] = differing
+        }
+    }
+    return reported.takeIf { it.size > 1 }
+}
+
+private fun declaredAlike(one: Configuration, other: Configuration): Boolean {
+    val shared = one.hierarchy.intersect(other.hierarchy)
+    return (one.hierarchy + other.hierarchy).none { it !in shared && it.dependencies.isNotEmpty() }
+}
+
+private fun ProjectReader.difference(usual: Configuration, other: Configuration): Entry? {
+    val mine = components(usual) ?: return null
+    val theirs = components(other) ?: return null
+    val lacks = only(usual, mine - theirs)
+    val has = only(other, theirs - mine)
+    return if (lacks.isEmpty() && has.isEmpty()) null else entry("lacks" to lacks, "has" to has)
+}
+
+private fun ProjectReader.components(configuration: Configuration): Set<String>? {
+    val resolved = configuration.incoming.resolutionResult
+    if (resolved.allDependencies.any { it is UnresolvedDependencyResult }) {
+        return null
+    }
+    return resolved.allComponents.mapNotNullTo(mutableSetOf()) { component ->
+        when (val id = component.id) {
+            is ProjectComponentIdentifier -> "$PROJECT${id.projectPath}".takeIf { id.build.buildPath == ":" && id.projectPath != project.path }
+            is ModuleComponentIdentifier -> "$LIBRARY${id.group}:${id.module}"
+            else -> null
+        }
+    }
+}
+
+private fun only(configuration: Configuration, components: Set<String>): List<String> {
+    if (components.isEmpty()) {
+        return emptyList()
+    }
+    val jars =
+        configuration.incoming.artifactView { view ->
+            view.isLenient = true
+            view.componentFilter { it is ModuleComponentIdentifier && "$LIBRARY${it.group}:${it.module}" in components }
+            view.attributes { it.attribute(ARTIFACT_TYPE, ANDROID_CLASSES) }
+        }.files.files
+    return components.sorted() + jars.map { it.path }
+}
+
 private const val COMPILE_CLASSPATH = "CompileClasspath"
+private const val PROJECT = "project:"
+private const val LIBRARY = "library:"
+private const val ANDROID_CLASSES = "android-classes-jar"
+
+private val APART = mapOf("main" to COMPILE_CLASSPATH, "test" to "UnitTest$COMPILE_CLASSPATH")
 
 private const val UNIT_TESTS = "test"
 
