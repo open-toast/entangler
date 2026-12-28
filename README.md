@@ -142,6 +142,10 @@ Hooks talk to one background process per installation, the worker. Claude Code u
 - [worker-client](worker-client/README.md): worker connections, process execution and file helpers for command modules.
 - [buildSrc](buildSrc/README.md): how the build is set up.
 
+## Contributing
+
+Contributions are welcome. See the [contribution guidelines](CONTRIBUTING.md) and the project [code of conduct](CODE-OF-CONDUCT.md).
+
 ## License
 
 [Apache License 2.0](LICENSE).
