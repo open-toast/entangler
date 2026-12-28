@@ -11,4 +11,4 @@ Shared utilities for [bench](../bench/README.md), [evals](../evals/README.md) an
 | File and fixture helpers | Manage files and create repositories from the regression app |
 | Number and table helpers | Format command reports |
 
-`Worker.ask` requires a running worker. `Worker.requireTelling` starts it and refuses mode `off`. A process timeout forcibly ends the process and throws `TimedOut`.
+`Worker.ask` requires a running worker. It reads the reply up to the worker's end line, without waiting for the connection to close, and throws when the connection closes first. `Worker.requireTelling` starts it and refuses mode `off`. A process timeout forcibly ends the process and throws `TimedOut`.

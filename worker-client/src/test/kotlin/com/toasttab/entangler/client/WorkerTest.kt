@@ -33,6 +33,8 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
+private const val END = "\u001E\n"
+
 private fun brief(directory: Path): Path =
     listOf(directory.toAbsolutePath(), Path.of("").toAbsolutePath().relativize(directory.toAbsolutePath())).minBy { it.toString().length }
 
@@ -46,7 +48,7 @@ private fun installation(directory: Path, launcher: String = ""): Installation {
 private fun asked(installation: Installation): List<String> =
     installation.launcher.resolveSibling("entangle.asked").readLines()
 
-private fun answering(socket: Path, reply: String): CompletableFuture<String> {
+private fun answering(socket: Path, reply: String, held: CompletableFuture<Unit>? = null): CompletableFuture<String> {
     val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX).bind(UnixDomainSocketAddress.of(socket))
     return CompletableFuture.supplyAsync {
         server.use {
@@ -56,6 +58,7 @@ private fun answering(socket: Path, reply: String): CompletableFuture<String> {
                 while (bytes.hasRemaining()) {
                     channel.write(bytes)
                 }
+                held?.get(1, TimeUnit.MINUTES)
                 request
             }
         }
@@ -74,19 +77,40 @@ class WorkerTest {
         val installation = installation()
         val request = "HOOK claude\n" + "é".repeat(200000)
         val reply = "{\"reason\": \"" + "ü".repeat(200000) + "\"}"
-        val received = answering(installation.socket, reply)
+        val received = answering(installation.socket, reply + END)
 
         assertThat(Worker(installation).ask(request)).isEqualTo(reply)
-        assertThat(received.get(1, TimeUnit.MINUTES)).isEqualTo(request)
+        assertThat(received.get(1, TimeUnit.MINUTES)).isEqualTo("ASK $request")
     }
 
     @Test
     fun `returns an empty reply when the worker sends nothing`() {
         val installation = installation()
-        val received = answering(installation.socket, "")
+        val received = answering(installation.socket, END)
 
         assertThat(Worker(installation).ask("PING")).isEmpty()
-        assertThat(received.get(1, TimeUnit.MINUTES)).isEqualTo("PING")
+        assertThat(received.get(1, TimeUnit.MINUTES)).isEqualTo("ASK PING")
+    }
+
+    @Test
+    fun `returns the reply at the end marker even if the worker keeps the socket open`() {
+        val installation = installation()
+        val held = CompletableFuture<Unit>()
+        val received = answering(installation.socket, "done\n$END", held)
+
+        val reply = Worker(installation).ask("PING")
+        held.complete(Unit)
+
+        assertThat(reply).isEqualTo("done\n")
+        assertThat(received.get(1, TimeUnit.MINUTES)).isEqualTo("ASK PING")
+    }
+
+    @Test
+    fun `throws if the worker disconnects before finishing its reply`() {
+        val installation = installation()
+        answering(installation.socket, "half")
+
+        assertThrows<IOException> { Worker(installation).ask("PING") }
     }
 
     @Test
