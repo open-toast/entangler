@@ -89,7 +89,9 @@ abstract class HookHarness : Harness {
             edited = written(call).map(resolve),
             read = (call as? ToolCall.Read)?.path?.let(resolve),
             held = payload.stopHookActive,
-            running = payload.backgroundTasks?.filter { it.type == "subagent" && (it.status ?: "running") == "running" }
+            running =
+            payload.backgroundTasks
+                ?.filter { it.type == "subagent" && (it.status ?: "running") == "running" }
                 ?.mapNotNullTo(mutableSetOf()) { it.id },
             listed = payload.backgroundTasks.orEmpty().map { "${it.type}:${it.status}:${it.id}" },
             proposed = { current -> proposed(call, current) },

@@ -46,13 +46,15 @@ class ClaudeCodeTest {
     @Test
     fun `returns turn and subagent block reasons as context without a user-visible decision`() {
         val stop = CLAUDE.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
-        val ending = CLAUDE.event(
-            HookPayload.read("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""")!!
-        )!!
+        val ending =
+            CLAUDE.event(
+                HookPayload.read("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""")!!
+            )!!
 
         assertThat(
             CLAUDE.reply(stop, Answer(hold = "r"))
-        ).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
+        )
+            .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
         assertThat(CLAUDE.reply(ending, Answer(hold = "r")))
             .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"r"}}""")
     }
