@@ -48,8 +48,9 @@ fun ProjectReader.trees(held: Any?): List<Entry> {
                 } catch (_: Exception) {
                 }
 
-            is FileCollection -> value.readOrNull<Iterable<*>>("sources")?.forEach(::add)
-                ?: value.files.forEach { found += tree(it) }
+            is FileCollection ->
+                value.readOrNull<Iterable<*>>("sources")?.forEach(::add)
+                    ?: value.files.forEach { found += tree(it) }
 
             is File -> found += tree(value)
 

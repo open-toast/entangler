@@ -134,11 +134,14 @@ class ProjectReader(
             .map(project.configurations::getByName)
             .filter { it.isCanBeConsumed && !it.isCanBeResolved && it.outgoing.capabilities.isEmpty() }
             .map { elements ->
-                val byType = (
-                    elements.outgoing.artifacts + elements.outgoing.variants.flatMap {
-                        it.artifacts
-                    }
-                    ).groupBy({ it.type }, { rel(it.file) })
+                val byType =
+                    (
+                        elements.outgoing.artifacts +
+                            elements.outgoing.variants.flatMap {
+                                it.artifacts
+                            }
+                        )
+                        .groupBy({ it.type }, { rel(it.file) })
                 val android = byType["android-classes-jar"].orEmpty()
                 elements.name to (if (android.isEmpty()) byType["jar"].orEmpty() else android + byType["r-class-jar"].orEmpty()).distinct()
             }
@@ -148,7 +151,12 @@ class ProjectReader(
 
     private fun classes(): List<String> =
         try {
-            (project.extensions.findByName("sourceSets") as? SourceSetContainer)?.findByName("main")?.output?.classesDirs?.files?.map(::rel)
+            (project.extensions.findByName("sourceSets") as? SourceSetContainer)
+                ?.findByName("main")
+                ?.output
+                ?.classesDirs
+                ?.files
+                ?.map(::rel)
                 .orEmpty()
         } catch (_: Exception) {
             emptyList()

@@ -91,7 +91,9 @@ class TreesTest {
 
         assertThat(
             reader.trees(joined)
-        ).containsExactly(mapOf("path" to "src", "includes" to listOf("*.kt")), mapOf("path" to "notes.txt")).inOrder()
+        )
+            .containsExactly(mapOf("path" to "src", "includes" to listOf("*.kt")), mapOf("path" to "notes.txt"))
+            .inOrder()
     }
 
     @Test

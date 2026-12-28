@@ -95,12 +95,19 @@ private fun ProjectReader.variants(usual: List<String>): List<String> =
 
 private fun ProjectReader.kinds(variants: List<String>): List<String> {
     val held = File(project.projectDir, "src").list().orEmpty()
-    return project.configurations.names.flatMap { name ->
-        variants.mapNotNull { variant ->
-            name.takeIf { it.startsWith(variant) && it.endsWith(COMPILE_CLASSPATH) }
-                ?.removePrefix(variant)?.removeSuffix(COMPILE_CLASSPATH)?.replaceFirstChar(Char::lowercase)
+    return project.configurations.names
+        .flatMap { name ->
+            variants.mapNotNull { variant ->
+                name
+                    .takeIf { it.startsWith(variant) && it.endsWith(COMPILE_CLASSPATH) }
+                    ?.removePrefix(variant)
+                    ?.removeSuffix(COMPILE_CLASSPATH)
+                    ?.replaceFirstChar(Char::lowercase)
+            }
         }
-    }.filter { kind -> kind.isNotEmpty() && kind != UNIT_TESTS && held.any { it.startsWith(kind) } }.distinct().sorted()
+        .filter { kind -> kind.isNotEmpty() && kind != UNIT_TESTS && held.any { it.startsWith(kind) } }
+        .distinct()
+        .sorted()
 }
 
 private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>, directories: List<String>): Entry? {
@@ -112,22 +119,27 @@ private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>,
     val android = android() != null
 
     fun jars(suffix: String): List<String> =
-        variants.firstNotNullOfOrNull { project.configurations.findByName((it + suffix).replaceFirstChar(Char::lowercase)) }
+        variants
+            .firstNotNullOfOrNull { project.configurations.findByName((it + suffix).replaceFirstChar(Char::lowercase)) }
             ?.let { configuration ->
                 try {
                     fun artifacts(type: String): Set<File> =
-                        configuration.incoming.artifactView { view ->
-                            view.isLenient = true
-                            view.componentFilter { it is ModuleComponentIdentifier }
-                            view.attributes { it.attribute(ARTIFACT_TYPE, type) }
-                        }.files.files
+                        configuration.incoming
+                            .artifactView { view ->
+                                view.isLenient = true
+                                view.componentFilter { it is ModuleComponentIdentifier }
+                                view.attributes { it.attribute(ARTIFACT_TYPE, type) }
+                            }
+                            .files.files
 
                     val projects =
-                        configuration.incoming.resolutionResult.allComponents.mapNotNull { it.id as? ProjectComponentIdentifier }
+                        configuration.incoming.resolutionResult.allComponents
+                            .mapNotNull { it.id as? ProjectComponentIdentifier }
                             .filter { it.build.buildPath == ":" && it.projectPath != project.path }
                             .map { "project:${it.projectPath}" }
                     val fixtures =
-                        configuration.incoming.resolutionResult.allDependencies.filterIsInstance<ResolvedDependencyResult>()
+                        configuration.incoming.resolutionResult.allDependencies
+                            .filterIsInstance<ResolvedDependencyResult>()
                             .filter { dependency -> dependency.resolvedVariant.capabilities.any { it.name.endsWith(TEST_FIXTURES) } }
                             .mapNotNull { it.selected.id as? ProjectComponentIdentifier }
                             .filter { it.build.buildPath == ":" && it.projectPath != project.path }
@@ -157,8 +169,10 @@ private fun ProjectReader.apart(variants: List<String>, lintTypes: Map<String, S
     val configurations = project.configurations
     val from = variants.firstOrNull { configurations.findByName(it + COMPILE_CLASSPATH) != null } ?: return null
     val others =
-        lintTypes.filter { (name, type) -> type.endsWith(".AndroidLintAnalysisTask") && lintTypes[name.replaceFirst(ANALYSIS, "lint")] != null }
-            .keys.map { it.removePrefix(ANALYSIS) }
+        lintTypes
+            .filter { (name, type) -> type.endsWith(".AndroidLintAnalysisTask") && lintTypes[name.replaceFirst(ANALYSIS, "lint")] != null }
+            .keys
+            .map { it.removePrefix(ANALYSIS) }
             .filter { it.isNotEmpty() && !it.equals(from, ignoreCase = true) }
             .sorted()
     val reported = entry("from" to from)
@@ -219,11 +233,13 @@ private fun only(configuration: Configuration, components: Set<String>): List<St
         return emptyList()
     }
     val jars =
-        configuration.incoming.artifactView { view ->
-            view.isLenient = true
-            view.componentFilter { it is ModuleComponentIdentifier && "$LIBRARY${it.group}:${it.module}" in components }
-            view.attributes { it.attribute(ARTIFACT_TYPE, ANDROID_CLASSES) }
-        }.files.files
+        configuration.incoming
+            .artifactView { view ->
+                view.isLenient = true
+                view.componentFilter { it is ModuleComponentIdentifier && "$LIBRARY${it.group}:${it.module}" in components }
+                view.attributes { it.attribute(ARTIFACT_TYPE, ANDROID_CLASSES) }
+            }
+            .files.files
     return components.sorted() + jars.map { it.path }
 }
 
