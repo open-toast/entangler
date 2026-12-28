@@ -35,7 +35,7 @@ Fixture setup:
 |---|---|---|
 | detekt | `detekt` | Rule, line and column of every error in the task's XML report |
 | detekt with type resolution | `detektDebug` | The same |
-| Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report |
+| Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report. Run twice more for the scratch file that depends on the manifest |
 | Spotless | `spotlessApply` | The file as the task leaves it, against the file as `entangle format` leaves it |
 | The compile check for another variant | `compileReleaseKotlin` | Line, column and message of every compiler error in a scratch file that uses what only the debug variant compiles against, which entangler tells as `does not compile for release` |
 | The same after a build script edit | `compileReleaseKotlin` | The same for a scratch file that also uses a dependency the app's build script has just been given for every variant, with no lint run since. The build script is put back afterwards |
@@ -47,3 +47,4 @@ Coverage:
 - Module build script: lint findings.
 - XML resources: error severity, warning exclusion, resource variants, missing defaults and references across layouts.
 - Variant classpaths: a debug-only dependency referenced by a source compiled for release, before and after the build script gains a dependency for every variant.
+- The manifest and the module's kind: a missing permission and a check lint runs only for an application, then the same file after the manifest asks for the permission, before a build has merged the manifest and after.

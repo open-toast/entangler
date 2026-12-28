@@ -109,7 +109,8 @@ internal class LintAnalyzer(
                 val loaded = checks + classpath.checks
                 val manifest = lintManifest(worktree.root, classpath, disk)
                 val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside, manifest)
-                val settings = loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) } + manifest?.reads.orEmpty()
+                val settings =
+                    loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) } + manifest?.reads.orEmpty()
                 inputs to listOf(toolStamp, disk.identity(settings), manifest?.unsure.orEmpty(), environment(inputs)).joinToString("#")
             }
         val first = runs.first().first
@@ -231,7 +232,13 @@ internal class LintAnalyzer(
                     mergedManifest = inputs.manifest?.unsure == null,
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
-            Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused, reply.mergedManifest, reply.gathered.toSet())
+            Report(
+                reply.exit,
+                if (report.exists()) issues(report, shadow) else null,
+                !reply.reused,
+                reply.mergedManifest,
+                reply.gathered.toSet()
+            )
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {

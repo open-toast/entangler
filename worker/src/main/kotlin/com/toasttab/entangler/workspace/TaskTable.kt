@@ -8,6 +8,8 @@ internal class TaskTable(
     private val counts = mutableMapOf<String, Int>()
     private val reads: Map<String, List<Tree>>
     private val formatted: Collection<Tree>
+    private val beyond = projects.filter { it.lint?.dependencies == true }
+    private val directories = projects.map { it.dir }
 
     init {
         val umbrellas = projects.flatMapTo(mutableSetOf()) { it.umbrellas }
@@ -84,6 +86,13 @@ internal class TaskTable(
                 (!isSource(file) && others.any { it.covers(file) })
         }
     }
+
+    fun judgedBeyond(name: String, asked: Collection<String>, files: List<String>): String? =
+        beyond.firstOrNull { project ->
+            project.tasks[name].orEmpty().contains(LINT) &&
+                asked.any { it == name || ":${it.trimStart(':')}" == "${project.path.trimEnd(':')}:$name" } &&
+                files.any { file -> directories.filter { it.isEmpty() || file.startsWith("$it/") }.maxByOrNull { it.length } != project.dir }
+        }?.path
 
     private fun sourceOf(artifact: String): String? =
         artifact.takeIf { it.endsWith(".jar") && "/build/" in it }?.substringBefore("/build/")

@@ -33,6 +33,10 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         not compile for release, with the errors the module's release compilation reports, at the same places. Last, gives the
         module's build script a dependency for every variant, after lint last ran, and holds when the worker says the same of a
         scratch file that uses that dependency too, and nothing of its use of it. The build script is put back afterwards.
+        Then a scratch file calls what needs a permission the manifest does not ask for and posts a notification: lint must report
+        both as the module's lint task does, the second only because the module is an application. The manifest is then given the
+        permission, and lint must stop reporting the first before any build has merged the manifest, and report what the lint
+        task does once one has.
 
         Gradle is run only here, to be compared with: the worker never runs it to answer. Builds the to-do app first, which needs
         an Android SDK, and takes as long as those Gradle tasks do.
@@ -43,7 +47,14 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
             withTodo(
                 telling = false,
                 scratch =
-                listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, TEST_RELATIVE, Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE) +
+                listOf(
+                    Scratch.RELATIVE,
+                    Scratch.REFERENCE_RELATIVE,
+                    TEST_RELATIVE,
+                    Scratch.VARIANT_RELATIVE,
+                    Scratch.EDITED_RELATIVE,
+                    Scratch.MANIFEST_RELATIVE,
+                ) +
                     Scratch.LAYOUTS.keys
             ) { prepared ->
                 val worktree = prepared.worktree
@@ -65,6 +76,14 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
                 worktree.resolve(Scratch.RELATIVE).deleteExisting()
                 comparison.variant()
                 comparison.edited()
+                listOf(Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE).forEach { worktree.resolve(it).deleteIfExists() }
+                val manifest = worktree.resolve(Scratch.MANIFEST_FILE)
+                val held = manifest.readText()
+                try {
+                    comparison.manifest()
+                } finally {
+                    manifest.writeText(held)
+                }
             }
         throw ProgramResult(status)
     }
@@ -162,6 +181,40 @@ internal class GradleComparison(
         val reported = compilerErrors(printed, path)
         val what = "the worker says $named does not compile for ${Scratch.VARIANT_TOLD}, as Gradle's ${Scratch.VARIANT_TASK} does"
         checks.expect(told.isNotEmpty() && told == reported, what, "the worker: ${told.sorted()}, Gradle: ${reported.sorted()}\n$said")
+    }
+
+    fun manifest() {
+        val path = worktree.resolve(Scratch.MANIFEST_RELATIVE)
+        val manifest = worktree.resolve(Scratch.MANIFEST_FILE)
+        val task = TASKS.getValue("lint").name
+        path.writeText(Scratch.MANIFEST_USES)
+        val without = linted(path)
+        val reported = lintTask()
+        val both = listOf(Scratch.PERMISSION_RULE, Scratch.APPLICATION_RULE).all { rule ->
+            without.reports(rule) &&
+                reported.any { it.rule == rule }
+        }
+        val first = "lint reports ${Scratch.PERMISSION_RULE} and ${Scratch.APPLICATION_RULE} in an application's file as Gradle's $task does"
+        checks.expect(both && without.outcome == "OK" && without.findings == reported, first, compared(without, reported))
+        manifest.writeText(manifest.readText().replace("</manifest>", "${Scratch.PERMISSION}</manifest>"))
+        val unmerged = linted(path)
+        val after = lintTask()
+        val merged = linted(path)
+        val gone = !unmerged.reports(Scratch.PERMISSION_RULE) && after.none { it.rule == Scratch.PERMISSION_RULE }
+        val second = "once the manifest asks for the permission, lint does not report ${Scratch.PERMISSION_RULE} before a build merges it"
+        checks.expect(gone, second, compared(unmerged, after))
+        val last = "and reports what Gradle's $task does once one has"
+        checks.expect(merged.outcome == "OK" && merged.findings == after && after.isNotEmpty(), last, compared(merged, after))
+    }
+
+    private fun linted(path: Path): Analysis =
+        checked(launcher(listOf("check", path.toString())))[worktree.relativize(path).toString()]?.get("lint") ?: MISSING
+
+    private fun lintTask(): Set<Finding> {
+        val report = worktree.resolve(MODULE_DIRECTORY).resolve(TASKS.getValue("lint").report)
+        report.deleteIfExists()
+        val _ = gradle(listOf(TASKS.getValue("lint").name))
+        return if (report.exists()) lintReport(report, worktree, MODULE_DIRECTORY)[Scratch.MANIFEST_RELATIVE].orEmpty() else emptySet()
     }
 
     fun format() {

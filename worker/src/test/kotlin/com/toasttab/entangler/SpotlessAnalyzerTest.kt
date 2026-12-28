@@ -138,7 +138,9 @@ class SpotlessAnalyzerTest {
     fun `checks for editorconfig in the file's directory and its parents`() {
         val configs = editorConfigs(Path.of("/checkout/app/src/A.kt")).map { it.toString() }
 
-        assertThat(configs).containsExactly("/checkout/app/src/.editorconfig", "/checkout/app/.editorconfig", "/checkout/.editorconfig", "/.editorconfig")
+        assertThat(
+            configs
+        ).containsExactly("/checkout/app/src/.editorconfig", "/checkout/app/.editorconfig", "/checkout/.editorconfig", "/.editorconfig")
             .inOrder()
     }
 

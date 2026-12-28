@@ -216,7 +216,11 @@ class SpotlessBridgeTest {
         val bridge = SpotlessBridge()
 
         fun ask(holds: String): String =
-            (bridge.format(SpotlessRequest("fine\n", "$root/src/A.kt", root.toString(), "\n", steps, mapOf("$root/settings" to holds))) as SpotlessFormatted)
+            (
+                bridge.format(
+                    SpotlessRequest("fine\n", "$root/src/A.kt", root.toString(), "\n", steps, mapOf("$root/settings" to holds))
+                ) as SpotlessFormatted
+                )
                 .content
 
         header.writeText("// one\n")

@@ -35,7 +35,10 @@ internal fun lintManifest(root: Path, classpath: ModuleClasspath, disk: Disk): L
     val unsure =
         when {
             merged == null -> "no build has merged the manifests of ${classpath.module}"
-            else -> merging.firstOrNull { changed(root.resolve(it), facts.root.resolve(it), merged, disk) }?.let { "$it has changed since a build merged it" }
+
+            else -> merging.firstOrNull {
+                changed(root.resolve(it), facts.root.resolve(it), merged, disk)
+            }?.let { "$it has changed since a build merged it" }
         }
     return LintManifest(merged?.let(disk::text) ?: written ?: bare(facts), unsure, merging.map(root::resolve) + listOfNotNull(facts.merged))
 }

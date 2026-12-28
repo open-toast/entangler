@@ -1,6 +1,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.session.gradleTaskPaths
 import com.toasttab.entangler.session.gradleTasks
 import org.junit.jupiter.api.Test
 
@@ -12,6 +13,11 @@ class GradleTasksTest {
                 "--tests 'com.example.sample.ledger.*' --no-watch-fs -q"
 
         assertThat(gradleTasks(command)).containsExactly("spotlessApply", "testDebugUnitTest").inOrder()
+    }
+
+    @Test
+    fun `also lists tasks with the project paths used in the command`() {
+        assertThat(gradleTaskPaths("./gradlew :app:lintDebug lint -x :app:detekt")).containsExactly(":app:lintDebug", "lint").inOrder()
     }
 
     @Test

@@ -120,7 +120,8 @@ internal class LintWiring(
     val variants: Map<String, List<String>>,
     val groovy: List<String>,
     val classpath: List<String>,
-    val unable: String?
+    val unable: String?,
+    val dependencies: Boolean,
 ) {
     val runs: String? = version ?: agp?.let(::lintVersion)
 }

@@ -91,7 +91,7 @@ Standing advice names the analyzer tasks to skip and notes which files lint read
 | Scope | Reasons to withhold advice |
 |---|---|
 | Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced with the checkout's current inputs |
-| Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; an analyzer unable to check a file or finish in time |
+| Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; a lint task of a project with `checkDependencies` that the command runs, when the branch changes a source file outside that project; an analyzer unable to check a file or finish in time |
 
 When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of its name that it leaves behind in the other directories of its resource type, and everything found there counts as the branch's, such as a layout for a wide screen that has lost its default. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
 
@@ -132,7 +132,7 @@ Type-aware runs take turns within a setup or environment. Lint also locks its ke
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
-A lint model identifies source directories and tests; test fixtures count as main sources. The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
+A lint model identifies source directories and tests; test fixtures count as main sources. It also names the module's kind, which lint is told: a library, or an application or another module built into one. The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
 
 | Cached data | Refresh and retention |
 |---|---|
@@ -144,6 +144,17 @@ A lint model identifies source directories and tests; test fixtures count as mai
 Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Directory stamps include modification time, size and entry names.
 
 detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
+
+### The manifest lint reads
+
+A lint task reads the manifest its build has just merged. The worker runs no build, so it gives lint one of these:
+
+| Module | Manifest given | Sure |
+|---|---|---|
+| A library with one manifest or none | The manifest as it is in the checkout, with the package and SDK levels the lint model names | Always: nothing else is merged into a library's manifest |
+| Any other module: an application, or a library with a manifest per build type or flavor | What a build last merged, in this worktree or another | While its own manifests, and for a module that is not a library the main manifests of the modules it uses, hold what they did in the checkout that merged them and were not written after the merge |
+
+When it is not sure, lint is not told that it was given a manifest, so the checks that need one beside the file are left out, and a run in which a check reads the merged manifest is `DEGRADED` with the reason: the file's lint findings are withheld until a build merges the manifests again. Every manifest that decides this is part of the run's fingerprint.
 
 Lint models and lint reports use the same XML parser, which refuses a document type.
 
@@ -174,6 +185,8 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
 - The compile check for another variant goes by what the file names. It misses a use of something only the usual variant has that names no package of it, such as a member of a type reached through another library, and it covers no variant that no lint-only task builds, no source set but `src/main` and `src/test`, and no project that is not an Android one. Variants whose own configurations declare the same dependencies are taken to compile against the same, so a difference that only a dependency's variants bring about is missed. A module the project depends on stands for every variant as its usual variant built it.
 - Type-resolution detekt is given up to 24 of the Kotlin files its module's classes may be behind, and tries the file alone when it does not compile beside them. Lint is given none. A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
+- A file is linted as its own module's lint task lints it: against that module's manifest, SDK levels and lint settings. A project that sets `checkDependencies` lints the modules it depends on again as part of itself, and may find there what their own tasks do not. That second judgment is not repeated here, and no advice is given about such a project's lint task when the branch changes files outside it.
+- A check that gathers what it finds across files and judges an application by all of it has gathered from one file here, so its issue's findings are left out. A check that judges an application by its build, such as its ProGuard files or its dependencies' manifests and rules, sees none of that here.
 - A lint detector that reads the module directory sees a one-file project. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
 - Lint is told the scope of what it was given, inferred as an editor's lint infers it for an open file. Each lint issue declares the scopes it can be told from, so lint leaves out the checks that need more: for a Kotlin file or a resource file, those that need a module's sources and resources together, such as `InconsistentLayout` and `UnusedResources`. A lint task finds those.
 - A resource file is given with the other XML resource files of its source set and of `main`, and lint is told it has all the module's resources. Checks across them, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set, and only findings in the file itself are reported. Ids that only a dependency declares are not there, as they are not for a module's lint task. The classes a resource file names are looked up on the module's classpath. A `MissingClass` whose class a source file of the module is named after is left out, because lint is given no sources with a resource file.

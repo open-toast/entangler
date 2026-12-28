@@ -285,6 +285,21 @@ class WiringTest {
     }
 
     @Test
+    fun `when invoked, lint with dependency checks covers files outside its project`() {
+        val lint = "\"lint\": {\"agp\": \"9.5.1\", "
+        val judging = Synced(build = BUILD.replace(lint, "$lint\"dependencies\": true, ")).wiring.tasks
+        val outside = listOf(SOURCE, "build-logic/src/main/kotlin/Plugin.kt")
+
+        assertThat(judging.judgedBeyond("lintDebug", listOf("lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lintDebug", listOf(":app:lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lintDebug", listOf("app:lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lintDebug", listOf(":other:lintDebug", "lint"), outside)).isNull()
+        assertThat(judging.judgedBeyond("lintDebug", listOf("lintDebug"), listOf(SOURCE))).isNull()
+        assertThat(judging.judgedBeyond("detekt", listOf("detekt"), outside)).isNull()
+        assertThat(Synced().wiring.tasks.judgedBeyond("lintDebug", listOf("lintDebug"), outside)).isNull()
+    }
+
+    @Test
     fun `tracks rule configs, baselines, rule sources and files covered by unread formats as task inputs`() {
         val tasks = Synced().wiring.tasks
 

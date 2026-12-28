@@ -120,6 +120,21 @@ internal object Scratch {
             "    fun name(context: Context): String = context.getString(COLOR)\n}\n\n" +
             "private val COLOR = android.R.color.black\n"
     const val REFERENCE_RULE = "ResourceType"
+    const val MANIFEST_NAME = NAME + "Manifest"
+    const val MANIFEST_RELATIVE = "$SOURCE_DIRECTORY/$MANIFEST_NAME.kt"
+
+    const val MANIFEST_USES =
+        "package $PACKAGE\n\nimport android.app.Notification\nimport android.app.NotificationManager\nimport android.os.Vibrator\n\n" +
+            "/** Tells the person. */\nclass $MANIFEST_NAME {\n" +
+            "    /** Buzzes [vibrator] briefly. */\n    fun buzz(vibrator: Vibrator) {\n        vibrator.vibrate(BRIEF)\n    }\n\n" +
+            "    /** Posts [notification] through [manager]. */\n" +
+            "    fun post(manager: NotificationManager, notification: Notification) {\n        manager.notify(1, notification)\n    }\n}\n\n" +
+            "private const val BRIEF = 100L\n"
+    const val PERMISSION_RULE = "MissingPermission"
+    const val APPLICATION_RULE = "NotificationPermission"
+
+    const val MANIFEST_FILE = "app/src/main/AndroidManifest.xml"
+    const val PERMISSION = "    <uses-permission android:name=\"android.permission.VIBRATE\" />\n"
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")

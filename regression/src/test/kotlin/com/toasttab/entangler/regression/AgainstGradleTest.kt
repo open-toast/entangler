@@ -207,9 +207,93 @@ private class Module(
     }
 }
 
+private class Permitted(
+    val worktree: Path,
+    worker: List<Pair<String, Set<Finding>>>,
+    task: List<Set<Finding>>,
+) {
+    val printed = mutableListOf<String>()
+    val manifest: Path = worktree.resolve(Scratch.MANIFEST_FILE)
+    val asked = mutableListOf<String>()
+    private val said = worker.toMutableList()
+    private val reported = task.toMutableList()
+    val comparison = GradleComparison(Checks(printed::add), worktree, ::launch, ::gradle) { "" }
+
+    init {
+        manifest.parent.createDirectories()
+        manifest.writeText("<manifest>\n</manifest>\n")
+        worktree.resolve(Scratch.MANIFEST_RELATIVE).parent.createDirectories()
+    }
+
+    private fun launch(words: List<String>): String {
+        asked += "check with ${manifest.readText().lines().size - 1} manifest lines"
+        val (outcome, findings) = said.removeFirst()
+        return "${Scratch.MANIFEST_RELATIVE}\n  lint $outcome 1.0 ms \n" +
+            findings.joinToString("") { "    ${it.line}:${it.column} ${it.rule}: Text.\n" }
+    }
+
+    private fun gradle(names: List<String>): String {
+        asked += names.joinToString(" ")
+        val report = worktree.resolve("app").resolve(REPORTS.getValue("lint")).also { it.parent.createDirectories() }
+        report.writeText(lintXml(mapOf(Scratch.MANIFEST_RELATIVE to reported.removeFirst())))
+        return GRADLE_PRINTED
+    }
+}
+
+private val NO_PERMISSION = Finding("MissingPermission", 11, 9)
+private val NOT_ASKED = Finding("NotificationPermission", 16, 9)
+private val MANIFEST_HELD =
+    listOf(
+        "ok    lint reports MissingPermission and NotificationPermission in an application's file as Gradle's lintDebug does",
+        "ok    once the manifest asks for the permission, lint does not report MissingPermission before a build merges it",
+        "ok    and reports what Gradle's lintDebug does once one has",
+    )
+
 class AgainstGradleTest {
     @TempDir
     lateinit var temporary: Path
+
+    private fun permitted(
+        worker: List<Pair<String, Set<Finding>>>,
+        task: List<Set<Finding>> = listOf(setOf(NO_PERMISSION, NOT_ASKED), setOf(NOT_ASKED))
+    ) =
+        Permitted(Files.createTempDirectory(temporary.toRealPath(), "permitted"), worker, task)
+
+    @Test
+    fun `passes if the worker tracks manifest edits whether it answers or declines before the merge`() {
+        val both = "OK" to setOf(NO_PERMISSION, NOT_ASKED)
+        val declining = permitted(listOf(both, "DEGRADED" to emptySet(), "OK" to setOf(NOT_ASKED)))
+        val answering = permitted(listOf(both, "OK" to setOf(NOT_ASKED), "OK" to setOf(NOT_ASKED)))
+
+        listOf(declining, answering).forEach { it.comparison.manifest() }
+
+        assertThat(declining.printed).containsExactlyElementsIn(MANIFEST_HELD).inOrder()
+        assertThat(answering.printed).containsExactlyElementsIn(MANIFEST_HELD).inOrder()
+        assertThat(declining.asked)
+            .containsExactly(
+                "check with 2 manifest lines",
+                "lintDebug",
+                "check with 3 manifest lines",
+                "lintDebug",
+                "check with 3 manifest lines",
+            ).inOrder()
+        assertThat(declining.manifest.readText()).isEqualTo("<manifest>\n${Scratch.PERMISSION}</manifest>\n")
+    }
+
+    @Test
+    fun `fails if the worker uses a stale merge or fails to lint the module as an app`() {
+        val both = "OK" to setOf(NO_PERMISSION, NOT_ASKED)
+        val stale = permitted(listOf(both, both, "OK" to setOf(NOT_ASKED)))
+        val library = permitted(listOf("OK" to setOf(NO_PERMISSION), "OK" to emptySet(), "OK" to emptySet()))
+
+        listOf(stale, library).forEach { it.comparison.manifest() }
+
+        assertThat(stale.printed.filter { it.startsWith("FAIL") }).containsExactly(MANIFEST_HELD[1].replace("ok  ", "FAIL"))
+        assertThat(library.printed.filter { it.startsWith("FAIL") })
+            .containsExactly(MANIFEST_HELD[0].replace("ok  ", "FAIL"), MANIFEST_HELD[2].replace("ok  ", "FAIL"))
+            .inOrder()
+        assertThat(library.printed).contains("        the worker: OK [$NO_PERMISSION], Gradle: [$NO_PERMISSION, $NOT_ASKED]")
+    }
 
     private fun module(): Module =
         Module(Files.createTempDirectory(temporary.toRealPath(), "against"))

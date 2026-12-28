@@ -60,7 +60,7 @@ internal class GradleAdvice(
         val worktree = event.cwd?.let { worktrees.ranIn(command, it) } ?: return null
         val table = wirings.of(worktree).tasks
         val covered = asked.distinct().filter { it in table.covered }.associateWith(table.covered::getValue).ifEmpty { return null }
-        val review = review(session, worktree, table, covered)
+        val review = review(session, worktree, table, covered, gradleTaskPaths(command))
         val findings = review.findings
         val verdict =
             when {
@@ -93,7 +93,7 @@ internal class GradleAdvice(
         return Advice(wording.found(review.answered, shown, untold.size - shown.size).takeIf { shown.isNotEmpty() }, shown, record)
     }
 
-    private fun review(session: Session, worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>): Review {
+    private fun review(session: Session, worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>, paths: List<String>,): Review {
         val root = worktree.root
         if (operationUnderWay(root)) {
             return unchecked("a merge or rebase is unfinished", 0)
@@ -104,12 +104,14 @@ internal class GradleAdvice(
         wirings.prefer(worktree, covered.filterValues { LINT in it }.keys, sources)
         val read = changes.files - settled(root, changes).toSet()
         val unable =
-            covered.mapValues { (_, analyzers) ->
+            covered.mapValues { (task, analyzers) ->
                 val alsoRead = table.alsoReads(analyzers, read)
                 val limit = if (analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
+                val beyond = if (LINT in analyzers) table.judgedBeyond(task, paths, sources) else null
                 when {
                     alsoRead != null -> "the branch changes $alsoRead"
                     sources.size > limit -> "the branch changes ${sources.size} source files"
+                    beyond != null -> "the lint of $beyond also judges the projects it depends on, which the branch changes"
                     else -> null
                 }
             }
