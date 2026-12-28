@@ -61,11 +61,11 @@ class StatusTest {
             fronts,
             scheduler,
             cache,
-            Worktrees(),
+            Worktrees(Unwatched),
             synced.wirings(),
             Toolchain(Duration.ZERO),
             extensions,
-        )
+        ) { 7 }
 
     private fun works(id: String, module: String) {
         sessions.get(id)
@@ -93,6 +93,7 @@ class StatusTest {
 
         assertThat(said).contains("logs ${home.logs}, cache ${home.cache}, runtime ${home.run}")
         assertThat(said).contains("sessions 3, MCP connections 0, analyzers [keeping], 0 jobs under way")
+        assertThat(said).contains("7 directories watched for changes")
         assertThat(said).contains("kept: keeping 1 sessions, held by 1 of at most 2 agent sessions, 3 results in memory (0 evicted)")
         assertThat(said).contains(
             "released: 2 sessions resting, 2 rests after 20 idle minutes closed 1 compiler sessions, 1 sessions gave theirs up to the limit"

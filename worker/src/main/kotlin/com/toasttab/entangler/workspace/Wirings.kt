@@ -16,11 +16,14 @@
 package com.toasttab.entangler.workspace
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.Disk
 import com.toasttab.entangler.Home
-import com.toasttab.entangler.Refreshed
+import com.toasttab.entangler.Kept
 import com.toasttab.entangler.Roster
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.Watch
+import com.toasttab.entangler.Watching
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
@@ -46,6 +49,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -61,7 +65,9 @@ internal class Wirings(
     private val home: Home,
     private val disk: Disk,
     private val toolchain: Toolchain,
-    refresher: Executor,
+    private val refresher: Executor,
+    private val watching: Watching,
+    expiry: Scheduler,
     private val runner: SyncRunner,
     private val clock: () -> Instant,
     private val roster: Roster,
@@ -119,7 +125,38 @@ internal class Wirings(
         val model: BuildModel?
     )
 
-    private val views = Refreshed<Worktree, Wiring>(VIEW, UNUSED, refresher, ::monotonic, ::look)
+    private class Watched(
+        val watch: Watch
+    ) {
+        @Volatile
+        var whole = false
+
+        @Volatile
+        var logic = Logic(emptySet(), emptySet(), emptySet(), emptySet())
+        val needed = ConcurrentHashMap<String, String>()
+        val looking = AtomicInteger()
+    }
+
+    private class Logic(
+        val builds: Set<Path>,
+        val plugins: Set<Path>,
+        val trees: Set<Path>,
+        val stores: Set<Path>
+    ) {
+        fun holds(entry: Path): Boolean {
+            val name = entry.name
+            val directory = entry.parent
+            return trees.any { entry.startsWith(it) } ||
+                entry in plugins ||
+                (directory in builds && name in LOGIC_NAMES) ||
+                (directory in plugins && PLUGIN_ENDINGS.any(name::endsWith)) ||
+                (directory in stores && name.endsWith(MODEL_ENDING))
+        }
+    }
+
+    private val watched = ConcurrentHashMap<Worktree, Watched>()
+    private val views =
+        Kept<Worktree, Wiring>(UNUSED, ::monotonic, expiry, ::look) { worktree -> watched.remove(worktree)?.watch?.close() }
     private val loaded =
         Caffeine
             .newBuilder()
@@ -138,20 +175,49 @@ internal class Wirings(
         views.get(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
-        if (inLogic(worktree, relPath)) {
-            views.clear()
+        of(worktree)
+        val file = worktree.root.resolve(relPath)
+        val watching = watched[worktree]
+        watching?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
+        if (watching == null || !watching.whole || watching.logic.holds(file)) {
+            changed(worktree, file)
         }
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
-    private fun inLogic(worktree: Worktree, relPath: String): Boolean {
-        val builds = builds(worktree.root)
-        val nested = builds.filter { it.isNotEmpty() }
-        val name = relPath.substringAfterLast('/')
-        val directory = relPath.substringBeforeLast('/', "")
-        return nested.any { relPath.startsWith("$it/") } ||
-            (directory in builds && name in LOGIC_NAMES) ||
-            builds.any { directory == inBuild(it, "gradle") && (name.endsWith(".gradle") || name.endsWith(".gradle.kts")) }
+    private fun changed(worktree: Worktree, entry: Path?) {
+        if (entry == null) {
+            disk.changed()
+            toolchain.changed()
+        } else {
+            disk.changed(entry)
+            toolchain.changed(entry)
+        }
+        views.changed(worktree)
+    }
+
+    private fun told(worktree: Worktree, entry: Path?) {
+        val watching = watched[worktree] ?: return
+        if (entry != null && !watching.logic.holds(entry)) {
+            return
+        }
+        changed(worktree, entry)
+        if (watching.looking.getAndIncrement() == 0) {
+            refresher.execute { follow(worktree, watching) }
+        }
+    }
+
+    private fun follow(worktree: Worktree, watching: Watched) {
+        do {
+            watching.looking.set(1)
+            try {
+                watching.needed.values.toList().forEach { relPath ->
+                    outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+                }
+            } catch (failure: Exception) {
+                log("look at ${worktree.root} after a change failed: $failure")
+            }
+        } while (!watching.looking.compareAndSet(1, 0))
     }
 
     fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
@@ -250,7 +316,10 @@ internal class Wirings(
         }
 
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
-        val found = builds(worktree.root).associateWith { find(worktree, it) }
+        val builds = builds(worktree.root)
+        watch(worktree, builds, last?.models.orEmpty())
+        val found = builds.associateWith { find(worktree, it) }
+        watch(worktree, builds, found.values.mapNotNull { it.newest })
         val models = found.values.mapNotNull { it.model }
         val unsynced = found.filterValues { it.exact == null }.keys.toList()
         if (last != null && last.models == models && last.unsynced == unsynced) {
@@ -265,6 +334,26 @@ internal class Wirings(
             { Instant.ofEpochMilli(root.resolve(it).toFile().lastModified()) },
         )
     }
+
+    /**
+     * Watch the last known inputs before reading the build logic or edits during the read can go unnoticed. Update the watch
+     * afterward with the inputs the read found.
+     */
+    private fun watch(worktree: Worktree, builds: List<String>, models: List<BuildModel>) {
+        val root = worktree.root
+        val roots = builds.mapTo(mutableSetOf()) { root.resolve(it).normalize() }
+        val catalogs = models.flatMap { it.follows }.mapNotNull { root.resolve(it.catalog).normalize().parent }
+        val plugins = roots.mapTo(mutableSetOf()) { it.resolve(PLUGINS) } + catalogs
+        val included = models.flatMap { it.included }.filter { !it.startsWith('/') }.map { root.resolve(it).normalize() }
+        val trees = roots.mapTo(mutableSetOf()) { it.resolve(BUILD_SOURCES) } + included
+        val stores = builds.mapTo(mutableSetOf()) { store(worktree.repo.main, it) }
+        val watching = watched.computeIfAbsent(worktree) { Watched(this.watching.watch(::passedOver) { entry -> told(worktree, entry) }) }
+        watching.logic = Logic(roots, plugins, trees, stores)
+        watching.whole = watching.watch.cover(roots + plugins + stores, trees)
+    }
+
+    private fun passedOver(directory: Path): Boolean =
+        directory.name.startsWith('.') || (directory.name == OUTPUTS && BUILD_SCRIPTS.any { directory.resolveSibling(it).exists() })
 
     private fun find(worktree: Worktree, build: String): Found {
         val directory = store(worktree.repo.main, build)
@@ -337,6 +426,9 @@ internal class Wirings(
         val key = key(worktree, build)
         val module = worktree.moduleOf(relPath)
         val found = find(worktree, build)
+        if (reason == NO_MODEL && found.exact != null) {
+            return
+        }
         val asked = asked(worktree, found, build, module)
         val line = lines.computeIfAbsent(key) { Line() }
         val running = synchronized(line) { line.running }
@@ -426,7 +518,7 @@ internal class Wirings(
         if (!failed) {
             took[key] = Duration.between(started, ended)
         }
-        views.clear()
+        views.changed()
         val told =
             result ?: if (running.stop.isDone) {
                 "a build file changed, so the sync was stopped and nothing was stored"
@@ -646,7 +738,11 @@ private const val REPO_HASH_LENGTH = 8
 
 private const val MODEL_CHARACTERS_KEPT = 64L * 1024 * 1024
 private const val VARIANTS_KEPT = 3
-private val VIEW = Duration.ofMinutes(1)
+private const val PLUGINS = "gradle"
+private const val BUILD_SOURCES = "buildSrc"
+private const val OUTPUTS = "build"
+private const val MODEL_ENDING = ".json"
+private val PLUGIN_ENDINGS = listOf(".gradle", ".gradle.kts", ".toml")
 private val LOGIC_NAMES = BUILD_SCRIPTS + SETTINGS + "gradle.properties"
 private val REST = Duration.ofMinutes(30)
 private val FAILED_REST = Duration.ofHours(1)

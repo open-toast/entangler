@@ -72,7 +72,7 @@ class WiringsTest {
         val linked = synced.base.resolve("linked")
         synced.git("worktree", "add", "--quiet", "--detach", linked.toString())
 
-        assertThat(synced.agp(synced.wirings(), Worktree(linked, Repo(synced.main)))).isEqualTo("9.5.1")
+        assertThat(synced.agp(synced.wirings(), Worktree(linked, Repo(synced.main, Unwatched)))).isEqualTo("9.5.1")
         assertThat(synced.runs(linked)).isEqualTo(0)
     }
 
@@ -111,6 +111,96 @@ class WiringsTest {
 
         assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
         assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `an external build logic edit triggers a sync for the previously requested file`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, SOURCE)
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+        synced.report(synced.main, "9.6.0")
+
+        val told = watching.change(synced.main.resolve("gradle.properties"))
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(told).isEqualTo(1)
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `rereads changed build logic on lookup but skips sync if no file was requested`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        val before = wirings.of(synced.worktree)
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+        val untold = wirings.of(synced.worktree)
+
+        watching.change(synced.main.resolve("gradle.properties"))
+
+        assertThat(untold).isSameInstanceAs(before)
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+        assertThat(wirings.underWay()).isEqualTo(0)
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
+    }
+
+    @Test
+    fun `nearby unrelated edits leave cached wiring intact`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, SOURCE)
+        val before = wirings.of(synced.worktree)
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+
+        val told = watching.change(synced.main.resolve("README.md"))
+
+        assertThat(told).isEqualTo(1)
+        assertThat(wirings.of(synced.worktree)).isSameInstanceAs(before)
+        assertThat(wirings.underWay()).isEqualTo(0)
+    }
+
+    @Test
+    fun `rereads build logic after missed change events`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, SOURCE)
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+        synced.report(synced.main, "9.6.0")
+
+        watching.overflow()
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+    }
+
+    @Test
+    fun `watches build, script plugin and model directories and watches build sources recursively`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.of(synced.worktree)
+        val watch = watching.watches.single { synced.main in it.directories }
+
+        assertThat(watch.directories).contains(synced.main.resolve("gradle"))
+        assertThat(watch.directories.filter { it.startsWith(synced.home.sync) }).hasSize(1)
+        assertThat(watch.trees).containsExactly(synced.main.resolve("buildSrc"))
+        assertThat(watch.skip(synced.main.resolve("buildSrc/.gradle"))).isTrue()
+        assertThat(watch.skip(synced.main.resolve("buildSrc/src/main/kotlin/build"))).isFalse()
     }
 
     @Test

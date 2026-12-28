@@ -42,7 +42,6 @@ import kotlin.io.path.listDirectoryEntries
 
 internal class ModuleModels(
     fresh: Duration,
-    layout: Duration,
     refresher: Executor,
     private val preferred: (Worktree) -> List<String>,
     private val wiring: (Worktree) -> Wiring
@@ -120,6 +119,11 @@ internal class ModuleModels(
         val libraries: List<String>
     )
 
+    private class Marked(
+        val files: List<Path>,
+        val written: List<Long>
+    )
+
     private data class Sources(
         val worktree: Worktree,
         val module: String,
@@ -136,8 +140,7 @@ internal class ModuleModels(
     private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, ::monotonic, ::look)
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
-    private val declared = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
-    private val markers = Caffeine.newBuilder().expireAfterWrite(layout).build<String, List<Path>>()
+    private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
     /**
      * Retry a missing model because a build removes its models while rewriting them. Caching that miss would leave
@@ -465,18 +468,26 @@ internal class ModuleModels(
         return Offered(classOutputs(worktree, root, module), compiled)
     }
 
+    /**
+     * Wait before caching the marker list. Another marker can appear within the same tick of the file system clock without
+     * changing the directory timestamp.
+     */
     private fun compiled(key: String, directories: List<Path>): Long {
-        val known =
-            markers.getIfPresent(key) ?: directories
-                .map { it.resolve("META-INF") }
+        val holding = directories.map { it.resolve("META-INF") }
+        val written = holding.map { it.toFile().lastModified() }
+        val known = markers.getIfPresent(key)?.takeIf { it.written == written }?.files ?: marked(key, holding, written)
+        return known.maxOfOrNull { it.toFile().lastModified() } ?: 0
+    }
+
+    private fun marked(key: String, holding: List<Path>, written: List<Long>): List<Path> {
+        val files =
+            holding
                 .filter { it.isDirectory() }
                 .flatMap { directory -> runCatching { directory.listDirectoryEntries("*.kotlin_module") }.getOrDefault(emptyList()) }
-                .also {
-                    if (it.isNotEmpty()) {
-                        markers.put(key, it)
-                    }
-                }
-        return known.maxOfOrNull { it.toFile().lastModified() } ?: 0
+        if (files.isNotEmpty() && written.all { it < System.currentTimeMillis() - SETTLED.toMillis() }) {
+            markers.put(key, Marked(files, written))
+        }
+        return files
     }
 
     private fun testOutputs(main: List<Path>, variant: String): List<Path> =
@@ -520,14 +531,12 @@ internal class ModuleModels(
         declaredOutputs(worktree, root, module).filter { it.exists() }
 
     private fun declaredOutputs(worktree: Worktree, root: Path, module: String): List<Path> {
-        val key = "$root|$module"
-        declared.getIfPresent(key)?.let { return it }
         val project = wiring(worktree).at(module)
         val main =
             mainCoverage(root, project)
                 ?: return (project?.classes?.ifEmpty { project.offers.firstOrNull().orEmpty() }).orEmpty().map(root::resolve)
         val base = root.resolve(module)
-        return main.outputs.map { base.resolve(it) }.also { declared.put(key, it) }
+        return main.outputs.map { base.resolve(it) }
     }
 
     private fun mainCoverage(root: Path, project: ProjectWiring?): Coverage? =
@@ -556,6 +565,8 @@ private const val JVM_MAIN = "main"
 private const val JVM_TEST = "test"
 private val MODELED = setOf("main", "test")
 private const val TEST_KIND = "test"
+
+private val SETTLED = Duration.ofSeconds(2)
 
 private val KINDS = mapOf(MAIN_SOURCES to "main", "src/test" to TEST_KIND)
 

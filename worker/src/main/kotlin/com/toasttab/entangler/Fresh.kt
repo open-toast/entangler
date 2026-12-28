@@ -17,9 +17,12 @@ package com.toasttab.entangler
 
 import com.github.benmanes.caffeine.cache.CacheLoader
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.RemovalCause
+import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.analyzer.api.Memo
 import java.time.Duration
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 internal val FRESH: Duration = Duration.ofSeconds(1)
 
@@ -36,6 +39,67 @@ internal class Fresh<K : Any, V>(
 
     override fun get(key: K, read: (K) -> V): V =
         answers.get(key) { Answer(read(it)) }.value
+
+    fun forget(key: K) {
+        answers.invalidate(key)
+    }
+
+    fun clear() {
+        answers.invalidateAll()
+    }
+}
+
+internal class Kept<K : Any, V : Any>(
+    unused: Duration,
+    now: () -> Duration,
+    expiry: Scheduler,
+    private val read: (K, V?) -> V,
+    private val dropped: (K) -> Unit
+) {
+    private class Answer<V>(
+        val value: V,
+        val changes: AtomicInteger,
+        val read: Int
+    ) {
+        val stale: Boolean
+            get() = changes.get() != read
+    }
+
+    private val answers =
+        Caffeine
+            .newBuilder()
+            .expireAfterAccess(unused)
+            .ticker { now().toNanos() }
+            .scheduler(expiry)
+            .executor(Runnable::run)
+            .removalListener<K, Answer<V>> { key, _, cause ->
+                if (key != null && cause != RemovalCause.REPLACED) {
+                    dropped(key)
+                }
+            }
+            .build<K, Answer<V>>()
+
+    fun get(key: K): V {
+        val known = answers.get(key) { again(it, null) }
+        if (!known.stale) {
+            return known.value
+        }
+        return answers.asMap().compute(key) { _, last -> if (last != null && !last.stale) last else again(key, last) }!!.value
+    }
+
+    fun changed(key: K) {
+        answers.policy().getIfPresentQuietly(key)?.changes?.incrementAndGet()
+    }
+
+    fun changed() {
+        answers.asMap().values.forEach { it.changes.incrementAndGet() }
+    }
+
+    private fun again(key: K, last: Answer<V>?): Answer<V> {
+        val changes = last?.changes ?: AtomicInteger()
+        val before = changes.get()
+        return Answer(read(key, last?.value), changes, before)
+    }
 }
 
 internal class Refreshed<K : Any, V : Any>(

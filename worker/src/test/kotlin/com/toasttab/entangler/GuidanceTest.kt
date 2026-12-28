@@ -249,7 +249,7 @@ class GuidanceTest {
     private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, scheduler::released)
     private val guidance =
         Guidance(
-            Worktrees(),
+            Worktrees(Unwatched),
             wirings,
             scheduler,
             builtIn,
@@ -363,7 +363,7 @@ class GuidanceTest {
         changeBuild()
         val hurried =
             Guidance(
-                Worktrees(),
+                Worktrees(Unwatched),
                 wirings,
                 scheduler,
                 builtIn,
@@ -1125,7 +1125,7 @@ class GuidanceTest {
         branchFromHere()
         synced.main.resolve(OTHER).writeText(MARKED)
         synced.main.resolve("notes.txt").writeText("not source\n")
-        val check = Check(Worktrees(), wirings, scheduler)
+        val check = Check(Worktrees(Unwatched), wirings, scheduler)
 
         val printed = check.print(synced.main)
 
@@ -1140,7 +1140,7 @@ class GuidanceTest {
     fun `check reports that the file does not exist`() {
         val missing = synced.main.resolve("Gone.kt")
 
-        assertThat(Check(Worktrees(), wirings, scheduler).print(missing)).isEqualTo("$missing: no such file\n")
+        assertThat(Check(Worktrees(Unwatched), wirings, scheduler).print(missing)).isEqualTo("$missing: no such file\n")
     }
 
     @Test

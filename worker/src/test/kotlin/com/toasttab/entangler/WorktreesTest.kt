@@ -27,7 +27,7 @@ class WorktreesTest {
     private val base: Path = Files.createTempDirectory("worktrees").toRealPath()
     private val main = base.resolve("repo")
     private val linked = base.resolve("pool/slot-1")
-    private val worktrees = Worktrees()
+    private val worktrees = Worktrees(Unwatched)
 
     init {
         main.resolve(".git/worktrees/slot-1").createDirectories()
@@ -78,6 +78,54 @@ class WorktreesTest {
         assertThat(worktree.root).isEqualTo(added)
         assertThat(worktree.repo.main).isEqualTo(repository)
         assertThat(worktree.repo.checkouts()).containsExactly(repository, added)
+    }
+
+    @Test
+    fun `reloads the worktree list when git's worktree metadata changes`() {
+        val watching = FakeWatching()
+        val repo = Worktrees(watching).at(main)!!.repo
+        val before = repo.checkouts()
+        val added = base.resolve("pool/slot-3")
+        main.resolve(".git/worktrees/slot-3").createDirectories()
+        added.createDirectories()
+        main.resolve(".git/worktrees/slot-3/gitdir").writeText("$added/.git\n")
+        val untold = repo.checkouts()
+
+        watching.change(main.resolve(".git/worktrees/slot-3"))
+
+        assertThat(before).containsExactly(main, linked)
+        assertThat(untold).isSameInstanceAs(before)
+        assertThat(repo.checkouts()).containsExactly(main, linked, added)
+    }
+
+    @Test
+    fun `detects the first linked worktree when git creates its worktree metadata`() {
+        val watching = FakeWatching()
+        val alone = base.resolve("alone")
+        alone.resolve(".git").createDirectories()
+        alone.resolve("gradlew").writeText("")
+        val repo = Worktrees(watching).at(alone)!!.repo
+        val before = repo.checkouts()
+        val added = base.resolve("pool/first").createDirectories()
+        alone.resolve(".git/worktrees/first").createDirectories()
+        alone.resolve(".git/worktrees/first/gitdir").writeText("$added/.git\n")
+
+        watching.change(alone.resolve(".git/worktrees"))
+
+        assertThat(before).containsExactly(alone)
+        assertThat(repo.checkouts()).containsExactly(alone, added)
+    }
+
+    @Test
+    fun `keeps the cached worktree list when git writes unrelated files in its directory`() {
+        val watching = FakeWatching()
+        val repo = Worktrees(watching).at(main)!!.repo
+        val before = repo.checkouts()
+
+        val told = watching.change(main.resolve(".git/index")) + watching.change(main.resolve(".git/worktrees/slot-1/HEAD"))
+
+        assertThat(told).isEqualTo(2)
+        assertThat(repo.checkouts()).isSameInstanceAs(before)
     }
 
     @Test

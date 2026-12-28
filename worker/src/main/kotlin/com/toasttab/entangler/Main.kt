@@ -44,6 +44,7 @@ import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
+import java.nio.file.FileSystems
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
@@ -55,6 +56,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.name
 import kotlin.system.exitProcess
+import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
 fun main(args: Array<String>) {
     val home = args.takeIf { it.size == 2 && it[0] == "serve" }?.let { homeOf(Path.of(it[1]).toAbsolutePath().normalize(), System.getenv()) }
@@ -69,7 +71,9 @@ internal class Worker(
     private val home: Home
 ) {
     private val log = WorkerLog(home.logs.resolve("worker.log"))
-    private val worktrees = Worktrees()
+    private val watching = FileSystems.getDefault().newWatchService()
+    private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
+    private val worktrees = Worktrees(watcher)
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(FRESH)
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
@@ -79,8 +83,19 @@ internal class Worker(
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
     private val wirings =
-        Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, GradleProcess, Instant::now, roster, log::line)
-    private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
+        Wirings(
+            home,
+            disk,
+            toolchain,
+            { Thread.ofVirtual().name("wiring").start(it) },
+            watcher,
+            CacheScheduler.systemScheduler(),
+            GradleProcess,
+            Instant::now,
+            roster,
+            log::line,
+        )
+    private val models = ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
@@ -113,7 +128,7 @@ internal class Worker(
             events,
             worktrees,
             wirings,
-            Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain, extensions),
+            Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain, extensions) { watcher.size },
             check,
             Format(worktrees, wirings, analyzers.sortedBy { it.cost }.map { it::format }),
             HARNESSES,
@@ -220,7 +235,6 @@ private val SESSION_KEPT = Duration.ofHours(12)
 
 // Keep this below five seconds, the shortest timeout a harness gives a hook.
 private val HEARD_WITHIN = Duration.ofSeconds(4)
-private val MODULE_LAYOUT = Duration.ofMinutes(10)
 private val SESSION_OPENERS = setOf(Moment.SESSION_START, Moment.PROMPT)
 
 private val HARNESSES = ServiceLoader.load(Harness::class.java).toList()

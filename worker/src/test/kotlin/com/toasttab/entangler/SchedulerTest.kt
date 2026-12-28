@@ -67,7 +67,7 @@ private class Counting : Analyzer {
 
 class SchedulerTest {
     private val directory = Files.createTempDirectory("scheduler")
-    private val worktree = Worktree(directory, Repo(directory))
+    private val worktree = Worktree(directory, Repo(directory, Unwatched))
     private val stats = Stats(Journal(directory, "stats"), InstantSource.system()) { _, _ -> }
     private val clock = AtomicReference(Duration.ZERO)
     private val counting = Counting().also { it.during = ::pass }

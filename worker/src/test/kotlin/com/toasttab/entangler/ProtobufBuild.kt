@@ -136,7 +136,7 @@ internal class ProtobufBuild {
 
 internal class ProtobufRepository {
     val build = ProtobufBuild()
-    val worktree = Worktree(build.root, Repo(build.root))
+    val worktree = Worktree(build.root, Repo(build.root, Unwatched))
     val host: AnalyzerHost
 
     init {

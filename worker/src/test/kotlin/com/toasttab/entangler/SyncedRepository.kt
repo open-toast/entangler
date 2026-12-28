@@ -31,6 +31,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
+import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
 internal const val GRADLE_STAND_IN =
     """#!/bin/sh
@@ -105,14 +106,14 @@ internal fun commitSynced(root: Path, vararg ignored: String) {
 internal fun linkedTo(main: Path): Worktree {
     val linked = Files.createTempDirectory("linked").toRealPath().resolve("checkout")
     git(main, listOf("worktree", "add", "--quiet", "--detach", linked.toString()))
-    return Worktree(linked, Repo(main))
+    return Worktree(linked, Repo(main, Unwatched))
 }
 
 internal class SyncedRepository {
     val base: Path = Files.createTempDirectory("wirings").toRealPath()
     val main: Path = base.resolve("repo").createDirectories()
     val home = homeAt(base.resolve("tool"))
-    val worktree = Worktree(main, Repo(main))
+    val worktree = Worktree(main, Repo(main, Unwatched))
 
     init {
         listOf(home.logs, home.scratch).forEach { it.createDirectories() }
@@ -147,11 +148,24 @@ internal class SyncedRepository {
         git(main, args.toList())
     }
 
+    var watching: Watching = Unwatched
+
     fun wirings(): Wirings =
         wirings(GradleProcess, Instant::now) {}
 
     fun wirings(runner: SyncRunner, clock: () -> Instant, log: (String) -> Unit): Wirings =
-        Wirings(home, Disk(Duration.ZERO, UNUSED, ::monotonic), Toolchain(Duration.ZERO), Runnable::run, runner, clock, builtIn, log)
+        Wirings(
+            home,
+            Disk(Duration.ZERO, UNUSED, ::monotonic),
+            Toolchain(Duration.ZERO),
+            Runnable::run,
+            watching,
+            CacheScheduler.disabledScheduler(),
+            runner,
+            clock,
+            builtIn,
+            log,
+        )
 
     fun runs(root: Path): Int =
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0

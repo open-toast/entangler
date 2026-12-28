@@ -51,7 +51,7 @@ private class Checkout(
     libraries: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
-    val worktree = Worktree(root, Repo(root))
+    val worktree = Worktree(root, Repo(root, Unwatched))
     val added: Path = file("external/added.jar", COMPILED)
     val shipped: Path = file("external/later/lint.jar", COMPILED)
     val model =
@@ -63,7 +63,7 @@ private class Checkout(
         Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     var preferred = emptyList<String>()
-    val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
+    val models = ModuleModels(Duration.ZERO, Runnable::run, { preferred }) { wiring }
 
     init {
         model(
@@ -189,7 +189,7 @@ class ModuleModelsTest {
         val before = Checkout()
         val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
         var wiring = before.wiring
-        val models = ModuleModels(Duration.ofHours(1), Duration.ofHours(1), Runnable::run, { emptyList() }) { wiring }
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, { emptyList() }) { wiring }
         val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
         wiring =
             Wiring(
@@ -593,6 +593,20 @@ class ModuleModelsTest {
         checkout.file("app/build/classes/META-INF/app_debug.kotlin_module", COMPILED + 9_000)
 
         assertThat(checkout.find().identity).isNotEqualTo(renamed.identity)
+    }
+
+    @Test
+    fun `the next lookup sees a new marker even in an old class directory`() {
+        val checkout = Checkout()
+        val holding = checkout.root.resolve("app/build/classes/META-INF")
+        Files.setLastModifiedTime(holding, FileTime.fromMillis(COMPILED))
+        val before = checkout.find()
+        val again = checkout.find()
+
+        checkout.file("app/build/classes/META-INF/app_release.kotlin_module", COMPILED + 9_000)
+
+        assertThat(again.identity).isEqualTo(before.identity)
+        assertThat(checkout.find().identity).isNotEqualTo(before.identity)
     }
 
     @Test

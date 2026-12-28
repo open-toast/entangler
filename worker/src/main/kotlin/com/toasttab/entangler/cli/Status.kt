@@ -46,6 +46,7 @@ internal class Status(
     private val wirings: Wirings,
     private val toolchain: Toolchain,
     private val extensions: List<String>,
+    private val watched: () -> Int,
 ) {
     fun render(): String {
         val runtime = Runtime.getRuntime()
@@ -59,6 +60,7 @@ internal class Status(
             append("java ${System.getProperty("java.vm.vendor")} ${Runtime.version()}, ${gc()}\n")
             append("sessions ${sessions.size}, MCP connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${scheduler.underWay()} jobs under way\n")
+            append("${watched()} directories watched for changes\n")
             if (extensions.isNotEmpty()) {
                 append("extensions ${extensions.joinToString(", ")}\n")
             }

@@ -79,7 +79,7 @@ internal class Wiring(
                 .filter {
                     it.isEmpty() || relPath.startsWith("$it/")
                 }
-                .map { it to "its build logic has no synced model" }
+                .map { it to NO_MODEL }
                 .toMutableList()
         val owner = owner(relPath) ?: return reasons
         if (owner.scriptHash != hashOf(owner)) {
@@ -133,6 +133,8 @@ internal class Wiring(
 }
 
 internal const val NO_SCRIPT = "none"
+
+internal const val NO_MODEL = "its build logic has no synced model"
 internal val BUILD_SCRIPTS = listOf("build.gradle", "build.gradle.kts")
 internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
 

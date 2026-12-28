@@ -46,7 +46,7 @@ private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value pass
 private val unwired = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val soon = Duration.ofDays(1)
 private val IDLE = Duration.ofMinutes(20)
-private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo")))
+private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
 
 private fun uncompiled(formatter: Outcome) =
     Snapshot(

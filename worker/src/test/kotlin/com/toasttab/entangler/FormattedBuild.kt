@@ -189,7 +189,7 @@ internal class FormattedBuild(
 
 internal class FormattedRepository {
     val build = FormattedBuild(RULES)
-    val worktree = Worktree(build.root, Repo(build.root))
+    val worktree = Worktree(build.root, Repo(build.root, Unwatched))
     val host: AnalyzerHost
 
     init {

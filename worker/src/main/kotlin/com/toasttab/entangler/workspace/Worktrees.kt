@@ -15,11 +15,16 @@
 
 package com.toasttab.entangler.workspace
 
+import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.Kept
+import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.Watch
+import com.toasttab.entangler.Watching
 import com.toasttab.entangler.analyzer.api.Checkout
+import com.toasttab.entangler.monotonic
 import java.nio.file.Path
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -30,25 +35,37 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 
 internal class Repo(
-    val main: Path
+    val main: Path,
+    watching: Watching
 ) {
-    private val listed = Fresh<Path, List<Path>>(CHECKOUTS)
+    private val bookkeeping = main.resolve(".git/worktrees")
+    private val watch: Watch =
+        watching.watch({ false }) { entry ->
+            if (entry == null || entry == bookkeeping || entry.parent == bookkeeping || entry.name == LOCATION) {
+                listed.changed(main)
+            }
+        }
+    private val listed: Kept<Path, List<Path>> = Kept(UNUSED, ::monotonic, Scheduler.disabledScheduler(), { _, _ -> list() }) { watch.close() }
 
     fun checkouts(): List<Path> =
-        listed.get(main) {
-            listOf(main) +
-                main.resolve(".git/worktrees").takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty().mapNotNull { entry ->
-                    entry
-                        .resolve("gitdir")
-                        .takeIf {
-                            it.isRegularFile()
-                        }
-                        ?.readText()
-                        ?.trim()
-                        ?.let { entry.resolve(it).normalize().parent }
-                        ?.takeIf { it.isDirectory() }
-                }
+        listed.get(main)
+
+    private fun list(): List<Path> {
+        val entries = bookkeeping.takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty()
+        if (!watch.cover(listOf(main.resolve(".git"), bookkeeping) + entries, emptyList())) {
+            listed.changed(main)
         }
+        return listOf(main) +
+            entries.mapNotNull { entry ->
+                entry
+                    .resolve(LOCATION)
+                    .takeIf { it.isRegularFile() }
+                    ?.readText()
+                    ?.trim()
+                    ?.let { entry.resolve(it).normalize().parent }
+                    ?.takeIf { it.isDirectory() }
+            }
+    }
 }
 
 internal class Worktree(
@@ -72,7 +89,9 @@ internal class Worktree(
             .ifEmpty { null }
 }
 
-internal class Worktrees {
+internal class Worktrees(
+    private val watching: Watching
+) {
     private val repos = ConcurrentHashMap<Path, Repo>()
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
     private val roots = Fresh<Path, Pair<Path, String>?>(FRESH)
@@ -137,13 +156,13 @@ internal class Worktrees {
     private fun worktree(root: Path): Worktree =
         byRoot.computeIfAbsent(root) {
             val main = gitDirectory(root)?.toString()?.takeIf { LINKED in it }?.let { Path.of(it.substringBefore(LINKED)) }
-            Worktree(root, repos.computeIfAbsent(main?.let { runCatching { it.toRealPath() }.getOrDefault(it) } ?: root, ::Repo))
+            Worktree(root, repos.computeIfAbsent(main?.let { runCatching { it.toRealPath() }.getOrDefault(it) } ?: root) { Repo(it, watching) })
         }
 }
 
 private val USER_HOME: String = System.getProperty("user.home")
 private const val LINKED = "/.git/worktrees/"
-private val CHECKOUTS = Duration.ofMinutes(1)
+private const val LOCATION = "gitdir"
 
 private val PATHS = Regex("""(?<![\w./~-])/[^\s'"`;&|()<>$*?\\]+""")
 
