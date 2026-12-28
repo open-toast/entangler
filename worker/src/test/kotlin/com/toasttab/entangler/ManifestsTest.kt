@@ -64,7 +64,6 @@ private class Manifests(
                 modeled = true,
                 checks = emptyList(),
                 variant = "debug",
-                written = 0,
                 library = library,
             )
         return lintManifest(root, classpath, disk, seen)
