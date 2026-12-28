@@ -66,10 +66,12 @@ private class Checkout(
         variant: String,
         module: String = "app",
         of: String = "debug",
-        roots: String = ":@@:lib::debug,:@@:plain::debug,external"
+        roots: String = ":@@:lib::debug,:@@:plain::debug,external",
+        type: String = "LIBRARY",
+        more: String = "",
     ) {
         val model = root.resolve("$module/build/model/$name").createDirectories()
-        model.resolve("module.xml").writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
+        model.resolve("module.xml").writeText("""<lint-module type="$type" bootClassPath="" compileTarget="android-36"/>""")
         model.resolve("$of-artifact-dependencies.xml").writeText("""<dependencies><compile roots="$roots"/></dependencies>""")
         model.resolve("$of-artifact-libraries.xml").writeText(
             """<libraries>
@@ -81,7 +83,7 @@ private class Checkout(
               <library name="ships none" folder="${root.resolve("external/plain")}" lintJar="lint.jar"/>
             </libraries>"""
         )
-        model.resolve("$of.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36">$variant</variant>""")
+        model.resolve("$of.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36" $more>$variant</variant>""")
     }
 
     fun file(relPath: String, modified: Long): Path =
@@ -115,6 +117,30 @@ class ModuleModelsTest {
                 "app/build/classes",
             ).inOrder()
         assertThat(checkout.find().friends.map { checkout.root.relativize(it).toString() }).containsExactly("app/build/classes")
+    }
+
+    @Test
+    fun `reads the module type, input manifests and merged manifest path from the lint model`() {
+        val library = Checkout()
+        val application = Checkout()
+        val manifests = "src/main/AndroidManifest.xml:src/debug/AndroidManifest.xml:/elsewhere/AndroidManifest.xml"
+        application.model(
+            "debug",
+            """<sourceProviders><sourceProvider manifests="$manifests" javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>""",
+            type = "APP",
+            more = """mergedManifest="build/merged/AndroidManifest.xml"""",
+        )
+
+        val built = application.find().manifest!!
+
+        assertThat(library.find().library).isTrue()
+        assertThat(library.find().manifest!!.sources).containsExactly("src/main/AndroidManifest.xml")
+        assertThat(library.find().manifest!!.merged).isNull()
+        assertThat(application.find().library).isFalse()
+        assertThat(built.sources).containsExactly("src/main/AndroidManifest.xml", "src/debug/AndroidManifest.xml").inOrder()
+        assertThat(built.merged).isEqualTo(application.root.resolve("app/build/merged/AndroidManifest.xml"))
+        assertThat(built.root).isEqualTo(application.root)
     }
 
     @Test

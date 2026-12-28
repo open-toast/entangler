@@ -3,7 +3,9 @@ package com.android.tools.lint
 import com.android.tools.lint.client.api.LintDriver
 import com.android.tools.lint.client.api.LintRequest
 import com.android.tools.lint.client.api.UastParser
+import com.android.tools.lint.detector.api.Issue
 import com.android.tools.lint.detector.api.JavaContext
+import com.android.tools.lint.detector.api.PartialResult
 import com.android.tools.lint.detector.api.Project
 import com.android.tools.lint.detector.api.Scope
 import com.toasttab.entangler.bridge.Leftovers
@@ -19,6 +21,7 @@ import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.Kotlin
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.uast.UFile
 import org.jetbrains.uast.UastFacade
+import org.w3c.dom.Document
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
@@ -33,7 +36,10 @@ import java.lang.reflect.Method
  *
  * As in an editor checking an open file, lint infers the available scope from the files listed in the project. It skips checks
  * whose issues require a broader scope. The standard CLI runs every check except those that need all of a project's sources,
- * resources or classes.
+ * resources or classes. The scope excludes the manifest unless it is known to match the build's merged manifest.
+ *
+ * Each run records whether any check read the merged manifest and which issues collected data for an application-wide decision
+ * at the end of analysis. That data covers only one file.
  *
  * This class must be in lint's package because the client it extends is package-private.
  *
@@ -42,6 +48,7 @@ import java.lang.reflect.Method
  * @param file on-disk path of the file under analysis, as listed in the lint project
  * @param checkTestSources whether to run every check on test sources too
  * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
+ * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
  */
 class PooledMain(
     private val seat: Seat,
@@ -50,6 +57,7 @@ class PooledMain(
     private val content: String,
     private val checkTestSources: Boolean,
     private val everyResource: Boolean,
+    private val mergedManifest: Boolean,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -58,6 +66,13 @@ class PooledMain(
     /** Whether lint read the file from memory. Discard the result if this is false. */
     var served = false
         private set
+
+    /** Whether any check read the module's merged manifest. */
+    var readManifest = false
+        private set
+
+    /** The IDs of issues whose checks collected partial results for analysis across files. */
+    val gathered: MutableSet<String> = mutableSetOf()
 
     private val canonical = file.canonicalFile
     private var pooled = false
@@ -106,7 +121,20 @@ class PooledMain(
             if (everyResource) {
                 given += Scope.ALL_RESOURCE_FILES
             }
+            if (!mergedManifest) {
+                given -= Scope.MANIFEST
+            }
             request.setScope(given)
+        }
+
+        override fun getMergedManifest(project: Project): Document? {
+            readManifest = true
+            return super.getMergedManifest(project)
+        }
+
+        override fun getPartialResults(project: Project, issue: Issue): PartialResult {
+            gathered += issue.id
+            return super.getPartialResults(project, issue)
         }
 
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {

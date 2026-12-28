@@ -46,10 +46,18 @@ class LintBridge :
         try {
             return seat.turn.withLock {
                 val main =
-                    PooledMain(seat, File(request.empty), File(request.path), request.content, request.checkTestSources, request.everyResource)
+                    PooledMain(
+                        seat,
+                        File(request.empty),
+                        File(request.path),
+                        request.content,
+                        request.checkTestSources,
+                        request.everyResource,
+                        request.mergedManifest,
+                    )
                 val exit = main.run(request.args.toTypedArray())
                 check(main.served) { "lint did not analyze the in-memory content" }
-                LintReply(exit, main.reused)
+                LintReply(exit, main.reused, main.readManifest, main.gathered.toList())
             }
         } finally {
             seats.leave(seat, request.limit)

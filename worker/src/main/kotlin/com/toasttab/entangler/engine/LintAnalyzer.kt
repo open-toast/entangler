@@ -36,6 +36,7 @@ internal class LintAnalyzer(
         val kind: Kind,
         val around: List<String>,
         val beside: List<String>,
+        val manifest: LintManifest?,
     )
 
     private enum class Kind {
@@ -56,7 +57,9 @@ internal class LintAnalyzer(
     private class Report(
         val exit: Int,
         val issues: List<Issue>?,
-        val cold: Boolean
+        val cold: Boolean,
+        val mergedManifest: Boolean,
+        val gathered: Set<String>,
     )
 
     private val loaders = Loaders(LintProtocol::class.java, "com.toasttab.entangler.bridge.lint.LintBridge")
@@ -104,9 +107,10 @@ internal class LintAnalyzer(
         val runs =
             classpaths.map { classpath ->
                 val loaded = checks + classpath.checks
-                val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside)
-                val settings = loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) }
-                inputs to listOf(toolStamp, disk.identity(settings), environment(inputs)).joinToString("#")
+                val manifest = lintManifest(worktree.root, classpath, disk)
+                val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside, manifest)
+                val settings = loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) } + manifest?.reads.orEmpty()
+                inputs to listOf(toolStamp, disk.identity(settings), manifest?.unsure.orEmpty(), environment(inputs)).joinToString("#")
             }
         val first = runs.first().first
         val kept = Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}", runs.map { environment(it.first) })
@@ -156,9 +160,13 @@ internal class LintAnalyzer(
         issues.firstOrNull { it.id == INTERNAL_ERROR }?.let {
             return Verdict(Outcome.FAILED, emptyList(), it.message.take(NOTE_LENGTH), report.cold)
         }
+        val unsure = inputs.manifest?.unsure
+        if (report.mergedManifest && unsure != null) {
+            return Verdict(Outcome.DEGRADED, emptyList(), "a check reads the merged manifest, and $unsure", report.cold)
+        }
         val findings =
             issues.filter {
-                it.id !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") &&
+                it.id !in ABOUT_THE_RUN && it.id !in report.gathered && (it.severity == "Error" || it.severity == "Fatal") &&
                     it.file.endsWith(inputs.target.relPath) && it.line > 0 && !beyond(inputs, it)
             }
                 .map { Finding(id, it.id, it.message, it.line, it.column) }
@@ -186,16 +194,7 @@ internal class LintAnalyzer(
             }
             val report = shadow.root.resolve("lint-report.xml")
             report.deleteIfExists()
-            val manifest =
-                classpath.manifest?.let { facts ->
-                    shadow.write(
-                        "${classpath.module}/AndroidManifest.xml",
-                        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"${escape(facts.packageName)}\">" +
-                            "<uses-sdk android:minSdkVersion=\"${escape(
-                                facts.minSdk
-                            )}\" android:targetSdkVersion=\"${escape(facts.targetSdk)}\"/></manifest>\n",
-                    )
-                }
+            val manifest = inputs.manifest?.let { shadow.write("${classpath.module}/AndroidManifest.xml", it.text) }
             val descriptor = shadow.write("lint-project.xml", descriptor(shadow, inputs, manifest, beside))
             val args = mutableListOf("--project", descriptor.toString(), "--xml", report.toString())
             args += listOf("--quiet", "--offline", "--nolines", "--exitcode", "--fullpath", "--cache-dir", lintCache.toString())
@@ -229,9 +228,10 @@ internal class LintAnalyzer(
                     content = target.content,
                     checkTestSources = options.checkTestSources,
                     everyResource = inputs.kind == Kind.RESOURCE,
+                    mergedManifest = inputs.manifest?.unsure == null,
                 )
             val reply = loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
-            Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused)
+            Report(reply.exit, if (report.exists()) issues(report, shadow) else null, !reply.reused, reply.mergedManifest, reply.gathered.toSet())
         }
 
     private fun issues(report: Path, shadow: Shadow): List<Issue> {
@@ -260,7 +260,8 @@ internal class LintAnalyzer(
                 it.fileName.toString() == "android.jar"
             }?.parent?.parent?.parent?.let { append("<sdk dir=\"${escape(it.toString())}\"/>\n") }
             append(
-                "<module name=\"${escape(classpath.module)}\" android=\"${classpath.android}\" library=\"true\" compute_source_roots=\"false\""
+                "<module name=\"${escape(classpath.module)}\" android=\"${classpath.android}\" library=\"${classpath.library}\"" +
+                    " compute_source_roots=\"false\""
             )
             if (classpath.compileTarget.isNotEmpty()) {
                 append(" compile-sdk-version=\"${escape(classpath.compileTarget)}\"")
@@ -277,8 +278,8 @@ internal class LintAnalyzer(
             }
             if (manifest != null) {
                 append("<manifest file=\"${escape(manifest.toString())}\"/>\n")
+                append("<merged-manifest file=\"${escape(manifest.toString())}\"/>\n")
             }
-            classpath.manifest?.merged?.let { append("<merged-manifest file=\"${escape(it.toString())}\"/>\n") }
             if (resolved) {
                 classpath.entries.forEach { append("<classpath jar=\"${escape(it.toString())}\"/>\n") }
             }

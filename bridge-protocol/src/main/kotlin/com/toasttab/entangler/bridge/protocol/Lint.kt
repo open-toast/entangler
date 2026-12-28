@@ -27,6 +27,7 @@ interface LintProtocol {
  * @property path file path as listed in the lint project
  * @property checkTestSources whether the build's lint options enable every check on test sources too
  * @property everyResource whether the lint project lists all XML files the module's cross-resource checks read
+ * @property mergedManifest whether the lint project lists the merged manifest the build would produce for the module
  */
 class LintRequest(
     val args: List<String>,
@@ -37,6 +38,7 @@ class LintRequest(
     val content: String,
     val checkTestSources: Boolean,
     val everyResource: Boolean,
+    val mergedManifest: Boolean,
 )
 
 /**
@@ -44,8 +46,12 @@ class LintRequest(
  *
  * @property exit lint's exit code
  * @property reused whether an earlier run built the compiler environment
+ * @property mergedManifest whether a check read the module's merged manifest
+ * @property gathered issues whose checks collected results for evaluation across the application's files
  */
 class LintReply(
     val exit: Int,
     val reused: Boolean,
+    val mergedManifest: Boolean,
+    val gathered: List<String>,
 )

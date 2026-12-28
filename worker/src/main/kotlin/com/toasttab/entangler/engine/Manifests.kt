@@ -1,0 +1,69 @@
+package com.toasttab.entangler.engine
+
+import com.toasttab.entangler.Disk
+import com.toasttab.entangler.workspace.MAIN_MANIFEST
+import com.toasttab.entangler.workspace.ManifestFacts
+import com.toasttab.entangler.workspace.ModuleClasspath
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.StringReader
+import java.io.StringWriter
+import java.nio.file.Path
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.OutputKeys
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+
+internal class LintManifest(
+    val text: String,
+    val unsure: String?,
+    val reads: List<Path>
+)
+
+internal fun lintManifest(root: Path, classpath: ModuleClasspath, disk: Disk): LintManifest? {
+    val facts = classpath.manifest ?: return null
+    val own = facts.sources.map { "${classpath.module}/$it" }
+    val present = own.map(root::resolve).filter(disk::exists)
+    val written = present.firstOrNull()?.let { file -> disk.text(file)?.let { runCatching { withFacts(it, facts) }.getOrNull() } }
+    if (classpath.library && present.size <= 1) {
+        val unreadable = "${present.firstOrNull()?.let(root::relativize)} cannot be read".takeIf { present.isNotEmpty() && written == null }
+        return LintManifest(written ?: bare(facts), unreadable, own.map(root::resolve))
+    }
+    val merging = own + if (classpath.library) emptyList() else classpath.uses.map { "$it/$MAIN_MANIFEST" }
+    val merged = facts.merged?.takeIf(disk::exists)
+    val unsure =
+        when {
+            merged == null -> "no build has merged the manifests of ${classpath.module}"
+            else -> merging.firstOrNull { changed(root.resolve(it), facts.root.resolve(it), merged, disk) }?.let { "$it has changed since a build merged it" }
+        }
+    return LintManifest(merged?.let(disk::text) ?: written ?: bare(facts), unsure, merging.map(root::resolve) + listOfNotNull(facts.merged))
+}
+
+private fun changed(here: Path, built: Path, merged: Path, disk: Disk): Boolean =
+    disk.identity(listOf(here)) != disk.identity(listOf(built)) || built.toFile().lastModified() > merged.toFile().lastModified()
+
+private fun bare(facts: ManifestFacts): String =
+    withFacts("<manifest/>", facts)
+
+internal fun withFacts(text: String, facts: ManifestFacts): String {
+    val factory = DocumentBuilderFactory.newInstance()
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+    val document = factory.newDocumentBuilder().parse(InputSource(StringReader(text)))
+    val manifest = document.documentElement
+    require(manifest.tagName == "manifest") { "not a manifest" }
+    manifest.setAttribute("xmlns:android", ANDROID)
+    manifest.setAttribute("package", facts.packageName)
+    generateSequence(manifest.firstChild) { it.nextSibling }.filterIsInstance<Element>().filter { it.tagName == USES_SDK }.toList()
+        .forEach { manifest.removeChild(it) }
+    val levels = document.createElement(USES_SDK)
+    levels.setAttribute("android:minSdkVersion", facts.minSdk)
+    levels.setAttribute("android:targetSdkVersion", facts.targetSdk)
+    manifest.insertBefore(levels, manifest.firstChild)
+    val transformer = TransformerFactory.newInstance().newTransformer()
+    transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
+    return StringWriter().also { transformer.transform(DOMSource(document), StreamResult(it)) }.toString() + "\n"
+}
+
+private const val ANDROID = "http://schemas.android.com/apk/res/android"
+private const val USES_SDK = "uses-sdk"
