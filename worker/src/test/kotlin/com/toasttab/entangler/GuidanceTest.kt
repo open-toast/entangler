@@ -773,7 +773,10 @@ class GuidanceTest {
     fun `defers excess findings to the next reply`() {
         sync()
         synced.main.resolve(SOURCE).writeText(TWENTY)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
         hook("PostToolUse", EDIT)
+        gate.countDown()
         settle()
 
         val first = said(hook("UserPromptSubmit"))
