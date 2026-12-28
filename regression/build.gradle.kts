@@ -27,14 +27,25 @@ val sampleExtension =
         isTransitive = false
     }
 
+val sampleTool =
+    configurations.create("sampleTool") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+
 dependencies {
     sampleExtension(project(":regression:extension"))
+    sampleExtension(project(":regression:extension:sync"))
+    sampleTool(project(":regression:extension:tool"))
 }
 
 distributions.main {
     contents {
         into("extension") {
             from(sampleExtension)
+        }
+        into("extension/sample-tool") {
+            from(sampleTool)
         }
     }
 }

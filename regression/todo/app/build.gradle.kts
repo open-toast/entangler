@@ -80,3 +80,5 @@ dependencies {
 tasks.named("check") {
     dependsOn("detektMain")
 }
+
+tasks.register("sampleCheck")
