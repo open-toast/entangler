@@ -83,7 +83,7 @@ This repository's static analysis reports problems your changes introduced. Fix 
 
 ## Performance
 
-What each hook does, and how long the agent waits for it:
+What each hook does and how fast it replies:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
