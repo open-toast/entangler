@@ -1,6 +1,6 @@
 # Local regression commands
 
-The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. Its `debugtools` module is on the app's debug classpath alone, and its `labels` module is on none until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. Its commands are separate from the modules' test tasks, and `todo` is a Gradle build of its own, not part of entangler's.
+The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. The app compiles with the parcelize compiler plugin and an opt-in for the whole module. Its `debugtools` module is on the app's debug classpath alone, and its `labels` module is on none until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. Its commands are separate from the modules' test tasks, and `todo` is a Gradle build of its own, not part of entangler's.
 
 Build and run:
 
@@ -42,7 +42,7 @@ Fixture setup:
 
 Coverage:
 
-- Main Kotlin sources: planted findings and baseline filtering for detekt and lint, a lint finding told from what a reference to the file's own property resolves to, one told by following a class to a base declared in the same file, and a newer platform call that lint allows behind a version check declared in another file of the module.
+- Main Kotlin sources: planted findings and baseline filtering for detekt and lint, a lint finding told from what a reference to the file's own property resolves to, one told by following a class to a base declared in the same file, and a newer platform call that lint allows behind a version check declared in another file of the module. One file compiles only with the module's compiler plugin and opt-in.
 - What lint is given beside a main Kotlin file: a string resource filled with too few values, a library call given a number its annotations have no name for, and a layout of the platform's inflated with no parent, which lint reports only for a module's own layout.
 - Test Kotlin sources: the planted lint error.
 - Test fixtures: a call lint forbids main sources and allows test sources.
