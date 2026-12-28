@@ -98,6 +98,22 @@ class WiringsTest {
     }
 
     @Test
+    fun `a worker that has seen the worktree detects build logic edits immediately and starts a sync`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        assertThat(wirings.of(synced.worktree).unsynced).isEmpty()
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+        synced.report(synced.main, "9.6.0")
+
+        wirings.need(synced.worktree, "gradle.properties")
+        wirings.settle(synced.worktree, "gradle.properties", SYNC_LIMIT)
+
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
     fun `ignores models saved by older workers in a different format`() {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)

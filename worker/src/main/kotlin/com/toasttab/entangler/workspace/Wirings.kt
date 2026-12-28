@@ -138,7 +138,20 @@ internal class Wirings(
         views.get(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
+        if (inLogic(worktree, relPath)) {
+            views.clear()
+        }
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+    }
+
+    private fun inLogic(worktree: Worktree, relPath: String): Boolean {
+        val builds = builds(worktree.root)
+        val nested = builds.filter { it.isNotEmpty() }
+        val name = relPath.substringAfterLast('/')
+        val directory = relPath.substringBeforeLast('/', "")
+        return nested.any { relPath.startsWith("$it/") } ||
+            (directory in builds && name in LOGIC_NAMES) ||
+            builds.any { directory == inBuild(it, "gradle") && (name.endsWith(".gradle") || name.endsWith(".gradle.kts")) }
     }
 
     fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
@@ -634,6 +647,7 @@ private const val REPO_HASH_LENGTH = 8
 private const val MODEL_CHARACTERS_KEPT = 64L * 1024 * 1024
 private const val VARIANTS_KEPT = 3
 private val VIEW = Duration.ofMinutes(1)
+private val LOGIC_NAMES = BUILD_SCRIPTS + SETTINGS + "gradle.properties"
 private val REST = Duration.ofMinutes(30)
 private val FAILED_REST = Duration.ofHours(1)
 private val KEPT = Duration.ofDays(14)
