@@ -565,7 +565,7 @@ internal class Guidance(
             }
             val state = state(session, checkout.worktree.root.resolve(relPath)) ?: continue
             baselineLater(session, state, before)
-            if (!state.edited) {
+            if (!state.edited || owner != null) {
                 state.owner = owner
             }
             state.edited = true

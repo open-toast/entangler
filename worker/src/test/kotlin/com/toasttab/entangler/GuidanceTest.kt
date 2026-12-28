@@ -1403,6 +1403,24 @@ class GuidanceTest {
     }
 
     @Test
+    fun `a subagent takes ownership of the parent agent's file when its shell command edits it`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", EDIT.replace(SOURCE, OTHER))
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val told = said(hook("PreToolUse", SHELL + BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(told).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
     fun `at turn end a subagent owns edits from its still-running shell command`() {
         sync()
         hook("SessionStart")
