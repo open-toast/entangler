@@ -10,13 +10,13 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 |---|---|
 | `install [claude] [codex]` | Builds entangler on first use and installs user-level hooks for the named harnesses, both by default |
 | `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
-| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) says that it is updated by installing a newer release in its place |
+| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) says that it is updated by installing a newer release in its place. Neither removes jars from [`extensions/`](../extensions/README.md) |
 | `reinstall` | Rewrites the installed hooks to match this build |
 | `build` | In a source checkout, builds into `build/install/worker.next`, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/install/worker.next`. A distribution has nothing to build and says so |
 | `start` | Starts the worker if it is not running |
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
-| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
+| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
 | `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
@@ -106,7 +106,7 @@ The launcher and the worker tell the two apart by what is beside the launcher's 
 
 | Shape | Layout | Built and updated |
 |---|---|---|
-| Distribution | `bin/entangle`, `bin/entangle-mcp`, `lib/*.jar`, `tools/`, `sync/` | Unpacked from the archive that `./gradlew :worker:distTar` or `:worker:distZip` writes to `worker/build/distributions`. No source and no Gradle build of entangler |
+| Distribution | `bin/entangle`, `bin/entangle-mcp`, `lib/*.jar`, `tools/`, `sync/`, `extensions/` | Unpacked from the archive that `./gradlew :worker:distTar` or `:worker:distZip` writes to `worker/build/distributions`. No source and no Gradle build of entangler |
 | Source checkout | `bin/entangle` at the repository's root, the same distribution under `build/install/worker` | `bin/entangle build`, `bin/entangle update` |
 
 In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is set. Distributions ignore `var/port`. The regression commands keep fixture checkouts under the source installation's `var/regression`; see [regression](../regression/README.md).

@@ -114,7 +114,7 @@ Measured with Claude Code on an Apple M5 Max with JDK 27. Hook times cover 12 se
 
 ## Architecture
 
-Hooks talk to one background process per installation, the worker. Each harness reaches it over loopback HTTP or a Unix socket, as does the command line. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
+Hooks talk to one background process per installation, the worker. Each harness reaches it over loopback HTTP or a Unix socket, as does the command line. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Analyzers and harnesses are found by `ServiceLoader`, and jars in [`extensions/`](extensions/README.md) are loaded with the built-in ones. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
 ## Supported analyzers
 

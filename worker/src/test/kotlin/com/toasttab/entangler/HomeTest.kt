@@ -80,4 +80,26 @@ class HomeTest {
         assertThat(distribution.syncScript).isEqualTo(unpacked.resolve("sync/model.init.gradle"))
         assertThat(distribution.syncLogic).isEqualTo(unpacked.resolve("sync"))
     }
+
+    @Test
+    fun `sync loads only jars from the extensions directory after its own jars`() {
+        val checkout = homeOf(root.resolve("checkout"), NAMED)!!
+        val sync = checkout.syncLogic.createDirectories()
+        listOf("sync.jar", "analyzer-one-sync.jar", "model.init.gradle").forEach { sync.resolve(it).writeText("") }
+        assertThat(checkout.extensionJars()).isEmpty()
+        val extensions = root.resolve("checkout/extensions").createDirectories()
+        listOf("b.jar", "a.jar", "README.md").forEach { extensions.resolve(it).writeText("") }
+        extensions.resolve("tools").createDirectories().resolve("half.jar").writeText("")
+
+        assertThat(checkout.extensions).isEqualTo(extensions)
+        assertThat(checkout.extensionJars()).containsExactly(extensions.resolve("a.jar"), extensions.resolve("b.jar")).inOrder()
+        assertThat(checkout.syncJars())
+            .containsExactly(
+                sync.resolve("analyzer-one-sync.jar"),
+                sync.resolve("sync.jar"),
+                extensions.resolve("a.jar"),
+                extensions.resolve("b.jar")
+            )
+            .inOrder()
+    }
 }

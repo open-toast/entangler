@@ -178,6 +178,9 @@ distributions.main {
             from(syncLogic)
             from(layout.settingsDirectory.file("sync/model.init.gradle"))
         }
+        into("extensions") {
+            from(layout.settingsDirectory.file("extensions/README.md"))
+        }
     }
 }
 

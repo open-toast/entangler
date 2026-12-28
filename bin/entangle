@@ -175,7 +175,7 @@ start_worker() {
         -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true $access"
     ENTANGLER_PORT="$port" ENTANGLER_LOGS="$logs" ENTANGLER_CACHE="$cache" ENTANGLER_RUNTIME="$runtime" ENTANGLER_CONFIG="$config" \
         GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
-        -cp "$dist/lib/*" com.toasttab.entangler.MainKt serve "$home" \
+        -cp "$dist/lib/*:$home/extensions/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$out" 2>&1 </dev/null &
     worker=$!
     tries=0

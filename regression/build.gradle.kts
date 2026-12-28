@@ -20,3 +20,21 @@ plugins {
 application {
     mainClass.set("com.toasttab.entangler.regression.MainKt")
 }
+
+val sampleExtension =
+    configurations.create("sampleExtension") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+
+dependencies {
+    sampleExtension(project(":regression:extension"))
+}
+
+distributions.main {
+    contents {
+        into("extension") {
+            from(sampleExtension)
+        }
+    }
+}

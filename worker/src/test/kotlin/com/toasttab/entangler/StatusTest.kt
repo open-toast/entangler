@@ -51,6 +51,7 @@ class StatusTest {
         )
     private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, scheduler::released)
     private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }) { _, failure -> throw failure }
+    private val extensions = mutableListOf<String>()
     private val status =
         Status(
             home,
@@ -63,11 +64,21 @@ class StatusTest {
             Worktrees(),
             synced.wirings(),
             Toolchain(Duration.ZERO),
+            extensions,
         )
 
     private fun works(id: String, module: String) {
         sessions.get(id)
         scheduler.submit(Target(synced.worktree, "$module/$id.kt", "class A"), holder = id).getValue("keeping").join()
+    }
+
+    @Test
+    fun `status lists the worker's startup extension jars and omits the list when there are none`() {
+        assertThat(status.render().lines().filter { it.startsWith("extensions") }).isEmpty()
+
+        extensions += listOf("one.jar", "two.jar")
+
+        assertThat(status.render().lines()).contains("extensions one.jar, two.jar")
     }
 
     @Test

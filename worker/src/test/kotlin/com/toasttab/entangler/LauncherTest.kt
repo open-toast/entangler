@@ -397,13 +397,13 @@ class LauncherTest {
     }
 
     @Test
-    fun `a source checkout runs the worker it built`() {
-        assertThat(started(emptyMap())).containsAtLeast("-cp", "$home/build/install/worker/lib/*").inOrder()
+    fun `a source checkout runs the locally built worker with its extension jars`() {
+        assertThat(started(emptyMap())).containsAtLeast("-cp", "$home/build/install/worker/lib/*:$home/extensions/*").inOrder()
     }
 
     @Test
-    fun `a distribution runs the worker in lib beside the launcher's directory`() {
-        assertThat(started(emptyMap(), built = "lib")).containsAtLeast("-cp", "$home/lib/*").inOrder()
+    fun `a distribution runs the worker from lib next to the launcher directory with its extension jars`() {
+        assertThat(started(emptyMap(), built = "lib")).containsAtLeast("-cp", "$home/lib/*:$home/extensions/*").inOrder()
     }
 
     @Test

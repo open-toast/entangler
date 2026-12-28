@@ -23,6 +23,7 @@ Fixture setup:
 |---|---|---|
 | `shell-session` | Replays the hook events of a session that runs in the main checkout and edits the other worktree through the shell. No model is called | An Android SDK |
 | `agent-session` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness. For Codex the hooks must already be trusted |
+| `extension` | Copies the sample analyzer in `regression/extension` into the installation's [`extensions/`](../extensions/README.md), and checks that `check` prints its finding and `status` lists its jar. Stops the worker before and after, and removes the jar | Nothing |
 | `against-gradle` | Runs the app module's own Gradle tasks and compares what they report with what entangler reports. No model is called | An Android SDK, and the time those tasks take |
 
 `agent-session` costs model usage. Save what the harness printed with `--transcript` and read it before treating a failure as a regression.

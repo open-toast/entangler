@@ -39,7 +39,7 @@ Each analyzer's part is read by a `SectionReader`:
 | `Section.entry(TaskGraph)` | The section's JSON, once the task graph is known |
 | `Section.shared` | JSON by id that sections of many projects name, written once per build |
 
-A reader is named in `META-INF/services/com.toasttab.entangler.sync.SectionReader` of a jar on the sync's classpath. It runs inside the synced build's Gradle and can use the Gradle API and this module's public helpers: `ProjectReader`, `TaskGraph`, `trees`, and reflection by name (`read`, `field`, `call`), since a build's plugins are loaded by class loaders the sync cannot see. The built-in readers are the `sync` projects nested in `analyzer-lint`, `analyzer-detekt`, `analyzer-spotless` and `analyzer-buf`. In the worker, the analyzer's `SectionParser` reads the section back.
+A reader is named in `META-INF/services/com.toasttab.entangler.sync.SectionReader` of a jar on the sync's classpath. It runs inside the synced build's Gradle and can use the Gradle API and this module's public helpers: `ProjectReader`, `TaskGraph`, `trees`, and reflection by name (`read`, `field`, `call`), since a build's plugins are loaded by class loaders the sync cannot see. The sync's classpath is every jar in the distribution's `sync/` and in [`extensions/`](../extensions/README.md). The built-in readers are the `sync` projects nested in `analyzer-lint`, `analyzer-detekt`, `analyzer-spotless` and `analyzer-buf`. In the worker, the analyzer's `SectionParser` reads the section back.
 
 ## What the model holds
 

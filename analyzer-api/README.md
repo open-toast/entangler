@@ -26,6 +26,8 @@ To add an analyzer:
 3. To read the Gradle build, nest a `sync` project with the `entangler.sync-half` plugin, implement a [`SectionReader`](../sync/README.md#readers) there, and return a `SectionParser` with the same id from the provider.
 4. Add the module to the worker's `runtimeOnly` dependencies, its sync half to the worker's `syncLogic` and its tool half, when it has one, to the worker's `toolHalves`.
 
+An analyzer built outside this repository skips step 4: its jars go in the installation's [`extensions/`](../extensions/README.md).
+
 ## What an analyzer asks of the worker
 
 An analyzer reaches the worker through `Host` and nothing else.
