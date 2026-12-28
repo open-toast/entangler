@@ -106,7 +106,7 @@ internal class Guidance(
                 Moment.BEFORE_TOOL -> {
                     before(session, event)
                     if (event.command != null) {
-                        commands(concerned, actor, ended = null)
+                        commands(session, concerned, actor, ended = null)
                     }
                     if (event.command != null && heard) {
                         val deadline = monotonic() + settings.editWait
@@ -135,7 +135,7 @@ internal class Guidance(
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
-                        commands(concerned, actor, ended = monotonic())
+                        commands(session, concerned, actor, ended = monotonic())
                         concerned.forEach { look(session, it) }
                     }
                 }
@@ -199,9 +199,10 @@ internal class Guidance(
         }
     }
 
-    private fun commands(concerned: List<Checkout>, actor: String?, ended: Duration?) {
+    private fun commands(session: Session, concerned: List<Checkout>, actor: String?, ended: Duration?) {
         if (actor != null) {
-            concerned.forEach {
+            val unclaimed = session.checkouts.values.filter { it.commander == null || it.commander == actor }
+            (concerned + unclaimed).distinct().forEach {
                 it.commander = actor
                 it.commandEnded = ended
             }

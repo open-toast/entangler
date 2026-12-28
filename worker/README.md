@@ -52,7 +52,7 @@ At a Claude Code stop, another scan is needed only after a tool call other than 
 
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.
 
-- A file belongs to the actor that last edited it. A file a checkout scan finds new to the session belongs to the subagent whose shell command there started last, while that subagent runs and no scan after the command's end has been taken in; otherwise to the session's own agent.
+- A file belongs to the actor that last edited it. A file a checkout scan finds changed belongs to the subagent whose shell command started last, while that subagent runs and no scan of that checkout after the command's end has been taken in. A command counts for the checkouts it names and for the session's other checkouts that no other subagent's command has claimed. With no such subagent, a file new to the session belongs to its own agent and any other keeps its owner.
 - Findings on a file are told to its owner on that actor's later tool calls.
 - A subagent's stop is held once for its own files. A subagent has stopped when its stop is not held, or when a stop of the session lists background tasks and it is not among those running.
 - The session's stop is not held for a file of a subagent that has not stopped.

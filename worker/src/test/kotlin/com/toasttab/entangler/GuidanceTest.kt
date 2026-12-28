@@ -1460,6 +1460,24 @@ class GuidanceTest {
     }
 
     @Test
+    fun `a subagent owns files its shell command edits in another checkout of the same session`() {
+        sync()
+        hook("SessionStart")
+        val there = linkedTo(synced.main).root
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+        hook("PreToolUse", SHELL + BY_A)
+        there.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val held = hook("SubagentStop", BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(held).contains(OTHER)
+    }
+
+    @Test
     fun `at turn end a subagent owns edits from its still-running shell command`() {
         sync()
         hook("SessionStart")
