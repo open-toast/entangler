@@ -25,6 +25,7 @@ With type resolution:
 - The file compiles with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins.
 - The module's Kotlin files written since its classes were compiled go along as source, with the main sources the checkout has changed in the modules it uses, then the module's files that the file names, up to 24 in all.
 - A file with compiler errors is `DEGRADED`. Its errors are vouched for, and told as `kotlin` findings, when the build is synced as the checkout is, a lint model covers the sources and the classpath has not changed under the run. While a build may have code yet to generate, a file with an unresolved reference has none told.
+- A run that fails or finds compiler errors while the classpath changes under it, by its stamp or by entries that were there and are gone, answers `FAILED` and unsettled, with nothing of the file: a build was rewriting the classes, and the file is to be checked again.
 - A file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is a `kotlin` finding that names the variant.
 
 ## Tool half

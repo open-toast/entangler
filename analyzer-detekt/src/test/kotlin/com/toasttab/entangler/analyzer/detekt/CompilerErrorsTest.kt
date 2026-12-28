@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.tool.CompileError
 import org.junit.jupiter.api.Test
 
@@ -63,5 +64,23 @@ class CompilerErrorsTest {
         assertThat(findings.map { "${it.line}:${it.column} ${it.rule}" })
             .containsExactly("4:9 CANNOT_INFER_PARAMETER_TYPE", "9:5 NO_VALUE_FOR_PARAMETER")
             .inOrder()
+    }
+
+    @Test
+    fun `detects a classpath change during analysis if the stamp changes or entries disappear`() {
+        assertThat(changedUnder("a", "b", whole = true, wholeNow = true)).isTrue()
+        assertThat(changedUnder("a", "a", whole = true, wholeNow = false)).isTrue()
+        assertThat(changedUnder("a", "a", whole = true, wholeNow = true)).isFalse()
+        assertThat(changedUnder("a", "a", whole = false, wholeNow = false)).isFalse()
+    }
+
+    @Test
+    fun `drops results and requests a retry if the classpath changes during analysis`() {
+        assertThat(REBUILDING.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(REBUILDING.unsettled).isTrue()
+        assertThat(REBUILDING.findings + REBUILDING.errors).isEmpty()
+        assertThat(
+            REBUILDING.note
+        ).isEqualTo("a build was rewriting the classes this file compiles against: check again once the build has ended")
     }
 }

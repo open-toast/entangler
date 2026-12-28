@@ -82,6 +82,15 @@ internal class Wording(
             "$command check $checked\n"
     }
 
+    fun rebuilding(files: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
+        val them = if (files.size == 1) "$named compiles" else "$named${if (more > 0) " and $more more" else ""} compile"
+        return "entangler: a build was rewriting the classes $them against while the analyzers ran, so what they find is not " +
+            "known yet. Do not run their Gradle tasks for this. Once the build has ended, run $command check $named\n"
+    }
+
     fun unanalyzed(files: List<Path>, said: String, tasks: List<String>, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED

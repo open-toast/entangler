@@ -166,13 +166,16 @@ interface AnalyzerProvider {
  *
  * @property errors compiler errors that prevented a type-resolving analyzer from running its rules, limited to errors a build
  *     would also report
+ * @property unsettled whether inputs other than the file content changed during analysis, for example while a build rewrote a
+ *     module's classes. Retrying once the inputs stop changing may give a complete result.
  */
 class Verdict(
     val outcome: Outcome,
     val findings: List<Finding>,
     val note: String? = null,
     val cold: Boolean = false,
-    val errors: List<Finding> = emptyList()
+    val errors: List<Finding> = emptyList(),
+    val unsettled: Boolean = false,
 )
 
 /** The maximum number of characters to keep in a run's failure note. */

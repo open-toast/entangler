@@ -356,27 +356,40 @@ internal class Guidance(
             current.analyses.mapNotNull { (analyzer, analysis) ->
                 analysis.getNow(null)?.verdict?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }?.let { analyzer to it }
             }.filter { (analyzer, _) -> !resolves(analyzer) || !unsynced(state, current) }
-        return failed.takeIf { it.isNotEmpty() }?.let { found -> Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty()) }
+        return failed.takeIf { it.isNotEmpty() }?.let { found ->
+            Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty(), found.any { it.second.unsettled })
+        }
     }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event): String {
         untold.forEach { (state, _) -> state.unanalyzed = state.current }
-        val analyzers = untold.flatMap { it.second.analyzers }.distinct()
-        val table = wirings.of(untold.first().first.worktree).tasks
+        val (unsettled, failed) = untold.partition { it.second.unsettled }
+        return listOfNotNull(
+            unsettled.takeIf {
+                it.isNotEmpty()
+            }?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
+            failed.takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event.cwd) },
+        ).joinToString("")
+    }
+
+    private fun unanalyzed(failed: List<Pair<FileState, Unanalyzed>>, cwd: Path?): String {
+        val analyzers = failed.flatMap { it.second.analyzers }.distinct()
+        val table = wirings.of(failed.first().first.worktree).tasks
         val tasks = table.common().filter { task -> table.covered[task].orEmpty().any { it in analyzers } }
         return wording.unanalyzed(
-            untold.map { (state, _) ->
+            failed.map { (state, _) ->
                 state.worktree.root.resolve(state.relPath)
             },
-            untold.first().second.said,
+            failed.first().second.said,
             tasks,
-            event.cwd
+            cwd
         )
     }
 
     private class Unanalyzed(
         val analyzers: List<String>,
-        val said: String
+        val said: String,
+        val unsettled: Boolean
     )
 
     fun left(id: String): List<Told> =

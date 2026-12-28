@@ -238,7 +238,15 @@ internal class DetektAnalyzer(
         if (usual.outcome != Outcome.OK) {
             return usual
         }
-        val elsewhere = others.map { other -> other to ask(other.inputs, errorsOnly = true) }
+        val elsewhere =
+            try {
+                others.map { other -> other to ask(other.inputs, errorsOnly = true) }
+            } catch (failure: Exception) {
+                if (others.any { !host.steady(inputs.target, it.inputs.classpath!!, it.name) }) {
+                    return REBUILDING
+                }
+                throw failure
+            }
         val failing =
             elsewhere.filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
@@ -249,7 +257,16 @@ internal class DetektAnalyzer(
     private fun usual(inputs: Inputs): Verdict {
         val target = inputs.target
         val classpath = inputs.classpath
-        val reply = ask(inputs, errorsOnly = false)
+        val whole = classpath?.entries?.all(host.files::exists) == true
+        val reply =
+            try {
+                ask(inputs, errorsOnly = false)
+            } catch (failure: Exception) {
+                if (classpath != null && moved(target, classpath, whole)) {
+                    return REBUILDING
+                }
+                throw failure
+            }
         val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
         if (reply.errors.isEmpty()) {
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
@@ -257,10 +274,16 @@ internal class DetektAnalyzer(
         val shown =
             reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
+        if (classpath != null && moved(target, classpath, whole)) {
+            return REBUILDING
+        }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
     }
+
+    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean =
+        changedUnder(classpath.stamp, host.classpath(target) { return true }.stamp, whole, classpath.entries.all(host.files::exists))
 
     private fun ask(inputs: Inputs, errorsOnly: Boolean): ToolReply {
         val target = inputs.target
@@ -294,6 +317,17 @@ internal class DetektAnalyzer(
         return tools.ask(id, inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
     }
 }
+
+internal val REBUILDING =
+    Verdict(
+        Outcome.FAILED,
+        emptyList(),
+        "a build was rewriting the classes this file compiles against: check again once the build has ended",
+        unsettled = true
+    )
+
+internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow: Boolean): Boolean =
+    now != planned || (whole && !wholeNow)
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 private const val ERRORS_SHOWN = 3
