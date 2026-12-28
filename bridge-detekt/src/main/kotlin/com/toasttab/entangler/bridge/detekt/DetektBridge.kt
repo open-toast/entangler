@@ -1,5 +1,6 @@
 package com.toasttab.entangler.bridge.detekt
 
+import com.intellij.mock.MockProject
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.util.PsiTreeUtil
@@ -31,9 +32,12 @@ import dev.detekt.tooling.api.AnalysisMode
 import dev.detekt.tooling.api.spec.ProcessingSpec
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.components.collectDiagnostics
+import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
+import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinCompilerPluginsProvider
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
+import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInPsiFile
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.Writer
@@ -92,25 +96,16 @@ class DetektBridge :
         val turn = slot.turn.takeIf { request.full }
         turn?.lock()
         try {
-            var reused = true
-            val setup =
-                slot.setup {
-                    reused = false
-                    create(request)
+            return try {
+                answer(slot, request)
+            } catch (failure: Throwable) {
+                if (slot.unplugged || !CompilerPlugins.threw(failure)) {
+                    throw failure
                 }
-            val target = setup.file(request.relPath, request.content, request.beside)
-            val errors = mutableListOf<CompileError>()
-            var issues = if (request.full) typed(setup, target, errors, request.errorsOnly) else setup.run(target)
-            if (errors.isNotEmpty() && request.beside.isNotEmpty()) {
-                val alone = mutableListOf<CompileError>()
-                val against = typed(setup, setup.file(request.relPath, request.content, emptyList()), alone, request.errorsOnly)
-                if (alone.isEmpty()) {
-                    errors.clear()
-                    issues = against
-                }
+                dispose(slot)
+                slot.unplugged = true
+                answer(slot, request)
             }
-            val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
-            return DetektReply(kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map(::describe), errors, reused)
         } catch (failure: Throwable) {
             if (turn == null) {
                 slots.drop(slot)
@@ -124,6 +119,28 @@ class DetektBridge :
         }
     }
 
+    private fun answer(slot: Slot, request: DetektRequest): DetektReply {
+        var reused = true
+        val setup =
+            slot.setup {
+                reused = false
+                create(request, !slot.unplugged)
+            }
+        val target = setup.file(request.relPath, request.content, request.beside)
+        val errors = mutableListOf<CompileError>()
+        var issues = if (request.full) typed(setup, target, errors, request.errorsOnly) else setup.run(target)
+        if (errors.isNotEmpty() && request.beside.isNotEmpty()) {
+            val alone = mutableListOf<CompileError>()
+            val against = typed(setup, setup.file(request.relPath, request.content, emptyList()), alone, request.errorsOnly)
+            if (alone.isEmpty()) {
+                errors.clear()
+                issues = against
+            }
+        }
+        val kept = request.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
+        return DetektReply(kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map(::describe), errors, reused)
+    }
+
     private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>, errorsOnly: Boolean): List<Issue> {
         PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
             errors += error(it, it.errorDescription, CompileError.SYNTAX)
@@ -133,7 +150,8 @@ class DetektBridge :
             return analyze(target) {
                 target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
                     it.severity == KaSeverity.ERROR &&
-                        it.factoryName !in ONE_FILE_ERRORS
+                        it.factoryName !in ONE_FILE_ERRORS &&
+                        !setup.excuses(it.factoryName)
                 }.forEach { errors += error(it.psi, it.defaultMessage, it.factoryName) }
                 if (errors.isEmpty() && !errorsOnly) setup.run(target) else emptyList()
             }
@@ -147,11 +165,11 @@ class DetektBridge :
         return CompileError(start.line, start.column, message, kind)
     }
 
-    private fun create(request: DetektRequest): Setup {
+    private fun create(request: DetektRequest, plugged: Boolean): Setup {
         val plugins = plugins(request)
         try {
             RebuiltJars.forget(request.classpath)
-            return Setup(request, plugins)
+            return Setup(request, plugins, plugged)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -223,6 +241,9 @@ private class Slot(
     private val changing = ReentrantLock()
     private var setup: Setup? = null
 
+    /** Hold [turn] when reading or changing this flag. A plugin failure affects later requests that rebuild the same setup. */
+    var unplugged = false
+
     fun setup(create: () -> Setup): Setup =
         changing.withLock { setup ?: create().also { setup = it } }
 
@@ -233,18 +254,22 @@ private class Slot(
         changing.withLock { setup != null }
 }
 
+@OptIn(KaPlatformInterface::class)
 private class Setup(
     request: DetektRequest,
-    val plugins: PluginLoader?
+    val plugins: PluginLoader?,
+    plugged: Boolean
 ) : AutoCloseable {
     private val base = Path.of(request.basePath)
     private val mode = if (request.full) AnalysisMode.Full else AnalysisMode.Light
     private val settings: ProcessingSettings
     private val rules: List<RuleDescriptor>
     private val module: KaSourceModule
+    private val compilerPlugins: CompilerPlugins?
 
     init {
         val friends = request.friends
+        val compiler = request.compiler
         val ruleLoader = plugins?.loader
         val spec =
             ProcessingSpec {
@@ -267,8 +292,11 @@ private class Setup(
                 }
                 compiler {
                     request.jvmTarget?.let { jvmTarget = it }
+                    languageVersion = compiler.languageVersion
+                    apiVersion = compiler.apiVersion
                     classpath = request.classpath.map(Path::of)
-                    freeCompilerArgs = if (friends.isEmpty()) emptyList() else listOf("-Xfriend-paths=${friends.joinToString(",")}")
+                    freeCompilerArgs =
+                        compiler.arguments + if (friends.isEmpty()) emptyList() else listOf("-Xfriend-paths=${friends.joinToString(",")}")
                 }
             }
         val config = WORKAROUND_CONFIGURATION.invoke(null, spec, spec.loadConfiguration()) as Config
@@ -278,6 +306,14 @@ private class Setup(
             rules = getRules(mode, settings.createRuleProviders(), settings.config, settings::debug).filter { it.ruleInstance.active }
             val environment = ENVIRONMENT.get(settings)
             module = environment.javaClass.getDeclaredField("sourceModule").apply { isAccessible = true }.get(environment) as KaSourceModule
+            compilerPlugins =
+                if (request.full && compiler.plugins.isNotEmpty()) {
+                    val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)
+                    CompilerPlugins(compiler.plugins, compiler.pluginOptions, configuration as CompilerConfiguration, plugged && compiler.pluginsWhole)
+                } else {
+                    null
+                }
+            compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
             settings.close()
             throw failure
@@ -298,8 +334,15 @@ private class Setup(
     fun run(file: KtFile): List<Issue> =
         Analyzer(settings, rules, emptyList(), mode).run(listOf(file))
 
+    fun excuses(kind: String): Boolean =
+        compilerPlugins?.excuses(kind) == true
+
     override fun close() {
-        settings.close()
+        try {
+            settings.close()
+        } finally {
+            compilerPlugins?.close()
+        }
     }
 }
 

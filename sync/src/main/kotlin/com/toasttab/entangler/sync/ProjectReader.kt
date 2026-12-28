@@ -33,6 +33,8 @@ internal class ProjectReader(
 
     val analysis = linkedMapOf<String, String>()
 
+    val pluginJars = hashMapOf<List<List<String>>, Result<List<String>>>()
+
     fun read(): Model {
         val detektTasks = detektTasks()
         detektTasks.forEach { analysis[it["name"] as String] = if (it["typed"] == true) "detekt-tr" else "detekt" }

@@ -1,6 +1,7 @@
 package com.toasttab.entangler.bridge.detekt
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.bridge.protocol.DetektCompiler
 import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.bridge.protocol.DetektSource
 import org.junit.jupiter.api.Test
@@ -50,6 +51,7 @@ internal fun request(
     baseline: String? = null,
     beside: List<DetektSource> = emptyList(),
     errorsOnly: Boolean = false,
+    compiler: DetektCompiler = DetektCompiler.PLAIN,
 ): DetektRequest =
     DetektRequest(
         setup = setup,
@@ -67,6 +69,7 @@ internal fun request(
         classpath = listOf(jar.toString(), stdlib),
         friends = emptyList(),
         jvmTarget = "21",
+        compiler = compiler,
         baseline = baseline,
     )
 

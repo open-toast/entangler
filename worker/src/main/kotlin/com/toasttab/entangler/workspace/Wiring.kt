@@ -62,6 +62,7 @@ internal class DetektTask(
     val baseline: String?,
     val buildUponDefaultConfig: Boolean,
     val jvmTarget: String?,
+    val compiler: CompilerSettings?,
     private val sources: List<Tree>,
     private val patterns: Patterns,
 ) {
@@ -70,6 +71,19 @@ internal class DetektTask(
 
     fun configuredLike(other: DetektTask): Boolean =
         configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
+}
+
+internal data class CompilerSettings(
+    val languageVersion: String?,
+    val apiVersion: String?,
+    val arguments: List<String>,
+    val plugins: List<String>,
+    val pluginOptions: List<String>,
+    val unable: String?,
+) {
+    companion object {
+        const val CHECKOUT = "<checkout>/"
+    }
 }
 
 internal class DetektWiring(

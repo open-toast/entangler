@@ -34,6 +34,9 @@ internal fun Any.field(name: String): Any? {
     return null
 }
 
+internal fun implements(type: Class<*>?, name: String): Boolean =
+    type != null && (type.name == name || implements(type.superclass, name) || type.interfaces.any { implements(it, name) })
+
 internal fun call(method: Method, owner: Any?, vararg arguments: Any?): Any? {
     method.isAccessible = true
     try {

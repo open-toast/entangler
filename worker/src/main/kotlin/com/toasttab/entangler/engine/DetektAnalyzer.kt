@@ -1,16 +1,19 @@
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.bridge.protocol.DetektCompiler
 import com.toasttab.entangler.bridge.protocol.DetektProtocol
 import com.toasttab.entangler.bridge.protocol.DetektReply
 import com.toasttab.entangler.bridge.protocol.DetektRequest
 import com.toasttab.entangler.bridge.protocol.DetektSource
 import com.toasttab.entangler.sha256
+import com.toasttab.entangler.workspace.CompilerSettings
 import com.toasttab.entangler.workspace.DETEKT
 import com.toasttab.entangler.workspace.DETEKT_TYPED
 import com.toasttab.entangler.workspace.KOTLIN
 import com.toasttab.entangler.workspace.MAIN_SOURCES
 import com.toasttab.entangler.workspace.ModuleClasspath
 import com.toasttab.entangler.workspace.Wiring
+import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.readSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -34,6 +37,7 @@ internal class DetektAnalyzer(
         val beside: List<DetektSource>,
         val generating: Boolean?,
         val jvmTarget: String?,
+        val compiler: DetektCompiler,
         val setup: String,
     ) {
         fun against(classpath: ModuleClasspath, setup: String): Inputs =
@@ -49,6 +53,7 @@ internal class DetektAnalyzer(
                 beside,
                 generating,
                 jvmTarget,
+                compiler,
                 setup,
             )
     }
@@ -83,7 +88,18 @@ internal class DetektAnalyzer(
         val bridge = host.home.bridges.resolve("bridge-detekt.jar")
         val toolClasspath = tool.files + listOf(bridge)
         val toolStamp = sha256("${tool.stamp}|${disk.stamp(bridge)}")
-        val rest = listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget).joinToString("|")
+        val compiler = if (full) compiler(worktree, task.compiler) else DetektCompiler.PLAIN
+        val compiled =
+            listOf(
+                compiler.languageVersion,
+                compiler.apiVersion,
+                compiler.arguments,
+                disk.identity(compiler.plugins.map(Path::of)),
+                compiler.pluginOptions,
+                compiler.pluginsWhole,
+            )
+        val rest =
+            (listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget) + compiled).joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
@@ -102,6 +118,7 @@ internal class DetektAnalyzer(
                 beside,
                 generating,
                 task.jvmTarget,
+                compiler,
                 setup,
             )
         val others =
@@ -125,6 +142,21 @@ internal class DetektAnalyzer(
             .filter { !it.equals(usual.variant, ignoreCase = true) }
             .mapNotNull { variant -> host.models.of(target.worktree, usual.module, sources, variant)?.let { variant to it } }
             .filter { (_, classpath) -> names(target.content, usual.entries - classpath.entries.toSet(), host.disk::packages) }
+    }
+
+    private fun compiler(worktree: Worktree, reported: CompilerSettings?): DetektCompiler {
+        if (reported == null) {
+            return DetektCompiler.PLAIN
+        }
+        val jars = host.jars(worktree, reported.plugins)
+        return DetektCompiler(
+            languageVersion = reported.languageVersion,
+            apiVersion = reported.apiVersion,
+            arguments = reported.arguments,
+            plugins = jars.files.map(Path::toString),
+            pluginOptions = reported.pluginOptions.map { it.replace(CompilerSettings.CHECKOUT, "${worktree.root}/") },
+            pluginsWhole = reported.unable == null && jars.missing == null,
+        )
     }
 
     override fun trim(idle: Duration) {
@@ -228,6 +260,7 @@ internal class DetektAnalyzer(
                 classpath = classpath?.let { (it.boot + it.entries).map(Path::toString) }.orEmpty(),
                 friends = classpath?.friends.orEmpty().map { it.toString() },
                 jvmTarget = inputs.jvmTarget,
+                compiler = inputs.compiler,
                 baseline = inputs.baseline?.let { host.baselines.detekt(it, target.relPath.substringAfterLast('/')).toString() },
             )
         return loaders.ask(inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }

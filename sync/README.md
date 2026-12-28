@@ -29,7 +29,9 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 
 | Per project | Source |
 |---|---|
-| detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt`, the `detekt` extension and `detektPlugins` |
+| detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt`, the `detekt` extension and `detektPlugins`. A task without a JVM target has that of the Kotlin compile task of the same sources |
+| For each detekt task with type resolution, what its sources are compiled with: language and API versions, compiler arguments, opt-ins and explicit API mode | The detekt task, which the detekt plugin gives the values of the Kotlin compile task of the same sources |
+| The compiler plugins of those sources, with their options | `pluginClasspath` and `pluginOptions` of that compile task, which is the `KotlinJvmCompile` task named `compile<Compilation>Kotlin<Target>` for `detekt<Compilation><Target>` |
 | The jars detekt runs from, and those of its rules | `detektClasspath` and `pluginClasspath` of the project's first detekt task, which the plugin fills from the `detekt` and `detektPlugins` configurations |
 | Lint version, config, baseline, custom checks, lint-model locations and whether it also lints the projects it depends on | Android lint tasks, DSL (`checkDependencies` among it) and `lintChecks` |
 | The jars lint runs from | `lintTool.classpath` of the project's first task that runs lint, which the Android Gradle plugin fills from its `androidLintTool` configuration (`com.android.tools.lint:lint-gradle`). Without such a task, that configuration |
@@ -44,6 +46,7 @@ Model contracts:
 
 - Checkout paths are relative; external paths are absolute.
 - Dependency resolution failures produce `unable` notes and permit an online retry after an offline failure.
+- A compiler plugin option is `plugin:<plugin id>:<key>=<value>`. A checkout path in its value starts with `<checkout>/`.
 - `projects` holds project wiring, `states` serialized Spotless steps and `follows` catalog version keys.
 - The storage directory identifies the build; each project's `umbrellas` lists task names.
 

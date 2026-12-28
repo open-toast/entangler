@@ -41,7 +41,9 @@ private const val BUILD =
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/test/kotlin"}], "includes": ["**/*.kt"]},
         {"name": "detektTestFixturesSourceSet", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/testFixtures/kotlin"}]},
-        {"name": "detektDebug", "typed": true, "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}]},
+        {"name": "detektDebug", "typed": true, "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}],
+         "compiler": {"languageVersion": "2.3", "apiVersion": null, "arguments": ["-Xcontext-parameters"], "optIn": ["app.Risky", "app.Other"], "explicitApi": "strict",
+          "plugins": ["/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar"], "pluginOptions": ["plugin:app.plugin:report=<checkout>/build/report"]}},
         {"name": "detektRelease", "typed": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
       ]},
@@ -109,6 +111,21 @@ class WiringTest {
         assertThat(task.name).isEqualTo("detektDebug")
         assertThat(task.configs).containsExactly("config/typed.yml")
         assertThat(wiring.detekt("app/src/test/kotlin/ATest.kt", true)).isNull()
+    }
+
+    @Test
+    fun `includes opt-ins and explicit API mode in the compiler arguments for a typed task`() {
+        val wiring = Synced().wiring
+
+        val compiler = wiring.detekt(SOURCE, true)!!.second.compiler!!
+
+        assertThat(compiler.languageVersion).isEqualTo("2.3")
+        assertThat(compiler.apiVersion).isNull()
+        assertThat(compiler.arguments).containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict").inOrder()
+        assertThat(compiler.plugins).containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar").inOrder()
+        assertThat(compiler.pluginOptions).containsExactly("plugin:app.plugin:report=<checkout>/build/report")
+        assertThat(compiler.unable).isNull()
+        assertThat(wiring.detekt(SOURCE, false)!!.second.compiler).isNull()
     }
 
     @Test

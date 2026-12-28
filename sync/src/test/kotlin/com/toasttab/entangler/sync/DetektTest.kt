@@ -3,6 +3,10 @@ package com.toasttab.entangler.sync
 import com.google.common.truth.Truth.assertThat
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.DetektExtension
+import org.jetbrains.kotlin.gradle.tasks.CompilerPluginConfig
+import org.jetbrains.kotlin.gradle.tasks.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.jetbrains.kotlin.gradle.tasks.SubpluginOption
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
@@ -39,6 +43,7 @@ class DetektTest {
                 "baseline" to null,
                 "buildUponDefaultConfig" to false,
                 "jvmTarget" to null,
+                "compiler" to null,
                 "sources" to listOf(mapOf("path" to "src/main/kotlin")),
                 "includes" to listOf("**/*.kt"),
                 "excludes" to listOf("**/generated/**"),
@@ -70,6 +75,94 @@ class DetektTest {
         assertThat(
             reported.at("tasks")
         ).containsExactly("detekt", listOf("detekt"), "detektMain", listOf("detekt-tr"), "check", listOf("detekt-tr"))
+    }
+
+    @Test
+    fun `reports compiler settings and plugins for tasks that resolve types`() {
+        val fetched = Files.createTempDirectory("fetched").toRealPath().resolve("kotlin-parcelize-compiler-2.5.0.jar").toFile()
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) {
+            it.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+            it.pluginClasspath.from(fetched, project.file("plugin/build/libs/plugin.jar"))
+            it.pluginOptions.add(
+                CompilerPluginConfig(
+                    mapOf(
+                        "app.plugin" to listOf(SubpluginOption("report", project.file("build/report").path), SubpluginOption("strict", "true"))
+                    )
+                )
+            )
+        }
+        project.tasks.register("compileKotlin", KotlinCompile::class.java)
+        project.tasks.register("compileOtherKotlin") { it.description = "not a Kotlin compile task" }
+        listOf("detektDebug", "detektMain", "detektOther").forEach { name ->
+            project.tasks.register(name, Detekt::class.java) {
+                it.source("src/main/kotlin")
+                it.libraries.from("build/classes")
+            }
+        }
+        project.tasks.named("detektDebug", Detekt::class.java) {
+            it.languageVersion.set("2.3")
+            it.apiVersion.set("2.2")
+            it.freeCompilerArgs.add("-Xcontext-parameters")
+            it.optIn.add("kotlin.contracts.ExperimentalContracts")
+            it.explicitApi.set("strict")
+        }
+
+        val tasks = checkout.reported().at("detekt").all("tasks").associateBy { it["name"] }
+
+        assertThat(tasks.getValue("detektDebug")["jvmTarget"]).isEqualTo("17")
+        assertThat(tasks.getValue("detektDebug")["compiler"]).isEqualTo(
+            mapOf(
+                "languageVersion" to "2.3",
+                "apiVersion" to "2.2",
+                "arguments" to listOf("-Xcontext-parameters"),
+                "optIn" to listOf("kotlin.contracts.ExperimentalContracts"),
+                "explicitApi" to "strict",
+                "plugins" to listOf(fetched.path, "plugin/build/libs/plugin.jar"),
+                "pluginOptions" to listOf("plugin:app.plugin:report=<checkout>/build/report", "plugin:app.plugin:strict=true")
+            )
+        )
+        assertThat(tasks.getValue("detektMain")["jvmTarget"]).isNull()
+        assertThat(tasks.getValue("detektMain").at("compiler")["plugins"]).isEqualTo(emptyList<String>())
+        assertThat(tasks.getValue("detektOther").at("compiler").keys).doesNotContain("plugins")
+        assertThat(tasks.getValue("detekt")["compiler"]).isNull()
+    }
+
+    @Test
+    fun `resolves plugin configurations with identical declarations once across compile tasks`() {
+        val resolved = mutableListOf<String>()
+        listOf("Debug", "Release", "Other").forEach { variant ->
+            val plugins = project.configurations.create("plugins$variant")
+            project.dependencies.add(plugins.name, if (variant == "Other") "app:other:1.0" else "app:plugin:1.0")
+            plugins.incoming.beforeResolve { resolved += variant }
+            project.tasks.register("compile${variant}Kotlin", KotlinCompile::class.java) { it.pluginClasspath.from(plugins) }
+            project.tasks.register("detekt$variant", Detekt::class.java) {
+                it.source("src/main/kotlin")
+                it.libraries.from("build/classes")
+            }
+        }
+
+        val tasks = checkout.reported().at("detekt").all("tasks").associateBy { it["name"] }
+
+        assertThat(resolved).containsExactly("Debug", "Other")
+        assertThat(tasks.getValue("detektRelease").at("compiler")["unable"]).isEqualTo(tasks.getValue("detektDebug").at("compiler")["unable"])
+    }
+
+    @Test
+    fun `reports Gradle's plugin resolution error alongside the remaining compiler settings`() {
+        project.tasks.register("compileKotlin", KotlinCompile::class.java) {
+            it.pluginClasspath.from(project.provider<Any> { error("Could not find app:plugin:1.0.") })
+        }
+        project.tasks.register("detektMain", Detekt::class.java) {
+            it.source("src/main/kotlin")
+            it.libraries.from("build/classes")
+            it.optIn.add("app.Experimental")
+        }
+
+        val compiler = checkout.reported().at("detekt").all("tasks").single { it["name"] == "detektMain" }.at("compiler")
+
+        assertThat(compiler["unable"] as String).endsWith("Could not find app:plugin:1.0.")
+        assertThat(compiler["optIn"]).isEqualTo(listOf("app.Experimental"))
+        assertThat(compiler.keys).doesNotContain("plugins")
     }
 
     @Test

@@ -36,6 +36,8 @@ interface DetektProtocol {
  * @property plugins rule jars
  * @property pluginsName identifier for the contents of the rule jars
  * @property jvmTarget JVM target, or null to use detekt's default
+ * @property compiler additional compiler settings for the file's source set. Only requests with type resolution use these
+ *     settings.
  * @property baseline baseline listing findings to suppress, or null for no baseline
  */
 class DetektRequest(
@@ -54,8 +56,33 @@ class DetektRequest(
     val classpath: List<String>,
     val friends: List<String>,
     val jvmTarget: String?,
+    val compiler: DetektCompiler,
     val baseline: String?,
 )
+
+/**
+ * Kotlin compiler settings for a source set, excluding the classpath and JVM target.
+ *
+ * @property languageVersion the language version, or null to use the compiler default. The same applies to
+ *     [apiVersion].
+ * @property arguments compiler arguments, including opt-ins and explicit API mode
+ * @property plugins compiler plugin jars
+ * @property pluginOptions plugin options in the form `plugin:<plugin id>:<key>=<value>`
+ * @property pluginsWhole whether all plugin jars are available. If any are missing, no plugins are loaded.
+ */
+class DetektCompiler(
+    val languageVersion: String?,
+    val apiVersion: String?,
+    val arguments: List<String>,
+    val plugins: List<String>,
+    val pluginOptions: List<String>,
+    val pluginsWhole: Boolean,
+) {
+    companion object {
+        /** Compiler defaults without any settings from a compile task. */
+        val PLAIN = DetektCompiler(null, null, emptyList(), emptyList(), emptyList(), true)
+    }
+}
 
 /** Contents of the file at [relPath] relative to the checkout root. */
 class DetektSource(
