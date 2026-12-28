@@ -107,7 +107,7 @@ From 1 ms samples of the worker on build `18087ae` (`bench/profile.sh`).
 | Operation | Time |
 |---|---|
 | Sync of the large project's root build, about 1,000 modules | 17 s, or 4 s when Gradle reuses its configuration cache |
-| Sync of each of its three included builds | 1 s, 3 s and 4 s |
+| Sync of each of its included builds | 1 s to 4 s |
 | Update downtime | 0.95 s: stop 0.61 s, swap 0.001 s, start 0.34 s |
 
 ## Earlier measurements
@@ -232,7 +232,7 @@ Before dependency jars, new-session medians were detekt with type resolution 130
 | First detekt with type resolution run | Directory listing 24.6%, FIR resolution 24.5%, class files to Java classes 15.9%, files and jars 15.8%, Kotlin metadata 12.7% |
 | First lint run | Directory listing 23.0%, files and jars 19.7%, binary Java 15.2%, FIR 13.5%, deserialization 10.4% |
 
-Across 60 modules, classpaths had a median about 280 jar roots and 300 dependency class directories, with up to about 1,500 directories. Up-to-date build jars existed for nearly all Android jars and all JVM jars.
+Across 60 modules, classpaths had a median of about 280 jar roots and 300 dependency class directories, with up to about 1,500 directories. Up-to-date build jars existed for nearly all Android jars and all JVM jars.
 
 One thread, 60 files from 60 modules, 12 cached sessions, 45 s after a 75 s warm-up, fresh worker per row (`bench cycle`):
 
@@ -300,7 +300,7 @@ Earlier build, ten sessions:
 
 | Analyzer | Median | Leading owners |
 |---|---|---|
-| Lint | 42 ms | Itself 44.6%, annotation checks 11.7%, `ApiDetector` 8.1%, `ExperimentalDetector` 6.6%, project checks 2.7% and 2.3% |
+| Lint | 42 ms | Itself 44.6%, annotation checks 11.7%, `ApiDetector` 8.1%, `ExperimentalDetector` 6.6%, project check 1 2.7%, project check 3 2.3% |
 | Detekt with type resolution | 22 ms | Diagnostics 50.8%, itself 10.5%, `NestedScopeFunctions` 9.7%, `UnreachableCode` 6.8%, `UnusedImport` 4.9%, `UnusedPrivateProperty` 3.7% |
 | Detekt | 6 ms | Itself 60.2%, `DeprecatedBlockTag` 5.0%, `LargeClass` 3.3% |
 
@@ -321,19 +321,19 @@ The worker is profiled with JFR at one sample a millisecond. A sample belongs to
 | (the analyzer itself) | 51.7% | 20.67 |
 | (annotation checks) | 11.5% | 4.61 |
 | ApiDetector | 8.7% | 3.49 |
-| (project check) | 3.6% | 1.42 |
-| (project check) | 2.4% | 0.97 |
-| (project check) | 2.0% | 0.81 |
-| (project check) | 1.6% | 0.65 |
+| (project check 1) | 3.6% | 1.42 |
+| (project check 2) | 2.4% | 0.97 |
+| (project check 3) | 2.0% | 0.81 |
+| (project check 4) | 1.6% | 0.65 |
 | ExifInterfaceDetector | 1.4% | 0.54 |
-| (project check) | 1.3% | 0.51 |
-| (project check) | 1.2% | 0.49 |
+| (project check 5) | 1.3% | 0.51 |
+| (project check 6) | 1.2% | 0.49 |
 | WrongImportDetector | 1.2% | 0.48 |
-| (project check) | 1.1% | 0.44 |
-| (project check) | 1.0% | 0.41 |
-| (project check) | 1.0% | 0.39 |
+| (project check 7) | 1.1% | 0.44 |
+| (project check 8) | 1.0% | 0.41 |
+| (project check 9) | 1.0% | 0.39 |
 | RecyclerViewDetector | 0.9% | 0.35 |
-| (project check) | 0.8% | 0.32 |
+| (project check 10) | 0.8% | 0.32 |
 | (96 more) | 8.6% | 3.44 |
 
 ### detekt with type resolution: 20 ms per check, 19739 samples
@@ -446,7 +446,6 @@ Oldest first within each group. Each row describes its experiment's build, inclu
 | SQLite result store with protokt and expiry | Per-result JSON files reached 515 MB without expiry | Rows and retention were bounded, with writes batched off the request thread. No speed difference measured. | `e992b1d` |
 | Register a retired event dispatch thread per tool class loader | Analysis API repeatedly entered shared AWT locks | Contended entries fell to one in ten seconds; throughput did not move because locks were too brief outside profiling. | `076cf7f` |
 | `ThreadPoolExecutor` with lanes | Reuse Java concurrency instead of owning threads and wakeups | Lone p50 stayed 35 ms; ten-session throughput 195 to 182 checks/s in one run, which is within noise. | `1c3123f` |
-| Pool with lanes over a fixed thread pool | Simpler lane scheduling: the executor gets a job only when a thread and the job's lane are free | Handoff 5.4 versus 5.2 to 5.5 µs; ten-session throughput 185 versus 182 checks/s. Same speed. | `911cd61` |
 | tomlj instead of regex catalog parsing | Regex skipped rich versions | Parsing went from 146 µs to 2.7 ms, once per catalog change. Kept because it reads rich versions correctly. | `85f9b77` |
 | Hourly HdrHistogram metrics in SQLite | Real sessions may differ from benchmark traffic | Recording was a map lookup and a wait-free update. Its cost per check was not measured. | `9330e1a` |
 | Kotlin collections and explicit locks | Prefer Kotlin idioms, lists and explicit concurrency | Same speed: ten sessions 181.9 to 188.9 checks/s, p50 39 to 38 ms. | `58be505` |
@@ -517,7 +516,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 | The large project's `lint.xml` pattern | Earlier profile: up to 9.6% of lint on a file with many baselined incidents | A change to that project |
 | New sessions reopening jars | Earlier profile: about 13% of a new session | IntelliJ's zip handler keeps only 20 jars open. Not addressed |
 
-The large project's `lint.xml` ignores one regular expression under `all`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without its leading and trailing wildcards matches the same strings in 0.27 and 0.06 µs. That project's config was not changed.
+The large project's `lint.xml` ignores, under `all`, a path pattern that begins and ends with `.*`. Lint runs that pattern with `find()` on the message and path of every incident, before the baseline filters any out. It cost 121.8 µs on a 376-character message and 11.35 µs on a 115-character path, where the same pattern without the leading and trailing `.*` matches the same strings in 0.27 and 0.06 µs. That project's config was not changed.
 
 ## Tools
 

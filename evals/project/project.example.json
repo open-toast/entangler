@@ -3,7 +3,7 @@
   "tasks": "tasks.json",
   "var": "var",
   "repeats": 3,
-  "closing": "Write or update unit tests for what you change. The work is done when it would pass CI, which includes detekt with type resolution and lint on the modules you change. Work only in this checkout: do not create another checkout, clone or worktree. Do not search or list the Gradle user home. Do not run instrumented tests, and do not use a device or emulator.",
+  "closing": "Write or update unit tests for what you change. The work is done when it would pass the build's checks, which include detekt with type resolution and lint on the modules you change. Work only in this checkout: do not create another checkout, clone or worktree. Do not search or list the Gradle user home. Do not run instrumented tests, and do not use a device or emulator.",
   "checks": {
     "unit_tests": "{module}:test",
     "spotless": "{module}:spotlessCheck",

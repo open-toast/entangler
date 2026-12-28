@@ -46,7 +46,7 @@ class InstallTest {
     private val tool = base.resolve("tool").createDirectories()
     private val install = Install(homeAt(tool), user, HARNESSES)
     private val settings = user.resolve(".claude/settings.json")
-    private val direct = user.resolve(".claude-second/settings.json")
+    private val second = user.resolve(".claude-second/settings.json")
     private val codexHooks = user.resolve(".codex/hooks.json")
     private val codexConfig = user.resolve(".codex/config.toml")
     private val link = user.resolve(".entangler")
@@ -70,7 +70,7 @@ class InstallTest {
         assertThat(written).contains("\"$URL\"")
         assertThat(written).contains("$LAUNCHED claude")
         assertThat(written).contains("Edit|Write|MultiEdit|Bash")
-        assertThat(direct.readText()).contains("\"$URL\"")
+        assertThat(second.readText()).contains("\"$URL\"")
         assertThat(user.resolve(".claude2/settings.json").exists()).isFalse()
     }
 
