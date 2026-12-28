@@ -20,6 +20,7 @@ import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -36,6 +37,7 @@ internal class Record {
     var unresolved = -1
     var resolved = -1
     var unanalyzed = 0
+    val released = mutableListOf<String>()
     var tasks: JsonObject? = null
 
     val analyzed: Boolean
@@ -71,6 +73,12 @@ internal class Record {
                 put("unresolved", unresolved)
                 put("resolved", resolved)
                 put("unanalyzed", unanalyzed)
+            }
+            if (event.listed.isNotEmpty()) {
+                putJsonArray("listed") { event.listed.forEach { add(it) } }
+            }
+            if (released.isNotEmpty()) {
+                putJsonArray("released") { released.forEach { add(it) } }
             }
             tasks?.let { put("tasks", it) }
             putJsonArray("analyses") { analyses.forEach(::add) }

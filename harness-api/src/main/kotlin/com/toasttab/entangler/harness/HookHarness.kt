@@ -68,6 +68,7 @@ abstract class HookHarness : Harness {
             read = if (tool == null || input == null) null else read(tool, input)?.let(resolve),
             held = payload.flag("stop_hook_active"),
             running = running(payload),
+            listed = payload.objects("background_tasks").map { "${it.text("type")}:${it.text("status")}:${it.text("id")}" },
             proposed = { current -> if (tool == null || input == null) null else proposed(tool, input, current) },
         )
     }

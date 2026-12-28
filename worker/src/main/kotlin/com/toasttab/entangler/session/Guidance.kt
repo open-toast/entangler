@@ -149,7 +149,10 @@ internal class Guidance(
                 }
 
                 Moment.STOP -> {
-                    event.running?.let { listed -> (session.running - listed).forEach { release(session, it) } }
+                    event.running?.let { listed ->
+                        record.released += session.running - listed
+                        record.released.forEach { release(session, it) }
+                    }
                     if (heard && !event.held) {
                         blocked = stop(session, event, record, fresh)
                     }

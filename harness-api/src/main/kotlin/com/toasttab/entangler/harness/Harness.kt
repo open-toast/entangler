@@ -57,6 +57,7 @@ enum class Moment(
  * @param read absolute path of the file the tool reads
  * @param held whether the worker has already blocked this turn or subagent from ending once
  * @param running the subagents the harness reports as running in the background, or null if it omits that information
+ * @param listed all background tasks listed by the harness, each with its type, status and ID for the event log
  * @param proposed the file contents after a successful edit, predicted from the current contents, or null if the result can't
  *     be predicted before the call
  */
@@ -72,6 +73,7 @@ class Event(
     val read: Path?,
     val held: Boolean,
     val running: Set<String>?,
+    val listed: List<String>,
     val proposed: (current: String?) -> String?,
 )
 

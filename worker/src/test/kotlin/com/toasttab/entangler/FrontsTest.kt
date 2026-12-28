@@ -88,7 +88,9 @@ private class Stand(
     override val setup = Setup("", "", false, listOfNotNull(Hook(Moment.STOP, null, McpTool(1)).takeIf { calls }), null, "")
 
     override fun event(payload: JsonObject): Event? =
-        payload.str("session_id")?.let { Event(this, Moment.STOP, it, null, null, null, null, emptyList(), null, false, null) { null } }
+        payload.str("session_id")?.let {
+            Event(this, Moment.STOP, it, null, null, null, null, emptyList(), null, false, null, emptyList()) { null }
+        }
 
     override fun reply(event: Event, answer: Answer): String =
         answer.hold ?: NOTHING

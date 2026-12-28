@@ -128,6 +128,9 @@ class HookHarnessTest {
                 {"id":"c","type":"shell","status":"running"},{"id":"d","type":"subagent"}]"""
 
         assertThat(event("""{"event":"Stop","background_tasks":$tasks}""").running).containsExactly("a", "d")
+        assertThat(event("""{"event":"Stop","background_tasks":$tasks}""").listed)
+            .containsExactly("subagent:running:a", "subagent:completed:b", "shell:running:c", "subagent:null:d")
+            .inOrder()
         assertThat(event("""{"event":"Stop","background_tasks":[]}""").running).isEmpty()
         assertThat(event(STOP).running).isNull()
     }
