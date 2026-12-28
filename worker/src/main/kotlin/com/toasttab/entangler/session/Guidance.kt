@@ -6,6 +6,7 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.analyzer.api.COMPILER
 import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.harness.Answer
@@ -315,15 +316,49 @@ internal class Guidance(
         session.left = unresolved
         val holding = byState.filterValues { found -> found.values.any { it.isNotEmpty() } }.keys
         val waiting = edited.mapNotNull { state -> syncing(state)?.let { state to it } }
+        val unsaid = (edited - holding).mapNotNull { state -> unanalyzed(state)?.let { state to it } }
+        record.unanalyzed = unsaid.size
+        val untold = unsaid.filter { (state, _) -> state.unanalyzed !== state.current }
         return when {
             holding.isNotEmpty() ->
                 wording.remaining(holding.map { it.worktree.root.resolve(it.relPath) }, holding.map { it.worktree.root }.distinct(), event.cwd)
 
             waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
 
+            untold.isNotEmpty() -> unanalyzed(untold, event)
+
             else -> null
         }
     }
+
+    private fun unanalyzed(state: FileState): Unanalyzed? {
+        val current = state.current ?: return null
+        val failed =
+            current.analyses.mapNotNull { (analyzer, analysis) ->
+                analysis.getNow(null)?.verdict?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }?.let { analyzer to it }
+            }.filter { (analyzer, _) -> analyzer != DETEKT_TYPED || !unsynced(state, current) }
+        return failed.takeIf { it.isNotEmpty() }?.let { found -> Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty()) }
+    }
+
+    private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event): String {
+        untold.forEach { (state, _) -> state.unanalyzed = state.current }
+        val analyzers = untold.flatMap { it.second.analyzers }.distinct()
+        val table = wirings.of(untold.first().first.worktree).tasks
+        val tasks = table.common().filter { task -> table.covered[task].orEmpty().any { it in analyzers } }
+        return wording.unanalyzed(
+            untold.map { (state, _) ->
+                state.worktree.root.resolve(state.relPath)
+            },
+            untold.first().second.said,
+            tasks,
+            event.cwd
+        )
+    }
+
+    private class Unanalyzed(
+        val analyzers: List<String>,
+        val said: String
+    )
 
     fun left(id: String): List<Told> =
         sessions.get(id).left

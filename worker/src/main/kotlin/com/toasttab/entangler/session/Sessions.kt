@@ -118,6 +118,8 @@ internal class FileState(
     var current: Snapshot? = null
     var edited = false
 
+    var unanalyzed: Snapshot? = null
+
     var owner: String? = null
 
     val delivered = mutableSetOf<String>()

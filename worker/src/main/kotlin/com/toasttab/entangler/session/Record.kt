@@ -20,6 +20,7 @@ internal class Record {
     var later = 0
     var unresolved = -1
     var resolved = -1
+    var unanalyzed = 0
     var tasks: JsonObject? = null
 
     val analyzed: Boolean
@@ -54,6 +55,7 @@ internal class Record {
             if (unresolved >= 0) {
                 put("unresolved", unresolved)
                 put("resolved", resolved)
+                put("unanalyzed", unanalyzed)
             }
             tasks?.let { put("tasks", it) }
             put("analyses", buildJsonArray { analyses.forEach(::add) })
