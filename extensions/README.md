@@ -1,6 +1,6 @@
 # Extensions
 
-Jars placed here add analyzers and harnesses to this installation. The directory ships empty.
+Jars placed here add analyzers and harnesses to this installation.
 
 | What the jar registers in `META-INF/services` | Effect |
 |---|---|
