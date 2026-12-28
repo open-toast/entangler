@@ -126,10 +126,13 @@ private class CompilerPluginLoader(
 private const val BUNDLED = "org/jetbrains/kotlin/"
 private const val OPTION = "plugin:"
 
-private val UNUSED = setOf("kotlin.scripting")
+/**
+ * Loading Compose makes the compiler treat a composable function in source and its compiled copy on the classpath as separate
+ * candidates, making calls ambiguous.
+ */
+private val UNUSED = setOf("kotlin.scripting", "androidx.compose.compiler.plugins.kotlin")
 
 private val NEEDED_AGAINST =
     mapOf(
-        "org.jetbrains.kotlin.parcelize" to setOf("ABSTRACT_MEMBER_NOT_IMPLEMENTED", "ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED"),
-        "androidx.compose.compiler.plugins.kotlin" to emptySet()
+        "org.jetbrains.kotlin.parcelize" to setOf("ABSTRACT_MEMBER_NOT_IMPLEMENTED", "ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED")
     )
