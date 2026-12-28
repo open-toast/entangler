@@ -19,10 +19,8 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.child
-import com.toasttab.entangler.client.has
 import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
-import com.toasttab.entangler.client.texts
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -151,11 +149,11 @@ class ProjectRunTest {
         assertThat(graded.number("tests_before")).isEqualTo(1.0)
         assertThat(graded.number("tests_after")).isEqualTo(2.0)
         assertThat(graded.number("files_changed")).isEqualTo(2.0)
-        assertThat(graded.has("passes")).isFalse()
+        assertThat(grade.passes).isFalse()
         assertThat(graded.child("checks").keys).containsExactly("unit_tests", "lint", "callers_compile").inOrder()
         assertThat(graded.child("checks").child("unit_tests")).isEqualTo(json("""{"passes": true, "seconds": 7.1, "failed": [], "note": ""}"""))
         assertThat(graded.child("checks").child("lint").need("note")).hasLength(1500)
-        assertThat(graded.child("checks").child("lint").texts("failed")).containsExactly(":m:lint")
+        assertThat(grade.checks.getValue("lint").failed).containsExactly(":m:lint")
         assertThat(machine.timed).containsExactly(
             listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:test", ":n:test"),
             listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:lint", ":n:lint"),
@@ -257,7 +255,7 @@ class ProjectRunTest {
             }
         ).containsExactly("FAILS lint,shape", "FAILS lint,shape", "").inOrder()
         assertThat(records(project.results).map { it.need("arm") }).containsExactly("off", "on").inOrder()
-        assertThat(records(project.results).map { it.has("deferred") || it.has("passes") }.toSet()).containsExactly(false)
+        assertThat(rows<ResultRow>(project.results).map { it.deferred == true || it.passes == true }.toSet()).containsExactly(false)
         assertThat(records(project.results).first()["entangler"].toString()).isEqualTo("null")
         assertThat(records(project.results).first().child("checks").keys).containsExactly("unit_tests", "lint")
     }

@@ -69,23 +69,4 @@ class JsonTest {
         assertThat(EVENT.child("told")).isEmpty()
         assertThat(EVENT.child("absent")).isEmpty()
     }
-
-    @Test
-    fun `items returns array elements or an empty list for non-arrays`() {
-        assertThat(EVENT.items("told")).hasSize(2)
-        assertThat(EVENT.items("tasks")).isEmpty()
-        assertThat(EVENT.items("absent")).isEmpty()
-    }
-
-    @Test
-    fun `extracts only strings from an array`() {
-        assertThat(EVENT.child("tasks").texts("asked")).containsExactly("detekt", "lint").inOrder()
-        assertThat(EVENT.texts("absent")).isEmpty()
-    }
-
-    @Test
-    fun `has rejects null, false, zero and empty values`() {
-        assertThat(listOf("event", "tasks", "told", "count").filterNot { EVENT.has(it) }).isEmpty()
-        assertThat(listOf("blocked", "took", "note", "empty", "none", "bare", "absent").filter { EVENT.has(it) }).isEmpty()
-    }
 }
