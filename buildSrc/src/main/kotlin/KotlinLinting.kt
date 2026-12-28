@@ -58,5 +58,10 @@ private val EDITOR_CONFIG_OVERRIDE =
         "ktlint_standard_trailing-comma-on-declaration-site" to "disabled",
         "ktlint_standard_discouraged-comment-location" to "disabled",
         "ij_kotlin_packages_to_use_import_on_demand" to "",
-        "ktlint_standard_no-unused-imports" to "enabled"
+        "ktlint_standard_no-unused-imports" to "enabled",
+        "ktlint_standard_multiline-expression-wrapping" to "enabled",
+        "ktlint_standard_argument-list-wrapping" to "enabled",
+        "ktlint_standard_binary-expression-wrapping" to "enabled",
+        "ktlint_standard_condition-wrapping" to "enabled",
+        "ktlint_standard_function-literal" to "enabled"
     )
