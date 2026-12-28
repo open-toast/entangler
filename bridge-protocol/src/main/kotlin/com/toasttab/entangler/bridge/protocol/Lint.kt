@@ -56,10 +56,13 @@ class LintSource(
  * @property reused whether an earlier run built the compiler environment
  * @property mergedManifest whether a check read the module's merged manifest
  * @property gathered issues whose checks collected results for evaluation across the application's files
+ * @property leftOut error-level issues skipped because their checks enumerate the module's files and this run includes only one
+ *     file
  */
 class LintReply(
     val exit: Int,
     val reused: Boolean,
     val mergedManifest: Boolean,
     val gathered: List<String>,
+    val leftOut: List<String>,
 )

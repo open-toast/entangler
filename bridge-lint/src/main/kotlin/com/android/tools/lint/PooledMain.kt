@@ -1,6 +1,7 @@
 package com.android.tools.lint
 
 import com.android.tools.lint.client.api.LintDriver
+import com.android.tools.lint.client.api.LintListener
 import com.android.tools.lint.client.api.LintRequest
 import com.android.tools.lint.client.api.UastParser
 import com.android.tools.lint.detector.api.Issue
@@ -11,6 +12,7 @@ import com.android.tools.lint.detector.api.Scope
 import com.toasttab.entangler.bridge.Leftovers
 import com.toasttab.entangler.bridge.RebuiltJars
 import com.toasttab.entangler.bridge.kotlinFile
+import com.toasttab.entangler.bridge.lint.DirectoryReaders
 import com.toasttab.entangler.bridge.lint.InMemoryClasses
 import com.toasttab.entangler.bridge.lint.InMemoryResolution
 import com.toasttab.entangler.bridge.lint.Seat
@@ -82,6 +84,13 @@ class PooledMain(
     /** The IDs of issues whose checks collected partial results for analysis across files. */
     val gathered: MutableSet<String> = mutableSetOf()
 
+    /**
+     * IDs of issues that would fail the build but were skipped because their checks list the module's files and the project contains only
+     * the file under analysis.
+     */
+    var leftOut: List<String> = emptyList()
+        private set
+
     private val canonical = file.canonicalFile
     private var pooled = false
     private var pin: Any? = null
@@ -149,6 +158,15 @@ class PooledMain(
         }
 
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
+            driver?.addLintListener { running, type, _, _ ->
+                if (type == LintListener.EventType.STARTING) {
+                    val configuration = knownProjects.firstOrNull()?.getConfiguration(running)
+                    val checked = running.registry.issues.filter { it.implementation.isAdequate(running.scope) && it.id !in flags.suppressedIds }
+                    val listing = DirectoryReaders.among(checked)
+                    leftOut = listing.filter { configuration?.getSeverity(it)?.isError == true }.map { it.id }.sorted()
+                    flags.suppressedIds += listing.map { it.id }
+                }
+            }
             if (!file.name.endsWith(KOTLIN)) {
                 served = true
             }

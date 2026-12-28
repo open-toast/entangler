@@ -14,6 +14,8 @@ dependencies {
     lintRuntime(libs.android.lint.cli)
 
     compileOnly(files(lintRuntime))
+
+    testImplementation(files(lintRuntime))
 }
 
 sharedSources("bridge-shared")
