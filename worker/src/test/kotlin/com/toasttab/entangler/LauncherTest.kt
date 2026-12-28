@@ -36,7 +36,10 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 
+private const val PING = """{"jsonrpc":"2.0","id":1,"method":"ping"}"""
+private const val PONG = """{"jsonrpc":"2.0","id":1,"result":{}}"""
 private const val STOP = """{"hook_event_name":"Stop","session_id":"s"}"""
 private const val BLOCK = """{"decision":"block","reason":"r"}"""
 private const val SAID = "said\n"
@@ -85,6 +88,15 @@ class LauncherTest {
             onError = { _, failure -> throw failure },
         )
 
+    private val replaced =
+        Fronts(
+            harnesses = listOf(ClaudeCode(), Codex()),
+            hook = { Answer(hold = "r") },
+            admin = { "another\n" },
+            check = { _, _ -> "" },
+            onError = { _, failure -> throw failure },
+        )
+
     private var leaving: ServerSocketChannel? = null
 
     private val uid = ProcessBuilder("id", "-u").start().inputStream.readAllBytes().toString(Charsets.UTF_8).trim()
@@ -97,6 +109,7 @@ class LauncherTest {
     @AfterEach
     fun remove() {
         worker.close()
+        replaced.close()
         leaving?.close()
         listOf(home, elsewhere).forEach { it.toFile().deleteRecursively() }
     }
@@ -193,6 +206,30 @@ class LauncherTest {
         run(STOP, "hook", "codex", "PROJECT;echo", environment = mapOf("PROJECT" to "/a b/repo"))
 
         assertThat(events.map { it.cwd }).containsExactly(Path.of("/a b/repo"), elsewhere, elsewhere).inOrder()
+    }
+
+    @Test
+    fun `the MCP connection survives worker replacement and ends when the harness closes it`() {
+        listen()
+        val builder = ProcessBuilder(launcher.toString(), "mcp").directory(elsewhere.toFile())
+        builder.environment().keys.removeIf { it.startsWith("ENTANGLER_") || it.startsWith("XDG_") }
+        builder.environment() += mapOf("HOME" to user.toString(), "XDG_RUNTIME_DIR" to runtime.toString())
+        val bridge = builder.start()
+        val replies = bridge.inputStream.bufferedReader()
+
+        bridge.outputStream.write("$PING\n".toByteArray())
+        bridge.outputStream.flush()
+        val first = replies.readLine()
+        worker.close()
+        socket.deleteIfExists()
+        replaced.listenUnix(socket)
+        bridge.outputStream.write("$PING\n".toByteArray())
+        bridge.outputStream.flush()
+        val second = replies.readLine()
+        bridge.outputStream.close()
+
+        assertThat(listOf(first, second)).containsExactly(PONG, PONG)
+        assertThat(bridge.waitFor()).isEqualTo(0)
     }
 
     @Test

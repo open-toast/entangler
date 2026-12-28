@@ -255,8 +255,30 @@ case "${1:-}" in
         printf 'port %s\nlogs %s\ncache %s\nruntime %s\nconfig %s\nsocket %s\n' "$port" "$logs" "$cache" "$runtime" "$config" "$socket"
         ;;
     mcp)
+        # The harness keeps one connection for its whole session. A connection that ends with the same worker still there was
+        # closed by the harness. Otherwise the worker was replaced, and what the harness sends next goes to the next one.
         running || start_worker >/dev/null 2>&1
-        exec nc -U "$socket"
+        trap 'kill "$bridge" 2>/dev/null; exit 0' TERM INT HUP
+        exec 3<&0
+        while :; do
+            served=$(printf 'CMD ping\n' | send) || served=
+            if [ -n "$served" ]; then
+                nc -U "$socket" <&3 2>/dev/null &
+            else
+                IFS= read -r request <&3 || exit 0
+                start_worker >/dev/null 2>&1
+                served=$(printf 'CMD ping\n' | send) || served=
+                { printf '%s\n' "$request"; cat <&3; } | nc -U "$socket" 2>/dev/null &
+            fi
+            bridge=$!
+            wait "$bridge"
+            [ -n "$served" ] && [ "$(printf 'CMD ping\n' | send)" = "$served" ] && exit 0
+            tries=0
+            while [ "$tries" -lt 300 ] && ! running; do
+                tries=$((tries + 1))
+                sleep 0.1
+            done
+        done
         ;;
     build)
         if [ -z "$source" ]; then

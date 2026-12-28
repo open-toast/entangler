@@ -4,7 +4,7 @@
 
 A command whose worker goes away before it has answered prints nothing on standard output, says so in one line on standard error and exits with 1. An unfinished answer is not printed.
 
-Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0.
+Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0. `bin/entangle-mcp` keeps one connection for a harness's whole session: when the worker is replaced under it, as by `update`, it connects to the next one, and the request that was under way is the only one lost.
 
 | Command | What it does |
 |---|---|
