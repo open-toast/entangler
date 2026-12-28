@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.lint.LintStandIn
 import com.toasttab.entangler.session.Told
 import com.toasttab.entangler.session.Wording
@@ -90,6 +91,26 @@ class WordingTest {
             "entangler: static analysis could not be completed here for /work/app/A.kt. When that is not an error in the change, " +
                 "the classes it names have not been built here, and what the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
+        )
+    }
+
+    @Test
+    fun `lists files that use classes no worktree built with their source sets and build tasks`() {
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+        val fixtures = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "")
+        val tests = Unbuilt("tools", "unit tests", emptyList(), ":compileTestKotlin", "tools")
+        val unnamed = Unbuilt("", "classes", emptyList(), null, "")
+
+        assertThat(wording.unbuilt(files, listOf(fixtures, tests), Path.of("/work"))).isEqualTo(
+            "entangler: app/A.kt app/B.kt use classes that no worktree of this repository has built: the debug test fixtures of lib, " +
+                "the unit tests of tools. The analyzers that resolve types cannot check them until those are built, and the unresolved " +
+                "references are not errors in your change. These Gradle tasks build them: :lib:compileDebugTestFixturesKotlin, " +
+                ":compileTestKotlin in the build at tools\n"
+        )
+        assertThat(wording.unbuilt(files.take(1), listOf(unnamed), null)).isEqualTo(
+            "entangler: /work/app/A.kt uses classes that no worktree of this repository has built: the classes of the root project. " +
+                "The analyzers that resolve types cannot check it until those are built, and the unresolved references are not errors " +
+                "in your change. Compile them with Gradle first.\n"
         )
     }
 

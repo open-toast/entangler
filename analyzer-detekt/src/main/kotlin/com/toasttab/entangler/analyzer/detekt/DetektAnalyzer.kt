@@ -67,6 +67,7 @@ internal class DetektAnalyzer(
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
+        val unbuilt: List<Unbuilt>,
     )
 
     private class Lacking(
@@ -144,6 +145,7 @@ internal class DetektAnalyzer(
                 task.jvmTarget,
                 compiler,
                 setup,
+                lacking.unbuilt,
             )
         val others =
             if (classpath == null || generating == null) {
@@ -309,9 +311,30 @@ internal class DetektAnalyzer(
         if (classpath != null && moved(target, classpath, whole)) {
             return REBUILDING
         }
+        val said = "${reply.errors.size} compiler errors, first at $shown"
+        val lacked = lacked(inputs, reply.errors.map { it.message })
+        if (lacked.isNotEmpty()) {
+            val missing = lacked.joinToString(", ") { set -> set.named + set.builder?.let { " ($it builds them)" }.orEmpty() }
+            return Verdict(Outcome.DEGRADED, findings, "not built here: $missing. $said", !reply.reused, unbuilt = lacked)
+        }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
-        return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
+        return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told)
+    }
+
+    private fun lacked(inputs: Inputs, errors: List<String>): List<Unbuilt> {
+        val unresolved = errors.mapNotNullTo(mutableSetOf()) { UNRESOLVED.find(it)?.groupValues?.get(1) }
+        val sets = inputs.classpath?.unbuilt.orEmpty()
+        if (unresolved.isEmpty() || sets.isEmpty()) {
+            return emptyList()
+        }
+        val target = inputs.target
+        val own = target.checkout.root.resolve(target.relPath)
+        val names = { file: Path -> host.files.names(file, ::topLevelNames) }
+        return sets.filter { set ->
+            filed(target.content, set.sources, unresolved) ||
+                (set in inputs.unbuilt && named(own, target.content, set.sources, names).any { names(it).any(unresolved::contains) })
+        }
     }
 
     private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean =
@@ -363,6 +386,7 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
     now != planned || (whole && !wholeNow)
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
+private val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24

@@ -49,9 +49,22 @@ internal fun wholeOf(sources: List<Path>, room: Int): List<Path>? {
     return files.sorted().takeIf { it.isNotEmpty() && it.size <= room && it.all { file -> file.toString().endsWith(KOTLIN) } }
 }
 
+internal fun filed(content: String, sources: List<Path>, names: Set<String>): Boolean {
+    val own = PACKAGE.find(content)?.groupValues?.get(1)?.split('.').orEmpty()
+    val beside = names.map { own + it }
+    val imported =
+        IMPORT.findAll(content).map { it.groupValues[1].split('.') }.flatMap { segments ->
+            (segments.size downTo 1).map { segments.take(it) }.filter { path -> path.any(names::contains) }
+        }
+    return (beside + imported).any { path ->
+        sources.any { directory -> COMPILED.any { directory.resolve(path.joinToString("/") + it).isRegularFile() } }
+    }
+}
+
 private fun built(name: String, outputs: List<Path>): Boolean =
     outputs.any { it.resolve("$name.class").exists() || it.resolve("${name}Kt.class").exists() }
 
 private const val JAVA = ".java"
 private val COMPILED = listOf(KOTLIN, JAVA)
+private val PACKAGE = Regex("""(?m)^package\s+([\w.]+)""")
 private val IMPORT = Regex("""(?m)^import\s+([\w.]+)""")

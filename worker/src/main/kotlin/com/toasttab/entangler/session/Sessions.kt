@@ -22,6 +22,7 @@ import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.Survey
@@ -138,6 +139,8 @@ internal class FileState(
     var edited = false
 
     var unanalyzed: Snapshot? = null
+
+    var lacking: List<Unbuilt> = emptyList()
 
     var owner: String? = null
 

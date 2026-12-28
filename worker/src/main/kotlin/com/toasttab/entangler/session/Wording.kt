@@ -17,6 +17,7 @@ package com.toasttab.entangler.session
 
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.workspace.Wirings
 import java.nio.file.Path
 
@@ -99,6 +100,24 @@ internal class Wording(
         val run = if (tasks.isEmpty()) "Their Gradle tasks check it." else "These Gradle tasks check it: ${tasks.joinToString(", ")}."
         return "entangler: static analysis could not be completed here for $named$reason. When that is not an error in the " +
             "change, the classes it names have not been built here, and what the analyzers would find is not known. $run\n"
+    }
+
+    fun unbuilt(files: List<Path>, unbuilt: List<Unbuilt>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) } + if (more > 0) " and $more more" else ""
+        val tasks = unbuilt.mapNotNull { it.builder }.distinct()
+        val build =
+            when (tasks.size) {
+                0 -> "Compile them with Gradle first."
+                1 -> "This Gradle task builds them: ${tasks.single()}"
+                else -> "These Gradle tasks build them: ${tasks.joinToString(", ")}"
+            }
+        return "entangler: $named ${if (files.size == 1) "uses" else "use"} classes that no worktree of this repository has built: " +
+            "${unbuilt.joinToString(", ") {
+                it.named
+            }}. The analyzers that resolve types cannot check ${if (files.size == 1) "it" else "them"} " +
+            "until those are built, and the unresolved references are not errors in your change. $build\n"
     }
 
     fun unconfigured(said: String): String =

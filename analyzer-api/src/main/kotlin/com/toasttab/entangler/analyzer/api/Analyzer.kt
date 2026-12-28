@@ -168,6 +168,7 @@ interface AnalyzerProvider {
  *     would also report
  * @property unsettled whether inputs other than the file content changed during analysis, for example while a build rewrote a
  *     module's classes. Retrying once the inputs stop changing may give a complete result.
+ * @property unbuilt source sets that declare names the compiler couldn't resolve and whose classes haven't been built
  */
 class Verdict(
     val outcome: Outcome,
@@ -176,6 +177,7 @@ class Verdict(
     val cold: Boolean = false,
     val errors: List<Finding> = emptyList(),
     val unsettled: Boolean = false,
+    val unbuilt: List<Unbuilt> = emptyList(),
 )
 
 /** The maximum number of characters to keep in a run's failure note. */

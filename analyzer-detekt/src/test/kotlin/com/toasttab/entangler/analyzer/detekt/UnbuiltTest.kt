@@ -65,6 +65,22 @@ class UnbuiltTest {
     }
 
     @Test
+    fun `matches names to files in the current package or along imports but excludes member names`() {
+        val fixtures = root.resolve("src/testFixtures/java")
+        file(fixtures, "app/Built.java")
+        file(fixtures, "app/Helpers.kt")
+        file(fixtures, "app/list/Base.java")
+        file(fixtures, "app/other/Elsewhere.kt")
+
+        assertThat(filed(CONTENT, listOf(fixtures), setOf("Built"))).isTrue()
+        assertThat(filed(CONTENT, listOf(fixtures), setOf("Base"))).isTrue()
+        assertThat(filed(CONTENT, listOf(fixtures), setOf("other"))).isTrue()
+        assertThat(filed(CONTENT, listOf(fixtures), setOf("make"))).isFalse()
+        assertThat(filed(CONTENT, listOf(fixtures), setOf("UUID", "Absent"))).isFalse()
+        assertThat(filed(CONTENT, listOf(main), setOf("Built"))).isFalse()
+    }
+
+    @Test
     fun `finds imported and neighboring sources when the build has no classes for them`() {
         file(tests, "app/Helpers.kt")
         file(main, "app/other/Elsewhere.kt")

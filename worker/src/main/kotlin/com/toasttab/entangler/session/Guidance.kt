@@ -174,6 +174,7 @@ internal class Guidance(
                     advice,
                     unconfigured(session, actor),
                     if (heard && event.moment in DURING) awaiting(session, actor, event) else null,
+                    if (heard && event.moment in DURING) unbuilt(session, actor, event) else null,
                     wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }
                 )
             return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() })
@@ -229,6 +230,26 @@ internal class Guidance(
         val told = session.awaiting
         session.awaiting = waiting.isNotEmpty()
         return if (told || waiting.isEmpty()) null else awaiting(waiting, event, finishing = false)
+    }
+
+    private fun unbuilt(session: Session, actor: String?, event: Event): String? {
+        val lacking =
+            mine(session, actor).mapNotNull { state ->
+                val current = state.current ?: return@mapNotNull null
+                val unsynced = unsynced(state, current)
+                val analyses = current.analyses.filterKeys { !unsynced || !resolves(it) }.values
+                val unbuilt = analyses.mapNotNull { it.getNow(null)?.verdict }.flatMap { it.unbuilt }.distinct()
+                val told = state.lacking
+                if (unbuilt.isNotEmpty() || analyses.all { it.isDone }) {
+                    state.lacking = unbuilt
+                }
+                state.takeIf { unbuilt.isNotEmpty() && unbuilt != told }
+            }
+        if (lacking.isEmpty()) {
+            return null
+        }
+        lacking.forEach { it.unanalyzed = it.current }
+        return wording.unbuilt(lacking.map { it.worktree.root.resolve(it.relPath) }, lacking.flatMap { it.lacking }.distinct(), event.cwd)
     }
 
     private fun awaiting(waiting: List<Pair<FileState, Wirings.Syncing>>, event: Event, finishing: Boolean): String {
