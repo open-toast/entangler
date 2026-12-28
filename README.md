@@ -12,6 +12,8 @@ Status: beta. Works on modern library versions but depends on their internals.
 
 Requires macOS or Linux, and JDK 27. On Linux, JDK 27 must be `java` on the path, `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and a UTF-8 locale is needed for paths that are not ASCII.
 
+Clone this repository, then from its root:
+
 ```sh
 bin/entangle install
 ```
