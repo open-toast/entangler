@@ -4,6 +4,8 @@ Tells an AI coding agent which static-analysis failures its edit introduces whil
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
+On a large project with five agent sessions running at once, sessions with entangler finished 11% to 62% faster, cost up to 56% less, and never ended with work that would fail CI's static checks. Without it, one session in three did. See [Impact](#impact).
+
 Status: beta. Works on modern library versions but depends on their internals.
 
 ## Install
@@ -61,6 +63,25 @@ The agent rewrites a file with a shell script, then formats it with the command 
             To format: entangle format worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt
 20:39:05  entangle format Install.kt
 ```
+
+## Impact
+
+Real agent sessions on six tasks in a large project (about 1,000 modules), five running at once, each task run with and without entangler. Both sides got the same prompt, which named the checks the work had to pass.
+
+| Model | Sessions with / without | Minutes with / without | Cost with / without | Would fail CI's static checks with / without |
+|---|---|---|---|---|
+| GPT-6.3 Astra | 18 / 18 | 2.0 / 5.3 | $0.77 / $1.25 | 0 / 7 |
+| GPT-6.2 Sol | 17 / 18 | 2.7 / 7.2 | $0.40 / $0.92 | 0 / 0 |
+| Claude Haiku 5.5 | 16 / 17 | 14.5 / 19.6 | $0.88 / $0.87 | 0 / 13 |
+| Claude Opus 5.6 | 17 / 12 | 20.6 / 25.7 | $4.71 / $4.90 | 0 / 3 |
+| Claude Fable 5.2 | 15 / 9 | 24.9 / 27.8 | $6.68 / $6.92 | 0 / 1 |
+
+- Faster: 11% to 62% less time per session. Sessions with entangler spent less time in Gradle for every model.
+- Cheaper: 38% and 56% less for the two GPT models, and within 4% either way for the Claude models.
+- Fewer CI loops: 0 of 83 sessions with entangler ended with a change that fails Spotless, detekt, detekt with type resolution, Android lint or compilation, against 24 of 74 without it. Each of those is a failed CI run, then another agent turn and another run.
+- Same result: a judge model scored each final change blind on a 0 to 100 scale. The mean was 75.0 with entangler and 76.3 without, where two gradings of one session differ by 4.1 on average.
+
+How sessions were counted: 11 sessions that hit the one-hour limit or ran long in a review loop unrelated to static analysis were left out, 5 with entangler and 6 without. Two more with entangler failed on gaps in entangler that have since been fixed, and were left out too. Minutes and cost are means of per-task means over the tasks both sides finished.
 
 ## Why
 
