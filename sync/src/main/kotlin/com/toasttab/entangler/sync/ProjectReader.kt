@@ -88,7 +88,8 @@ class ProjectReader(
                 "offers" to offers(compilation.usual),
                 "classes" to classes(),
                 "tasks" to graph.tasks,
-                "umbrellas" to graph.umbrellas
+                "umbrellas" to graph.umbrellas,
+                "compiles" to types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted()
             )
         val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
         return Model(JsonOutput.toJson(reported), shared)
@@ -171,3 +172,5 @@ private val READERS: List<SectionReader> =
 /** Returns the SHA-256 hash of [bytes] in hexadecimal. */
 fun sha256(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+private val COMPILERS = listOf("Kotlin", "JavaWithJavac", "Java")

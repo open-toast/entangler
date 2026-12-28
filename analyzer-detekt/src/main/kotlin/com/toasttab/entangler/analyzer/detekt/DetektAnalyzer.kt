@@ -30,6 +30,7 @@ import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.ToolPool
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.named
@@ -66,6 +67,11 @@ internal class DetektAnalyzer(
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
+    )
+
+    private class Lacking(
+        val beside: List<Path>,
+        val unbuilt: List<Unbuilt>
     )
 
     private class Variant(
@@ -118,7 +124,10 @@ internal class DetektAnalyzer(
         val setup = sha256("$rest|${classpath?.identity}")
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
-        val beside = (behind.take(MAX_BESIDE) + named).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
+        val own = checkout.root.resolve(target.relPath)
+        val lacking = classpath?.let { lacking(target, it, MAX_BESIDE - named.size) } ?: Lacking(emptyList(), emptyList())
+        val whole = (lacking.beside + classpath?.stale.orEmpty()).filter { it != own }.mapNotNull { source(checkout.root, it) }
+        val beside = (named + whole + behind.take(MAX_BESIDE)).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
         val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
         val inputs =
             Inputs(
@@ -209,7 +218,26 @@ internal class DetektAnalyzer(
         return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
             .distinct()
             .take(MAX_BESIDE + 1)
-            .mapNotNull { file -> host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
+            .mapNotNull { source(root, it) }
+    }
+
+    private fun source(root: Path, file: Path): DetektSource? =
+        host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) }
+
+    private fun lacking(target: Target, classpath: ModuleClasspath, room: Int): Lacking {
+        val own = target.checkout.root.resolve(target.relPath)
+        val names = { file: Path -> host.files.names(file, ::topLevelNames) }
+        val beside = mutableListOf<Path>()
+        val left =
+            classpath.unbuilt.filter { set ->
+                if (named(own, target.content, set.sources, names).isEmpty()) {
+                    return@filter true
+                }
+                val files = wholeOf(set.sources, room - beside.size) ?: return@filter true
+                beside += files
+                false
+            }
+        return Lacking(beside, left)
     }
 
     private fun named(target: Target, classpath: ModuleClasspath): List<DetektSource> {

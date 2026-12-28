@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
@@ -37,7 +38,7 @@ import kotlin.io.path.writeText
 private const val MODEL =
     """{
   "projects": [
-    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "compile": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
+    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "compiles": ["compileDebugKotlin", "compileDebugTestFixturesKotlin", "compileDebugUnitTestKotlin"], "compile": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
      "compile": {"models": ["lib/build/model/debug"]}},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]},
@@ -46,6 +47,7 @@ private const val MODEL =
 }"""
 
 private const val COMPILED = 1_700_000_000_000L
+private const val FIXTURES = ":@@:app::debug::testFixtures"
 
 private class Checkout(
     libraries: String = ""
@@ -89,6 +91,7 @@ private class Checkout(
         roots: String = ":@@:lib::debug,:@@:plain::debug,external",
         type: String = "LIBRARY",
         more: String = "",
+        libraries: String = "",
     ) {
         val model = root.resolve("$module/build/model/$name").createDirectories()
         model.resolve("module.xml").writeText("""<lint-module type="$type" bootClassPath="" compileTarget="android-36"/>""")
@@ -103,6 +106,7 @@ private class Checkout(
               <library name="ships none" folder="${root.resolve("external/plain")}" lintJar="lint.jar"/>
               <library name="annotated" folder="${root.resolve("external/annotated")}" externalAnnotations="annotations.zip"/>
               <library name="bare" folder="${root.resolve("external/bare")}" externalAnnotations="annotations.zip"/>
+              $libraries
             </libraries>"""
         )
         model.resolve("$of.xml").writeText("""<variant package="app" minSdkVersion="26" targetSdkVersion="36" $more>$variant</variant>""")
@@ -114,6 +118,27 @@ private class Checkout(
             it.writeText("")
             Files.setLastModifiedTime(it, FileTime.fromMillis(modified))
         }
+
+    fun tested(vararg libraries: String) {
+        model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/></testSourceProviders><artifact type="UNIT_TEST"/>""",
+            roots = libraries.joinToString(","),
+            libraries = libraries.joinToString("") { """<library name="$it" jars="${root.resolve("gone/$it.jar")}"/>""" },
+        )
+        model(
+            "debugTestFixtures",
+            """<testFixturesSourceProviders><sourceProvider javaDirectories="src/testFixtures/kotlin" testFixture="true"/></testFixturesSourceProviders>
+               <artifact classOutputs="build/out/debugTestFixtures/classes" type="TEST_FIXTURES"/>""",
+        )
+    }
+
+    fun other(): Path {
+        val other = Files.createTempDirectory("module-models-other").toRealPath()
+        other.resolve(".git").createDirectories()
+        root.resolve(".git/worktrees/other").createDirectories().resolve("gitdir").writeText("$other/.git\n")
+        return other
+    }
 
     fun find(sources: String): ModuleClasspath? =
         models.find(worktree, "app", sources)
@@ -182,6 +207,88 @@ class ModuleModelsTest {
 
         assertThat(checkout.entries()).contains("extra/build/classesTestFixtures")
         assertThat(checkout.entries().none { it.startsWith("plain/build/classesTestFixtures") }).isTrue()
+    }
+
+    @Test
+    fun `uses local fixture classes and newer sources when the test fixture jar is missing`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES)
+        val classes = checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED).parent
+        Files.setLastModifiedTime(classes, FileTime.fromMillis(COMPILED))
+        checkout.file("app/src/testFixtures/kotlin/Old.kt", COMPILED - 1_000)
+        val written = checkout.file("app/src/testFixtures/kotlin/New.kt", COMPILED + 1_000)
+
+        val test = checkout.find("src/test")!!
+
+        assertThat(test.entries).contains(classes)
+        assertThat(test.stale).containsExactly(written)
+        assertThat(test.unbuilt.map { it.classes }).containsExactly("debug unit tests")
+    }
+
+    @Test
+    fun `uses another worktree's fixture build and differing sources when fixtures are unbuilt locally`() {
+        val checkout = Checkout()
+        val other = checkout.other()
+        checkout.tested(FIXTURES)
+        val classes = other.resolve("app/build/out/debugTestFixtures/classes").createDirectories()
+        classes.resolve("Fixture.class").writeText("")
+        Files.setLastModifiedTime(classes, FileTime.fromMillis(COMPILED))
+        checkout.file("app/src/testFixtures/kotlin/Same.kt", COMPILED + 1_000)
+        other.resolve("app/src/testFixtures/kotlin").createDirectories().resolve("Same.kt").writeText("")
+        val changed = checkout.file("app/src/testFixtures/kotlin/Changed.kt", COMPILED + 1_000)
+        other.resolve("app/src/testFixtures/kotlin/Changed.kt").writeText("class Changed")
+        val added = checkout.file("app/src/testFixtures/kotlin/Added.kt", COMPILED + 1_000)
+
+        val test = checkout.find("src/test")!!
+
+        assertThat(test.entries).contains(classes)
+        assertThat(test.stale).containsExactly(added, changed).inOrder()
+
+        Files.setLastModifiedTime(changed, FileTime.fromMillis(COMPILED + 5_000))
+        assertThat(checkout.find("src/test")!!.identity).isNotEqualTo(test.identity)
+    }
+
+    @Test
+    fun `uses another variant's test fixtures only if neither variant has its own source directory`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES)
+        val release = checkout.file("app/build/out/releaseTestFixtures/classes/Fixture.class", COMPILED).parent
+
+        assertThat(checkout.find("src/test")!!.entries).contains(release)
+
+        checkout.root.resolve("app/src/testFixturesDebug/kotlin").createDirectories()
+        val apart = checkout.find("src/test")!!
+
+        assertThat(apart.entries).doesNotContain(release)
+        assertThat(apart.unbuilt.map { it.classes }).contains("debug test fixtures")
+    }
+
+    @Test
+    fun `reports sources and the synced compile task for test fixtures no worktree has built`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES, ":@@:plain::testFixtures")
+        val sources = checkout.root.resolve("app/src/testFixtures/kotlin").createDirectories()
+
+        val unbuilt = checkout.find("src/test")!!.unbuilt
+
+        assertThat(unbuilt).containsExactly(
+            Unbuilt("app", "debug unit tests", emptyList(), ":app:compileDebugUnitTestKotlin", ""),
+            Unbuilt("app", "debug test fixtures", listOf(sources), ":app:compileDebugTestFixturesKotlin", ""),
+            Unbuilt("plain", "test fixtures", emptyList(), null, "")
+        )
+    }
+
+    @Test
+    fun `uses the project's available jar or reports it unbuilt when the expected jar is missing`() {
+        val checkout = Checkout()
+        checkout.tested(":@@:extra::debug", ":@@:absent::debug", ":@@:app::debug")
+
+        val test = checkout.find("src/test")!!
+
+        assertThat(test.entries).contains(checkout.root.resolve("extra/build/libs/extra.jar"))
+        assertThat(test.uses).containsAtLeast("extra", "absent")
+        assertThat(test.uses).doesNotContain("app")
+        assertThat(test.unbuilt.map { it.module to it.classes }).containsExactly("app" to "debug unit tests", "absent" to "debug classes")
     }
 
     @Test

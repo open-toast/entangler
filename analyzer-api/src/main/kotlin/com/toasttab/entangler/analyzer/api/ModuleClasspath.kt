@@ -88,6 +88,54 @@ class TestFolders(
     }
 }
 
+/**
+ * A source set missing from the classpath because no worktree in the repository has built its classes for a compatible
+ * variant.
+ *
+ * @property module the directory of the module containing the source set
+ * @property classes the build's name for the classes, such as `debug test fixtures`
+ * @property sources the source directories in this set that exist on disk
+ * @property task the path of the Gradle task that compiles the source set, or null if sync found none
+ * @property build the root directory of the Gradle build containing the task, relative to the checkout, or an empty string
+ *     for the checkout's own build
+ */
+data class Unbuilt(
+    val module: String,
+    val classes: String,
+    val sources: List<Path>,
+    val task: String?,
+    val build: String,
+) {
+    /** The source set name formatted for use in a sentence. */
+    val named: String = "the $classes of ${module.ifEmpty { "the root project" }}"
+
+    /**
+     * The compile task formatted for use in a sentence, or null if unknown. Includes the build directory for tasks outside the checkout's
+     * own build.
+     */
+    val builder: String? = task?.let { if (build.isEmpty()) it else "$it in the build at $build" }
+}
+
+/**
+ * The module's compile classpath, read from the lint model the Android Gradle plugin writes during a build.
+ *
+ * @property entries dependency classes and the module's own compiled classes, in classpath order
+ * @property friends the module's compiled classes whose internal declarations these sources can access
+ * @property stamp a value that changes when the lint model changes or a module from this repository on the classpath is rebuilt
+ * @property sources the module's source directories whose declarations these sources can access
+ * @property compiled the last compilation time of the module's own classes in epoch milliseconds, or 0 if they've never been
+ *     compiled
+ * @property uses the directories of other modules in the same build on the classpath
+ * @property checks lint checks bundled with libraries on the classpath, which lint runs alongside the build's own checks
+ * @property modeled whether a lint model covers these sources. Otherwise, the classpath combines the main sources' classpath
+ *     with the entries sync found for this source set
+ * @property variant the build's name for the variant these sources compile for
+ * @property library whether the build treats the module as a library rather than an application or a module built into one
+ * @property facts other inputs the Gradle lint task passes to lint for these sources, as recorded in the lint model
+ * @property unbuilt source sets these sources compile against whose classes are missing from [entries]
+ * @property stale Kotlin files newer than their classes in [entries] from another variant or worktree. For classes built in
+ *     another worktree, only files that differ from that worktree's copy qualify
+ */
 data class ModuleClasspath(
     val module: String,
     val test: Boolean,
@@ -108,6 +156,8 @@ data class ModuleClasspath(
     val variant: String,
     val library: Boolean,
     val facts: SourceFacts,
+    val unbuilt: List<Unbuilt>,
+    val stale: List<Path>,
 ) {
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))

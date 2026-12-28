@@ -64,7 +64,7 @@ Model contracts:
 - Dependency resolution failures produce `unable` notes and permit an online retry after an offline failure.
 - A compiler plugin option is `plugin:<plugin id>:<key>=<value>`. A checkout path in its value starts with `<checkout>/`.
 - `projects` holds project wiring, with each reader's section under `sections` by the reader's id and the compile classpath facts under `compile`. `shared` holds what sections share between projects, by reader id: for Spotless, its serialized steps. `follows` holds catalog version keys and `format` names the layout: a model in another layout is not read.
-- The storage directory identifies the build; each project's `umbrellas` lists task names.
+- The storage directory identifies the build; each project's `umbrellas` lists task names, and its `compiles` the names of the tasks that compile a source set's Kotlin or Java.
 
 Trees are represented by paths and include/exclude patterns. A source directory set carries its own patterns and its filter's. A predicate, or simultaneous include patterns in both, makes the tree `inexact`; a Spotless format covering such a tree is reported as unread.
 

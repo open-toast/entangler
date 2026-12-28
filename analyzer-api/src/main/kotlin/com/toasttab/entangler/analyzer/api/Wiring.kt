@@ -114,13 +114,14 @@ class CompileWiring(
  * @property build build directory relative to the checkout, or an empty string for the build at the checkout root
  * @property dir project directory relative to the checkout, or an empty string for a project at the checkout root
  * @property scriptHash hash of the build script's contents at sync time
- * @property sets source set names from the directories under `src` at sync time, or null if the sync omitted them. Some
- *     builds create tasks for a source set only once it exists.
+ * @property sets source set names from the directories under `src` at sync time, or null if the sync omitted them. Some builds
+ *     create tasks for a source set only once it exists.
  * @property compile compile classpath information, or null if the Android Gradle plugin writes no lint model for this project
  * @property offers jars other projects compile against, grouped by variant with the default variant first
  * @property classes directories where a JVM project writes its compiled main classes
  * @property tasks tasks that run only analyzers, mapped to the analyzers each runs
  * @property umbrellas tasks that run analyzers alongside other work
+ * @property compiles names of tasks that compile Kotlin or Java sources for a source set. Empty if the sync omitted them.
  */
 class ProjectWiring(
     val build: String,
@@ -137,6 +138,7 @@ class ProjectWiring(
     val classes: List<String>,
     val tasks: Map<String, Set<String>>,
     val umbrellas: Set<String>,
+    val compiles: List<String>,
 ) {
     /** Returns the project section parsed by the [SectionParser] with ID [id], or null if the project reported no such section. */
     fun section(id: String): Any? =

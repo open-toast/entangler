@@ -132,6 +132,16 @@ Type-aware runs take turns within a kept compiler session, and syntax-only and f
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
+A lint model names a project of the build, or its test fixtures, as a library with a jar in Gradle's transform cache, which Gradle deletes in time. When that jar is gone, `ModuleModels` puts on the classpath, in order:
+
+1. For a project's main classes: what the project offers under the checkout the model was written in, else in this worktree.
+2. For test fixtures: the class directories this worktree compiled them to for the model's variant, else the most recently built in another worktree.
+3. For test fixtures: another variant's class directories, this worktree's first, when the module has no `src/testFixtures<Variant>` directory.
+
+The Kotlin files of the fixtures that were written after the classes taken, and that differ from the copy in the worktree that built them, are compiled beside the file. When nothing is found the source set is listed as unbuilt, with its source directories and its compile task. So are the module's own main classes and unit tests when no worktree has them. The classpath's stamp covers what was taken, the stale files and what is unbuilt.
+
+A test source set also sees the source directories of its module's test fixtures, which the unit-test model does not list.
+
 A lint model identifies source directories and their kind: main sources, unit tests, instrumented tests, other tests or test fixtures. Lint is told the kind, as the build's lint task tells it. Test fixtures compile like main sources and count as test sources for lint's checks. The model also names the module's kind, which lint is told: a library, or an application or another module built into one, and what else that task gives lint:
 
 | From the lint model | Given to lint |
@@ -226,7 +236,7 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 - Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
 - Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
-- A Kotlin file sees the other files of its module as the classes the build last compiled, which hold no function bodies, no initializers of properties that are not constants and none of the annotations the compiler drops. Lint and type-resolution detekt are therefore given, as source, up to 24 of the module's Kotlin files that declare at the top level something the file names: first those an import names, then those of its own package and of packages it imports whole. Type-resolution detekt takes the files its module's classes may be behind first, and tries the file alone when it does not compile beside the others. Still read as classes: Java files, a declaration in a directory not named after its package, a member reached without naming anything its file declares at the top level, what those files use of further files, and files beyond the 24. The cache key of a result includes the contents of the files given.
+- A Kotlin file sees the other files of its module as the classes the build last compiled, which hold no function bodies, no initializers of properties that are not constants and none of the annotations the compiler drops. Lint and type-resolution detekt are therefore given, as source, up to 24 of the module's Kotlin files that declare at the top level something the file names: first those an import names, then those of its own package and of packages it imports whole. Type-resolution detekt takes those first, then each unbuilt source set the file names something of that is Kotlin alone and fits in the rest whole, the files newer than classes taken from another variant or worktree, and the files its module's classes may be behind, and tries the file alone when it does not compile beside the others. Still read as classes: Java files, a declaration in a directory not named after its package, a member reached without naming anything its file declares at the top level, what those files use of further files, and files beyond the 24. The cache key of a result includes the contents of the files given.
 - A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 

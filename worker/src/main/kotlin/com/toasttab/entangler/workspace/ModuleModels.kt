@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
 import com.toasttab.entangler.analyzer.api.MAIN_MANIFEST
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
@@ -28,11 +29,13 @@ import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseXml
 import org.w3c.dom.Element
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Executor
@@ -50,8 +53,38 @@ internal class ModuleModels(
 
     private class Jars(
         val paths: List<Path>,
-        val key: String
+        val key: String,
+        val gone: Local?
     ) : Library
+
+    private class Local(
+        val module: String,
+        val variant: String?,
+        val fixtures: Boolean
+    )
+
+    private class Stood(
+        val entries: List<Path>,
+        val written: Long,
+        val stale: List<Path>,
+        val unbuilt: Unbuilt?
+    )
+
+    private class Lent(
+        val entries: List<Path>,
+        val written: Long,
+        val root: Path
+    )
+
+    private enum class Classes(
+        val label: String,
+        val android: String,
+        val jvm: String
+    ) {
+        MAIN("classes", "", ""),
+        FIXTURES("test fixtures", FIXTURES_SUFFIX, FIXTURES_SUFFIX),
+        TESTS("unit tests", UNIT_TEST, "Test")
+    }
 
     private class Dependency(
         val module: String
@@ -301,8 +334,14 @@ internal class ModuleModels(
                 val named = library.getAttribute("name")
                 val project = library.getAttribute("project")
                 when {
-                    jars.isNotEmpty() -> Jars(library.files("jars").map(Path::of).filter { it.exists() }, keyOf(named))
+                    jars.isNotEmpty() -> {
+                        val listed = library.files("jars").map(Path::of)
+                        val there = listed.filter { it.exists() }
+                        Jars(there, keyOf(named), if (there.size < listed.size) localOf(named) else null)
+                    }
+
                     project.isNotEmpty() -> Dependency(project.trim(':').replace(':', '/'))
+
                     else -> null
                 }
             },
@@ -369,6 +408,12 @@ internal class ModuleModels(
     ): ModuleClasspath {
         val place = model.place
         val offered = model.libraries.map { library -> (library as? Dependency)?.let { offer(worktree, place.root, it.module) } }
+        val variant = place.coverage.variant
+        val stood =
+            model.libraries
+                .filterIsInstance<Jars>()
+                .filter { library -> library.gone?.let { it.fixtures || it.module != module } == true }
+                .associateWith { stand(worktree, place.root, it.gone!!, variant) }
         val here = classOutputs(worktree, worktree.root, module)
         val ownRoot = if (here.isNotEmpty()) worktree.root else place.root
         val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
@@ -390,6 +435,7 @@ internal class ModuleModels(
         val (shipped, jars) = files.partition { it.startsWith(LINT_CHECKS) }
         val checks = (model.checks + shipped.map { Path.of(it.removePrefix(LINT_CHECKS)) }.filter { it.exists() }).distinct()
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
+        known += stood.keys.mapNotNull { library -> library.gone?.takeIf { !it.fixtures }?.module }
         val added = projects.mapNotNull(::directory).filter { it !in known && it != module }.distinct()
         val lent =
             fixtures
@@ -399,11 +445,21 @@ internal class ModuleModels(
                 .flatMap { fixtureOutputs(declaredOutputs(worktree, worktree.root, it)) }
         val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + lent + jars.map(Path::of).filter { it.exists() }
         val borrowed = lent.maxOfOrNull { it.toFile().lastModified() } ?: 0
-        val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}"
         val main = mainCoverage(place.root, project)?.main
-        val tests = if (place.test) place.coverage.test + place.coverage.fixtures else emptyList()
+        val shared = if (place.test && beyond == null) fixtureModels(worktree, module).flatMap { it.fixtures } else emptyList()
+        val tests = if (place.test) place.coverage.test + place.coverage.fixtures + shared else emptyList()
         val visible = (main.orEmpty() + place.coverage.main + tests + listOfNotNull(beyond?.directory)).distinct()
         val kind = if (beyond == null) place.kind else SourceKind.UNIT_TESTS
+        val untested = kind == SourceKind.UNIT_TESTS && beyond == null && testClasses.isEmpty()
+        val unbuilt =
+            listOfNotNull(
+                if (mainClasses.isEmpty()) unbuilt(worktree, module, variant, Classes.MAIN, main.orEmpty() + place.coverage.main) else null,
+                if (untested) unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit) else null
+            ) +
+                stood.values.mapNotNull { it.unbuilt }
+        val stale = stood.values.flatMap { it.stale }.distinct()
+        val standing = stood.values.map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt
+        val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}|${standing.hashCode()}"
         val resources =
             if (kind == SourceKind.MAIN) {
                 place.coverage.resources.map(worktree.root.resolve(module)::resolve) +
@@ -423,7 +479,7 @@ internal class ModuleModels(
             )
         val entries = newer.toMutableSet()
         model.libraries.zip(offered).forEach { (library, offer) ->
-            entries += (library as? Jars)?.paths ?: offer!!.entries
+            entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: offer!!.entries
         }
         entries += own
         return ModuleClasspath(
@@ -446,6 +502,136 @@ internal class ModuleModels(
             place.coverage.variant,
             model.library,
             SourceFacts(kind, resources, model.annotations, model.desugaring, model.backported, folders),
+            unbuilt,
+            stale,
+        )
+    }
+
+    private fun stand(worktree: Worktree, root: Path, local: Local, usual: String): Stood {
+        if (!local.fixtures) {
+            val offer = listOf(root, worktree.root).distinct().map { offer(worktree, it, local.module) }.firstOrNull { it.entries.isNotEmpty() }
+            val sources = mainCoverage(root, wiring(worktree).at(local.module))?.main ?: MAIN_DIRECTORIES
+            val lacked = if (offer == null) unbuilt(worktree, local.module, local.variant ?: usual, Classes.MAIN, sources) else null
+            return Stood(offer?.entries.orEmpty(), offer?.written ?: 0, emptyList(), lacked)
+        }
+        val models = fixtureModels(worktree, local.module)
+        val sources = models.flatMap { it.fixtures }.ifEmpty { FIXTURE_DIRECTORIES }
+        val lent = lend(worktree, local.module, local.variant, models)
+        val lacked = if (lent == null) unbuilt(worktree, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources) else null
+        val directories = sources.map(worktree.root.resolve(local.module)::resolve).distinct()
+        return Stood(lent?.entries.orEmpty(), lent?.written ?: 0, lent?.let { stale(worktree, directories, it) }.orEmpty(), lacked)
+    }
+
+    private fun localOf(name: String): Local? {
+        if (!name.startsWith(LOCAL)) {
+            return null
+        }
+        val parts = name.removePrefix(LOCAL).split("::")
+        val fixtures = parts.size > 1 && parts.last() == JVM_FIXTURES
+        return Local(parts.first().trim(':').replace(':', '/'), parts.drop(1).dropLast(if (fixtures) 1 else 0).firstOrNull(), fixtures)
+    }
+
+    private fun fixtureModels(worktree: Worktree, module: String): List<Coverage> {
+        val locations = wiring(worktree).at(module)?.compile?.models.orEmpty()
+        return worktree
+            .buildRoots()
+            .flatMap { root -> locations.mapNotNull { location -> coverage(root.resolve(location))?.takeIf { it.fixtures.isNotEmpty() } } }
+            .distinctBy { it.variant }
+    }
+
+    private fun lend(worktree: Worktree, module: String, variant: String?, models: List<Coverage>): Lent? {
+        val roots = worktree.buildRoots()
+
+        fun at(root: Path, wanted: String?): Lent? {
+            val model = models.firstOrNull { it.variant == wanted } ?: models.firstOrNull()
+            val directories =
+                if (model == null || wanted == null) {
+                    fixtureOutputs(declaredOutputs(worktree, root, module)).filter {
+                        wanted == null ||
+                            it.any { name -> name.toString() == wanted + FIXTURES_SUFFIX }
+                    }
+                } else {
+                    model.outputs.map { root.resolve(module).resolve(renamed(it, model.variant, wanted)) }
+                }
+            val held = directories.filter(::holds)
+            if (held.isEmpty()) {
+                return null
+            }
+            val compiled = compiled("$root|$module|$wanted|fixtures", held)
+            return Lent(held, if (compiled > 0) compiled else held.maxOf { it.toFile().lastModified() }, root)
+        }
+
+        fun first(variants: List<String?>): Lent? =
+            variants.firstNotNullOfOrNull { at(roots.first(), it) }
+                ?: roots.drop(1).flatMap { root -> variants.mapNotNull { at(root, it) } }.maxByOrNull { it.written }
+        first(listOf(variant))?.let { return it }
+        val model = models.firstOrNull()
+        if (variant == null || model == null || apart(worktree.root.resolve(module))) {
+            return null
+        }
+        return first(roots.flatMap { variants(it.resolve(module), model) }.distinct() - variant)
+    }
+
+    private fun variants(module: Path, model: Coverage): List<String> =
+        model.outputs.flatMap { output ->
+            val path = Path.of(output)
+            val at =
+                (0 until path.nameCount).firstOrNull { path.getName(it).toString() == model.variant + FIXTURES_SUFFIX }
+                    ?: return@flatMap emptyList()
+            val parent = if (at == 0) module else module.resolve(path.subpath(0, at))
+            runCatching {
+                parent.listDirectoryEntries("*$FIXTURES_SUFFIX")
+            }.getOrDefault(emptyList()).map { it.fileName.toString().removeSuffix(FIXTURES_SUFFIX) }
+        }
+
+    private fun apart(module: Path): Boolean =
+        runCatching { module.resolve("src").listDirectoryEntries("$JVM_FIXTURES?*") }.getOrDefault(emptyList()).isNotEmpty()
+
+    private fun holdsJava(directory: Path): Boolean =
+        runCatching {
+            Files.find(directory, Int.MAX_VALUE, { file, facts ->
+                facts.isRegularFile && file.toString().endsWith(".java")
+            }).use { it.findAny().isPresent }
+        }
+            .getOrDefault(false)
+
+    private fun holds(directory: Path): Boolean =
+        runCatching { Files.newDirectoryStream(directory).use { it.iterator().hasNext() } }.getOrDefault(false)
+
+    private fun stale(worktree: Worktree, sources: List<Path>, lent: Lent): List<Path> =
+        sources
+            .flatMap { directory ->
+                val newer =
+                    runCatching {
+                        Files
+                            .find(directory, Int.MAX_VALUE, { file, facts ->
+                                facts.isRegularFile && file.toString().endsWith(KOTLIN) && facts.lastModifiedTime().toMillis() > lent.written
+                            })
+                            .use { it.toList() }
+                    }
+                newer.getOrDefault(emptyList())
+            }
+            .filter { file ->
+                lent.root == worktree.root ||
+                    runCatching { Files.mismatch(file, lent.root.resolve(worktree.root.relativize(file))) != -1L }.getOrDefault(true)
+            }
+            .sorted()
+
+    private fun unbuilt(worktree: Worktree, module: String, variant: String, classes: Classes, sources: List<String>): Unbuilt {
+        val project = wiring(worktree).at(module)
+        val plain = variant.isEmpty() || variant == JVM_MAIN
+        val middle = if (plain) classes.jvm else variant + classes.android
+        val directories = sources.map(worktree.root.resolve(module)::resolve).filter { it.isDirectory() }.distinct()
+        val task =
+            (if (directories.any(::holdsJava)) COMPILERS.reversed() else COMPILERS).firstNotNullOfOrNull { compiler ->
+                project?.compiles?.firstOrNull { it.equals("compile$middle$compiler", ignoreCase = true) }
+            }
+        return Unbuilt(
+            module,
+            if (plain) classes.label else "$variant ${classes.label}",
+            directories,
+            task?.let { "${project?.path.orEmpty().trimEnd(':')}:$it" },
+            project?.build.orEmpty(),
         )
     }
 
@@ -560,6 +746,14 @@ private fun keyOf(name: String): String =
         LIBRARY + name.split(':').take(2).joinToString(":")
     }
 
+private fun renamed(path: String, from: String, to: String): String =
+    path.replace(from.replaceFirstChar(Char::uppercase), to.replaceFirstChar(Char::uppercase)).replace(from, to)
+
+private val MAIN_DIRECTORIES = listOf("src/main/java", "src/main/kotlin")
+private val FIXTURE_DIRECTORIES = listOf("src/testFixtures/java", "src/testFixtures/kotlin")
+
+/** Keep both Java suffixes after Kotlin. Mixed source sets search in reverse because Java compiles last. */
+private val COMPILERS = listOf("Kotlin", "Java", "JavaWithJavac")
 private const val UNIT_TEST = "UnitTest"
 private const val JVM_MAIN = "main"
 private const val JVM_TEST = "test"

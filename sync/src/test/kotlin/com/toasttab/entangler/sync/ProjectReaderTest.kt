@@ -37,9 +37,19 @@ class ProjectReaderTest {
             "offers", emptyList<Any>(),
             "classes", emptyList<String>(),
             "tasks", emptyMap<String, Any>(),
-            "umbrellas", emptyList<String>()
+            "umbrellas", emptyList<String>(),
+            "compiles", emptyList<String>()
         )
         assertThat(checkout.reader().read().shared).isEmpty()
+    }
+
+    @Test
+    fun `reports the names of the project's source set compile tasks`() {
+        listOf("compileTestKotlin", "compileJava", "compileDebugUnitTestJavaWithJavac", "compileOnly", "kotlinCompile").forEach {
+            project.tasks.register(it)
+        }
+
+        assertThat(checkout.reported()["compiles"]).isEqualTo(listOf("compileDebugUnitTestJavaWithJavac", "compileJava", "compileTestKotlin"))
     }
 
     @Test

@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.toasttab.entangler.analyzer.api.KOTLIN
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -34,7 +35,23 @@ internal fun unbuilt(own: Path, content: String, sources: List<Path>, outputs: L
     }
 }
 
+internal fun wholeOf(sources: List<Path>, room: Int): List<Path>? {
+    val files =
+        sources.flatMap { directory ->
+            val held =
+                runCatching {
+                    Files
+                        .find(directory, Int.MAX_VALUE, { file, facts -> facts.isRegularFile && COMPILED.any(file.toString()::endsWith) })
+                        .use { found -> found.limit(room + 1L).toList() }
+                }
+            held.getOrDefault(emptyList())
+        }
+    return files.sorted().takeIf { it.isNotEmpty() && it.size <= room && it.all { file -> file.toString().endsWith(KOTLIN) } }
+}
+
 private fun built(name: String, outputs: List<Path>): Boolean =
     outputs.any { it.resolve("$name.class").exists() || it.resolve("${name}Kt.class").exists() }
 
+private const val JAVA = ".java"
+private val COMPILED = listOf(KOTLIN, JAVA)
 private val IMPORT = Regex("""(?m)^import\s+([\w.]+)""")
