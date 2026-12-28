@@ -29,12 +29,12 @@ import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
-import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
-import com.toasttab.entangler.analyzer.api.str
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,8 +98,8 @@ internal class BufAnalyzer(
             return Verdict(Outcome.FAILED, emptyList(), "buf lint could not run: ${said(ran)}")
         }
         val reported =
-            ran.output.toString(Charsets.UTF_8).lineSequence().mapNotNull(::parseObject).filter { it.str("path") == setup.name }.map {
-                Finding(id, it.str("type").orEmpty(), it.str("message").orEmpty(), it.int("start_line") ?: 0, it.int("start_column") ?: 0)
+            ran.output.toString(Charsets.UTF_8).lineSequence().mapNotNull(::violation).filter { it.path == setup.name }.map {
+                Finding(id, it.type, it.message, it.startLine, it.startColumn)
             }.toList()
         val uncompiled = reported.any { it.rule == COMPILE }
         if (uncompiled && setup.unbuilt.isNotEmpty()) {
@@ -265,5 +265,25 @@ private val COMMENT = Regex("( ?)#.*")
 internal fun Synced.buf(relPath: String): Pair<BufWiring, String>? =
     nearest(relPath) { project -> project.buf?.let { buf -> buf.holder(relPath)?.let { buf to it } } }
 
-private fun parseObject(text: String): JsonObject? =
-    runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+@Serializable
+private class Violation(
+    val path: String? = null,
+    val type: String = "",
+    val message: String = "",
+    @SerialName("start_line") val startLine: Int = 0,
+    @SerialName("start_column") val startColumn: Int = 0,
+)
+
+private fun violation(line: String): Violation? =
+    try {
+        VIOLATIONS_PRINTED.decodeFromString<Violation>(line)
+    } catch (_: SerializationException) {
+        null
+    }
+
+private val VIOLATIONS_PRINTED =
+    Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+    }
