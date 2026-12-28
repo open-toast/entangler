@@ -65,4 +65,5 @@ private val WORD = Regex("""[A-Za-z_]\w*""")
 private val IMPORT = Regex("""(?m)^import\s+([\w.]+?)(\.\*)?(?:\s+as\s+\w+)?\s*$""")
 private val PACKAGE = Regex("""(?m)^package\s+([\w.]+)""")
 private val TYPES = setOf("class", "interface", "object", "typealias")
-private val DECLARATION = Regex("""(?m)^(?:@[\w.]+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*?(class|interface|object|typealias|fun|val|var)\s+(?!interface\b)(.*)$""")
+private val DECLARATION =
+    Regex("""(?m)^(?:@[\w.]+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*?(class|interface|object|typealias|fun|val|var)\s+(?!interface\b)(.*)$""")

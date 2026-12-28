@@ -2,8 +2,8 @@ package com.toasttab.entangler.bridge.lint
 
 import com.intellij.openapi.extensions.LoadingOrder
 import com.intellij.openapi.project.Project
-import com.intellij.psi.PsiClass
 import com.intellij.psi.JavaPsiFacade
+import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElementFinder
 import com.intellij.psi.PsiPackage
 import com.intellij.psi.search.GlobalSearchScope
