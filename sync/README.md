@@ -121,6 +121,7 @@ Use the matching model, falling back to the newest. Each model keeps up to three
 |---|---|
 | `bin/entangle sync [<path>]` | Every eligible build in the checkout, immediately |
 | A changed file, `check` or `format` | Background sync of builds whose wiring is outdated for that file |
+| A change to the build logic that no session made, such as a `git pull` or an edit in an IDE | Background sync of builds whose wiring is outdated for the files sessions have asked about in that checkout. The worker [watches](../worker/README.md#watched-directories) the directories of the build logic |
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 

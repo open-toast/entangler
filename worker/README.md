@@ -108,7 +108,7 @@ When the only findings predate the branch, the advice says nothing: the Gradle t
 
 `Main` finds the [analyzers](../analyzer-api/README.md) with `ServiceLoader`, each named by its module in `META-INF/services`, and hands them an `AnalyzerHost`, through which they reach the workspace and nothing else of the worker. `Scheduler` plans them costliest first and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, excluding the worker's build identity. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
 
-An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker. A hung run blocks requests sharing its compiler session until restart.
+An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker: its limit is a [deadline](#deadlines) set when the run starts and cancelled when it ends. A hung run blocks requests sharing its compiler session until restart.
 
 ### Tool halves
 
@@ -141,16 +141,61 @@ A lint model identifies source directories and their kind: main sources, unit te
 | `coreLibraryDesugaring` and the artifact's lists of desugared methods | Full desugaring with those lists, in place of lint's default |
 | `ignoreTestSources`, `ignoreTestFixturesSources` | Lint is not run on a file of those sources |
 
-The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations and marker locations are read again after ten minutes.
+The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations come from the lint model at each request. A dependency's Kotlin module markers are remembered while the `META-INF` directories holding them keep their modification times.
 
-| Cached data | Refresh and retention |
+| Cached data | Read again |
 |---|---|
-| Worktree wiring | Refresh in the background after a minute; a sync that ends clears it |
-| Source-set classpath | Refresh in the background after a second |
-| File attributes | Read again after a second |
-| File hashes, text and jar listings | Reuse while attributes match |
+| Worktree wiring | When a [watched directory](#watched-directories) reports a change to the build logic or a stored model, and when a sync ends |
+| A repository's worktree list | When git's worktree bookkeeping changes |
+| Source-set classpath | In the background, at a request a second or more after the last read |
+| File attributes | At a request a second or more after the last read, or at once for a watched build-logic file or version catalog |
+| File hashes, text and jar listings | When attributes differ |
 
-Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A refreshed lookup first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Directory stamps include modification time, size and entry names.
+Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A source-set classpath read in the background first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Directory stamps include modification time, size and entry names.
+
+### Watched directories
+
+`DirectoryWatcher` registers directories with the JDK's `WatchService` and reads its events on one thread. No native library is used: Linux gets inotify, and macOS the JDK's polling implementation, which reads every registered directory again every two seconds.
+
+| Watched | For | Released |
+|---|---|---|
+| Each build's root and `gradle/` directory, the directories of followed version catalogs and the directory of each build's stored models. On Linux also `buildSrc` and included builds inside the checkout with their subdirectories, hidden and `build` directories left out | A checkout's wiring. A change that no session event announced reads the build logic again and requests the [sync](../sync/README.md#when-a-sync-runs) that the files sessions asked about need | When the checkout's wiring has gone unused for 30 minutes |
+| `.git`, `.git/worktrees` and each directory in it | The repository's worktree list | With the worker |
+
+On macOS `buildSrc` and included builds are not registered, because polling their hundreds of directories costs several percent of a core for each checkout. A checkout that has either reads its build logic again at each changed file, `check` or `format` instead.
+
+A directory covered twice is registered once, and one that appears under a watched tree is registered with its subdirectories. When events are lost, what the directory was watched for is read again. While a directory cannot be registered, the build logic or worktree list is read again at each request. `status` reports the number of registered directories. On a repository with four builds, 1,400 modules and 16 linked worktrees, a checkout registers 10 directories on macOS and the worktree list 18, and polling them takes about half a percent of a core. With the included builds registered, as on Linux, a checkout registers about 600.
+
+Not watched: source directories, whose changes arrive with session events, and module `build` directories. A repository can have over a thousand modules in each of many worktrees, and build outputs are read only at a request, where one attribute read per directory is exact.
+
+### Deadlines
+
+Nothing in the worker wakes on an interval. `Timers` keeps every deadline on one thread that sleeps until the nearest, and each is set by the event it follows:
+
+| Deadline | Set | Moved or cancelled |
+|---|---|---|
+| A run's five-minute limit | When the run starts | Set again for each JIT warm-up repeat, cancelled when the run ends |
+| Worker exit after `ENTANGLER_IDLE_MINUTES` | At start | Moved by each hook event. One that comes while an MCP connection is open does nothing, and the close of a connection sets it again |
+| An agent session's rest after `ENTANGLER_AGENT_IDLE_MINUTES` | At the session's first event | Moved by each of its events, cancelled when the session is forgotten |
+| Closing compiler sessions and kept trees unused for `ENTANGLER_SESSION_IDLE_MINUTES` | That long after each hook event and each run's end, rounded up to half a minute | Events within one half minute share a deadline |
+
+Done when something happens, with no deadline:
+
+| Work | When |
+|---|---|
+| Record heap and collection time | At a hook event, when the last record is half a minute old |
+| Write stats | At a hook event, when the last writing is ten minutes old, and at shutdown |
+| Sweep the scratch directory | At start, and after compiler sessions and kept trees are closed when the last sweep is an hour old |
+| Look for a newer version | At start, and at a session start or prompt when the last look is an hour old |
+
+Still measured in time, each because it bounds a wait or a rate that no event ends:
+
+| What | Why |
+|---|---|
+| Limits on a hook reply, a git command and a tool process | A bounded wait for something that may never answer |
+| A build of a worktree syncs at most once in 30 minutes, an hour after a failure | A rate limit on Gradle. [Changed inputs](../sync/README.md#when-a-sync-runs) permit an earlier sync |
+| The one-second reuse of file attributes and source-set classpaths | Read only at a request, so no time passes without one |
+| Unused cached values, sessions and results are dropped after their retention time | Memory is given back when nothing asks |
 
 detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
 
@@ -158,7 +203,7 @@ Lint models are read with an XML parser that refuses a document type.
 
 ## Stats
 
-`Stats` records in memory and writes new values every ten minutes and at shutdown to [JSON-lines logs](../bin/README.md#state-on-disk). A series joins its name and dimensions with `|`:
+`Stats` records in memory and writes new values at a hook event when the last writing is ten minutes old, and at shutdown, to [JSON-lines logs](../bin/README.md#state-on-disk). A series joins its name and dimensions with `|`:
 
 Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `highest` and an encoded HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
 

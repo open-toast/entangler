@@ -16,7 +16,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `start` | Starts the worker if it is not running |
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
-| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
+| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
 | `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes. A path that does not exist gets the line `<path>: no such file`, and the command then exits with 1 |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
@@ -134,7 +134,7 @@ The runtime directory is created for the person alone. A Unix socket's path is l
 | Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
 | Cache | `lint/` | Lint's own cache |
 | Cache | `update.json` | The last answer about a newer version |
-| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and every hour |
+| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and when the worker closes idle compiler sessions, at most once an hour |
 | Settings | `mode` | The mode, once someone sets it |
 | Runtime | `worker.sock`, `worker.lock` | The Unix socket and the lock that allows one worker |
 
