@@ -135,6 +135,16 @@ internal object Scratch {
 
     const val MANIFEST_FILE = "app/src/main/AndroidManifest.xml"
     const val PERMISSION = "    <uses-permission android:name=\"android.permission.VIBRATE\" />\n"
+
+    const val SIBLINGS_NAME = NAME + "Siblings"
+    const val SIBLINGS_RELATIVE = "$SOURCE_DIRECTORY/$SIBLINGS_NAME.kt"
+
+    const val SIBLINGS =
+        "package $PACKAGE\n\nimport android.app.Fragment\n\n/** A screen's base. */\nabstract class ${SIBLINGS_NAME}Base : Fragment()\n\n" +
+            "/** A screen that counts. */\nclass $SIBLINGS_NAME(\n    private val count: Int,\n) : ${SIBLINGS_NAME}Base() {\n" +
+            "    /** The current time where the platform can tell it. */\n" +
+            "    fun now(): Long = if (modern()) java.time.Instant.now().toEpochMilli() + count else 0\n}\n"
+    const val SIBLINGS_RULE = "ValidFragment"
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")
