@@ -37,9 +37,9 @@ If an update changes the hooks, Codex asks you to trust them again.
 
 ## Entangler in action
 
-A Claude Code session was at work in this repository, splitting the harness code out of the worker. Each excerpt shows what a hook told the agent and what the agent did next.
+These excerpts are from a Claude Code session in this repository that was splitting the harness code out of the worker. Each shows what a hook told the agent and what the agent did next.
 
-A file named for something other than its one class, renamed seven seconds later:
+The agent gives a file a different name from its one class and renames it seven seconds later:
 
 ```text
 20:36:31  the agent writes Hooks.kt, which holds the class HookHarness
@@ -50,7 +50,7 @@ A file named for something other than its one class, renamed seven seconds later
 20:36:45  mv Hooks.kt HookHarness.kt
 ```
 
-A file a shell script rewrote, formatted with the command the hook named:
+The agent rewrites a file with a shell script, then formats it with the command the hook gives:
 
 ```text
 20:38:44  the agent rewrites Install.kt with a script, through the shell
@@ -64,11 +64,11 @@ A file a shell script rewrote, formatted with the command the hook named:
 
 ## Why
 
-Static-analysis failures are a common reason a pull request's build fails. Catching one before the PR build means running Gradle tasks that take minutes. Entangler runs the same analyzers on each file as the agent edits it, with that checkout's rules, configuration and baselines.
+Static-analysis failures are a common reason a pull request's build fails. Left alone, harnesses run minutes-long, CPU-hogging Gradle tasks to replicate CI's checks. Entangler runs the same analyzers on each file as the agent edits it, with the project's own rules, configuration and baselines.
 
 ## How it works
 
-When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). Later replies report findings introduced by the session's changes:
+When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). After that, hooks report the findings the session's changes introduce:
 
 ```text
 This repository's static analysis reports problems your changes introduced. Fix them now.
@@ -77,8 +77,8 @@ This repository's static analysis reports problems your changes introduced. Fix 
 ```
 
 - Baseline findings are subtracted where analysis is reliable; [multi-file and compiler limits](worker/README.md#findings) affect attribution.
-- A shell command always runs as the agent wrote it. If it asks Gradle for one of those tasks, the agent also gets a note with what the analyzers found in the files the branch changes.
-- If findings remain when the agent stops, the stop hook holds the turn once with one line: how many files have findings and the command that prints them.
+- A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also gets what the analyzers found in the files the branch changes.
+- If findings remain when the agent stops, the stop hook keeps the agent from finishing once, and tells it how many files have findings and the command that prints them.
 - Claude Code routes a subagent's findings to that subagent, then to the parent after it stops. Codex attributes files to the session.
 
 ## Performance
@@ -114,7 +114,7 @@ Measured on an Apple M5 Max with JDK 27. Hook times cover 12 sessions, each edit
 
 ## Architecture
 
-Hooks reach one background process per installation, the worker: Claude Code over loopback HTTP, Codex and the command line over a Unix socket. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
+Hooks talk to one background process per installation, the worker. Claude Code uses loopback HTTP; Codex and the command line use a Unix socket. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
 ## Supported analyzers
 
