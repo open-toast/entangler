@@ -121,8 +121,12 @@ class WiringTest {
 
         assertThat(compiler.languageVersion).isEqualTo("2.3")
         assertThat(compiler.apiVersion).isNull()
-        assertThat(compiler.arguments).containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict").inOrder()
-        assertThat(compiler.plugins).containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar").inOrder()
+        assertThat(
+            compiler.arguments
+        ).containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict").inOrder()
+        assertThat(
+            compiler.plugins
+        ).containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar").inOrder()
         assertThat(compiler.pluginOptions).containsExactly("plugin:app.plugin:report=<checkout>/build/report")
         assertThat(compiler.unable).isNull()
         assertThat(wiring.detekt(SOURCE, false)!!.second.compiler).isNull()

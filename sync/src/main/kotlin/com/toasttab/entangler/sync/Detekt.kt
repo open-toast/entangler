@@ -12,6 +12,7 @@ import org.gradle.api.tasks.util.PatternFilterable
 private const val DETEKT_TASK = "dev.detekt.gradle.Detekt"
 private const val KOTLIN_COMPILE = "org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile"
 private val COMPILE_NAME = Regex("compile(.*)Kotlin(.*)")
+private const val SCRIPTING = "org.jetbrains.kotlin:kotlin-scripting-compiler-embeddable:"
 
 internal fun ProjectReader.detektTasks(): List<Entry> =
     types.filterValues { it == DETEKT_TASK }.keys.map { name ->
@@ -69,7 +70,11 @@ private fun ProjectReader.pluginJars(classpath: ConfigurableFileCollection): Lis
     if (declared.any { it == null }) {
         return classpath.files.map(::rel)
     }
-    return pluginJars.getOrPut(declared.filterNotNull()) { runCatching { classpath.files.map(::rel) } }.getOrThrow()
+    val known = declared.filterNotNull()
+    if (known.flatten().all { it.startsWith(SCRIPTING) }) {
+        return emptyList()
+    }
+    return pluginJars.getOrPut(known) { runCatching { classpath.files.map(::rel) } }.getOrThrow()
 }
 
 private fun ProjectReader.compileTask(name: String): Task? {

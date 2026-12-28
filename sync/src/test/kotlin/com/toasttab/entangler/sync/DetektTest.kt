@@ -148,6 +148,22 @@ class DetektTest {
     }
 
     @Test
+    fun `skips plugin resolution and reports no plugins when only the default scripting plugin is present`() {
+        val plugins = project.configurations.create("plugins")
+        project.dependencies.add("plugins", "org.jetbrains.kotlin:kotlin-scripting-compiler-embeddable:2.5.0")
+        project.tasks.register("compileKotlin", KotlinCompile::class.java) { it.pluginClasspath.from(plugins) }
+        project.tasks.register("detektMain", Detekt::class.java) {
+            it.source("src/main/kotlin")
+            it.libraries.from("build/classes")
+        }
+
+        val compiler = checkout.reported().at("detekt").all("tasks").single { it["name"] == "detektMain" }.at("compiler")
+
+        assertThat(compiler["plugins"]).isEqualTo(emptyList<String>())
+        assertThat(compiler["unable"]).isNull()
+    }
+
+    @Test
     fun `reports Gradle's plugin resolution error alongside the remaining compiler settings`() {
         project.tasks.register("compileKotlin", KotlinCompile::class.java) {
             it.pluginClasspath.from(project.provider<Any> { error("Could not find app:plugin:1.0.") })

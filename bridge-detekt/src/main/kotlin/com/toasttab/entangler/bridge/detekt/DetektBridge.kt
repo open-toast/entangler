@@ -30,9 +30,9 @@ import dev.detekt.core.tooling.loadConfiguration
 import dev.detekt.core.util.PerformanceMonitor
 import dev.detekt.tooling.api.AnalysisMode
 import dev.detekt.tooling.api.spec.ProcessingSpec
+import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.components.collectDiagnostics
-import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinCompilerPluginsProvider
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
@@ -318,7 +318,12 @@ private class Setup(
             compilerPlugins =
                 if (request.full && compiler.plugins.isNotEmpty()) {
                     val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)
-                    CompilerPlugins(compiler.plugins, compiler.pluginOptions, configuration as CompilerConfiguration, plugged && compiler.pluginsWhole)
+                    CompilerPlugins(
+                        compiler.plugins,
+                        compiler.pluginOptions,
+                        configuration as CompilerConfiguration,
+                        plugged && compiler.pluginsWhole
+                    )
                 } else {
                     null
                 }
