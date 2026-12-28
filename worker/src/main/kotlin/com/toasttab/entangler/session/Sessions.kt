@@ -16,14 +16,12 @@
 package com.toasttab.entangler.session
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.monotonic
-import com.toasttab.entangler.workspace.COMPILING
-import com.toasttab.entangler.workspace.DETEKT_TYPED
-import com.toasttab.entangler.workspace.LINT
-import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
@@ -52,7 +50,8 @@ internal sealed interface Reading {
 internal class Snapshot(
     val content: String,
     wiring: Wiring,
-    analyses: Map<String, CompletableFuture<Analysis>>?
+    analyses: Map<String, CompletableFuture<Analysis>>?,
+    private val roster: Roster,
 ) {
     var wiring = wiring
         private set
@@ -88,18 +87,21 @@ internal class Snapshot(
 
     fun reading(analyzer: String, deadline: Duration): Reading {
         val said = (await(analyses[analyzer] ?: return Reading.Unreliable(0), deadline) ?: return Reading.Pending).verdict
-        val formatted = analyses[SPOTLESS]?.let { await(it, deadline) ?: return Reading.Pending }?.verdict
-        val compiled = analyses[DETEKT_TYPED]?.takeIf { analyzer == LINT }?.let { await(it, deadline) ?: return Reading.Pending }?.verdict
-        val believed = said.outcome == Outcome.OK && formatted?.outcome != Outcome.FAILED && (compiled == null || compiled.outcome == Outcome.OK)
-        return if (believed) Reading.Findings(said.findings) else Reading.Unreliable(said.findings.size)
+        val grounded = grounded(analyzer, deadline) ?: return Reading.Pending
+        return if (said.outcome == Outcome.OK && grounded) Reading.Findings(said.findings) else Reading.Unreliable(said.findings.size)
     }
+
+    fun grounded(analyzer: String, deadline: Duration): Boolean? =
+        roster.under(analyzer)
+            .mapNotNull { (ground, by) -> analyses[by]?.let { ground to (await(it, deadline) ?: return null).verdict.outcome } }
+            .all { (ground, outcome) -> ground.holds(outcome) }
 
     fun introduced(analyzer: String, baseline: Snapshot?, deadline: Duration, alone: Boolean): Reading {
         val now = reading(analyzer, deadline)
-        if (analyzer == DETEKT_TYPED && now is Reading.Unreliable) {
-            return uncompiled(baseline, deadline) ?: now
+        if (roster.establishes(analyzer, Ground.COMPILES) && now is Reading.Unreliable) {
+            return uncompiled(analyzer, baseline, deadline) ?: now
         }
-        if (now !is Reading.Findings || (!alone && analyzer in COMPILING)) {
+        if (now !is Reading.Findings || (!alone && roster.compiles(analyzer))) {
             return now
         }
         return when (val before = baseline?.reading(analyzer, deadline) ?: Reading.Findings(emptyList())) {
@@ -110,16 +112,15 @@ internal class Snapshot(
     }
 }
 
-private fun Snapshot.uncompiled(baseline: Snapshot?, deadline: Duration): Reading? {
-    val errors = analyses[DETEKT_TYPED]?.getNow(null)?.verdict?.errors.orEmpty()
+private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, deadline: Duration): Reading? {
+    val errors = analyses[analyzer]?.getNow(null)?.verdict?.errors.orEmpty()
     if (errors.isEmpty()) {
         return null
     }
-    val formatted = analyses[SPOTLESS]?.let { await(it, deadline) ?: return Reading.Pending }
-    if (formatted?.verdict?.outcome == Outcome.FAILED) {
+    if (!(grounded(analyzer, deadline) ?: return Reading.Pending)) {
         return null
     }
-    val before = baseline?.let { await(it.analyses[DETEKT_TYPED] ?: return null, deadline) ?: return Reading.Pending }
+    val before = baseline?.let { await(it.analyses[analyzer] ?: return null, deadline) ?: return Reading.Pending }
     return if (baseline == null || before?.verdict?.outcome == Outcome.OK) Reading.Findings(errors) else null
 }
 

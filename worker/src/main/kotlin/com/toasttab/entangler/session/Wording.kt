@@ -105,18 +105,11 @@ internal class Wording(
             "seconds: $command check <file>...\n"
     }
 
-    fun standing(tasks: List<String>, lint: Boolean): String? {
+    fun standing(tasks: List<String>, exceptions: List<String>): String? {
         if (tasks.isEmpty()) {
             return null
         }
-        val exception =
-            if (lint) {
-                " One exception: lint here reads Kotlin files, a module's own build scripts and its XML resources, such as " +
-                    "layouts, drawables and strings.xml. After changing Java, an Android manifest or a resource file that is not " +
-                    "XML, such as an image, run its task."
-            } else {
-                ""
-            }
+        val exception = exceptions.joinToString("") { " One exception: $it" }
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks " +
             "${tasks.joinToString(", ")} check each source file you change, by an edit or through the shell. Their findings on your " +
             "changes reach you with a later tool call, and anything left is reported before you finish. Do not run those tasks through " +

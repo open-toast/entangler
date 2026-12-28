@@ -18,6 +18,7 @@ package com.toasttab.entangler.analyzer.spotless
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
@@ -70,6 +71,8 @@ internal class SpotlessAnalyzer(
 
     override val id = SPOTLESS
     override val cost = COST
+    override val establishes = setOf(Ground.SOURCE)
+    override val restsOn = emptySet<Ground>()
     private val tools = host.tools.pool(SpotlessSettings::class.java)
 
     override fun plan(target: Target): Plan {

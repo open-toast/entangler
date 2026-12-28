@@ -56,7 +56,7 @@ private class Checkout(
     val model =
         MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
-    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), { NO_SCRIPT }) { Instant.EPOCH }
+    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     var preferred = emptyList<String>()
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
@@ -192,6 +192,7 @@ class ModuleModelsTest {
                     WiringReader().build("", parseObject(after.model.replace(after.added.toString(), before.added.toString()))!!)
                 ),
                 emptyList(),
+                builtIn,
                 {
                     NO_SCRIPT
                 }

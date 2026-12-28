@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.Patterns
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.StepState
@@ -22,14 +23,14 @@ import com.toasttab.entangler.analyzer.api.Tree
 import com.toasttab.entangler.analyzer.api.isResource
 
 internal class TaskTable(
-    projects: Collection<ProjectWiring>,
-    states: Collection<StepState>
+    private val projects: Collection<ProjectWiring>,
+    states: Collection<StepState>,
+    private val roster: Roster,
 ) {
     val covered: Map<String, Set<String>>
     private val counts = mutableMapOf<String, Int>()
     private val reads: Map<String, List<Tree>>
     private val formatted: Collection<Tree>
-    private val beyond = projects.filter { it.lint?.dependencies == true }
     private val directories = projects.map { it.dir }
 
     init {
@@ -108,9 +109,13 @@ internal class TaskTable(
         }
     }
 
-    fun judgedBeyond(name: String, asked: Collection<String>, files: List<String>): String? =
-        beyond.firstOrNull { project ->
-            project.tasks[name].orEmpty().contains(LINT) &&
+    fun exceptions(): List<String> =
+        covered.values.flatten().distinct().mapNotNull { roster.of(it)?.standIn?.exception }
+
+    fun judgedBeyond(analyzer: String, name: String, asked: Collection<String>, files: List<String>): String? =
+        projects.firstOrNull { project ->
+            roster.of(analyzer)?.standIn?.judgesDependencies(project) == true &&
+                project.tasks[name].orEmpty().contains(analyzer) &&
                 asked.any { it == name || ":${it.trimStart(':')}" == "${project.path.trimEnd(':')}:$name" } &&
                 files.any { file -> directories.filter { it.isEmpty() || file.startsWith("$it/") }.maxByOrNull { it.length } != project.dir }
         }?.path

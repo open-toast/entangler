@@ -43,7 +43,7 @@ private val magic = Finding("detekt", "MagicNumber", "magic", 2, 11)
 
 private val edited = Path.of("/repo/app/src/A.kt")
 private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value passed for parameter 'b'.", 2, 1)
-private val unwired = Wiring(emptyList(), emptyList(), { "" }) { Instant.EPOCH }
+private val unwired = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val soon = Duration.ofDays(1)
 private val IDLE = Duration.ofMinutes(20)
 private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo")))
@@ -55,7 +55,8 @@ private fun uncompiled(formatter: Outcome) =
         mapOf(
             "detekt-tr" to finished(Outcome.DEGRADED, listOf(missing)),
             "spotless" to finished(formatter, emptyList())
-        )
+        ),
+        builtIn
     )
 
 private fun finished(outcome: Outcome, errors: List<Finding>) =
@@ -73,9 +74,9 @@ class SessionsTest {
 
     private fun changed(id: String): FileState {
         val state = FileState(checkout, "app/src/A.kt", id)
-        state.baseline = Snapshot(BEFORE, unwired, emptyMap())
+        state.baseline = Snapshot(BEFORE, unwired, emptyMap(), builtIn)
         state.baselineKnown = true
-        state.current = Snapshot("$BEFORE\n", unwired, emptyMap())
+        state.current = Snapshot("$BEFORE\n", unwired, emptyMap(), builtIn)
         state.edited = true
         state.delivered += "told"
         return state
@@ -185,7 +186,7 @@ class SessionsTest {
         val one = uncompiled(Outcome.OK)
         val same = uncompiled(Outcome.OK)
         val elsewhere = finished(Outcome.DEGRADED, listOf(missing.copy(line = 3)))
-        val other = Snapshot(BEFORE, unwired, mapOf("detekt-tr" to elsewhere, "spotless" to finished(Outcome.OK, emptyList())))
+        val other = Snapshot(BEFORE, unwired, mapOf("detekt-tr" to elsewhere, "spotless" to finished(Outcome.OK, emptyList())), builtIn)
 
         assertThat(one.agrees(same)).isTrue()
         assertThat(one.agrees(other)).isFalse()

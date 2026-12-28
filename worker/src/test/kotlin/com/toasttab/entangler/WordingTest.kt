@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
+import com.toasttab.entangler.analyzer.lint.LintStandIn
 import com.toasttab.entangler.session.Told
 import com.toasttab.entangler.session.Wording
 import com.toasttab.entangler.workspace.Wirings
@@ -154,15 +155,15 @@ class WordingTest {
 
     @Test
     fun `lists tasks covered by analyzers and stays silent if there are none`() {
-        assertThat(wording.standing(emptyList(), false)).isNull()
-        assertThat(wording.standing(listOf("detekt", "lint"), true)).contains("the Gradle tasks detekt, lint check each source file")
-        assertThat(
-            wording.standing(listOf("detekt", "lint"), true)
-        ).contains(
-            "lint here reads Kotlin files, a module's own build scripts and its XML resources, such as layouts, drawables and " +
+        assertThat(wording.standing(emptyList(), emptyList())).isNull()
+        val excepted = wording.standing(listOf("detekt", "lint"), listOf(LintStandIn.exception))
+        assertThat(excepted).contains("the Gradle tasks detekt, lint check each source file")
+        assertThat(excepted).contains(
+            " One exception: " +
+                "lint here reads Kotlin files, a module's own build scripts and its XML resources, such as layouts, drawables and " +
                 "strings.xml. After changing Java, an Android manifest or a resource file that is not XML, such as an image, run its task."
         )
-        assertThat(wording.standing(listOf("detekt"), false)).contains("'/opt/my tools/bin/entangle' check <file>...")
-        assertThat(wording.standing(listOf("detekt"), false)).doesNotContain("lint")
+        assertThat(wording.standing(listOf("detekt"), emptyList())).contains("'/opt/my tools/bin/entangle' check <file>...")
+        assertThat(wording.standing(listOf("detekt"), emptyList())).doesNotContain("lint")
     }
 }

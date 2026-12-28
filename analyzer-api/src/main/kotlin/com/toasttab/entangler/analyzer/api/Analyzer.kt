@@ -36,6 +36,23 @@ enum class Outcome {
     FAILED,
 }
 
+/** A fact about the content that one analyzer establishes and others rely on for their findings. */
+enum class Ground {
+    SOURCE {
+        override fun holds(outcome: Outcome): Boolean =
+            outcome != Outcome.FAILED
+    },
+
+    /** Source that compiles against its module's classes. */
+    COMPILES {
+        override fun holds(outcome: Outcome): Boolean =
+            outcome == Outcome.OK
+    };
+
+    /** Returns true if [outcome] confirms this ground for an analyzer that establishes it. */
+    abstract fun holds(outcome: Outcome): Boolean
+}
+
 /** A Git checkout with a Gradle build. The worker only reads from the checkout. */
 interface Checkout {
     val root: Path
@@ -91,6 +108,21 @@ interface Analyzer {
      */
     val cost: Int
         get() = 0
+
+    /** Facts about the content that the analyzer's verdict establishes. */
+    val establishes: Set<Ground>
+        get() = emptySet()
+
+    /**
+     * Facts the analyzer can't establish itself but needs for its findings to be trusted. For each fact, every analyzer
+     * that ran on the content and establishes that fact must confirm it.
+     */
+    val restsOn: Set<Ground>
+        get() = setOf(Ground.SOURCE)
+
+    /** The extent to which the analyzer reproduces the results of its Gradle tasks. */
+    val standIn: StandIn
+        get() = StandIn.Whole
 
     fun plan(target: Target): Plan
 

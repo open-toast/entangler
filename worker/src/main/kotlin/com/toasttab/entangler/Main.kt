@@ -74,10 +74,12 @@ internal class Worker(
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
-    private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, GradleProcess, Instant::now, log::line)
+    private val roster: Roster = Roster { ServiceLoader.load(AnalyzerProvider::class.java).flatMap { it.analyzers(host) } }
+    private val wirings =
+        Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, GradleProcess, Instant::now, roster, log::line)
     private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
-    private val analyzers = ServiceLoader.load(AnalyzerProvider::class.java).flatMap { it.analyzers(host) }.sortedByDescending { it.cost }
+    private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
     private val scheduler =
@@ -93,7 +95,7 @@ internal class Worker(
         )
     private val events = Journal(home.logs, "events")
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, scheduler::released)
-    private val guidance = Guidance(worktrees, wirings, scheduler, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
+    private val guidance = Guidance(worktrees, wirings, scheduler, roster, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
     private val updates =
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {
             if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null

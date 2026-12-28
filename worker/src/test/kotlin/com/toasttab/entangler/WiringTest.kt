@@ -92,7 +92,7 @@ private class Synced(
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring =
-        Wiring(listOf(WiringReader().build("", parseObject(build)!!)), unsynced, { scripts.getValue(it) }) {
+        Wiring(listOf(WiringReader().build("", parseObject(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
             Instant.ofEpochMilli(written[it] ?: 0)
         }
 }
@@ -162,7 +162,7 @@ class WiringTest {
     @Test
     fun `includes all untyped detekt tasks when check runs none`() {
         val unchecked = WiringReader().build("", parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
-        val wiring = Wiring(listOf(unchecked), emptyList(), { "one" }) { Instant.EPOCH }
+        val wiring = Wiring(listOf(unchecked), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
         assertThat(wiring.detekt(SOURCE, false)!!.second.name).isEqualTo("detekt")
@@ -174,7 +174,7 @@ class WiringTest {
             "\"name\": \"detektRelease\", \"typed\": true, ",
             "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
         )
-        val wiring = Wiring(listOf(WiringReader().build("", parseObject(checked)!!)), emptyList(), { "one" }) { Instant.EPOCH }
+        val wiring = Wiring(listOf(WiringReader().build("", parseObject(checked)!!)), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
         assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")
@@ -330,13 +330,13 @@ class WiringTest {
         val judging = Synced(build = BUILD.replace(lint, "$lint\"dependencies\": true, ")).wiring.tasks
         val outside = listOf(SOURCE, "build-logic/src/main/kotlin/Plugin.kt")
 
-        assertThat(judging.judgedBeyond("lintDebug", listOf("lintDebug"), outside)).isEqualTo(":app")
-        assertThat(judging.judgedBeyond("lintDebug", listOf(":app:lintDebug"), outside)).isEqualTo(":app")
-        assertThat(judging.judgedBeyond("lintDebug", listOf("app:lintDebug"), outside)).isEqualTo(":app")
-        assertThat(judging.judgedBeyond("lintDebug", listOf(":other:lintDebug", "lint"), outside)).isNull()
-        assertThat(judging.judgedBeyond("lintDebug", listOf("lintDebug"), listOf(SOURCE))).isNull()
-        assertThat(judging.judgedBeyond("detekt", listOf("detekt"), outside)).isNull()
-        assertThat(Synced().wiring.tasks.judgedBeyond("lintDebug", listOf("lintDebug"), outside)).isNull()
+        assertThat(judging.judgedBeyond("lint", "lintDebug", listOf("lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lint", "lintDebug", listOf(":app:lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lint", "lintDebug", listOf("app:lintDebug"), outside)).isEqualTo(":app")
+        assertThat(judging.judgedBeyond("lint", "lintDebug", listOf(":other:lintDebug", "lint"), outside)).isNull()
+        assertThat(judging.judgedBeyond("lint", "lintDebug", listOf("lintDebug"), listOf(SOURCE))).isNull()
+        assertThat(judging.judgedBeyond("detekt", "detekt", listOf("detekt"), outside)).isNull()
+        assertThat(Synced().wiring.tasks.judgedBeyond("lint", "lintDebug", listOf("lintDebug"), outside)).isNull()
     }
 
     @Test

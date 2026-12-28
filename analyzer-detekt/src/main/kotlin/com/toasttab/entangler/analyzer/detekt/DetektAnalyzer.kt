@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.CompilerSettings
 import com.toasttab.entangler.analyzer.api.DetektTask
 import com.toasttab.entangler.analyzer.api.DetektWiring
 import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
@@ -77,6 +78,7 @@ internal class DetektAnalyzer(
 
     override val id = if (full) DETEKT_TYPED else DETEKT
     override val cost = if (full) TYPED_COST else COST
+    override val establishes = if (full) setOf(Ground.COMPILES) else emptySet()
 
     override fun plan(target: Target): Plan {
         val checkout = target.checkout

@@ -17,6 +17,7 @@ package com.toasttab.entangler.analyzer.lint
 
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.KeptTree
@@ -55,6 +56,8 @@ internal class LintAnalyzer(
 ) : Analyzer {
     override val id = LINT
     override val cost = COST
+    override val restsOn = setOf(Ground.SOURCE, Ground.COMPILES)
+    override val standIn = LintStandIn
 
     private class Inputs(
         val target: Target,

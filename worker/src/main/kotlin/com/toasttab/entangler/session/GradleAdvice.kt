@@ -15,19 +15,14 @@
 
 package com.toasttab.entangler.session
 
+import com.toasttab.entangler.Roster
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.analyzer.api.Target
-import com.toasttab.entangler.analyzer.api.configurations
-import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.BranchChanges
-import com.toasttab.entangler.workspace.COMPILING
-import com.toasttab.entangler.workspace.DETEKT_TYPED
-import com.toasttab.entangler.workspace.LINT
-import com.toasttab.entangler.workspace.SPOTLESS
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
@@ -43,7 +38,6 @@ import com.toasttab.entangler.workspace.readTreeState
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class Advice(
@@ -56,6 +50,7 @@ internal class GradleAdvice(
     private val worktrees: Worktrees,
     private val wirings: Wirings,
     private val scheduler: Scheduler,
+    private val roster: Roster,
     private val settings: Settings,
     private val stats: Stats,
     private val wording: Wording,
@@ -116,17 +111,23 @@ internal class GradleAdvice(
         val tree = readTreeState(root)?.takeIf { it.whole } ?: return unchecked("git could not report on the checkout", 0)
         val changes = readBranchChanges(root, tree) ?: return unchecked("the branch has no base to compare with", 0)
         val sources = changes.files.filter { isSource(it) && worktrees.find(root.resolve(it)) != null }
-        wirings.prefer(worktree, covered.filterValues { LINT in it }.keys, sources)
-        val read = changes.files - settled(root, changes).toSet()
+        wirings.prefer(worktree, covered, sources)
+        val deleted = readDeleted(root, changes.base).orEmpty()
+        val read = changes.files - settled(root, changes, deleted).toSet()
         val unable =
             covered.mapValues { (task, analyzers) ->
                 val alsoRead = table.alsoReads(analyzers, read)
-                val limit = if (analyzers.any(COMPILING::contains)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
-                val beyond = if (LINT in analyzers) table.judgedBeyond(task, paths, sources) else null
+                val limit = if (analyzers.any(roster::compiles)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
+                val beyond = analyzers.firstNotNullOfOrNull { analyzer ->
+                    table.judgedBeyond(analyzer, task, paths, sources)?.let {
+                        analyzer to
+                            it
+                    }
+                }
                 when {
                     alsoRead != null -> "the branch changes $alsoRead"
                     sources.size > limit -> "the branch changes ${sources.size} source files"
-                    beyond != null -> "the lint of $beyond also judges the projects it depends on, which the branch changes"
+                    beyond != null -> "the ${beyond.first} of ${beyond.second} also judges the projects it depends on, which the branch changes"
                     else -> null
                 }
             }
@@ -135,7 +136,7 @@ internal class GradleAdvice(
             return unchecked(unable.values.firstNotNullOf { it }, sources.size)
         }
         val asked = able.values.flatten().distinct()
-        val started = asked + SPOTLESS + listOfNotNull(DETEKT_TYPED.takeIf { LINT in asked })
+        val started = roster.grounded(asked)
         val before =
             readCommitted(root, changes.base, sources) ?: return unchecked("git could not read the commit the branch started from", sources.size)
         val wiring = wirings.of(worktree)
@@ -150,18 +151,21 @@ internal class GradleAdvice(
         val changed =
             sources.map { relPath ->
                 val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
-                val then = before[relPath]?.let { Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started, session.id)) }
-                Triple(relPath, Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started, session.id)), then)
-            }
-        val left =
-            if (LINT in asked) {
-                leftBehind(root, changes).filter { it !in sources }.map { relPath ->
-                    val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
-                    val linted = scheduler.submit(Target(worktree, relPath, content), listOf(LINT), session.id)
-                    Triple(relPath, Snapshot(content, wiring, linted), null)
+                val then = before[relPath]?.let {
+                    Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started, session.id), roster)
                 }
-            } else {
-                emptyList()
+                Triple(
+                    relPath,
+                    Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started, session.id), roster),
+                    then
+                )
+            }
+        val behind = asked.associateWith { roster.of(it)?.standIn?.leftBehind(root, deleted).orEmpty().filter { file -> file !in sources } }
+        val left =
+            behind.values.flatten().distinct().map { relPath ->
+                val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
+                val run = scheduler.submit(Target(worktree, relPath, content), behind.filterValues { relPath in it }.keys, session.id)
+                Triple(relPath, Snapshot(content, wiring, run, roster), null)
             }
         val runs = changed + left
         val deadline = monotonic() + settings.taskWait
@@ -197,15 +201,12 @@ internal class GradleAdvice(
         )
     }
 
-    private fun leftBehind(root: Path, changes: BranchChanges): List<String> =
-        readDeleted(root, changes.base).orEmpty().filter(::isResource).flatMap { configurations(root, it, Files::exists) }.distinct()
-
-    private fun settled(root: Path, changes: BranchChanges): List<String> {
+    private fun settled(root: Path, changes: BranchChanges, deleted: List<String>): List<String> {
         val baselines = changes.files.filter { it.endsWith(".xml") && "baseline" in it.substringAfterLast('/').lowercase() }
         if (baselines.isEmpty()) {
             return emptyList()
         }
-        val touched = (changes.files + readDeleted(root, changes.base).orEmpty()).mapTo(mutableSetOf()) { it.substringAfterLast('/') }
+        val touched = (changes.files + deleted).mapTo(mutableSetOf()) { it.substringAfterLast('/') }
         return baselines.filter { readBaselineChanges(root, changes.base, it)?.let(touched::containsAll) == true }
     }
 
