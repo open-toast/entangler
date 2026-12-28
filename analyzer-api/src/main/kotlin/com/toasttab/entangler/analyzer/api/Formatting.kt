@@ -29,6 +29,10 @@ sealed interface Formatting {
     }
 }
 
+/**
+ * Returns the formatting result when the plan sets up no formatter. A skipped plan returns [Formatting.Unable] with the reason for
+ * skipping. Other plans return [Formatting.NotCovered].
+ */
 fun Plan.formatting(): Formatting =
     (this as? Plan.Skip)?.let { Formatting.Unable(it.reason) } ?: Formatting.NotCovered
 

@@ -62,7 +62,6 @@ internal class Disk(
     override fun source(file: Path): String? =
         readSource(file)
 
-    /** Use the same [told] for each lookup of [file]. A different function can get the first function's cached result. */
     override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
         remembered(names, file, stamp(file)) { runCatching { told(Files.readString(file)) }.getOrDefault(emptySet()) }
 

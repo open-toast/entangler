@@ -18,9 +18,16 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     return build.classpath(checkout, module, sources) ?: otherwise(Plan.Skip("classpath", missing))
 }
 
+/**
+ * Returns true if the target still compiles against [classpath] and all entries exist. Returns false while a build
+ * rewrites a module's models and classes. Results compiled against that classpath during the rebuild are unreliable.
+ */
 fun Host.steady(target: Target, classpath: ModuleClasspath): Boolean =
     classpath.entries.all(files::exists) && classpath(target) { return false }.stamp == classpath.stamp
 
+/**
+ * Returns true if the target still compiles against [classpath] for the non-default variant [variant] and all entries exist.
+ */
 fun Host.steady(target: Target, classpath: ModuleClasspath, variant: String): Boolean =
     classpath.entries.all(files::exists) &&
         build.classpath(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module), variant)?.stamp == classpath.stamp

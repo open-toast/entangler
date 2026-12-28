@@ -13,7 +13,7 @@ The contract between the worker and the analyzers it hosts, and between the two 
 | `Verdict` | An `Outcome`, findings, a note, whether the run built its session, and the compiler errors it vouches for |
 | `Formatting` | `NotCovered`, `Unable` with a reason, or `Done` with the rewritten content and what could not be corrected |
 
-The worker starts the costliest analyzer first and keeps a result under the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint names everything besides the content that decides the result.
+The worker starts the costliest analyzer first and caches a result by the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint names everything besides the content that decides the result.
 
 To add an analyzer:
 
@@ -37,7 +37,7 @@ An analyzer reaches the worker through `Host` and nothing else.
 | `Limits` | How many compiler sessions to keep |
 | `Memo` | A short-lived memory for facts another program can change |
 
-The wiring a sync reports is data here: `ProjectWiring` with `DetektWiring`, `LintWiring`, `SpotlessWiring` and `BufWiring`, and `ModuleClasspath` with what a lint model says of a source set. The worker reads them from the [sync](../sync/README.md#what-the-model-holds) and from build outputs, and an analyzer reads what is its own. `classpath`, `classpaths` and `steady` turn a target into the classpath its source set compiles against.
+The wiring a sync reports is data here: `ProjectWiring` with `DetektWiring`, `LintWiring`, `SpotlessWiring` and `BufWiring`, and `ModuleClasspath` with what a lint model says of a source set. The worker reads them from the [sync](../sync/README.md#what-the-model-holds) and from build outputs, and each analyzer reads its own wiring. `classpath`, `classpaths` and `steady` turn a target into the classpath its source set compiles against.
 
 Shared by analyzers that read Kotlin or Android sources: `named` and `topLevelNames` find the files of a module that a file names, and `isResource`, `configurations` and `sourcesOf` say where a file is in a module.
 
@@ -56,4 +56,4 @@ An analyzer whose tool must run on the jars the analyzed project resolved has tw
 
 Both halves load the classes of the `tool` package and of the package of `S` from the worker. Public signatures in those packages use JDK types and each other only. `ContractTest` checks that for the contract, and each analyzer's settings test checks it for its settings with the same code.
 
-A tool half is made once for each analyzer id that asks a loader, so two analyzers of one module share a class loader and count what they keep apart.
+A loader makes one tool half for each analyzer id that asks it, so two analyzers of one module share a class loader and each counts its own kept state.

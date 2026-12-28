@@ -102,6 +102,12 @@ interface AnalyzerProvider {
     fun analyzers(host: Host): List<Analyzer>
 }
 
+/**
+ * The result of one analyzer run.
+ *
+ * @property errors compiler errors that prevented a type-resolving analyzer from running its rules, limited to errors a build
+ *     would also report
+ */
 class Verdict(
     val outcome: Outcome,
     val findings: List<Finding>,

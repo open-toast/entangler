@@ -25,7 +25,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean. A note on an `OK` lint line names issues lint [did not check](../analyzer-lint/README.md#limits).
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line.
 
 `format` keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again.
 
@@ -122,7 +122,7 @@ Default directories are scoped by port. Directory overrides use the supplied pat
 | Settings | `~/Library/Application Support/entangler/<port>/` | `${XDG_CONFIG_HOME:-~/.config}/entangler/<port>/` |
 | Runtime | `$XDG_RUNTIME_DIR/entangler/<port>/` if set, otherwise `${TMPDIR:-/tmp}/entangler-<uid>/<port>/` | Same |
 
-The runtime directory is created for the person alone. A Unix socket's path can have 103 bytes: a temporary directory whose name leaves it no room gives way to `/tmp/entangler-<uid>/<port>/`, and a directory named in `ENTANGLER_RUNTIME` that does is refused.
+The runtime directory is created for the person alone. A Unix socket's path is limited to 103 bytes. When the temporary directory makes the path longer, the runtime directory is `/tmp/entangler-<uid>/<port>/` instead. A directory named in `ENTANGLER_RUNTIME` that makes the path longer is refused.
 
 | Directory | File | What it holds |
 |---|---|---|

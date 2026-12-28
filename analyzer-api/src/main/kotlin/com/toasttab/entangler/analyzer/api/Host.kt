@@ -40,7 +40,10 @@ interface FileFacts {
     /** Returns the contents of [file], or null if it isn't a regular file or exceeds the analyzer's size limit. */
     fun source(file: Path): String?
 
-    /** Use the same [told] for each lookup of [file]. A different function can get the first function's cached result. */
+    /**
+     * Returns the result of applying [told] to the text of [file], or an empty set if the file can't be read. Always pass the
+     * same [told] for a given file.
+     */
     fun names(file: Path, told: (String) -> Set<String>): Set<String>
 
     /**
@@ -102,6 +105,11 @@ interface Build {
      */
     fun differing(checkout: Checkout): List<String>
 
+    /**
+     * Returns the latest modification time of the code generation inputs for the module at [directory], in epoch
+     * milliseconds, or 0 if there are no inputs. Inputs include the build scripts and all directories and non-Kotlin files
+     * under `src`.
+     */
     fun generatedFrom(directory: Path): Long
 }
 
