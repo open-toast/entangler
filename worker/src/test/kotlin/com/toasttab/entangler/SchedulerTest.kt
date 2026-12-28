@@ -72,6 +72,9 @@ class SchedulerTest {
     private val clock = AtomicReference(Duration.ZERO)
     private val counting = Counting().also { it.during = ::pass }
     private val noted = ConcurrentLinkedQueue<String>()
+    private val deadlines = FakeDeadlines()
+    private val stalled = ConcurrentLinkedQueue<String>()
+    private val ended = AtomicInteger()
 
     private fun pass() {
         clock.updateAndGet { it + RUN }
@@ -88,6 +91,10 @@ class SchedulerTest {
             SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             Holders(HOLDERS),
             clock::get,
+            deadlines,
+            LIMIT,
+            { stalled += it },
+            { ended.incrementAndGet() },
             onError,
         )
 
@@ -100,6 +107,10 @@ class SchedulerTest {
             SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             Holders(limit),
             clock::get,
+            Never,
+            LIMIT,
+            {},
+            {},
         ) { _, failure -> throw failure }
 
     private fun ask(scheduler: Scheduler, holder: String?, module: String, name: String) {
@@ -188,31 +199,44 @@ class SchedulerTest {
     }
 
     @Test
-    fun `reports a run as stalled once it exceeds the time limit`() {
+    fun `reports a still-running task when it reaches the time limit`() {
         val scheduler = scheduler(0) { _, _ -> }
         val hung = scheduler.submit(target("wait")).getValue("counting")
         counting.entered.await()
 
-        assertThat(scheduler.stalled(LIMIT)).isNull()
-        clock.updateAndGet { it + LIMIT }
-        assertThat(scheduler.stalled(LIMIT)).isEqualTo("counting on src/A.kt")
-        assertThat(scheduler.stalled(Duration.ofMinutes(5))).isNull()
+        deadlines.pass(LIMIT - RUN)
+        val early = stalled.toList()
+        deadlines.pass(RUN)
 
+        assertThat(early).isEmpty()
+        assertThat(stalled).containsExactly("counting on src/A.kt")
         counting.release.countDown()
         hung.join()
         scheduler.settle()
-        assertThat(scheduler.stalled(Duration.ZERO)).isNull()
+    }
+
+    @Test
+    fun `finishing a run cancels its timeout and signals completion`() {
+        val scheduler = scheduler(0) { _, _ -> }
+        val run = scheduler.submit(target("wait")).getValue("counting")
+        counting.entered.await()
+        val during = deadlines.size
+
+        counting.release.countDown()
+        run.join()
+        scheduler.settle()
+        deadlines.pass(LIMIT)
+
+        assertThat(during).isEqualTo(1)
+        assertThat(deadlines.size).isEqualTo(0)
+        assertThat(stalled).isEmpty()
+        assertThat(ended.get()).isEqualTo(1)
     }
 
     @Test
     fun `times each warm-up run separately`() {
         val scheduler = scheduler(WARM_UP_RUNS) { _, _ -> }
-        val limit = RUN.multipliedBy(2)
-        val stalled = ConcurrentLinkedQueue<String>()
-        counting.during = {
-            pass()
-            scheduler.stalled(limit)?.let(stalled::add)
-        }
+        counting.during = { deadlines.pass(LIMIT.dividedBy(2)) }
 
         scheduler.submit(target("class A")).getValue("counting").join()
         scheduler.settle()

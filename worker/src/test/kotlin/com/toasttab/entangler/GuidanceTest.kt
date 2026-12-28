@@ -241,12 +241,16 @@ class GuidanceTest {
             history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             holders = Holders(8),
             now = ::monotonic,
+            deadlines = Never,
+            runLimit = Duration.ofMinutes(5),
+            stalled = {},
+            ended = {},
             onError = { _, _ -> },
         )
     private val events = Journal(home.logs, "events")
 
     private var ahead = Duration.ZERO
-    private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, scheduler::released)
+    private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, Never, scheduler::released)
     private val guidance =
         Guidance(
             Worktrees(Unwatched),

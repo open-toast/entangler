@@ -16,6 +16,8 @@
 package com.toasttab.entangler.session
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.toasttab.entangler.Deadlines
+import com.toasttab.entangler.Quiet
 import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
@@ -233,16 +235,21 @@ internal class Sessions(
     kept: Duration,
     private val idle: Duration,
     private val now: () -> Duration,
+    private val deadlines: Deadlines,
     private val release: (String) -> Int
 ) {
     private val editors = ConcurrentHashMap<Path, Session>()
+    private val quiets = ConcurrentHashMap<String, Quiet>()
     private val sessions =
         Caffeine
             .newBuilder()
             .expireAfterAccess(kept)
             .ticker { now().toNanos() }
             .executor(Runnable::run)
-            .removalListener<String, Session> { _, session, _ -> editors.values.removeIf { it === session } }
+            .removalListener<String, Session> { id, session, _ ->
+                editors.values.removeIf { it === session }
+                quiets.remove(id)?.cancel()
+            }
             .build<String, Session>()
     private val rests = AtomicInteger()
     private val closed = AtomicInteger()
@@ -260,10 +267,19 @@ internal class Sessions(
         get() = rests.get() to closed.get()
 
     fun get(id: String): Session =
-        sessions.get(id) { Session(id) }.also {
-            it.lastEvent = Instant.now()
-            it.heard = now()
+        sessions.get(id) { Session(id) }.also { session ->
+            session.lastEvent = Instant.now()
+            session.heard = now()
+            quiets.computeIfAbsent(id) { Quiet(deadlines, idle, now) { idled(session) } }.touch()
         }
+
+    private fun idled(session: Session) {
+        if (session.turn.isLocked) {
+            quiets[session.id]?.touch()
+        } else {
+            rest()
+        }
+    }
 
     fun rest(): Int {
         val quiet = now() - idle

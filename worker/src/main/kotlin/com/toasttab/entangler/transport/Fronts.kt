@@ -44,6 +44,7 @@ internal class Fronts(
     private val hook: (Event) -> Answer,
     private val admin: (List<String>) -> String,
     private val check: (String, String) -> String,
+    private val connections: () -> Unit,
     private val onError: (String, Throwable) -> Unit,
 ) : AutoCloseable {
     private val handlers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("front-", 1).factory())
@@ -137,10 +138,12 @@ internal class Fronts(
         input.reset()
         if (first == '{'.code) {
             mcpConnections.incrementAndGet()
+            connections()
             try {
                 serveMcp(input, output)
             } finally {
                 mcpConnections.decrementAndGet()
+                connections()
             }
             return
         }

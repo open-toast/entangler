@@ -85,6 +85,7 @@ class LauncherTest {
                 if (it == listOf("ping")) pinged else said
             },
             check = { _, _ -> "" },
+            connections = {},
             onError = { _, failure -> throw failure },
         )
 
@@ -94,6 +95,7 @@ class LauncherTest {
             hook = { Answer(hold = "r") },
             admin = { "another\n" },
             check = { _, _ -> "" },
+            connections = {},
             onError = { _, failure -> throw failure },
         )
 

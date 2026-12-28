@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.engine
 
+import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.KOTLIN
@@ -38,13 +39,33 @@ internal class Scheduler(
     private val history: SessionHistory,
     private val holders: Holders,
     private val now: () -> Duration,
+    private val deadlines: Deadlines,
+    private val runLimit: Duration,
+    private val stalled: (String) -> Unit,
+    private val ended: () -> Unit,
     private val onError: (String, Throwable) -> Unit,
 ) {
-    private class Started(
-        val what: String,
-        @Volatile var at: Duration
+    private inner class Started(
+        val what: String
     ) {
+        @Volatile
+        var at = now()
+            private set
         val ended = CompletableFuture<Unit>()
+        private var limit = deadlines.after(runLimit) { stalled(what) }
+
+        @Synchronized
+        fun again() {
+            limit.cancel()
+            at = now()
+            limit = deadlines.after(runLimit) { stalled(what) }
+        }
+
+        @Synchronized
+        fun end() {
+            limit.cancel()
+            ended.complete(Unit)
+        }
     }
 
     private val executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("analysis-", 1).factory())
@@ -85,9 +106,6 @@ internal class Scheduler(
 
     fun underWay(): Int =
         unfinished.size
-
-    fun stalled(limit: Duration): String? =
-        unfinished.firstOrNull { now() - it.at > limit }?.what
 
     fun settle() {
         unfinished.forEach { it.ended.join() }
@@ -144,7 +162,7 @@ internal class Scheduler(
 
     private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
         val flight = CompletableFuture<Analysis>()
-        val started = Started("${analyzer.id} on ${target.relPath}", now())
+        val started = Started("${analyzer.id} on ${target.relPath}")
         unfinished += started
         executor.execute {
             try {
@@ -166,13 +184,14 @@ internal class Scheduler(
                 }
                 if (warmUpRuns > 0 && analysis.verdict.outcome == Outcome.OK && target.relPath.endsWith(KOTLIN) && warmed.add(analyzer.id)) {
                     repeat(warmUpRuns) {
-                        started.at = now()
+                        started.again()
                         attempt(plan.body)
                     }
                 }
             } finally {
                 unfinished -= started
-                started.ended.complete(Unit)
+                started.end()
+                attempt(ended)
             }
         }
         return flight

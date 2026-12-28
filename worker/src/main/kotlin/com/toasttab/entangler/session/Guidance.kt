@@ -41,7 +41,6 @@ import com.toasttab.entangler.workspace.readSurvey
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -70,12 +69,7 @@ internal class Guidance(
     private val planning = Semaphore(PLANS_AT_ONCE)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
 
-    @Volatile
-    var lastEvent: Instant = Instant.now()
-        private set
-
     fun handle(event: Event): Answer {
-        lastEvent = Instant.now()
         if (settings.mode() == Mode.OFF) {
             return Answer()
         }

@@ -47,10 +47,14 @@ class StatusTest {
             history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
             holders = Holders(settings.agentLimit),
             now = { now },
+            deadlines = Never,
+            runLimit = Duration.ofMinutes(5),
+            stalled = {},
+            ended = {},
             onError = { _, failure -> throw failure },
         )
-    private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, scheduler::released)
-    private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }) { _, failure -> throw failure }
+    private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, Never, scheduler::released)
+    private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }, {}) { _, failure -> throw failure }
     private val extensions = mutableListOf<String>()
     private val status =
         Status(
