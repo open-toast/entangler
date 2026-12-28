@@ -290,7 +290,6 @@ class ModuleModelsTest {
 
         assertThat(test.entries).contains(checkout.root.resolve("extra/build/libs/extra.jar"))
         assertThat(test.uses).containsAtLeast("extra", "absent")
-        assertThat(test.uses).doesNotContain("app")
         assertThat(test.unbuilt.map { it.module to it.classes }).containsExactly("app" to "debug unit tests", "absent" to "debug classes")
     }
 

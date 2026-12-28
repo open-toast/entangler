@@ -153,7 +153,7 @@ class DeadlinesTest {
         val failures = mutableListOf<String>()
         val timers = Timers { what, _ -> failures += what }
         val done = CountDownLatch(1)
-        val cancelled = timers.after(Duration.ofMillis(1)) { ran.incrementAndGet() }
+        val cancelled = timers.after(Duration.ofHours(1)) { ran.incrementAndGet() }
         cancelled.cancel()
         val waiting = timers.size
 
