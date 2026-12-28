@@ -9,6 +9,7 @@ import com.toasttab.entangler.bridge.protocol.LintProtocol
 import com.toasttab.entangler.bridge.protocol.LintReply
 import com.toasttab.entangler.bridge.protocol.LintRequest
 import java.io.File
+import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.locks.ReentrantLock
@@ -45,19 +46,21 @@ class LintBridge :
         val seat = seats.enter(request.environment) { Seat(request.environment) }
         try {
             return seat.turn.withLock {
+                val beside = request.beside.associate { Path.of(it.path) to it.content }
                 val main =
                     PooledMain(
                         seat,
                         File(request.empty),
                         File(request.path),
                         request.content,
+                        beside,
                         request.checkTestSources,
                         request.everyResource,
                         request.mergedManifest,
                     )
                 val exit = main.run(request.args.toTypedArray())
                 check(main.served) { "lint did not analyze the in-memory content" }
-                LintReply(exit, main.reused, main.readManifest, main.gathered.toList())
+                LintReply(exit, main.reused, main.readManifest, main.gathered.toList(), main.leftOut)
             }
         } finally {
             seats.leave(seat, request.limit)

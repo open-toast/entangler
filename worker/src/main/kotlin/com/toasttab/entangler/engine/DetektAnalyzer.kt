@@ -86,7 +86,8 @@ internal class DetektAnalyzer(
         val rest = listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget).joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
-        val beside = behind.take(MAX_BESIDE).sortedBy { it.relPath }
+        val named = classpath?.let { named(target, it) }.orEmpty()
+        val beside = (behind.take(MAX_BESIDE) + named).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
         val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
         val inputs =
             Inputs(
@@ -154,6 +155,13 @@ internal class DetektAnalyzer(
         return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
             .distinct()
             .take(MAX_BESIDE + 1)
+            .mapNotNull { file -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
+    }
+
+    private fun named(target: Target, classpath: ModuleClasspath): List<DetektSource> {
+        val root = target.worktree.root
+        return named(root.resolve(target.relPath), target.content, classpath.sources) { host.disk.names(it, ::topLevelNames) }
+            .take(MAX_NAMED_SOURCES)
             .mapNotNull { file -> readSource(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
     }
 

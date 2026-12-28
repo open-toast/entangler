@@ -31,6 +31,7 @@ internal class Disk(
     private val hashes = kept<String>(unused, now)
     private val texts = kept<String>(unused, now)
     private val packages = kept<Set<String>>(unused, now)
+    private val names = kept<Set<String>>(unused, now)
 
     /**
      * Keep entry names in the stamp because two additions within one tick of the file system clock can leave the directory
@@ -55,6 +56,10 @@ internal class Disk(
         val stamp = stamp(file)
         return if (stamp == MISSING) null else remembered(texts, file, stamp) { Files.readString(file) }
     }
+
+    /** Use the same [told] for each lookup of [file]. A different function can get the first function's cached result. */
+    fun names(file: Path, told: (String) -> Set<String>): Set<String> =
+        remembered(names, file, stamp(file)) { runCatching { told(Files.readString(file)) }.getOrDefault(emptySet()) }
 
     /**
      * Returns the dotted names of packages containing classes in the jar or directory at [classes]. Returns an empty set if it

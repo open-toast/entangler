@@ -14,10 +14,13 @@ import com.toasttab.entangler.bridge.kotlinFile
 import com.toasttab.entangler.bridge.lint.InMemoryClasses
 import com.toasttab.entangler.bridge.lint.InMemoryResolution
 import com.toasttab.entangler.bridge.lint.Seat
+import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinProjectStructureProvider
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
+import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.uast.UFile
@@ -26,6 +29,7 @@ import org.w3c.dom.Document
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.nio.file.Path
 
 /**
  * A command-line entry point for lint that caches each classpath's compiler environment in its [seat] for later runs. Lint
@@ -47,6 +51,8 @@ import java.lang.reflect.Method
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
  * @param file on-disk path of the file under analysis, as listed in the lint project
+ * @param beside other Kotlin files in the module, keyed by path and supplied in memory. References to them resolve against
+ *     source instead of the last compiled classes.
  * @param checkTestSources whether to run every check on test sources too
  * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
  * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
@@ -56,6 +62,7 @@ class PooledMain(
     private val emptyDirectory: File,
     private val file: File,
     private val content: String,
+    private val beside: Map<Path, String>,
     private val checkTestSources: Boolean,
     private val everyResource: Boolean,
     private val mergedManifest: Boolean,
@@ -103,7 +110,7 @@ class PooledMain(
             seat.dispose()
             throw failure
         } finally {
-            classes?.file = null
+            classes?.files = emptyList()
             classes = null
             seat.environment?.let { Leftovers.clear(it.ideaProject) }
             pin = null
@@ -215,12 +222,12 @@ class PooledMain(
                 return UastFacade.convertElementWithParent(source, UFile::class.java) as? UFile
             }
 
-            @OptIn(KaPlatformInterface::class)
+            @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
             private fun load(): KtFile {
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
-                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content)
+                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside)
                 pin = analyze(source) { this }
-                classes = InMemoryClasses.of(ideaProject).also { it.file = source }
+                classes = InMemoryClasses.of(ideaProject).also { it.files = (source.explicitModule as KaDanglingFileModule).files }
                 return source
             }
         }

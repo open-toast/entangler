@@ -25,6 +25,7 @@ interface LintProtocol {
  * @property limit maximum number of compiler environments to keep
  * @property empty an existing empty directory
  * @property path file path as listed in the lint project
+ * @property beside other Kotlin files in the module that lint reads as source instead of using their compiled classes
  * @property checkTestSources whether the build's lint options enable every check on test sources too
  * @property everyResource whether the lint project lists all XML files the module's cross-resource checks read
  * @property mergedManifest whether the lint project lists the merged manifest the build would produce for the module
@@ -36,9 +37,16 @@ class LintRequest(
     val empty: String,
     val path: String,
     val content: String,
+    val beside: List<LintSource>,
     val checkTestSources: Boolean,
     val everyResource: Boolean,
     val mergedManifest: Boolean,
+)
+
+/** The contents of the file at [path]. */
+class LintSource(
+    val path: String,
+    val content: String
 )
 
 /**

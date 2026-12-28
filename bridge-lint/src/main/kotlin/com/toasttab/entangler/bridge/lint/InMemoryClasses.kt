@@ -16,45 +16,43 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Set [file] before each run and clear it afterwards, both while no analysis is running. The project shares one finder
+ * Set [files] before each run and clear them afterwards, both while no analysis is running. The project shares one finder
  * across runs.
  */
 internal class InMemoryClasses private constructor(
     private val project: Project
 ) : PsiElementFinder() {
     private var declared: Map<String, KtClassOrObject> = emptyMap()
+    private var facades: Map<String, KtFile> = emptyMap()
 
-    var file: KtFile? = null
+    var files: List<KtFile> = emptyList()
         set(value) {
-            val before = names()
+            val before = declared.keys + facades.keys
             field = value
-            declared = value?.let(::classes).orEmpty()
-            forget(before + names())
+            declared = classes(value)
+            facades = value.associateBy { it.javaFileFacadeFqName.asString() }
+            forget(before + declared.keys + facades.keys)
         }
 
     override fun findClass(qualifiedName: String, scope: GlobalSearchScope): PsiClass? =
-        declared[qualifiedName]?.toLightClass() ?: facade(qualifiedName) ?: synthetic(qualifiedName)
+        declared[qualifiedName]?.toLightClass() ?: facades[qualifiedName]?.findFacadeClass() ?: synthetic(qualifiedName)
 
     override fun findClasses(qualifiedName: String, scope: GlobalSearchScope): Array<PsiClass> =
         findClass(qualifiedName, scope)?.let { arrayOf(it) } ?: PsiClass.EMPTY_ARRAY
 
-    override fun getClasses(psiPackage: PsiPackage, scope: GlobalSearchScope): Array<PsiClass> {
-        val source = file?.takeIf { it.packageFqName.asString() == psiPackage.qualifiedName } ?: return PsiClass.EMPTY_ARRAY
-        val topLevel = source.declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.toLightClass() }
-        return (topLevel + listOfNotNull(source.findFacadeClass())).toTypedArray()
-    }
+    override fun getClasses(psiPackage: PsiPackage, scope: GlobalSearchScope): Array<PsiClass> =
+        files.filter { it.packageFqName.asString() == psiPackage.qualifiedName }.flatMap { source ->
+            source.declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.toLightClass() } + listOfNotNull(source.findFacadeClass())
+        }.toTypedArray()
 
     override fun getClassNames(psiPackage: PsiPackage, scope: GlobalSearchScope): Set<String> =
         getClasses(psiPackage, scope).mapNotNullTo(mutableSetOf()) { it.name }
-
-    private fun facade(qualifiedName: String): PsiClass? =
-        file?.findFacadeClass()?.takeIf { it.qualifiedName == qualifiedName }
 
     private fun synthetic(qualifiedName: String): PsiClass? =
         declared[qualifiedName.substringBeforeLast('.', "")]?.toLightClass()
             ?.findInnerClassByName(qualifiedName.substringAfterLast('.'), false)
 
-    private fun classes(source: KtFile): Map<String, KtClassOrObject> {
+    private fun classes(sources: List<KtFile>): Map<String, KtClassOrObject> {
         val found = mutableMapOf<String, KtClassOrObject>()
 
         fun take(declarations: List<Any>) {
@@ -63,12 +61,9 @@ internal class InMemoryClasses private constructor(
                 take(type.declarations)
             }
         }
-        take(source.declarations)
+        sources.forEach { take(it.declarations) }
         return found
     }
-
-    private fun names(): Set<String> =
-        declared.keys + listOfNotNull(file?.javaFileFacadeFqName?.asString())
 
     /**
      * The project caches lookups for [names] until a project file changes. In-memory edits leave that cache intact, and the
