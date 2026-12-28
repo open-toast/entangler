@@ -152,7 +152,7 @@ A lint task reads the manifest its build has just merged. The worker runs no bui
 | Module | Manifest given | Sure |
 |---|---|---|
 | A library with one manifest or none | The manifest as it is in the checkout, with the package and SDK levels the lint model names | Always: nothing else is merged into a library's manifest |
-| Any other module: an application, or a library with a manifest per build type or flavor | What a build last merged, in this worktree or another | While its own manifests, and for a module that is not a library the main manifests of the modules it uses, hold what they did in the checkout that merged them and were not written after the merge |
+| Any other module: an application, or a library with a manifest per build type or flavor | What a build last merged, in this worktree or another | While its own manifests, and for a module that is not a library the main manifests of the modules it uses, hold what they did in the checkout that merged them and were not written after the merge, or hold again what the worker saw them hold when they had not been |
 
 When it is not sure, lint is not told that it was given a manifest, so the checks that need one beside the file are left out, and a run in which a check reads the merged manifest is `DEGRADED` with the reason: the file's lint findings are withheld until a build merges the manifests again. Every manifest that decides this is part of the run's fingerprint.
 

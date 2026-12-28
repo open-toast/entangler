@@ -14,6 +14,7 @@ import com.toasttab.entangler.workspace.PROJECT_SCRIPTS
 import com.toasttab.entangler.workspace.isResource
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -65,6 +66,7 @@ internal class LintAnalyzer(
     private val loaders = Loaders(LintProtocol::class.java, "com.toasttab.entangler.bridge.lint.LintBridge")
     private val lintCache = host.home.cache.resolve("lint").createDirectories()
     private val emptyDirectory = host.home.scratch.resolve("empty").createDirectories()
+    private val mergedFrom = ConcurrentHashMap<Path, String>()
 
     override fun plan(target: Target): Plan {
         val worktree = target.worktree
@@ -107,7 +109,7 @@ internal class LintAnalyzer(
         val runs =
             classpaths.map { classpath ->
                 val loaded = checks + classpath.checks
-                val manifest = lintManifest(worktree.root, classpath, disk)
+                val manifest = lintManifest(worktree.root, classpath, disk, mergedFrom)
                 val inputs = Inputs(target, lint.config, toolClasspath, toolStamp, loaded, baseline, classpath, kind, around, beside, manifest)
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { worktree.root.resolve(it) } + manifest?.reads.orEmpty()

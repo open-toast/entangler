@@ -21,7 +21,7 @@ internal class LintManifest(
     val reads: List<Path>
 )
 
-internal fun lintManifest(root: Path, classpath: ModuleClasspath, disk: Disk): LintManifest? {
+internal fun lintManifest(root: Path, classpath: ModuleClasspath, disk: Disk, seen: MutableMap<Path, String>): LintManifest? {
     val facts = classpath.manifest ?: return null
     val own = facts.sources.map { "${classpath.module}/$it" }
     val present = own.map(root::resolve).filter(disk::exists)
@@ -33,18 +33,19 @@ internal fun lintManifest(root: Path, classpath: ModuleClasspath, disk: Disk): L
     val merging = own + if (classpath.library) emptyList() else classpath.uses.map { "$it/$MAIN_MANIFEST" }
     val merged = facts.merged?.takeIf(disk::exists)
     val unsure =
-        when {
-            merged == null -> "no build has merged the manifests of ${classpath.module}"
-
-            else -> merging.firstOrNull {
-                changed(root.resolve(it), facts.root.resolve(it), merged, disk)
-            }?.let { "$it has changed since a build merged it" }
+        if (merged == null) {
+            "no build has merged the manifests of ${classpath.module}"
+        } else {
+            val held = "${disk.stamp(merged)}#${disk.identity(merging.map(facts.root::resolve))}"
+            val later = merging.firstOrNull { facts.root.resolve(it).toFile().lastModified() > merged.toFile().lastModified() }
+            if (later == null) {
+                seen[merged] = held
+            }
+            val other = merging.firstOrNull { disk.identity(listOf(root.resolve(it))) != disk.identity(listOf(facts.root.resolve(it))) }
+            (other ?: later.takeIf { seen[merged] != held })?.let { "$it has changed since a build merged it" }
         }
     return LintManifest(merged?.let(disk::text) ?: written ?: bare(facts), unsure, merging.map(root::resolve) + listOfNotNull(facts.merged))
 }
-
-private fun changed(here: Path, built: Path, merged: Path, disk: Disk): Boolean =
-    disk.identity(listOf(here)) != disk.identity(listOf(built)) || built.toFile().lastModified() > merged.toFile().lastModified()
 
 private fun bare(facts: ManifestFacts): String =
     withFacts("<manifest/>", facts)
