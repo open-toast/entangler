@@ -4,11 +4,18 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.analyzer.api.LintOptions
+import com.toasttab.entangler.analyzer.api.MAIN_MANIFEST
+import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
+import com.toasttab.entangler.analyzer.api.ManifestFacts
+import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.SourceFacts
+import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseXml
-import com.toasttab.entangler.sha256
 import org.w3c.dom.Element
 import java.nio.file.Path
 import java.time.Duration
@@ -16,95 +23,6 @@ import java.util.concurrent.Executor
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
-
-internal class ManifestFacts(
-    val packageName: String,
-    val minSdk: String,
-    val targetSdk: String,
-    val merged: Path?,
-    val root: Path,
-    val sources: List<String>,
-)
-
-internal class LintOptions(
-    val disabled: List<String>,
-    val warningsAsErrors: Boolean,
-    val checkTestSources: Boolean,
-    val severities: Map<String, String>,
-    val ignoreTestSources: Boolean,
-    val ignoreTestFixtures: Boolean,
-)
-
-internal enum class SourceKind {
-    MAIN,
-    UNIT_TESTS,
-    INSTRUMENTATION_TESTS,
-    UNKNOWN_TEST,
-    TEST_FIXTURES;
-
-    /**
-     * Whether lint treats these as test sources. Lint runs only test-specific checks on them unless the
-     * build enables general checks for test sources.
-     */
-    val tests: Boolean
-        get() = this == UNIT_TESTS || this == INSTRUMENTATION_TESTS || this == UNKNOWN_TEST
-}
-
-internal class SourceFacts(
-    val kind: SourceKind,
-    val resources: List<Path>,
-    val annotations: List<Path>,
-    val desugaring: String?,
-    val backported: List<Path>,
-)
-
-internal class ModuleClasspath(
-    val module: String,
-    val test: Boolean,
-    val android: Boolean,
-    val boot: List<Path>,
-    val entries: List<Path>,
-    val friends: List<Path>,
-    val compileTarget: String,
-    val manifest: ManifestFacts?,
-    val lint: LintOptions,
-    val origin: Path,
-    val stamp: String,
-    val sources: List<Path>,
-    val compiled: Long,
-    val uses: List<String>,
-    val modeled: Boolean,
-    val checks: List<Path>,
-    val variant: String,
-    val library: Boolean,
-    val facts: SourceFacts,
-) {
-    /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
-    val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
-
-    fun of(variant: String, entries: List<Path>): ModuleClasspath =
-        ModuleClasspath(
-            module,
-            test,
-            android,
-            boot,
-            entries,
-            friends,
-            compileTarget,
-            manifest,
-            lint,
-            origin,
-            "$stamp|$variant|${entries.hashCode()}",
-            sources,
-            compiled,
-            uses,
-            modeled,
-            checks,
-            variant,
-            library,
-            facts,
-        )
-}
 
 internal class ModuleModels(
     fresh: Duration,
@@ -572,7 +490,6 @@ private fun keyOf(name: String): String =
         LIBRARY + name.split(':').take(2).joinToString(":")
     }
 
-internal const val MAIN_SOURCES = "src/main"
 private const val UNIT_TEST = "UnitTest"
 private const val JVM_MAIN = "main"
 private const val JVM_TEST = "test"
@@ -580,7 +497,5 @@ private val MODELED = setOf("main", "test")
 private const val TEST_KIND = "test"
 
 private val KINDS = mapOf(MAIN_SOURCES to "main", "src/test" to TEST_KIND)
-
-internal const val MAIN_MANIFEST = "$MAIN_SOURCES/AndroidManifest.xml"
 
 private val LIBRARIES = setOf("LIBRARY", "JAVA_LIBRARY")

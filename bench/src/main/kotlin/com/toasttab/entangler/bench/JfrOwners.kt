@@ -26,7 +26,7 @@ internal class JfrOwners(
         whose class matches the first owner regex. A sample with no such frame is tried against the next owner regex, and one that
         matches none goes to "(none)". For example, lint's detectors by cost:
 
-        jfr-owners 'analysis-.*' 'LintBridge.analyze' '\.lint\.checks\.' 'AnnotationHandler'
+        jfr-owners 'analysis-.*' 'LintTool.analyze' '\.lint\.checks\.' 'AnnotationHandler'
         """.trimIndent()
 
     override fun run() {

@@ -1,11 +1,11 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.workspace.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
-import com.toasttab.entangler.workspace.SourceKind
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree

@@ -1,11 +1,11 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.engine.LintAnalyzer
-import com.toasttab.entangler.engine.Plan
-import com.toasttab.entangler.engine.configurations
-import com.toasttab.entangler.engine.declaredInSources
-import com.toasttab.entangler.engine.resourcesBeside
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.configurations
+import com.toasttab.entangler.analyzer.lint.LintAnalyzer
+import com.toasttab.entangler.analyzer.lint.declaredInSources
+import com.toasttab.entangler.analyzer.lint.resourcesBeside
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

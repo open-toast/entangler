@@ -1,5 +1,20 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.analyzer.api.Apart
+import com.toasttab.entangler.analyzer.api.BufModule
+import com.toasttab.entangler.analyzer.api.BufWiring
+import com.toasttab.entangler.analyzer.api.CompilerSettings
+import com.toasttab.entangler.analyzer.api.DetektTask
+import com.toasttab.entangler.analyzer.api.DetektWiring
+import com.toasttab.entangler.analyzer.api.LintWiring
+import com.toasttab.entangler.analyzer.api.Patterns
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.SpotlessFormat
+import com.toasttab.entangler.analyzer.api.SpotlessStep
+import com.toasttab.entangler.analyzer.api.SpotlessWiring
+import com.toasttab.entangler.analyzer.api.StepState
+import com.toasttab.entangler.analyzer.api.Tree
+import com.toasttab.entangler.analyzer.api.VariantsApart
 import com.toasttab.entangler.bool
 import com.toasttab.entangler.list
 import com.toasttab.entangler.lists

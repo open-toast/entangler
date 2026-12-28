@@ -1,5 +1,9 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.analyzer.api.KOTLIN
+import com.toasttab.entangler.analyzer.api.Printed
+import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.monotonic
 import java.io.File
 import java.io.IOException
@@ -40,9 +44,6 @@ internal class Survey(
 
 internal fun isSource(relPath: String): Boolean =
     SOURCE_SUFFIXES.any(relPath::endsWith) || isResource(relPath)
-
-internal fun isResource(relPath: String): Boolean =
-    RESOURCE_FILE.containsMatchIn(relPath)
 
 internal fun isBinaryResource(relPath: String): Boolean =
     IN_RESOURCES.containsMatchIn(relPath) && !relPath.endsWith(".xml")
@@ -210,12 +211,6 @@ private fun run(root: Path, arguments: List<String>, environment: Map<String, St
 internal fun output(command: List<String>, environment: Map<String, String>, input: ByteArray?, limit: Duration): ByteArray? =
     runCatching { execute(command, null, environment, input, limit, errors = false).takeIf { it.exit == 0 }?.output }.getOrNull()
 
-internal class Printed(
-    val exit: Int,
-    val output: ByteArray,
-    val errors: String
-)
-
 internal fun execute(
     command: List<String>,
     directory: Path?,
@@ -264,16 +259,11 @@ internal val NOTHING = File("/dev/null")
 private val PIPES = Executors.newVirtualThreadPerTaskExecutor()
 private val GIT_LIMIT = Duration.ofSeconds(10)
 
-internal const val TIMED_OUT = -1
-
 internal const val NUL = '\u0000'
-
-internal const val KOTLIN = ".kt"
 private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val MAX_DISCOVERED = 40
 private const val MAX_FILE_BYTES = 1_000_000L
-private val RESOURCE_FILE = Regex("""(^|/)src/[^/]+/res/[^/]+/[^/]+\.xml$""")
 private val IN_RESOURCES = Regex("""(^|/)src/[^/]+/res/[^/]+/[^/]+$""")
 private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'

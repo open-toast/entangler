@@ -44,13 +44,13 @@ class RulesTest {
     fun `groups samples by each analyzer's entry frame`() {
         val stacks =
             listOf(
-                listOf("a.Scheduler.run", "a.LintBridge.analyze", "com.android.tools.lint.checks.ApiDetector.visit", "x.Resolver.resolve"),
-                listOf("a.Scheduler.run", "a.LintBridge.analyze", "com.example.MyDetector\$Handler.visit"),
-                listOf("a.Scheduler.run", "a.DetektBridge.analyze", "a.DetektBridge.typed", "dev.detekt.rules.style.UnusedImport.visit"),
-                listOf("a.Scheduler.run", "a.DetektBridge.analyze", "a.DetektBridge.typed", "a.KaDiagnosticProviderKt.diagnostics"),
-                listOf("a.Scheduler.run", "a.DetektBridge.analyze", "dev.detekt.rules.style.LongMethod.visit"),
-                listOf("a.Scheduler.run", "a.SpotlessBridge.format", "com.pinterest.ktlint.IndentationRule.visit"),
-                listOf("a.Scheduler.run", "a.SpotlessBridge.format", "com.diffplug.Formatter.apply"),
+                listOf("a.Scheduler.run", "a.LintTool.analyze", "com.android.tools.lint.checks.ApiDetector.visit", "x.Resolver.resolve"),
+                listOf("a.Scheduler.run", "a.LintTool.analyze", "com.example.MyDetector\$Handler.visit"),
+                listOf("a.Scheduler.run", "a.DetektTool.analyze", "a.DetektTool.typed", "dev.detekt.rules.style.UnusedImport.visit"),
+                listOf("a.Scheduler.run", "a.DetektTool.analyze", "a.DetektTool.typed", "a.KaDiagnosticProviderKt.diagnostics"),
+                listOf("a.Scheduler.run", "a.DetektTool.analyze", "dev.detekt.rules.style.LongMethod.visit"),
+                listOf("a.Scheduler.run", "a.SpotlessTool.analyze", "com.pinterest.ktlint.IndentationRule.visit"),
+                listOf("a.Scheduler.run", "a.SpotlessTool.analyze", "com.diffplug.Formatter.apply"),
             )
 
         val split = PROFILED.associate { it.name to attribute(stacks.asSequence(), it.root, it.owners, it.without) }

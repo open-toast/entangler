@@ -16,7 +16,7 @@ class JfrSamplesTest {
         assertThat(events[0].fields).containsEntry("sampledThread", "\"analysis-1\" (javaThreadId = 12)")
         assertThat(events[0].fields).containsEntry("state", "\"STATE_RUNNABLE\"")
         assertThat(events[0].frames)
-            .containsExactly("com.example.lint.checks.ApiDetector.visit", "com.example.LintBridge.analyze", "java.lang.Thread.run")
+            .containsExactly("com.example.lint.checks.ApiDetector.visit", "com.example.LintTool.analyze", "java.lang.Thread.run")
             .inOrder()
         assertThat(events[1].frames.first()).isEqualTo("java.io.FileInputStream.readBytes")
         assertThat(events[2].frames.first()).isEqualTo("com.example.rules.LongMethod\$Visitor.visit")
@@ -43,7 +43,7 @@ class JfrSamplesTest {
 
         assertThat(stacks).hasSize(3)
         assertThat(stacks[0])
-            .containsExactly("java.lang.Thread.run", "com.example.LintBridge.analyze", "com.example.lint.checks.ApiDetector.visit")
+            .containsExactly("java.lang.Thread.run", "com.example.LintTool.analyze", "com.example.lint.checks.ApiDetector.visit")
             .inOrder()
         assertThat(stacks(LISTING.lineSequence(), Regex("analysis")).toList()).isEmpty()
         assertThat(

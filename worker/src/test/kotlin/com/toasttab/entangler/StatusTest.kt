@@ -1,12 +1,12 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.cli.Status
 import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
-import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts

@@ -1,0 +1,35 @@
+package com.toasttab.entangler.analyzer.api
+
+/**
+ * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is
+ * unavailable.
+ */
+inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+    val checkout = target.checkout
+    val owner = build.wiring(checkout).owner(target.relPath)
+    val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
+    val sources = sourcesOf(target.relPath, module)
+    val missing =
+        if (owner.lint == null) {
+            "$module does not run Android lint, whose model is where a classpath comes from"
+        } else {
+            "no worktree has built a lint model that covers $module/$sources"
+        }
+    return build.classpath(checkout, module, sources) ?: otherwise(Plan.Skip("classpath", missing))
+}
+
+fun Host.steady(target: Target, classpath: ModuleClasspath): Boolean =
+    classpath.entries.all(files::exists) && classpath(target) { return false }.stamp == classpath.stamp
+
+fun Host.steady(target: Target, classpath: ModuleClasspath, variant: String): Boolean =
+    classpath.entries.all(files::exists) &&
+        build.classpath(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module), variant)?.stamp == classpath.stamp
+
+/**
+ * Returns one classpath per variant that commands in this checkout have requested lint for. If no variants have been
+ * requested, returns the single classpath from [classpath].
+ */
+inline fun Host.classpaths(target: Target, otherwise: (Plan.Skip) -> Nothing): List<ModuleClasspath> {
+    val usual = classpath(target, otherwise)
+    return build.asked(target.checkout, usual.module, sourcesOf(target.relPath, usual.module)).ifEmpty { listOf(usual) }
+}

@@ -50,18 +50,18 @@ class HomeTest {
     }
 
     @Test
-    fun `uses local sync and bridge builds in a checkout and packaged copies beside the launcher directory`() {
+    fun `uses local builds of sync and tools in a checkout and packaged copies beside the launcher directory`() {
         val checkout = homeOf(root.resolve("checkout"), NAMED)!!
         val unpacked = root.resolve("unpacked")
         unpacked.resolve("lib").createDirectories().resolve("worker.jar").writeText("")
         val distribution = homeOf(unpacked, NAMED)!!
 
         assertThat(checkout.source).isTrue()
-        assertThat(checkout.bridges).isEqualTo(root.resolve("checkout/build/install/worker/bridges"))
+        assertThat(checkout.tools).isEqualTo(root.resolve("checkout/build/install/worker/tools"))
         assertThat(checkout.syncScript).isEqualTo(root.resolve("checkout/build/install/worker/sync/model.init.gradle"))
         assertThat(checkout.syncLogic).isEqualTo(root.resolve("checkout/build/install/worker/sync/sync.jar"))
         assertThat(distribution.source).isFalse()
-        assertThat(distribution.bridges).isEqualTo(unpacked.resolve("bridges"))
+        assertThat(distribution.tools).isEqualTo(unpacked.resolve("tools"))
         assertThat(distribution.syncScript).isEqualTo(unpacked.resolve("sync/model.init.gradle"))
         assertThat(distribution.syncLogic).isEqualTo(unpacked.resolve("sync/sync.jar"))
     }

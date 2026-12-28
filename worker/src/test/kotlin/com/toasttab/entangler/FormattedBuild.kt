@@ -1,8 +1,8 @@
 package com.toasttab.entangler
 
-import com.toasttab.entangler.engine.Host
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.workspace.ProjectWiring
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
@@ -167,7 +167,7 @@ internal class FormattedBuild(
 internal class FormattedRepository {
     val build = FormattedBuild(RULES)
     val worktree = Worktree(build.root, Repo(build.root))
-    val host: Host
+    val host: AnalyzerHost
 
     init {
         build.sync().build()

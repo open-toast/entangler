@@ -1,6 +1,7 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.analyzer.api.LintWiring
 import org.tomlj.Toml
 import org.tomlj.TomlTable
 import java.nio.file.Files
@@ -25,6 +26,9 @@ internal fun composeDetektVersion(coordinate: String): String? =
 
 internal fun lintVersion(agp: String): String? =
     agp.substringBefore('.').toIntOrNull()?.let { "${it + AGP_TO_LINT_MAJOR}.${agp.substringAfter('.')}" }
+
+internal val LintWiring.runs: String?
+    get() = version ?: agp?.let(::lintVersion)
 
 internal class Toolchain(
     fresh: Duration

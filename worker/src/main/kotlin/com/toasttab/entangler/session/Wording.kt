@@ -1,7 +1,7 @@
 package com.toasttab.entangler.session
 
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.workspace.Wirings
 import java.nio.file.Path
 

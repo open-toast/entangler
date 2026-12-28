@@ -2,230 +2,16 @@ package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.StepState
+import com.toasttab.entangler.analyzer.api.Synced
 import java.time.Instant
-
-internal class Patterns(
-    includes: List<String>,
-    excludes: List<String>
-) {
-    private val included = includes.map(::antRegex)
-    private val excluded = excludes.map(::antRegex)
-
-    fun allow(path: String): Boolean =
-        (included.isEmpty() || included.any { it.matches(path) }) && excluded.none { it.matches(path) }
-}
-
-internal fun antRegex(pattern: String): Regex {
-    val parts = (if (pattern.endsWith('/')) "$pattern**" else pattern).split('/')
-    return Regex(
-        buildString {
-            parts.forEachIndexed { index, part ->
-                val last = index == parts.lastIndex
-                if (part == "**") {
-                    append(if (last) ".*" else "(?:[^/]+/)*")
-                } else {
-                    append(part.split('*').joinToString("[^/]*") { name -> name.split('?').joinToString("[^/]") { Regex.escape(it) } })
-                    if (!last) {
-                        append('/')
-                    }
-                }
-            }
-        }
-    )
-}
-
-internal class Tree(
-    val path: String,
-    val patterns: Patterns
-) {
-    /** Returns [relPath] relative to this tree, or null if the tree doesn't include it. */
-    fun inside(relPath: String): String? {
-        val inside =
-            when {
-                relPath == path -> return relPath.substringAfterLast('/')
-                path.isEmpty() -> relPath
-                relPath.startsWith(path) && relPath[path.length] == '/' -> relPath.substring(path.length + 1)
-                else -> return null
-            }
-        return inside.takeIf(patterns::allow)
-    }
-
-    fun covers(relPath: String): Boolean =
-        inside(relPath) != null
-}
-
-internal class DetektTask(
-    val name: String,
-    val typed: Boolean,
-    val checked: Boolean,
-    val configs: List<String>,
-    val baseline: String?,
-    val buildUponDefaultConfig: Boolean,
-    val jvmTarget: String?,
-    val compiler: CompilerSettings?,
-    private val sources: List<Tree>,
-    private val patterns: Patterns,
-) {
-    fun covers(relPath: String): Boolean =
-        sources.any { tree -> tree.inside(relPath)?.let(patterns::allow) == true }
-
-    fun configuredLike(other: DetektTask): Boolean =
-        configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
-}
-
-internal data class CompilerSettings(
-    val languageVersion: String?,
-    val apiVersion: String?,
-    val arguments: List<String>,
-    val plugins: List<String>,
-    val pluginOptions: List<String>,
-    val unable: String?,
-) {
-    companion object {
-        const val CHECKOUT = "<checkout>/"
-    }
-}
-
-internal class DetektWiring(
-    val version: String?,
-    val plugins: List<String>,
-    val classpath: List<String>,
-    val pluginClasspath: List<String>,
-    val unable: String?,
-    tasks: List<DetektTask>
-) {
-    private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
-    val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
-    val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
-
-    fun task(relPath: String, typed: Boolean): DetektTask? =
-        tasks(typed).firstOrNull { it.covers(relPath) }
-
-    /**
-     * Returns true if all tasks of the selected kind have the same configuration, so any task covering a file can check it.
-     * Selects type-aware tasks when typed is true and plain tasks otherwise.
-     */
-    fun alike(typed: Boolean): Boolean =
-        tasks(typed).let { tasks -> tasks.all { it.configuredLike(tasks.first()) } }
-
-    private fun tasks(typed: Boolean): List<DetektTask> =
-        if (typed) this.typed else plain
-}
-
-internal class Apart(
-    val lacks: List<String>,
-    val has: List<String>
-)
-
-internal class VariantsApart(
-    val from: String,
-    val kinds: Map<String, Map<String, Apart>>
-)
-
-internal class LintWiring(
-    val agp: String?,
-    val version: String?,
-    val checks: List<String>,
-    val config: String?,
-    val baseline: String?,
-    val models: List<String>,
-    val libraries: Map<String, List<String>>,
-    val apart: VariantsApart?,
-    val variants: Map<String, List<String>>,
-    val groovy: List<String>,
-    val classpath: List<String>,
-    val unable: String?,
-    val dependencies: Boolean,
-) {
-    val runs: String? = version ?: agp?.let(::lintVersion)
-}
 
 internal data class ResolvedTool(
     val name: String,
     val version: String?,
     val jars: List<String>,
     val unable: String?
-)
-
-internal class SpotlessStep(
-    val name: String,
-    val state: String
-)
-
-internal class SpotlessFormat(
-    val name: String,
-    val ending: String,
-    val encoding: String,
-    val targets: List<Tree>,
-    private val excluded: List<Tree>,
-    val steps: List<SpotlessStep>,
-    val unable: String?,
-) {
-    fun covers(relPath: String): Boolean =
-        targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
-}
-
-internal class SpotlessWiring(
-    val lib: List<String>,
-    val formats: List<SpotlessFormat>
-) {
-    fun formats(relPath: String): List<SpotlessFormat> =
-        formats.filter { it.covers(relPath) }
-}
-
-internal class StepState(
-    val bytes: ByteArray,
-    val local: List<String>,
-    val fetched: List<String>
-)
-
-internal class BufModule(
-    val dir: String,
-    val name: String,
-    val linted: Boolean
-)
-
-internal class BufWiring(
-    val dir: String,
-    val exe: String?,
-    val config: String?,
-    val configHash: String?,
-    val formats: Boolean,
-    val workspaceFile: Boolean,
-    val modules: List<BufModule>,
-    val workspace: String?,
-    val unable: String?,
-) {
-    /**
-     * Returns the directory the build lints for the protobuf file at [relPath]. In a workspace, this is the containing module with the
-     * protobuf plugin. Otherwise it's the project directory. Returns null for other files or paths outside the linted directories.
-     */
-    fun holder(relPath: String): String? {
-        if (!relPath.endsWith(PROTO)) {
-            return null
-        }
-        val directories = if (workspace == null) listOf(dir) else modules.filter { it.linted }.map { it.dir }
-        return directories.firstOrNull { it.isEmpty() || relPath.startsWith("$it/") }
-    }
-}
-
-internal class ProjectWiring(
-    val build: String,
-    val path: String,
-    val dir: String,
-    val script: String?,
-    val scriptHash: String,
-    val sets: List<String>?,
-    val synced: Instant,
-    val included: List<String>,
-    val detekt: DetektWiring?,
-    val lint: LintWiring?,
-    val spotless: SpotlessWiring?,
-    val buf: BufWiring?,
-    val offers: List<List<String>>,
-    val classes: List<String>,
-    val tasks: Map<String, Set<String>>,
-    val umbrellas: Set<String>,
 )
 
 internal class Follow(
@@ -256,29 +42,20 @@ internal class Wiring(
     val unsynced: List<String>,
     private val scriptHash: (String) -> String,
     private val modified: (String) -> Instant,
-) {
+) : Synced {
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
 
     private val projects by lazy { models.flatMap { it.latest() } }
 
     val tasks: TaskTable by lazy { TaskTable(projects, models.flatMap { it.states.values }) }
 
-    fun detekt(relPath: String, typed: Boolean): Pair<DetektWiring, DetektTask>? =
-        holding(relPath).firstNotNullOfOrNull { project -> project.detekt?.let { detekt -> detekt.task(relPath, typed)?.let { detekt to it } } }
+    override fun <T : Any> nearest(relPath: String, pick: (ProjectWiring) -> T?): T? =
+        holding(relPath).firstNotNullOfOrNull(pick)
 
-    fun spotless(relPath: String): Pair<SpotlessWiring, List<SpotlessFormat>>? =
-        holding(relPath).firstNotNullOfOrNull { project ->
-            project.spotless?.let { spotless -> spotless.formats(relPath).takeIf { it.isNotEmpty() }?.let { spotless to it } }
-        }
-
-    fun buf(relPath: String): Pair<BufWiring, String>? =
-        holding(relPath).firstNotNullOfOrNull { project -> project.buf?.let { buf -> buf.holder(relPath)?.let { buf to it } } }
-
-    fun state(id: String): StepState? =
+    override fun state(id: String): StepState? =
         models.firstNotNullOfOrNull { it.states[id] }
 
-    /** Returns the nearest synced project whose directory contains [relPath], or null if none does. */
-    fun owner(relPath: String): ProjectWiring? =
+    override fun owner(relPath: String): ProjectWiring? =
         holding(relPath).firstOrNull()
 
     fun outdated(relPath: String, nearest: String?): List<Pair<String, String>> {
@@ -362,7 +139,6 @@ internal const val LINT = "lint"
 internal const val BUF = "buf"
 
 internal val COMPILING = setOf(DETEKT_TYPED, LINT)
-private const val PROTO = ".proto"
 
 internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 

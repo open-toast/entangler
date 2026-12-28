@@ -1,7 +1,7 @@
 package com.toasttab.entangler.cli
 
-import com.toasttab.entangler.engine.Formatting
-import com.toasttab.entangler.engine.Target
+import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.nio.file.Path

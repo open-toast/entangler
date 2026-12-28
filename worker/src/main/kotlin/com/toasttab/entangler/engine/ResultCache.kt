@@ -1,6 +1,7 @@
 package com.toasttab.entangler.engine
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.toasttab.entangler.analyzer.api.Outcome
 import java.util.concurrent.CompletableFuture
 
 internal class ResultCache(

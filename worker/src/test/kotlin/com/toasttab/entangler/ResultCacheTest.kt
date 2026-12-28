@@ -1,11 +1,11 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.engine.ResultCache
-import com.toasttab.entangler.engine.Verdict
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.CompletableFuture

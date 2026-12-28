@@ -1,22 +1,17 @@
 package com.toasttab.entangler
 
-import com.toasttab.entangler.bridge.protocol.DetektProtocol
+import com.toasttab.entangler.analyzer.api.AnalyzerProvider
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Commands
 import com.toasttab.entangler.cli.Format
 import com.toasttab.entangler.cli.Status
-import com.toasttab.entangler.engine.Baselines
-import com.toasttab.entangler.engine.BufAnalyzer
-import com.toasttab.entangler.engine.DetektAnalyzer
+import com.toasttab.entangler.engine.AnalyzerHost
+import com.toasttab.entangler.engine.BaselineSlices
 import com.toasttab.entangler.engine.Holders
-import com.toasttab.entangler.engine.Host
-import com.toasttab.entangler.engine.LintAnalyzer
-import com.toasttab.entangler.engine.Loaders
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
-import com.toasttab.entangler.engine.SpotlessAnalyzer
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
@@ -61,26 +56,17 @@ internal class Worker(
     private val settings = Settings(home, System.getenv())
     private val toolchain = Toolchain(FRESH)
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
-    private val baselines = Baselines(home.scratch, disk)
+    private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
     private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
     private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
-    private val host = Host(home, settings, toolchain, wirings, models, baselines, shadows, disk)
-    private val detektLoaders = Loaders(DetektProtocol::class.java, "com.toasttab.entangler.bridge.detekt.DetektBridge")
+    private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
+    private val analyzers = ServiceLoader.load(AnalyzerProvider::class.java).flatMap { it.analyzers(host) }.sortedByDescending { it.cost }
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
-    private val spotless = SpotlessAnalyzer(host)
-    private val buf = BufAnalyzer(host)
     private val scheduler =
         Scheduler(
-            analyzers =
-            listOf(
-                LintAnalyzer(host),
-                DetektAnalyzer(true, host, detektLoaders),
-                DetektAnalyzer(false, host, detektLoaders),
-                buf,
-                spotless,
-            ),
+            analyzers = analyzers,
             cache = cache,
             warmUpRuns = settings.warmUpRuns,
             stats = stats,
@@ -108,7 +94,7 @@ internal class Worker(
             wirings,
             Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain),
             check,
-            Format(worktrees, wirings, listOf(spotless::format, buf::format)),
+            Format(worktrees, wirings, analyzers.sortedBy { it.cost }.map { it::format }),
             HARNESSES,
         )
     private var collected = Duration.ZERO
@@ -125,8 +111,6 @@ internal class Worker(
         if (lock == null) {
             exitProcess(0)
         }
-        System.setProperty("kotlin.environment.keepalive", "true")
-        System.setProperty("android.lint.skip.bytecode.verifier", "true")
         shadows.clear()
         baselines.clear()
         Runtime.getRuntime().addShutdownHook(

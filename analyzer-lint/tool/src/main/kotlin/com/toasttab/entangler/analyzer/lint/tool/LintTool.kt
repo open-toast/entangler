@@ -1,0 +1,159 @@
+package com.toasttab.entangler.analyzer.lint.tool
+
+import com.android.ide.common.resources.ResourceRepository
+import com.android.tools.lint.PooledMain
+import com.android.tools.lint.UastEnvironment
+import com.android.tools.lint.checks.DesugaredMethodLookup
+import com.toasttab.entangler.analyzer.api.tool.ToolFinding
+import com.toasttab.entangler.analyzer.api.tool.ToolHalf
+import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
+import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.shared.EventThread
+import com.toasttab.entangler.analyzer.shared.Place
+import com.toasttab.entangler.analyzer.shared.Places
+import org.w3c.dom.Element
+import java.io.File
+import java.nio.file.Path
+import java.time.Duration
+import java.time.InstantSource
+import java.util.concurrent.locks.ReentrantLock
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.concurrent.withLock
+
+/**
+ * A bridge to lint's command-line interface for checking one Kotlin file at a time per compiler environment. It reuses the
+ * environment for each classpath across requests. Requests for different environments can run concurrently.
+ */
+class LintTool :
+    ToolHalf<LintSettings>,
+    AutoCloseable {
+    private val seats = Places(InstantSource.system(), Seat::dispose)
+
+    init {
+        EventThread.retire()
+    }
+
+    override fun trim(idle: Duration): Int =
+        seats.trim(idle)
+
+    override fun release(environments: List<String>): Int =
+        seats.release(environments)
+
+    override fun count(): Int =
+        seats.all().count { it.environment != null }
+
+    override fun close() {
+        seats.close()
+        UastEnvironment.disposeApplicationEnvironment()
+    }
+
+    override fun analyze(request: ToolRequest<LintSettings>): ToolReply {
+        val settings = request.settings
+        val seat = seats.enter(request.environment) { Seat(request.environment) }
+        try {
+            return seat.turn.withLock {
+                val beside = settings.beside.associate { Path.of(it.path) to it.content }
+                val main =
+                    PooledMain(
+                        seat,
+                        File(settings.empty),
+                        File(request.path),
+                        request.content,
+                        beside,
+                        settings.checkTestSources,
+                        settings.everyResource,
+                        settings.manifestUnsure == null,
+                        Surroundings(
+                            settings.sourceSet,
+                            settings.resources.map(::File),
+                            settings.resourcesStamp,
+                            settings.backported.map(::File)
+                        ),
+                    )
+                val exit = main.run(settings.args.toTypedArray())
+                check(main.served) { "lint did not analyze the in-memory content" }
+                val report = File(settings.report)
+                if (!report.exists()) {
+                    return@withLock ToolReply(
+                        ToolOutcome.UNABLE,
+                        "lint exit $exit without a report",
+                        emptyList(),
+                        emptyList(),
+                        null,
+                        main.reused
+                    )
+                }
+                val findings = issues(report).map { if (it.rule in main.gathered) it.copy(line = 0, column = 0) else it }
+                if (main.readManifest && settings.manifestUnsure != null) {
+                    val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
+                    return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, main.reused)
+                }
+                val note = main.leftOut.takeIf { it.isNotEmpty() }?.let { "$LEFT_OUT ${it.joinToString(", ")}" }
+                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, main.reused)
+            }
+        } finally {
+            seats.leave(seat, request.limit)
+        }
+    }
+
+    private fun issues(report: File): List<ToolFinding> {
+        val factory = DocumentBuilderFactory.newDefaultInstance()
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        val issues = factory.newDocumentBuilder().parse(report).documentElement.getElementsByTagName("issue")
+        return (0 until issues.length).map { issues.item(it) as Element }.map { issue ->
+            val location = issue.getElementsByTagName("location").item(0) as Element?
+            ToolFinding(
+                rule = issue.getAttribute("id"),
+                message = issue.getAttribute("message"),
+                file = location?.getAttribute("file").orEmpty(),
+                line = location?.getAttribute("line")?.toIntOrNull() ?: 0,
+                column = location?.getAttribute("column")?.toIntOrNull() ?: 0,
+                severity = issue.getAttribute("severity"),
+            )
+        }
+    }
+}
+
+/** A slot for a compiler environment that only one run can use at a time. */
+class Seat internal constructor(
+    key: String
+) : Place(key) {
+    internal val turn = ReentrantLock(true)
+
+    /** The compiler environment from a previous run, or null before the first run builds one and after a failed run. */
+    @Volatile
+    var environment: UastEnvironment? = null
+
+    @Volatile
+    internal var resources: Pair<String, ResourceRepository>? = null
+
+    @Volatile
+    internal var backported: Pair<List<File>, DesugaredMethodLookup>? = null
+
+    /** Disposes of the compiler environment if a run left one behind. */
+    fun dispose() {
+        environment?.dispose()
+        environment = null
+        resources = null
+        backported = null
+    }
+}
+
+/**
+ * Lint inputs the build supplies for a Kotlin file in addition to its classpath.
+ *
+ * @property sourceSet lint's name for the source set, or an empty string if there's no Kotlin file
+ * @property resources directories where lint looks for the module's resources
+ * @property resourcesStamp identifier for the contents of [resources]
+ * @property backported files listing what the build desugars when core library desugaring is enabled
+ */
+class Surroundings(
+    val sourceSet: String,
+    val resources: List<File>,
+    val resourcesStamp: String,
+    val backported: List<File>,
+)
+
+private const val LEFT_OUT = "not checked, because they list the module's files:"

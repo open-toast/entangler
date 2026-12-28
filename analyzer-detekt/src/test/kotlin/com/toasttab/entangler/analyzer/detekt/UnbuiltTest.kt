@@ -1,0 +1,59 @@
+package com.toasttab.entangler.analyzer.detekt
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+private const val CONTENT =
+    """package app.list
+
+import app.Helpers.make
+import app.Built
+import app.other.Elsewhere
+import java.util.UUID
+
+class ListTest
+"""
+
+class UnbuiltTest {
+    private val root: Path = Files.createTempDirectory("unbuilt").toRealPath()
+    private val tests = root.resolve("src/test/kotlin")
+    private val main = root.resolve("src/main/kotlin")
+    private val classes = root.resolve("build/classes")
+    private val own = file(tests, "app/list/ListTest.kt")
+
+    private fun file(directory: Path, name: String): Path =
+        directory.resolve(name).also {
+            it.parent.createDirectories()
+            it.writeText("")
+        }
+
+    private fun found(): List<String> =
+        unbuilt(own, CONTENT, listOf(main, tests), listOf(classes)).map { root.relativize(it).toString() }
+
+    @Test
+    fun `finds imported and neighboring sources when the build has no classes for them`() {
+        file(tests, "app/Helpers.kt")
+        file(main, "app/other/Elsewhere.kt")
+        file(tests, "app/list/Beside.kt")
+        file(tests, "app/unrelated/Unrelated.kt")
+
+        assertThat(found())
+            .containsExactly("src/main/kotlin/app/other/Elsewhere.kt", "src/test/kotlin/app/Helpers.kt", "src/test/kotlin/app/list/Beside.kt")
+            .inOrder()
+    }
+
+    @Test
+    fun `skips sources with a compiled class or file facade`() {
+        file(tests, "app/Helpers.kt")
+        file(tests, "app/Built.kt")
+        file(tests, "app/list/Beside.kt")
+        file(classes, "app/Built.class")
+        file(classes, "app/list/BesideKt.class")
+
+        assertThat(found()).containsExactly("src/test/kotlin/app/Helpers.kt")
+    }
+}

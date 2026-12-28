@@ -1,8 +1,8 @@
 package com.toasttab.entangler.cli
 
 import com.toasttab.entangler.MICROS_PER_MILLI
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.Scheduler
-import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Wirings

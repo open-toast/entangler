@@ -1,11 +1,11 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.cli.Format
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.Formatting
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.UNFORMATTED
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import java.nio.file.Files

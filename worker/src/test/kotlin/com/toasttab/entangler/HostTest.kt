@@ -1,6 +1,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.classpath
 import org.junit.jupiter.api.Test
 
 private const val ROOT = """{"path": ":", "dir": ""}"""

@@ -28,7 +28,7 @@ internal class Home(
     val sync: Path = directories.cache.resolve("sync")
     val syncScript: Path = distribution.resolve("sync/model.init.gradle")
     val syncLogic: Path = distribution.resolve("sync/sync.jar")
-    val bridges: Path = distribution.resolve("bridges")
+    val tools: Path = distribution.resolve("tools")
     val launcher: Path = root.resolve("bin/entangle")
 }
 

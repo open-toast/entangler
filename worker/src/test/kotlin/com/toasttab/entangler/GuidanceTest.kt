@@ -1,19 +1,19 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Report
-import com.toasttab.entangler.engine.Analyzer
-import com.toasttab.entangler.engine.Finding
 import com.toasttab.entangler.engine.Holders
-import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.UNFORMATTED
-import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.claude.ClaudeCode
@@ -21,6 +21,7 @@ import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -104,7 +105,7 @@ private class Marked(
     }
 
     override fun plan(target: Target): Plan =
-        if (wirings.of(target.worktree).models.isEmpty()) {
+        if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
             Plan.Skip("classpath", "nothing is built yet")
@@ -132,7 +133,7 @@ private class Defaults : Analyzer {
         if ("/res/layout-" !in target.relPath) {
             return Plan.NotApplicable
         }
-        val usual = target.worktree.root.resolve(target.relPath).let { it.parent.resolveSibling("layout").resolve(it.fileName) }
+        val usual = target.checkout.root.resolve(target.relPath).let { it.parent.resolveSibling("layout").resolve(it.fileName) }
         return Plan.Run("defaults ${usual.exists()}", null) {
             Verdict(Outcome.OK, listOfNotNull(Finding("lint", "MissingDefaultResource", "has no default", 1, 1).takeIf { !usual.exists() }))
         }
@@ -151,7 +152,7 @@ private class Typed(
     var beside: Path? = null
 
     override fun plan(target: Target): Plan =
-        if (!on || wirings.of(target.worktree).models.isEmpty()) {
+        if (!on || wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else {
             val lenient = beside?.let { runCatching { it.readText() }.getOrNull() }.orEmpty().contains("lenient")

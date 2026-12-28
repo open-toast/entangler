@@ -1,10 +1,10 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.bridge.protocol.CompileError
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.elsewhere
-import com.toasttab.entangler.engine.names
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.tool.CompileError
+import com.toasttab.entangler.analyzer.detekt.elsewhere
+import com.toasttab.entangler.analyzer.detekt.names
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path

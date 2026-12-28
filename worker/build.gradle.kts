@@ -5,8 +5,8 @@ plugins {
     application
 }
 
-val bridges =
-    configurations.create("bridges") {
+val toolHalves =
+    configurations.create("toolHalves") {
         isCanBeConsumed = false
         isTransitive = false
     }
@@ -27,20 +27,30 @@ val detektFixture = toolClasspath("detektFixture")
 val bufFixture = bufExecutable("bufFixture")
 
 dependencies {
-    implementation(project(":bridge-protocol"))
+    implementation(project(":analyzer-api"))
     implementation(project(":harness-api"))
     implementation(libs.caffeine)
     implementation(libs.hdrhistogram)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tomlj)
 
+    runtimeOnly(project(":analyzer-buf"))
+    runtimeOnly(project(":analyzer-detekt"))
+    runtimeOnly(project(":analyzer-lint"))
+    runtimeOnly(project(":analyzer-spotless"))
     runtimeOnly(project(":harness-claude"))
     runtimeOnly(project(":harness-codex"))
 
+    testImplementation(project(":analyzer-buf"))
+    testImplementation(project(":analyzer-detekt"))
+    testImplementation(project(":analyzer-lint"))
+    testImplementation(project(":analyzer-spotless"))
     testImplementation(project(":harness-claude"))
     testImplementation(project(":harness-codex"))
     testImplementation(gradleTestKit())
 
+    "benchmarksImplementation"(project(":analyzer-detekt"))
+    "benchmarksImplementation"(project(":analyzer-lint"))
     "benchmarksImplementation"(project(":harness-claude"))
 
     syncLogic(project(":sync"))
@@ -54,20 +64,22 @@ dependencies {
     ktlintFixture(libs.ktlint.cli)
     detektFixture(libs.detekt.cli)
 
-    bridges(libs.kotlin.stdlib)
-    bridges(libs.slf4j.api)
-    bridges(libs.slf4j.nop)
-    bridges(project(":bridge-detekt"))
-    bridges(project(":bridge-lint"))
-    bridges(project(":bridge-spotless"))
+    toolHalves(libs.kotlin.stdlib)
+    toolHalves(libs.slf4j.api)
+    toolHalves(libs.slf4j.nop)
+    toolHalves(project(":analyzer-detekt:tool"))
+    toolHalves(project(":analyzer-lint:tool"))
+    toolHalves(project(":analyzer-spotless:tool"))
 }
+
+friendOf(configurations.testRuntimeClasspath.get(), "analyzer-")
 
 fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val launcher = layout.settingsDirectory.file("bin/entangle")
     val syncScript = layout.settingsDirectory.file("sync/model.init.gradle")
     val logicJar: FileCollection = syncLogic
     val pluginJars: FileCollection = syncPlugins
-    val bridgeJars: FileCollection = bridges
+    val toolJars: FileCollection = toolHalves
     val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
     val detektJars: FileCollection = detektFixture
@@ -78,7 +90,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     inputs.file(syncScript).withPropertyName("syncScript").withPathSensitivity(PathSensitivity.NONE)
     inputs.files(logicJar).withPropertyName("syncLogic").withNormalizer(ClasspathNormalizer::class)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
-    inputs.files(bridgeJars).withPropertyName("bridges").withNormalizer(ClasspathNormalizer::class)
+    inputs.files(toolJars).withPropertyName("toolHalves").withNormalizer(ClasspathNormalizer::class)
     inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
     inputs.property("ktlint", ktlint)
     inputs.files(detektJars).withPropertyName("detektFixture").withNormalizer(ClasspathNormalizer::class)
@@ -92,7 +104,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
                 "-Dentangler.syncScript=${syncScript.asFile}",
                 "-Dentangler.syncLogic=${logicJar.singleFile}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
-                "-Dentangler.bridges=${bridgeJars.asPath}",
+                "-Dentangler.tools=${toolJars.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",
                 "-Dentangler.ktlint=$ktlint",
                 "-Dentangler.detektJars=${detektJars.asPath}",
@@ -140,8 +152,8 @@ distributions.main {
                 filePermissions { unix("rwxr-xr-x") }
             }
         }
-        into("bridges") {
-            from(bridges)
+        into("tools") {
+            from(toolHalves)
         }
         into("sync") {
             from(syncLogic)
@@ -152,7 +164,7 @@ distributions.main {
 
 tasks.installDist {
     description =
-        "Installs the launchers, the worker, its bridges and the sync under the root build/install/worker, or the directory -Pdist names."
+        "Installs the launchers, the worker, the analyzers' tool halves and the sync under the root build/install/worker, or the directory -Pdist names."
     into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/install/worker")))
 }
 

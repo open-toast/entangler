@@ -1,15 +1,15 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.engine.Analyzer
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Holders
-import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.Plan
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.Verdict
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test

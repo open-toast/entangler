@@ -2,6 +2,7 @@ package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.analyzer.api.Checkout
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -30,9 +31,9 @@ internal class Repo(
 }
 
 internal class Worktree(
-    val root: Path,
+    override val root: Path,
     val repo: Repo
-) {
+) : Checkout {
     private val modules = Fresh<String, String>(FRESH)
 
     fun buildRoots(): List<Path> =

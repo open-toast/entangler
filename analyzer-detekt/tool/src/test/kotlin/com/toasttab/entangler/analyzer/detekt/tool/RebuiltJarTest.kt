@@ -1,0 +1,96 @@
+package com.toasttab.entangler.analyzer.detekt.tool
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import javax.tools.ToolProvider
+import kotlin.io.path.createDirectories
+import kotlin.io.path.outputStream
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeText
+
+class RebuiltJarTest {
+    @Test
+    fun `a new setup sees the updated contents of a rebuilt jar`() {
+        val directory = Files.createTempDirectory("rebuilt-jar")
+        val jar = directory.resolve("lib.jar")
+        DetektTool().use { tool ->
+            write(jar, directory.resolve("first"), "Api" to "public class Api { public static int one() { return 1; } }")
+            val first = tool.analyze(request("first", directory, jar, "package app\n\nfun one(): Int = lib.Api.one()\n"))
+            assertThat(first.errors).isEmpty()
+
+            write(
+                jar,
+                directory.resolve("second"),
+                "Api" to "public class Api { public static int two() { return 2; } }",
+                "Added" to "public class Added { public static int three() { return 3; } }",
+            )
+            Files.setLastModifiedTime(jar, FileTime.from(Files.getLastModifiedTime(jar).toInstant() + Duration.ofSeconds(2)))
+            val second = tool.analyze(request("second", directory, jar, "package app\n\nfun two(): Int = lib.Api.two() + lib.Added.three()\n"))
+            assertThat(second.errors).isEmpty()
+        }
+    }
+}
+
+private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
+
+internal fun request(
+    setup: String,
+    base: Path,
+    jar: Path,
+    content: String,
+    relPath: String = "src/main/kotlin/app/File.kt",
+    baseline: String? = null,
+    beside: List<DetektSource> = emptyList(),
+    errorsOnly: Boolean = false,
+    compiler: DetektCompiler = DetektCompiler.PLAIN,
+): ToolRequest<DetektSettings> =
+    ToolRequest(
+        path = base.resolve(relPath).toString(),
+        content = content,
+        checkout = base.toString(),
+        environment = setup,
+        limit = 4,
+        settings =
+        DetektSettings(
+            full = true,
+            errorsOnly = errorsOnly,
+            beside = beside,
+            configs = emptyList(),
+            buildUponDefaultConfig = true,
+            plugins = emptyList(),
+            pluginsName = "",
+            classpath = listOf(jar.toString(), stdlib),
+            friends = emptyList(),
+            jvmTarget = "21",
+            compiler = compiler,
+            baseline = baseline,
+        ),
+    )
+
+internal fun write(jar: Path, work: Path, vararg classes: Pair<String, String>) {
+    val sources = work.resolve("src/lib").createDirectories()
+    val output = work.resolve("classes").createDirectories()
+    val files =
+        classes.map { (name, body) ->
+            sources.resolve("$name.java").also { it.writeText("package lib;\n$body\n") }.toString()
+        }
+    val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "21", "-d", output.toString(), *files.toTypedArray())
+    check(exit == 0) { "javac failed" }
+    JarOutputStream(jar.outputStream()).use { out ->
+        classes.forEach { (name, _) ->
+            out.putNextEntry(JarEntry("lib/$name.class"))
+            out.write(output.resolve("lib/$name.class").readBytes())
+            out.closeEntry()
+        }
+    }
+}

@@ -1,0 +1,233 @@
+package com.toasttab.entangler.analyzer.api
+
+import com.toasttab.entangler.analyzer.api.tool.ToolHalf
+import java.nio.file.Path
+import java.time.Duration
+
+/** Worker services available to an analyzer. */
+interface Host {
+    val files: FileFacts
+    val build: Build
+    val tools: ToolHalves
+    val scratch: Scratch
+    val baselines: Baselines
+    val processes: Processes
+    val limits: Limits
+
+    /** Creates a separate short-lived cache for values other programs can change. The next lookup after a value expires reads it again. */
+    fun <K : Any, V> fresh(): Memo<K, V>
+}
+
+/** A cache keyed by request. Concurrent lookups for the same key wait for the first read to finish. */
+interface Memo<K : Any, V> {
+    fun get(key: K, read: (K) -> V): V
+}
+
+/** Cached facts about files the worker doesn't own. Each fact is read at most once while the file stays unchanged. */
+interface FileFacts {
+    /** Returns a stamp based on each file's path, modification time and size. For directories, it also includes the entry names. */
+    fun stamp(files: List<Path?>): String
+
+    fun stamp(file: Path?): String
+
+    fun exists(file: Path): Boolean
+
+    /** Returns a content identifier that's the same for identical files across checkouts. */
+    fun identity(files: List<Path?>): String
+
+    fun text(file: Path): String?
+
+    /** Returns the contents of [file], or null if it isn't a regular file or exceeds the analyzer's size limit. */
+    fun source(file: Path): String?
+
+    /** Use the same [told] for each lookup of [file]. A different function can get the first function's cached result. */
+    fun names(file: Path, told: (String) -> Set<String>): Set<String>
+
+    /**
+     * Returns the dotted names of packages containing classes in the jar or directory at [classes]. Returns an empty set if it
+     * can't be read.
+     */
+    fun packages(classes: Path): Set<String>
+
+    /** Returns a sorted list of jars directly inside [directory]. */
+    fun jars(directory: Path): List<Path>
+}
+
+class Jars(
+    val files: List<Path>,
+    val stamp: String,
+    val missing: String?
+)
+
+/** Build information from the checkout's sync and build outputs. */
+interface Build {
+    /** Returns a snapshot of the checkout's build configuration from the last sync. Call once per plan to keep all reads consistent. */
+    fun wiring(checkout: Checkout): Synced
+
+    /** Returns true if any build needed to analyze [relPath] has a stale sync for this checkout. */
+    fun outdated(checkout: Checkout, relPath: String): Boolean
+
+    /**
+     * Returns the compile classpath for [sources] in [module], or null if no worktree has built a lint model that covers those
+     * sources.
+     *
+     * @param sources the source set directory relative to the module, such as `src/testFixtures`
+     */
+    fun classpath(checkout: Checkout, module: String, sources: String): ModuleClasspath?
+
+    /**
+     * Returns the compile classpath for [sources] in [module] for a non-default [variant], or null if the build information can't distinguish it
+     * from the default variant.
+     */
+    fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath?
+
+    /** Returns the compile classpaths for [sources] in [module] for the variants that commands in this checkout have requested lint for. */
+    fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath>
+
+    /**
+     * Returns the artifact built at [relPath] in this checkout, or the most recently built copy from another worktree of the same
+     * repository if it's missing.
+     */
+    fun built(checkout: Checkout, relPath: String): Path?
+
+    /**
+     * Resolves the jar [paths] reported by the sync of [checkout]. Uses Gradle's cache for downloaded jars and [built] for
+     * jars built in the repository.
+     */
+    fun jars(checkout: Checkout, paths: List<String>): Jars
+
+    /**
+     * Returns paths relative to [checkout] for files that still exist and differ from the checked-out commit according to
+     * Git. Returns an empty list if Git cannot determine which files changed.
+     */
+    fun differing(checkout: Checkout): List<String>
+
+    fun generatedFrom(directory: Path): Long
+}
+
+/** A snapshot of the checkout's static analysis configuration from a single sync. File paths are relative to the checkout. */
+interface Synced {
+    /** Applies [pick] to the synced projects containing [relPath], nearest first, and returns the first non-null result. */
+    fun <T : Any> nearest(relPath: String, pick: (ProjectWiring) -> T?): T?
+
+    /** Returns the nearest synced project whose directory contains [relPath], or null if none does. */
+    fun owner(relPath: String): ProjectWiring?
+
+    fun state(id: String): StepState?
+}
+
+/** Isolated class loaders for analyzer tool halves, each with one tool's jars. */
+interface ToolHalves {
+    /** The installation directory for tool half jars and the libraries they compile against. */
+    val directory: Path
+
+    /**
+     * Returns a pool of class loaders for tool halves that accept [settings]. Each loader can see only the JDK, the tool
+     * half contract, the package containing [settings] and its own jars.
+     */
+    fun <S : Any> pool(settings: Class<S>): ToolPool<S>
+}
+
+/**
+ * A pool with one class loader per tool classpath. Each loader creates one tool half per [user] on first use, using the
+ * implementation registered in its jars' `META-INF/services`.
+ *
+ * When the pool exceeds its limit, it closes the least recently used loaders and their tool halves once they're no longer in
+ * use.
+ */
+interface ToolPool<S : Any> {
+    /**
+     * Returns the result of [call] on the tool half for [user] in the loader for [classpath]. The loader stays open
+     * throughout [call]. Its key, [name], must identify the current versions of the jars.
+     */
+    fun <T> ask(user: String, name: String, classpath: List<Path>, call: (ToolHalf<S>) -> T): T
+
+    /** Returns the results of [call] on each tool half created for [user], starting with the least recently used loader. */
+    fun <T : Any> askCreated(user: String, call: (ToolHalf<S>) -> T): List<T>
+}
+
+/** Directories and file trees for analyzer output. */
+interface Scratch {
+    /** A directory for files that can be regenerated and reused across worker runs. */
+    val cache: Path
+
+    /** A directory for files needed only by the current worker. */
+    val temporary: Path
+
+    /** An existing empty directory. */
+    val empty: Path
+
+    /**
+     * Writes [content] to [relPath] in a temporary tree, calls [block] with the file's path and returns its result. Deletes
+     * the tree afterward.
+     */
+    fun <T> copy(relPath: String, content: String, block: (Path) -> T): T
+
+    /**
+     * Calls [block] with exclusive access to the tree for [key] and returns its result. The tree contains [content] at
+     * [relPath]. Unchanged files aren't rewritten. Only the file under analysis is removed afterward, leaving the rest of the
+     * tree for reuse.
+     */
+    fun <T> kept(key: String, relPath: String, content: String, block: (KeptTree) -> T): T
+
+    /** Deletes the tree for [key] unless it's in use. */
+    fun release(key: String)
+
+    /** Deletes cached trees that have been unused for the configured idle period. */
+    fun trim()
+}
+
+/**
+ * A file tree kept for one classpath. The file under analysis keeps its repository-relative path so globs and baselines match as
+ * they do in the checkout. The tree also holds files the run writes or copies into it.
+ */
+interface KeptTree {
+    val root: Path
+
+    /** The file under analysis. */
+    val file: Path
+
+    /**
+     * Writes [text] to [relPath] under the tree root and returns the file's path. Skips the write
+     * if the previous call wrote the same text there.
+     */
+    fun write(relPath: String, text: String): Path
+
+    /**
+     * Copies [source] to [relPath] under the tree root if it's new or changed and returns the destination path. If the source is
+     * missing, removes the copy and returns null.
+     */
+    fun mirror(source: Path, relPath: String): Path?
+
+    /**
+     * Deletes all files under [directory] except the file under analysis and the files in [kept]. All paths are relative to
+     * the tree root.
+     */
+    fun keep(directory: String, kept: Collection<String>)
+}
+
+class Printed(
+    val exit: Int,
+    val output: ByteArray,
+    val errors: String
+)
+
+/** The exit code for a command terminated after a timeout. */
+const val TIMED_OUT = -1
+
+/** A runner for external commands with a timeout per command. */
+interface Processes {
+    /**
+     * Runs [command] in [directory] with [input] on stdin and captures stderr. If the command hasn't both exited and closed
+     * its output within [limit], terminates it and its descendants.
+     */
+    fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed
+
+    fun git(root: Path, arguments: List<String>): String?
+}
+
+/** Limits set at worker startup. */
+interface Limits {
+    /** The maximum number of compiler sessions each type-aware analyzer keeps open, one per module classpath. */
+    val sessions: Int
+}

@@ -2,12 +2,16 @@ package com.toasttab.entangler.engine
 
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Disk
+import com.toasttab.entangler.analyzer.api.KeptTree
+import com.toasttab.entangler.analyzer.api.ToolPool
+import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.sha256
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Duration
+import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -18,54 +22,59 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.writeText
 
-internal class Hosted<B : Any>(
-    private val loader: URLClassLoader,
-    protocol: Class<B>,
-    className: String
+internal class Hosted<S : Any>(
+    private val loader: URLClassLoader
 ) {
     val users = AtomicInteger()
 
     @Volatile
     var usedAt = 0L
 
-    private val bridge = lazy { protocol.cast(loader.loadClass(className).getDeclaredConstructor().newInstance()) }
+    private val halves = ConcurrentHashMap<String, ToolHalf<S>>()
 
-    fun <T> ask(call: (B) -> T): T {
-        val thread = Thread.currentThread()
-        val previous = thread.contextClassLoader
-        thread.contextClassLoader = loader
-        try {
-            return call(bridge.value)
-        } finally {
-            thread.contextClassLoader = previous
-        }
-    }
+    fun <T> ask(user: String, call: (ToolHalf<S>) -> T): T =
+        within { call(halves.computeIfAbsent(user) { create() }) }
 
-    fun <T : Any> askCreated(call: (B) -> T): T? =
-        if (bridge.isInitialized()) ask(call) else null
+    fun <T : Any> askCreated(user: String, call: (ToolHalf<S>) -> T): T? =
+        halves[user]?.let { half -> within { call(half) } }
 
     fun close() {
-        if (bridge.isInitialized()) {
+        for (half in halves.values) {
             try {
-                (bridge.value as? AutoCloseable)?.close()
+                (half as? AutoCloseable)?.close()
             } catch (_: Exception) {
             }
         }
         loader.close()
     }
+
+    private fun <T> within(block: () -> T): T {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = loader
+        try {
+            return block()
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun create(): ToolHalf<S> =
+        ServiceLoader.load(ToolHalf::class.java, loader).first() as ToolHalf<S>
 }
 
-internal class Loaders<B : Any>(
-    private val protocol: Class<B>,
-    private val className: String
-) {
-    private val loaders = ConcurrentHashMap<String, Hosted<B>>()
+internal class Loaders<S : Any>(
+    settings: Class<S>
+) : ToolPool<S> {
+    private val loaders = ConcurrentHashMap<String, Hosted<S>>()
     private val requests = AtomicLong()
+    private val parent = SharedParent(listOf(ToolHalf::class.java.packageName, settings.packageName))
 
-    private fun borrow(name: String, classpath: List<Path>): Hosted<B> {
+    private fun borrow(name: String, classpath: List<Path>): Hosted<S> {
         val request = requests.incrementAndGet()
         return loaders.compute(name) { _, kept ->
-            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), ProtocolParent), protocol, className))
+            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), parent)))
                 .also {
                     it.users.incrementAndGet()
                     it.usedAt = request
@@ -73,57 +82,59 @@ internal class Loaders<B : Any>(
         }!!
     }
 
-    private fun release(hosted: Hosted<B>) {
+    private fun release(hosted: Hosted<S>) {
         hosted.users.decrementAndGet()
         val excess = loaders.size - LOADER_LIMIT
         if (excess <= 0) {
             return
         }
-        val closing = mutableListOf<Hosted<B>>()
+        val closing = mutableListOf<Hosted<S>>()
         loaders.entries.filter { it.value.users.get() == 0 }.sortedBy { it.value.usedAt }.take(excess).forEach { (name, _) ->
             loaders.computeIfPresent(name) { _, kept -> if (kept.users.get() == 0) null.also { closing += kept } else kept }
         }
         closing.forEach { it.close() }
     }
 
-    fun <T> ask(name: String, classpath: List<Path>, call: (B) -> T): T {
+    override fun <T> ask(user: String, name: String, classpath: List<Path>, call: (ToolHalf<S>) -> T): T {
         val hosted = borrow(name, classpath)
         try {
-            return hosted.ask(call)
+            return hosted.ask(user, call)
         } finally {
             release(hosted)
         }
     }
 
-    fun <T : Any> askCreated(call: (B) -> T): List<T> =
+    override fun <T : Any> askCreated(user: String, call: (ToolHalf<S>) -> T): List<T> =
         loaders.entries.sortedBy { it.value.usedAt }.mapNotNull { (name, _) ->
             val hosted = loaders.computeIfPresent(name) { _, kept -> kept.also { it.users.incrementAndGet() } } ?: return@mapNotNull null
             try {
-                hosted.askCreated(call)
+                hosted.askCreated(user, call)
             } finally {
                 release(hosted)
             }
         }
 }
 
-private object ProtocolParent : ClassLoader(getPlatformClassLoader()) {
-    private val worker = ProtocolParent::class.java.classLoader
+private class SharedParent(
+    shared: List<String>
+) : ClassLoader(getPlatformClassLoader()) {
+    private val worker = SharedParent::class.java.classLoader
+    private val prefixes = shared.map { "$it." }
 
     override fun loadClass(name: String, resolve: Boolean): Class<*> =
-        if (name.startsWith(PROTOCOL_PACKAGE)) worker.loadClass(name) else super.loadClass(name, resolve)
+        if (prefixes.any { name.startsWith(it) && name.indexOf('.', it.length) < 0 }) worker.loadClass(name) else super.loadClass(name, resolve)
 }
 
-private const val PROTOCOL_PACKAGE = "com.toasttab.entangler.bridge.protocol."
 private const val LOADER_LIMIT = 2
 
 internal class Shadow(
-    val root: Path,
+    override val root: Path,
     private val disk: Disk
-) {
+) : KeptTree {
     val turn = ReentrantLock(true)
     private val written = mutableMapOf<String, String>()
 
-    lateinit var file: Path
+    override lateinit var file: Path
         private set
 
     fun open(relPath: String, content: String) {
@@ -133,11 +144,7 @@ internal class Shadow(
         file.writeText(content)
     }
 
-    /**
-     * Writes [text] to [relPath] under the tree root and returns the file's path. Skips the write
-     * if the previous call wrote the same text there.
-     */
-    fun write(relPath: String, text: String): Path {
+    override fun write(relPath: String, text: String): Path {
         val destination = root.resolve(relPath)
         if (written[relPath] != text) {
             destination.parent.createDirectories()
@@ -147,11 +154,7 @@ internal class Shadow(
         return destination
     }
 
-    /**
-     * Copies [source] to [relPath] under the tree root if it's new or changed and returns the destination path. If the source is
-     * missing, removes the copy and returns null.
-     */
-    fun mirror(source: Path, relPath: String): Path? {
+    override fun mirror(source: Path, relPath: String): Path? {
         val destination = root.resolve(relPath)
         val stamp = disk.stamp(source)
         val known = written[relPath]
@@ -170,7 +173,7 @@ internal class Shadow(
         return destination
     }
 
-    fun keep(directory: String, kept: Collection<String>) {
+    override fun keep(directory: String, kept: Collection<String>) {
         val staying = kept.toSet()
         val files = runCatching { Files.walk(root.resolve(directory)).use { walk -> walk.filter(Files::isRegularFile).toList() } }
         for (left in files.getOrDefault(emptyList())) {

@@ -1,0 +1,106 @@
+package com.toasttab.entangler.analyzer.detekt.tool
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+
+private val directory = Files.createTempDirectory("detekt-tool")
+private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
+
+private fun file(index: Int, baseline: String? = null): ToolRequest<DetektSettings> =
+    request("shared", directory, jar, "package app\n\nfun unknown(): Int = missing${index}x()\n", "src/main/kotlin/app/File$index.kt", baseline)
+
+class DetektToolTest {
+    @Test
+    fun `skips rules and reports the error location for syntax or compiler errors`() {
+        DetektTool().use { tool ->
+            val clean = tool.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n"))
+            val markers = tool.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n<<<<<<< HEAD\n"))
+            val unresolved = tool.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n    missing()\n}\n"))
+
+            assertThat(clean.errors).isEmpty()
+            assertThat(clean.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(markers.errors.map { it.line }).containsExactly(5)
+            assertThat(markers.findings).isEmpty()
+            assertThat(unresolved.errors.map { it.line }).containsExactly(4)
+            assertThat(unresolved.findings).isEmpty()
+        }
+    }
+
+    @Test
+    fun `errors-only requests skip rules on valid source and report error locations on invalid source`() {
+        DetektTool().use { tool ->
+            val clean = tool.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n", errorsOnly = true))
+            val unresolved = tool.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n    missing()\n}\n", errorsOnly = true))
+
+            assertThat(clean.errors).isEmpty()
+            assertThat(clean.findings).isEmpty()
+            assertThat(unresolved.errors.map { it.line }).containsExactly(4)
+        }
+    }
+
+    @Test
+    fun `prefers neighboring sources over the classpath and reports errors only in the target file`() {
+        DetektTool().use { tool ->
+            val caller = "package app\n\nfun two(): Int = lib.Api.two() + helper()\n"
+            val beside =
+                listOf(
+                    DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nobject Api {\n    fun two(): Int = 2\n}\n"),
+                    DetektSource("src/main/kotlin/app/Helper.kt", "package app\n\nfun helper(): Int = missing()\n")
+                )
+            val alone = tool.analyze(request("shared", directory, jar, caller))
+            val together = tool.analyze(request("shared", directory, jar, caller, beside = beside))
+            val after = tool.analyze(request("shared", directory, jar, caller))
+
+            assertThat(alone.errors).isNotEmpty()
+            assertThat(together.errors).isEmpty()
+            assertThat(after.errors).hasSize(alone.errors.size)
+        }
+    }
+
+    @Test
+    fun `falls back to the classpath if the file compiles there but fails with neighboring sources`() {
+        DetektTool().use { tool ->
+            val caller = "package app\n\nfun f() {\n}\n\nfun one(): Any = lib.Api()\n"
+            val beside = listOf(DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nclass Api private constructor()\n"))
+
+            val reply = tool.analyze(request("shared", directory, jar, caller, beside = beside))
+
+            assertThat(reply.errors).isEmpty()
+            assertThat(reply.findings.map { it.rule }).contains("EmptyFunctionBlock")
+        }
+    }
+
+    @Test
+    fun `concurrent requests sharing a typed setup each get results for their own file`() {
+        val tool = DetektTool()
+        val threads = Executors.newFixedThreadPool(8)
+        try {
+            val replies = threads.invokeAll(List(48) { index -> Callable { tool.analyze(file(index)) } }).map { it.get() }
+
+            replies.forEachIndexed { index, reply ->
+                assertThat(reply.errors.single().message).contains("missing${index}x")
+            }
+        } finally {
+            threads.shutdown()
+            tool.close()
+        }
+    }
+
+    @Test
+    fun `closes the setup on failure and rebuilds it on the next request`() {
+        DetektTool().use { tool ->
+            tool.analyze(file(0))
+            val broken = Files.writeString(directory.resolve("baseline.xml"), "not a baseline")
+
+            assertThat(runCatching { tool.analyze(file(1, broken.toString())) }.isFailure).isTrue()
+            assertThat(tool.analyze(file(2)).reused).isFalse()
+            assertThat(tool.analyze(file(3)).reused).isTrue()
+        }
+    }
+}

@@ -4,10 +4,10 @@ import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
-import com.toasttab.entangler.engine.COMPILER
-import com.toasttab.entangler.engine.Finding
+import com.toasttab.entangler.analyzer.api.COMPILER
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.Scheduler
-import com.toasttab.entangler.engine.Target
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment

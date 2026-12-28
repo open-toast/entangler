@@ -1,0 +1,59 @@
+# Analyzer API
+
+The contract between the worker and the analyzers it hosts, and between the two halves of an analyzer. An analyzer module depends on this module and on nothing else of entangler.
+
+## An analyzer
+
+| Type | Contract |
+|---|---|
+| `AnalyzerProvider` | What a module registers in `META-INF/services`. It is handed the `Host` and returns the module's analyzers |
+| `Analyzer` | An id, a cost, a `Plan` for a `Target`, and optionally formatting, trimming, releasing and a count of what it keeps |
+| `Target` | A checkout, a path relative to it and the content to analyze, which is never read from disk |
+| `Plan` | `NotApplicable`, `Skip` with a counted code and a reason, or `Run` with a fingerprint, the compiler session it keeps and a body |
+| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, and the compiler errors it vouches for |
+| `Formatting` | `NotCovered`, `Unable` with a reason, or `Done` with the rewritten content and what could not be corrected |
+
+The worker starts the costliest analyzer first and keeps a result under the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint names everything besides the content that decides the result.
+
+To add an analyzer:
+
+1. Create a module with the `entangler.analyzer` plugin and implement `AnalyzerProvider`.
+2. Register the class in `META-INF/services/com.toasttab.entangler.analyzer.api.AnalyzerProvider`.
+3. Add the module to the worker's `runtimeOnly` dependencies, and its tool half, when it has one, to the worker's `toolHalves`.
+
+## What an analyzer asks of the worker
+
+An analyzer reaches the worker through `Host` and nothing else.
+
+| Interface | Gives |
+|---|---|
+| `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file stays as it is |
+| `Build` | The checkout's synced wiring, module classpaths, jars the build resolved, artifacts a worktree built, and what git says differs |
+| `Synced` | One sync's answer for a checkout: the nearest project that holds a file, and Spotless step states |
+| `ToolHalves`, `ToolPool` | The directory of tool-half jars, and isolated class loaders that make and keep tool halves |
+| `Scratch`, `KeptTree` | The cache and temporary directories, an empty directory, one-off copies and trees kept per key |
+| `Baselines` | A per-file slice of a baseline, given a function that says where the baseline's entries are |
+| `Processes` | Commands and git, each with a time limit |
+| `Limits` | How many compiler sessions to keep |
+| `Memo` | A short-lived memory for facts another program can change |
+
+The wiring a sync reports is data here: `ProjectWiring` with `DetektWiring`, `LintWiring`, `SpotlessWiring` and `BufWiring`, and `ModuleClasspath` with what a lint model says of a source set. The worker reads them from the [sync](../sync/README.md#what-the-model-holds) and from build outputs, and an analyzer reads what is its own. `classpath`, `classpaths` and `steady` turn a target into the classpath its source set compiles against.
+
+Shared by analyzers that read Kotlin or Android sources: `named` and `topLevelNames` find the files of a module that a file names, and `isResource`, `configurations` and `sourcesOf` say where a file is in a module.
+
+## The two halves of an analyzer
+
+An analyzer whose tool must run on the jars the analyzed project resolved has two halves. The planning half implements `Analyzer` in the worker's class loader. The tool half implements `ToolHalf` in a class loader over the tool's jars and its own jar, which names it in `META-INF/services/com.toasttab.entangler.analyzer.api.tool.ToolHalf`.
+
+| Type | Contract |
+|---|---|
+| `ToolHalf<S>` | `analyze` a request; `trim`, `release` and `count` the environments it keeps |
+| `ToolRequest<S>` | The file, its content, the checkout, the environment's name and limit, and the tool's settings of type `S` |
+| `ToolReply` | A `ToolOutcome`, a note, findings, compiler errors, a rewrite and whether the environment was reused |
+| `ToolOutcome` | `TOLD`, `UNSURE` when the tool ran and cannot tell, or `UNABLE` |
+| `ToolFinding` | Rule, message, file, line, column and severity |
+| `Rewrite` | The file as the tool formats it, and the parts of the tool that changed it |
+
+Both halves load the classes of the `tool` package and of the package of `S` from the worker. Public signatures in those packages use JDK types and each other only. `ContractTest` checks that for the contract, and each analyzer's settings test checks it for its settings with the same code.
+
+A tool half is made once for each analyzer id that asks a loader, so two analyzers of one module share a class loader and count what they keep apart.

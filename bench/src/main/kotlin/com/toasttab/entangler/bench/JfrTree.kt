@@ -22,7 +22,7 @@ internal class JfrTree(
         Reads the samples that `bench/profile.sh samples <name>` prints. With "-" as the thread regex, lists sample counts per
         thread instead. Analyzers share the analysis-N threads, so pick one analyzer with the root frame regex, for example:
 
-        jfr-tree 'analysis-.*' 2 'LintBridge.analyze'
+        jfr-tree 'analysis-.*' 2 'LintTool.analyze'
 
         A stack is cut at the first frame below the root whose class matches the cut regex, and everything from there on counts as
         "(cut)". With "!" before the regex, such stacks are left out instead, which leaves the tree of the analyzer's own time

@@ -2,9 +2,10 @@ package com.toasttab.entangler.session
 
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.configurations
+import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.engine.Scheduler
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.configurations
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.BranchChanges
@@ -16,7 +17,6 @@ import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
-import com.toasttab.entangler.workspace.isResource
 import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readBaselineChanges

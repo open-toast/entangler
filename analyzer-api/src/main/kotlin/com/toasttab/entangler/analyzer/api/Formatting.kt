@@ -1,0 +1,55 @@
+package com.toasttab.entangler.analyzer.api
+
+sealed interface Formatting {
+    data object NotCovered : Formatting
+
+    /** A formatting failure for a file the formatter supports. The cause is given by [reason]. */
+    class Unable(
+        val reason: String
+    ) : Formatting
+
+    /**
+     * The formatted file and any errors the formatter couldn't fix.
+     *
+     * @property content the file contents after formatting
+     * @property uncorrected errors the formatter couldn't fix, with positions in [content]
+     */
+    class Done(
+        val content: String,
+        val uncorrected: List<Finding>
+    ) : Formatting {
+        /** Returns each uncorrected error followed by the corresponding line of [content] if it's available and nonblank. */
+        fun uncorrectedLines(): List<String> {
+            val formatted = content.lines()
+            return uncorrected.flatMap { error ->
+                val line = formatted.getOrNull(error.line - 1)?.trim()?.take(SHOWN_LENGTH)?.takeIf { it.isNotEmpty() }
+                listOfNotNull("${error.rule}: ${error.message.take(SHOWN_LENGTH)}", line?.let { "  $it" })
+            }
+        }
+    }
+}
+
+fun Plan.formatting(): Formatting =
+    (this as? Plan.Skip)?.let { Formatting.Unable(it.reason) } ?: Formatting.NotCovered
+
+/** The rule ID for findings that flag files the formatter would change. */
+const val UNFORMATTED = "format"
+
+/** The maximum number of characters to show from a line or message. */
+const val SHOWN_LENGTH = 240
+
+/**
+ * Returns a finding for the first line [by] would change, showing the new text or indicating a deletion. Returns null if
+ * [formatted] and [content] are identical.
+ */
+fun rewritten(analyzer: String, by: String, content: String, formatted: String): Finding? {
+    if (formatted == content) {
+        return null
+    }
+    val before = content.lines()
+    val after = formatted.lines()
+    val first = before.indices.firstOrNull { before[it] != after.getOrNull(it) } ?: before.size
+    val reads = after.getOrNull(first)?.trim()?.take(SHOWN_LENGTH)
+    val change = if (reads == null) "which it would remove" else "which would read: $reads"
+    return Finding(analyzer, UNFORMATTED, "$by would rewrite this file, starting at this line, $change", first + 1, 0)
+}

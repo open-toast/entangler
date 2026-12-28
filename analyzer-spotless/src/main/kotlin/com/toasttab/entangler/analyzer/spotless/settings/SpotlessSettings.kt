@@ -1,0 +1,35 @@
+package com.toasttab.entangler.analyzer.spotless.settings
+
+/**
+ * Settings for applying one Spotless format to a file. The request uses the file's real path.
+ *
+ * @property ending the line ending to use in the formatted file
+ * @property steps the formatting steps in execution order
+ * @property configs additional settings files the steps may read for this file, mapped to identifiers for their current contents
+ */
+class SpotlessSettings(
+    val ending: String,
+    val steps: List<Step>,
+    val configs: Map<String, String>,
+) {
+    /**
+     * A Spotless formatting step and the files it needs.
+     *
+     * @property bytes the step serialized during sync
+     * @property local a map from each checkout-relative path the step references to the file to read in its place
+     * @property file the path to a file containing the supplied content if the step reads its input from disk, or null otherwise
+     */
+    class Step(
+        val name: String,
+        val id: String,
+        val bytes: ByteArray,
+        val local: Map<String, String>,
+        val file: String?,
+    )
+}
+
+/** The severity of an issue a step reports but can't fix. Its location refers to the rewritten file. */
+const val UNCORRECTED = "uncorrected"
+
+/** The severity of a finding that names the step that couldn't process the content and explains why it failed. */
+const val FAILED = "failed"

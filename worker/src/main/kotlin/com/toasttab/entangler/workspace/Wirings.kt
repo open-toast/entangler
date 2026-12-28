@@ -5,6 +5,7 @@ import com.toasttab.entangler.Disk
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.list
 import com.toasttab.entangler.long
 import com.toasttab.entangler.monotonic

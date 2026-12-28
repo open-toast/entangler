@@ -4,7 +4,7 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
-private val LINT = Regex("LintBridge\\.analyze")
+private val LINT = Regex("LintTool\\.analyze")
 private val CHECKS = Regex("\\.lint\\.checks\\.")
 private val RULES = Regex("\\.rules\\.")
 
@@ -14,7 +14,7 @@ private fun samples(): Sequence<List<String>> =
 class JfrOwnersTest {
     @Test
     fun `uses the first matching pattern, then the outer class of its first matching frame`() {
-        val frames = listOf("com.example.Bridge.run", "com.example.rules.LongMethod\$Visitor.visit", "com.example.lint.checks.ApiDetector.visit")
+        val frames = listOf("com.example.Tool.run", "com.example.rules.LongMethod\$Visitor.visit", "com.example.lint.checks.ApiDetector.visit")
 
         assertThat(owner(frames, listOf(CHECKS, RULES))).isEqualTo("ApiDetector")
         assertThat(owner(frames, listOf(RULES, CHECKS))).isEqualTo("LongMethod")
@@ -30,7 +30,7 @@ class JfrOwnersTest {
         assertThat(
             attribute(samples(), Regex("Thread\\.run"), listOf(CHECKS, RULES), null)
         ).containsExactly("ApiDetector", 1, NO_OWNER, 1, "LongMethod", 1)
-        assertThat(attribute(samples(), Regex("NoBridge"), listOf(CHECKS), null)).isEmpty()
+        assertThat(attribute(samples(), Regex("NoTool"), listOf(CHECKS), null)).isEmpty()
     }
 
     @Test
@@ -41,8 +41,8 @@ class JfrOwnersTest {
 
     @Test
     fun `lists owners by decreasing share of samples`() {
-        assertThat(ownersReport("LintBridge.analyze", linkedMapOf("ApiDetector" to 1, NO_OWNER to 7), 30))
-            .containsExactly("samples under LintBridge.analyze: 8", " 87.5%  (none)", " 12.5%  ApiDetector")
+        assertThat(ownersReport("LintTool.analyze", linkedMapOf("ApiDetector" to 1, NO_OWNER to 7), 30))
+            .containsExactly("samples under LintTool.analyze: 8", " 87.5%  (none)", " 12.5%  ApiDetector")
             .inOrder()
         assertThat(ownersReport("x", linkedMapOf("A" to 1, "B" to 3), 1)).containsExactly("samples under x: 4", " 75.0%  B").inOrder()
         assertThat(ownersReport("x", emptyMap(), 30)).containsExactly("samples under x: 0")
@@ -59,9 +59,9 @@ class JfrOwnersTest {
 
     @Test
     fun `excludes samples matching --without`() {
-        val result = JfrOwners { LISTING.lineSequence() }.test(listOf("analysis-.*", "LintBridge", "Detector", "--without", "readBytes"))
+        val result = JfrOwners { LISTING.lineSequence() }.test(listOf("analysis-.*", "LintTool", "Detector", "--without", "readBytes"))
 
-        assertThat(result.stdout).isEqualTo("samples under LintBridge: 1\n100.0%  ApiDetector\n")
-        assertThat(JfrOwners { emptySequence() }.test(listOf("analysis-.*", "LintBridge")).statusCode).isEqualTo(1)
+        assertThat(result.stdout).isEqualTo("samples under LintTool: 1\n100.0%  ApiDetector\n")
+        assertThat(JfrOwners { emptySequence() }.test(listOf("analysis-.*", "LintTool")).statusCode).isEqualTo(1)
     }
 }

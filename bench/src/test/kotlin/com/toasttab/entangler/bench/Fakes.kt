@@ -27,7 +27,7 @@ internal val LISTING =
       state = "STATE_RUNNABLE"
       stackTrace = [
         com.example.lint.checks.ApiDetector.visit(Node) line: 10
-        com.example.LintBridge.analyze(File) line: 20
+        com.example.LintTool.analyze(File) line: 20
         java.lang.Thread.run() line: 1527
       ]
     }
@@ -36,7 +36,7 @@ internal val LISTING =
       sampledThread = "analysis-2" (javaThreadId = 13)
       stackTrace = [
         java.io.FileInputStream.readBytes(byte[], int, int)
-        com.example.LintBridge.analyze(File) line: 20
+        com.example.LintTool.analyze(File) line: 20
         java.lang.Thread.run() line: 1527
       ]
     }
@@ -45,7 +45,7 @@ internal val LISTING =
       sampledThread = "analysis-1" (javaThreadId = 12)
       stackTrace = [
         com.example.rules.LongMethod${'$'}Visitor.visit(Node) line: 3
-        com.example.DetektBridge.analyze(File) line: 5
+        com.example.DetektTool.analyze(File) line: 5
         java.lang.Thread.run() line: 1527
       ]
     }

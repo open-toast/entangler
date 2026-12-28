@@ -1,0 +1,60 @@
+package com.toasttab.entangler.analyzer.detekt.settings
+
+/**
+ * Detekt settings for one file. The request's environment identifies the configuration, rule jars and classpath.
+ *
+ * @property full whether to enable type resolution
+ * @property errorsOnly whether to report only syntax and compiler errors and skip all rules. Requires type resolution.
+ * @property beside the current contents of other files in the module. These take precedence over the classpath during
+ *     resolution.
+ * @property plugins the rule jars
+ * @property pluginsName an identifier for the contents of the rule jars
+ * @property jvmTarget the JVM target, or null to use detekt's default
+ * @property compiler additional compiler settings for the file's source set. Only requests with type resolution use these
+ *     settings.
+ * @property baseline the baseline of findings to exclude, or null for no exclusions
+ */
+class DetektSettings(
+    val full: Boolean,
+    val errorsOnly: Boolean,
+    val beside: List<DetektSource>,
+    val configs: List<String>,
+    val buildUponDefaultConfig: Boolean,
+    val plugins: List<String>,
+    val pluginsName: String,
+    val classpath: List<String>,
+    val friends: List<String>,
+    val jvmTarget: String?,
+    val compiler: DetektCompiler,
+    val baseline: String?,
+)
+
+/**
+ * Kotlin compiler settings for a source set, excluding the classpath and JVM target.
+ *
+ * @property languageVersion the language version, or null to use the compiler default. The same applies to
+ *     [apiVersion].
+ * @property arguments compiler arguments, including opt-ins and explicit API mode
+ * @property plugins compiler plugin jars
+ * @property pluginOptions plugin options in the form `plugin:<plugin id>:<key>=<value>`
+ * @property pluginsWhole whether all plugin jars are available. If any are missing, no plugins are loaded.
+ */
+class DetektCompiler(
+    val languageVersion: String?,
+    val apiVersion: String?,
+    val arguments: List<String>,
+    val plugins: List<String>,
+    val pluginOptions: List<String>,
+    val pluginsWhole: Boolean,
+) {
+    companion object {
+        /** Compiler defaults without any settings from a compile task. */
+        val PLAIN = DetektCompiler(null, null, emptyList(), emptyList(), emptyList(), true)
+    }
+}
+
+/** Contents of the file at [relPath] relative to the checkout root. */
+class DetektSource(
+    val relPath: String,
+    val content: String
+)

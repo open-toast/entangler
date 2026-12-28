@@ -1,9 +1,9 @@
 package com.toasttab.entangler.session
 
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.engine.Analysis
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.Outcome
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.COMPILING
 import com.toasttab.entangler.workspace.DETEKT_TYPED

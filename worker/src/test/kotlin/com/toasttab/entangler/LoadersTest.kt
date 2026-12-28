@@ -1,24 +1,30 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.engine.Loaders
+import com.toasttab.entangler.probe.Probe
+import com.toasttab.entangler.probe.ProbeSettings
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import kotlin.io.path.writeText
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.io.path.outputStream
 
 private const val THREADS = 8
+private const val USER = "probe"
+private val SERVICE = "META-INF/services/${ToolHalf::class.java.name}"
 
 class LoadersTest {
     private val directory = Files.createTempDirectory("loaders")
-    private val loaders = Loaders(Runnable::class.java, "java.lang.Thread")
+    private val loaders = Loaders(ProbeSettings::class.java)
 
-    private fun used(name: String, jars: List<Path> = listOf(jar(name))): Runnable =
-        loaders.ask(name, jars) { it }
+    private fun used(name: String, jars: List<Path> = listOf(jar(name))): ToolHalf<ProbeSettings> =
+        loaders.ask(USER, name, jars) { it }
 
     @Test
     fun `creates a new loader for the same jars under a different name`() {
@@ -42,7 +48,7 @@ class LoadersTest {
     @Test
     fun `keeps a loader open until its caller finishes even if others are requested`() {
         val held =
-            loaders.ask("a", listOf(jar("a"))) { inUse ->
+            loaders.ask(USER, "a", listOf(jar("a"))) { inUse ->
                 val b = used("b")
                 used("c")
 
@@ -57,37 +63,48 @@ class LoadersTest {
     }
 
     @Test
-    fun `creates the bridge on first use and skips loaders that never created one`() {
-        val lists = Loaders(MutableList::class.java, "java.util.ArrayList")
-        val none = Loaders(Runnable::class.java, "no such bridge")
+    fun `creates the tool half on first request and skips loaders without one in askCreated`() {
+        val probes = Loaders(ProbeSettings::class.java)
+        val none = Loaders(ProbeSettings::class.java)
         val jars = listOf(jar("a"))
 
-        assertThat(lists.askCreated { it.size }).isEmpty()
-        assertThat(lists.ask("a", jars) { it.size }).isEqualTo(0)
-        assertThat(lists.askCreated { it.size }).containsExactly(0)
-        assertThrows<ClassNotFoundException> { none.ask("a", jars) {} }
-        assertThat(none.askCreated { it }).isEmpty()
+        assertThat(probes.askCreated(USER) { it.count() }).isEmpty()
+        assertThat(probes.ask(USER, "a", jars) { it.count() }).isEqualTo(0)
+        assertThat(probes.askCreated(USER) { it.count() }).containsExactly(0)
+        assertThrows<NoSuchElementException> { none.ask(USER, "a", listOf(jar("unnamed", null))) {} }
+        assertThat(none.askCreated(USER) { it }).isEmpty()
     }
 
     @Test
-    fun `closes the loader and its bridge when the cache exceeds its limit and use ends`() {
-        val sockets = Loaders(Socket::class.java, "java.net.Socket")
-        val first = sockets.ask("a", listOf(jar("a"))) { it }
-        sockets.ask("b", listOf(jar("b"))) { it }
-        val closedWithinLimit = first.isClosed
+    fun `each user gets its own instance of the tool class named by the jars`() {
+        val jars = listOf(jar("a"))
 
-        sockets.ask("c", listOf(jar("c"))) { it }
+        val one = loaders.ask(USER, "a", jars) { it }
+        val other = loaders.ask("another", "a", jars) { it }
+
+        assertThat(one).isInstanceOf(Probe::class.java)
+        assertThat(other).isNotSameInstanceAs(one)
+        assertThat(loaders.askCreated("another") { it }).containsExactly(other)
+    }
+
+    @Test
+    fun `closes an excess loader and its tool half when the last user finishes`() {
+        val first = loaders.ask(USER, "a", listOf(jar("a"))) { it as Probe }
+        loaders.ask(USER, "b", listOf(jar("b"))) { it }
+        val closedWithinLimit = first.closed
+
+        loaders.ask(USER, "c", listOf(jar("c"))) { it }
 
         assertThat(closedWithinLimit).isFalse()
-        assertThat(first.isClosed).isTrue()
+        assertThat(first.closed).isTrue()
     }
 
     @Test
-    fun `reuses the same bridge for a loader`() {
-        val lists = Loaders(Collection::class.java, "java.util.ArrayList")
+    fun `reuses the loader's tool half`() {
         val jars = listOf(jar("a"))
 
-        assertThat(lists.ask("a", jars) { System.identityHashCode(it) }).isEqualTo(lists.ask("a", jars) { System.identityHashCode(it) })
+        assertThat(loaders.ask(USER, "a", jars) { System.identityHashCode(it) })
+            .isEqualTo(loaders.ask(USER, "a", jars) { System.identityHashCode(it) })
     }
 
     @Test
@@ -109,6 +126,12 @@ class LoadersTest {
         pool.close()
     }
 
-    private fun jar(name: String): Path =
-        directory.resolve("$name.jar").also { it.writeText(name) }
+    private fun jar(name: String, provider: String? = Probe::class.java.name): Path =
+        directory.resolve("$name.jar").also { jar ->
+            ZipOutputStream(jar.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry(if (provider == null) "empty" else SERVICE))
+                zip.write(provider.orEmpty().toByteArray())
+                zip.closeEntry()
+            }
+        }
 }

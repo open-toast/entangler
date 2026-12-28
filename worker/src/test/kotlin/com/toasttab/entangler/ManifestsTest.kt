@@ -1,14 +1,14 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.engine.LintManifest
-import com.toasttab.entangler.engine.lintManifest
-import com.toasttab.entangler.engine.withFacts
-import com.toasttab.entangler.workspace.LintOptions
-import com.toasttab.entangler.workspace.ManifestFacts
-import com.toasttab.entangler.workspace.ModuleClasspath
-import com.toasttab.entangler.workspace.SourceFacts
-import com.toasttab.entangler.workspace.SourceKind
+import com.toasttab.entangler.analyzer.api.LintOptions
+import com.toasttab.entangler.analyzer.api.ManifestFacts
+import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.SourceFacts
+import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.lint.LintManifest
+import com.toasttab.entangler.analyzer.lint.lintManifest
+import com.toasttab.entangler.analyzer.lint.withFacts
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir

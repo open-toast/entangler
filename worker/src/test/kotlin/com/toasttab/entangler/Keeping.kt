@@ -1,10 +1,10 @@
 package com.toasttab.entangler
 
-import com.toasttab.entangler.engine.Analyzer
-import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.Plan
-import com.toasttab.entangler.engine.Target
-import com.toasttab.entangler.engine.Verdict
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Verdict
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 

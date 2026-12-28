@@ -1,8 +1,8 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.session.Told
 import com.toasttab.entangler.session.Wording
 import com.toasttab.entangler.workspace.Wirings

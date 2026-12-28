@@ -1,0 +1,313 @@
+package com.toasttab.entangler.analyzer.detekt
+
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Checkout
+import com.toasttab.entangler.analyzer.api.CompilerSettings
+import com.toasttab.entangler.analyzer.api.DetektTask
+import com.toasttab.entangler.analyzer.api.DetektWiring
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Host
+import com.toasttab.entangler.analyzer.api.KOTLIN
+import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
+import com.toasttab.entangler.analyzer.api.MAX_NAMED_SOURCES
+import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
+import com.toasttab.entangler.analyzer.api.Synced
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.ToolPool
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.classpath
+import com.toasttab.entangler.analyzer.api.named
+import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.analyzer.api.sourcesOf
+import com.toasttab.entangler.analyzer.api.steady
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
+import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.api.topLevelNames
+import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.time.Duration
+
+internal class DetektAnalyzer(
+    private val full: Boolean,
+    private val host: Host,
+    private val tools: ToolPool<DetektSettings>
+) : Analyzer {
+    private class Inputs(
+        val target: Target,
+        val toolClasspath: List<Path>,
+        val toolStamp: String,
+        val plugins: List<Path>,
+        val configs: List<Path>,
+        val baseline: Path?,
+        val buildUponDefaultConfig: Boolean,
+        val classpath: ModuleClasspath?,
+        val beside: List<DetektSource>,
+        val generating: Boolean?,
+        val jvmTarget: String?,
+        val compiler: DetektCompiler,
+        val setup: String,
+    ) {
+        fun against(classpath: ModuleClasspath, setup: String): Inputs =
+            Inputs(
+                target,
+                toolClasspath,
+                toolStamp,
+                plugins,
+                configs,
+                baseline,
+                buildUponDefaultConfig,
+                classpath,
+                beside,
+                generating,
+                jvmTarget,
+                compiler,
+                setup,
+            )
+    }
+
+    private class Variant(
+        val name: String,
+        val inputs: Inputs
+    )
+
+    override val id = if (full) DETEKT_TYPED else DETEKT
+    override val cost = if (full) TYPED_COST else COST
+
+    override fun plan(target: Target): Plan {
+        val checkout = target.checkout
+        val disk = host.files
+        val wiring = host.build.wiring(checkout)
+        val (detekt, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
+        if (detekt.classpath.isEmpty()) {
+            return Plan.Skip("tool", detekt.unable?.let { "Gradle could not resolve detekt's jars: $it" } ?: UNREPORTED)
+        }
+        val tool = host.build.jars(checkout, detekt.classpath)
+        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of detekt: sync again") }
+        val rules = host.build.jars(checkout, detekt.pluginClasspath)
+        rules.missing?.let { gone ->
+            val fetched = gone.startsWith('/')
+            return Plan.Skip("rules", if (fetched) "$gone is gone, a jar of detekt's rules: sync again" else "no worktree has built $gone")
+        }
+        val plugins = rules.files
+        val classpath = if (full) host.classpath(target) { return it } else null
+        val configs = task.configs.map { checkout.root.resolve(it) }
+        configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
+        val baseline = task.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
+        val half = host.tools.directory.resolve(TOOL_HALF)
+        val toolClasspath = tool.files + listOf(half)
+        val toolStamp = sha256("${tool.stamp}|${disk.stamp(half)}")
+        val compiler = if (full) compiler(checkout, task.compiler) else DetektCompiler.PLAIN
+        val compiled =
+            listOf(
+                compiler.languageVersion,
+                compiler.apiVersion,
+                compiler.arguments,
+                disk.identity(compiler.plugins.map(Path::of)),
+                compiler.pluginOptions,
+                compiler.pluginsWhole,
+            )
+        val rest =
+            (
+                listOf(
+                    full,
+                    disk.identity(plugins),
+                    disk.identity(configs),
+                    task.buildUponDefaultConfig,
+                    task.jvmTarget
+                ) + compiled
+                ).joinToString("|")
+        val setup = sha256("$rest|${classpath?.identity}")
+        val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
+        val named = classpath?.let { named(target, it) }.orEmpty()
+        val beside = (behind.take(MAX_BESIDE) + named).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
+        val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
+        val inputs =
+            Inputs(
+                target,
+                toolClasspath,
+                toolStamp,
+                plugins,
+                configs,
+                baseline,
+                task.buildUponDefaultConfig,
+                classpath,
+                beside,
+                generating,
+                task.jvmTarget,
+                compiler,
+                setup,
+            )
+        val others =
+            if (classpath == null || generating == null) {
+                emptyList()
+            } else {
+                others(target, wiring, classpath).map { (name, other) ->
+                    Variant(name, inputs.against(other, sha256("$rest|${other.identity}")))
+                }
+            }
+        val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
+        val setups = listOf(setup) + others.map { it.inputs.setup }
+        val fingerprint = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating).joinToString("#")
+        return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}", setups) }) { both(inputs, others) }
+    }
+
+    private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
+        val owner = wiring.owner(target.relPath) ?: return emptyList()
+        val sources = sourcesOf(target.relPath, usual.module)
+        return owner.lint?.variants.orEmpty().values.flatten().distinct()
+            .filter { !it.equals(usual.variant, ignoreCase = true) }
+            .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
+            .filter { (_, classpath) -> names(target.content, usual.entries - classpath.entries.toSet(), host.files::packages) }
+    }
+
+    private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
+        if (reported == null) {
+            return DetektCompiler.PLAIN
+        }
+        val jars = host.build.jars(checkout, reported.plugins)
+        return DetektCompiler(
+            languageVersion = reported.languageVersion,
+            apiVersion = reported.apiVersion,
+            arguments = reported.arguments,
+            plugins = jars.files.map(Path::toString),
+            pluginOptions = reported.pluginOptions.map { it.replace(CompilerSettings.CHECKOUT, "${checkout.root}/") },
+            pluginsWhole = reported.unable == null && jars.missing == null,
+        )
+    }
+
+    override fun trim(idle: Duration) {
+        tools.askCreated(id) { it.trim(idle) }
+    }
+
+    override fun release(environments: Collection<String>): Int =
+        tools.askCreated(id) { it.release(environments.toList()) }.sum()
+
+    override fun kept(): String =
+        "${tools.askCreated(id) { it.count() }.sum()} sessions"
+
+    private fun uncompiled(target: Target, classpath: ModuleClasspath): List<DetektSource> {
+        val root = target.checkout.root
+        val own = root.resolve(target.relPath)
+        val beside =
+            classpath.sources.flatMap { directory ->
+                runCatching {
+                    Files.find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
+                        .use { found -> found.map { it to Files.getLastModifiedTime(it) }.toList() }
+                }.getOrDefault(emptyList())
+            }
+        val used =
+            host.build.differing(target.checkout)
+                .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && classpath.uses.any { file.startsWith("$it/") } }
+                .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
+        val newest = (beside + used).distinctBy { it.first }.sortedByDescending { it.second }.map { it.first }
+        return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
+            .distinct()
+            .take(MAX_BESIDE + 1)
+            .mapNotNull { file -> host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
+    }
+
+    private fun named(target: Target, classpath: ModuleClasspath): List<DetektSource> {
+        val root = target.checkout.root
+        return named(root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
+            .take(MAX_NAMED_SOURCES)
+            .mapNotNull { file -> host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
+    }
+
+    private fun generating(target: Target, classpath: ModuleClasspath): Boolean? {
+        val checkout = target.checkout
+        if (host.build.outdated(checkout, target.relPath) || !classpath.modeled) {
+            return null
+        }
+        val modules = classpath.uses + classpath.module
+        val read = modules.map { "$it/" }
+        val changed = host.build.differing(checkout).any { file -> !file.endsWith(KOTLIN) && read.any(file::startsWith) }
+        return changed || modules.any { host.build.generatedFrom(checkout.root.resolve(it)) > classpath.compiled }
+    }
+
+    private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
+        facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
+
+    private fun both(inputs: Inputs, others: List<Variant>): Verdict {
+        val usual = usual(inputs)
+        if (usual.outcome != Outcome.OK) {
+            return usual
+        }
+        val elsewhere = others.map { other -> other to ask(other.inputs, errorsOnly = true) }
+        val failing =
+            elsewhere.filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
+                .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
+        val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
+        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)
+    }
+
+    private fun usual(inputs: Inputs): Verdict {
+        val target = inputs.target
+        val classpath = inputs.classpath
+        val reply = ask(inputs, errorsOnly = false)
+        val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
+        if (reply.errors.isEmpty()) {
+            return Verdict(Outcome.OK, findings, cold = !reply.reused)
+        }
+        val shown =
+            reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
+                .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
+        val steady = classpath != null && host.steady(target, classpath)
+        val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
+        return Verdict(Outcome.DEGRADED, findings, "${reply.errors.size} compiler errors, first at $shown", !reply.reused, told)
+    }
+
+    private fun ask(inputs: Inputs, errorsOnly: Boolean): ToolReply {
+        val target = inputs.target
+        val classpath = inputs.classpath
+        val settings =
+            DetektSettings(
+                full = full,
+                errorsOnly = errorsOnly,
+                beside = inputs.beside,
+                configs = inputs.configs.map { it.toString() },
+                buildUponDefaultConfig = inputs.buildUponDefaultConfig,
+                plugins = inputs.plugins.map { it.toString() },
+                pluginsName = host.files.identity(inputs.plugins),
+                classpath = classpath?.let { (it.boot + it.entries).map(Path::toString) }.orEmpty(),
+                friends = classpath?.friends.orEmpty().map { it.toString() },
+                jvmTarget = inputs.jvmTarget,
+                compiler = inputs.compiler,
+                baseline = inputs.baseline?.let {
+                    host.baselines.slice(it, target.relPath.substringAfterLast('/'), ::detektBaseline).toString()
+                },
+            )
+        val request =
+            ToolRequest(
+                path = target.checkout.root.resolve(target.relPath).toString(),
+                content = target.content,
+                checkout = target.checkout.root.toString(),
+                environment = inputs.setup,
+                limit = if (full) host.limits.sessions else LIGHT_SETUP_LIMIT,
+                settings = settings,
+            )
+        return tools.ask(id, inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
+    }
+}
+
+private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
+private const val ERRORS_SHOWN = 3
+private const val LIGHT_SETUP_LIMIT = 4
+private const val MAX_BESIDE = 24
+private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
+
+internal const val DETEKT = "detekt"
+
+internal const val DETEKT_TYPED = "detekt-tr"
+private const val COST = 30
+private const val TYPED_COST = 40
+private const val TOOL_HALF = "analyzer-detekt-tool.jar"
+
+internal fun Synced.detekt(relPath: String, typed: Boolean): Pair<DetektWiring, DetektTask>? =
+    nearest(relPath) { project -> project.detekt?.let { detekt -> detekt.task(relPath, typed)?.let { detekt to it } } }

@@ -2,13 +2,13 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.toasttab.entangler.engine.BufAnalyzer
-import com.toasttab.entangler.engine.Finding
-import com.toasttab.entangler.engine.Formatting
-import com.toasttab.entangler.engine.Outcome
-import com.toasttab.entangler.engine.Plan
-import com.toasttab.entangler.engine.SpotlessAnalyzer
-import com.toasttab.entangler.engine.Verdict
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.buf.BufAnalyzer
+import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test

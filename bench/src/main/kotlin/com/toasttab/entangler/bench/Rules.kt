@@ -89,12 +89,12 @@ internal val PROFILED =
     listOf(
         Profiled(
             "lint",
-            Regex("LintBridge\\.analyze"),
+            Regex("LintTool\\.analyze"),
             listOf(Regex("[a-z]Detector(\\$|$)"), Regex("AnnotationHandler"), Regex("\\.lint\\.(checks|translation)\\.")),
         ),
-        Profiled("detekt-tr", Regex("DetektBridge\\.typed"), listOf(Regex("\\.rules\\."), Regex("KaDiagnosticProvider"))),
-        Profiled("detekt", Regex("DetektBridge\\.analyze"), listOf(Regex("\\.rules\\.")), Regex("DetektBridge\\.typed")),
-        Profiled("spotless", Regex("SpotlessBridge\\.format"), listOf(Regex("[a-z]Rule(Wrapper)?(\\$|$)"))),
+        Profiled("detekt-tr", Regex("DetektTool\\.typed"), listOf(Regex("\\.rules\\."), Regex("KaDiagnosticProvider"))),
+        Profiled("detekt", Regex("DetektTool\\.analyze"), listOf(Regex("\\.rules\\.")), Regex("DetektTool\\.typed")),
+        Profiled("spotless", Regex("SpotlessTool\\.analyze"), listOf(Regex("[a-z]Rule(Wrapper)?(\\$|$)"))),
     )
 
 private val LABELS =

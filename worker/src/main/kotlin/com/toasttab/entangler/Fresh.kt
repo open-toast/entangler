@@ -2,6 +2,7 @@ package com.toasttab.entangler
 
 import com.github.benmanes.caffeine.cache.CacheLoader
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.toasttab.entangler.analyzer.api.Memo
 import java.time.Duration
 import java.util.concurrent.Executor
 
@@ -11,14 +12,14 @@ internal val UNUSED: Duration = Duration.ofMinutes(30)
 
 internal class Fresh<K : Any, V>(
     interval: Duration
-) {
+) : Memo<K, V> {
     private class Answer<V>(
         val value: V
     )
 
     private val answers = Caffeine.newBuilder().expireAfterWrite(interval).executor(Runnable::run).build<K, Answer<V>>()
 
-    fun get(key: K, read: (K) -> V): V =
+    override fun get(key: K, read: (K) -> V): V =
         answers.get(key) { Answer(read(it)) }.value
 }
 

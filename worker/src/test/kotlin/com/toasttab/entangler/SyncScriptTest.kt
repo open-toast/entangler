@@ -1,8 +1,8 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.workspace.ProjectWiring
-import com.toasttab.entangler.workspace.SpotlessFormat
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.SpotlessFormat
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.Base64

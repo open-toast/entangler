@@ -1,10 +1,10 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.bridge.protocol.DetektProtocol
-import com.toasttab.entangler.engine.DetektAnalyzer
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
-import com.toasttab.entangler.engine.Plan
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,8 +27,8 @@ class DetektAnalyzerTest {
     private fun plan(configs: String, present: List<String>, resolved: String = """"classpath": ["$CLI"]"""): Plan {
         val engine = SyncedEngine(ROOT_PROJECT, app(configs, resolved))
         present.forEach { engine.synced.main.resolve(it).also { file -> file.parent.createDirectories() }.writeText("") }
-        val loaders = Loaders(DetektProtocol::class.java, "no bridge is asked for")
-        return DetektAnalyzer(false, engine.host, loaders).plan(engine.target(SOURCE, "class A\n"))
+        val tools = Loaders(DetektSettings::class.java)
+        return DetektAnalyzer(false, engine.host, tools).plan(engine.target(SOURCE, "class A\n"))
     }
 
     @Test

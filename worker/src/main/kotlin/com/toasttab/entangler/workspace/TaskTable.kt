@@ -1,5 +1,11 @@
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.analyzer.api.Patterns
+import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.StepState
+import com.toasttab.entangler.analyzer.api.Tree
+import com.toasttab.entangler.analyzer.api.isResource
+
 internal class TaskTable(
     projects: Collection<ProjectWiring>,
     states: Collection<StepState>

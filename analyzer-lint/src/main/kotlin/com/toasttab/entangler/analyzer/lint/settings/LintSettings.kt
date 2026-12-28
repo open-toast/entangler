@@ -1,0 +1,37 @@
+package com.toasttab.entangler.analyzer.lint.settings
+
+/**
+ * Lint settings for one file. Lint writes its report to the location specified by [args].
+ *
+ * @property args lint's command-line arguments
+ * @property report the report destination specified on the command line
+ * @property empty an existing empty directory
+ * @property beside other Kotlin files in the module that lint reads as source instead of using their compiled classes
+ * @property checkTestSources whether the build's lint options enable every check for test sources
+ * @property everyResource whether the lint project lists all XML files the module's cross-resource checks read
+ * @property manifestUnsure why the project's manifest might differ from the one the build would merge for the module, or
+ *     null if they match
+ * @property sourceSet lint's name for the Kotlin file's source type
+ * @property resources the directories lint searches for module resources when analyzing a Kotlin file
+ * @property resourcesStamp an identifier for the contents of [resources]
+ * @property backported files listing the APIs the build desugars when core library desugaring is enabled
+ */
+class LintSettings(
+    val args: List<String>,
+    val report: String,
+    val empty: String,
+    val beside: List<LintSource>,
+    val checkTestSources: Boolean,
+    val everyResource: Boolean,
+    val manifestUnsure: String?,
+    val sourceSet: String,
+    val resources: List<String>,
+    val resourcesStamp: String,
+    val backported: List<String>,
+)
+
+/** The contents of the file at [path]. */
+class LintSource(
+    val path: String,
+    val content: String
+)
