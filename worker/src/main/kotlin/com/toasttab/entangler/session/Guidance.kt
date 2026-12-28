@@ -483,7 +483,7 @@ internal class Guidance(
 
     fun settle() {
         while (true) {
-            val under = pending.toList().ifEmpty { return }
+            val under = pending.toTypedArray().ifEmpty { return }
             under.forEach { it.handle { _, _ -> }.join() }
         }
     }
