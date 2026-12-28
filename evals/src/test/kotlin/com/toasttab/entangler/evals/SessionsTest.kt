@@ -23,7 +23,7 @@ private const val CONFIG =
 private const val PROVIDERS = "[model_providers.corp]\nname = \"Corp\"\nbase_url = \"https://example.com\"\n\n"
 private const val ROOTS = "[\"/home/dev/.gradle\", \"/home/dev/.android\", \"/home/dev/.kotlin\"]"
 private val CLAUDE_TAIL =
-    listOf("--model", "m-1", "--strict-mcp-config", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep", "--output-format") +
+    listOf("--strict-mcp-config", "--model", "m-1", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep", "--output-format") +
         listOf("stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd")
 
 class SessionsTest {

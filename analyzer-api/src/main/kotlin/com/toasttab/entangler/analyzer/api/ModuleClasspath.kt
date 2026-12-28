@@ -43,7 +43,7 @@ class SourceFacts(
     val backported: List<Path>,
 )
 
-class ModuleClasspath(
+data class ModuleClasspath(
     val module: String,
     val test: Boolean,
     val android: Boolean,
@@ -68,25 +68,5 @@ class ModuleClasspath(
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
 
     fun of(variant: String, entries: List<Path>): ModuleClasspath =
-        ModuleClasspath(
-            module,
-            test,
-            android,
-            boot,
-            entries,
-            friends,
-            compileTarget,
-            manifest,
-            lint,
-            origin,
-            "$stamp|$variant|${entries.hashCode()}",
-            sources,
-            compiled,
-            uses,
-            modeled,
-            checks,
-            variant,
-            library,
-            facts,
-        )
+        copy(variant = variant, entries = entries, stamp = "$stamp|$variant|${entries.hashCode()}")
 }

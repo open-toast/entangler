@@ -262,9 +262,7 @@ internal fun compilerErrors(printed: String, file: Path): Set<CompilerError> =
         .toSet()
 
 internal fun gradleErrors(worktree: Path, tasks: List<String>): String =
-    run(listOf("./gradlew", "--continue", "--console=plain", "-q") + tasks.map { "${Scratch.MODULE}:$it" }, worktree)
-        .errors
-        .takeLast(GRADLE_OUTPUT_KEPT)
+    ran(worktree, tasks).errors.takeLast(GRADLE_OUTPUT_KEPT)
 
 private data class Task(
     val name: String,
@@ -272,9 +270,10 @@ private data class Task(
 )
 
 internal fun gradle(worktree: Path, tasks: List<String>): String =
+    ran(worktree, tasks).output.takeLast(GRADLE_OUTPUT_KEPT)
+
+private fun ran(worktree: Path, tasks: List<String>) =
     run(listOf("./gradlew", "--continue", "--console=plain", "-q") + tasks.map { "${Scratch.MODULE}:$it" }, worktree)
-        .output
-        .takeLast(GRADLE_OUTPUT_KEPT)
 
 private fun files(directory: Path, suffix: String): List<Path> =
     Files.walk(directory).use { paths ->

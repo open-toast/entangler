@@ -3,6 +3,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SpotlessFormat
+import com.toasttab.entangler.analyzer.api.sha256
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.Base64

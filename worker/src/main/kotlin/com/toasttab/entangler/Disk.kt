@@ -3,6 +3,7 @@ package com.toasttab.entangler
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.analyzer.api.FileFacts
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.readSource
 import java.io.IOException
 import java.io.OutputStream
@@ -110,12 +111,6 @@ private fun packagesOf(classes: Path): Set<String> {
         }
     return names.filter { '/' in it && !it.startsWith("META-INF/") }.mapTo(mutableSetOf()) { it.substringBeforeLast('/').replace('/', '.') }
 }
-
-internal fun sha256(text: String): String =
-    sha256(text.toByteArray())
-
-internal fun sha256(bytes: ByteArray): String =
-    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 internal fun sha256(file: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")

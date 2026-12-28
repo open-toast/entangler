@@ -3,7 +3,7 @@ package com.toasttab.entangler.engine
 import com.toasttab.entangler.Disk
 import com.toasttab.entangler.analyzer.api.BaselineIndex
 import com.toasttab.entangler.analyzer.api.Baselines
-import com.toasttab.entangler.sha256
+import com.toasttab.entangler.analyzer.api.sha256
 import java.io.EOFException
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel

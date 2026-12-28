@@ -103,7 +103,6 @@ internal fun words(harness: Harness, model: String, prompt: String, repo: String
             model = model,
             tools = tools,
             budget = harness.sessionCap,
-            modelFirst = true,
             sandbox = sandbox,
             directory = repo,
             writable = home.takeIf { sandbox == WORKSPACE },

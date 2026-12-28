@@ -196,7 +196,7 @@ class ProjectRunTest {
         assertThat(session.words.take(3)).containsExactly("claude", "-p", "/goal Do A.\n\nClose.").inOrder()
         assertThat(session.words.drop(3))
             .containsExactly(
-                "--model", "claude-m", "--strict-mcp-config", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite",
+                "--strict-mcp-config", "--model", "claude-m", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite",
                 "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "40",
             ).inOrder()
         assertThat(session.directory).isEqualTo(directory.resolve("one"))

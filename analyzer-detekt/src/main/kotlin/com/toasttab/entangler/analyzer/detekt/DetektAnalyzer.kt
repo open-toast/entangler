@@ -39,7 +39,7 @@ internal class DetektAnalyzer(
     private val host: Host,
     private val tools: ToolPool<DetektSettings>
 ) : Analyzer {
-    private class Inputs(
+    private data class Inputs(
         val target: Target,
         val toolClasspath: List<Path>,
         val toolStamp: String,
@@ -53,24 +53,7 @@ internal class DetektAnalyzer(
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
-    ) {
-        fun against(classpath: ModuleClasspath, setup: String): Inputs =
-            Inputs(
-                target,
-                toolClasspath,
-                toolStamp,
-                plugins,
-                configs,
-                baseline,
-                buildUponDefaultConfig,
-                classpath,
-                beside,
-                generating,
-                jvmTarget,
-                compiler,
-                setup,
-            )
-    }
+    )
 
     private class Variant(
         val name: String,
@@ -149,7 +132,7 @@ internal class DetektAnalyzer(
                 emptyList()
             } else {
                 others(target, wiring, classpath).map { (name, other) ->
-                    Variant(name, inputs.against(other, sha256("$rest|${other.identity}")))
+                    Variant(name, inputs.copy(classpath = other, setup = sha256("$rest|${other.identity}")))
                 }
             }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })

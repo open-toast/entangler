@@ -10,9 +10,9 @@ import kotlinx.serialization.json.putJsonObject
  * Settings for a headless session with [harness] (`claude` or `codex`). The executable defaults to the harness name. Claude
  * Code defaults to haiku for [model]. Codex chooses its own default.
  *
- * Claude Code can use [tools] and spend up to [budget] dollars. When [modelFirst] is true, the model precedes the other
- * command-line options. Codex runs in [sandbox]. If [directory] is set, Codex runs there even outside a Git repository. If
- * [writable] is set, Codex can access the network and write to build caches under that home directory.
+ * Claude Code can use [tools] and spend up to [budget] dollars. Codex runs in [sandbox]. If [directory] is set, Codex runs
+ * there even outside a Git repository. If [writable] is set, Codex can access the network and write to build caches under that
+ * home directory.
  */
 data class Headless(
     val harness: String,
@@ -20,7 +20,6 @@ data class Headless(
     val model: String?,
     val tools: String,
     val budget: String,
-    val modelFirst: Boolean = false,
     val sandbox: String = "workspace-write",
     val directory: String? = null,
     val writable: String? = null,
@@ -28,9 +27,7 @@ data class Headless(
     /** Returns the command line to start a session with [prompt]. */
     fun words(prompt: String): List<String> {
         if (harness == "claude") {
-            val chosen = listOf("--model", model ?: "haiku")
-            val strict = listOf("--strict-mcp-config")
-            return listOf(command ?: "claude", "-p", prompt) + (if (modelFirst) chosen + strict else strict + chosen) +
+            return listOf(command ?: "claude", "-p", prompt, "--strict-mcp-config", "--model", model ?: "haiku") +
                 listOf("--allowedTools", tools, "--output-format", "stream-json", "--verbose") +
                 listOf("--no-session-persistence", "--max-budget-usd", budget)
         }

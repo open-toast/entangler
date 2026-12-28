@@ -100,13 +100,6 @@ class PooledMain(
     /** The IDs of issues whose checks collected partial results for analysis across files. */
     val gathered: MutableSet<String> = mutableSetOf()
 
-    /**
-     * IDs of issues that would fail the build but were skipped because their checks list the module's files and the project contains only
-     * the file under analysis.
-     */
-    var leftOut: List<String> = emptyList()
-        private set
-
     private val canonical = file.canonicalFile
     private val kotlin = file.name.endsWith(KOTLIN)
     private val sourceSet = SourceSetType.entries.firstOrNull { it.name == surroundings.sourceSet }
@@ -179,11 +172,8 @@ class PooledMain(
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
             driver?.addLintListener { running, type, _, _ ->
                 if (type == LintListener.EventType.STARTING) {
-                    val configuration = knownProjects.firstOrNull()?.getConfiguration(running)
                     val checked = running.registry.issues.filter { it.implementation.isAdequate(running.scope) && it.id !in flags.suppressedIds }
-                    val listing = DirectoryReaders.among(checked)
-                    leftOut = listing.filter { configuration?.getSeverity(it)?.isError == true }.map { it.id }.sorted()
-                    flags.suppressedIds += listing.map { it.id }
+                    flags.suppressedIds += DirectoryReaders.among(checked).map { it.id }
                 }
             }
             if (!file.name.endsWith(KOTLIN)) {

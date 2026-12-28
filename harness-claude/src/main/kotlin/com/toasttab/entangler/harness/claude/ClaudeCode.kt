@@ -54,11 +54,10 @@ class ClaudeCode : HookHarness() {
     private fun replace(text: String, edit: JsonObject): String? {
         val old = edit.text("old_string") ?: return null
         val new = edit.text("new_string") ?: return null
-        val index = text.indexOf(old)
         return when {
-            index < 0 -> null
+            old !in text -> null
             edit.flag("replace_all") -> text.replace(old, new)
-            else -> text.substring(0, index) + new + text.substring(index + old.length)
+            else -> text.replaceFirst(old, new)
         }
     }
 }
