@@ -118,69 +118,21 @@ Hooks reach one background process per installation, the worker: Claude Code ove
 
 ```mermaid
 flowchart TB
-    subgraph HARNESS["Agent harnesses"]
-        CX["Codex"]
-        CC["Claude Code"]
-    end
+    H["Agent harness<br/>Claude Code or Codex"]
+    G["Guidance<br/>what the session changed<br/>and what it has been told"]
+    S["Scheduler<br/>runs each analysis once<br/>and keeps the result"]
+    L["lint"]
+    D["detekt"]
+    P["Spotless"]
+    B["buf"]
+    W["Workspace<br/>the synced build, classpaths<br/>and baselines"]
+    C["Checkout<br/>sources, build outputs, Gradle"]
 
-    subgraph BIN["bin"]
-        MCP["entangle-mcp<br/>Codex's MCP connection"]
-        CLI["entangle<br/>commands and command hooks,<br/>starts the worker"]
-    end
-
-    subgraph WORKER["Worker: one JVM per installation"]
-        SOCK["Unix socket"]
-        HTTP["Loopback HTTP"]
-        GUIDE["Guidance<br/>per session: each file before its first change,<br/>what has been reported, what to say now"]
-        SCHED["Scheduler<br/>results kept in memory, identical requests share one run,<br/>a virtual thread per run"]
-        HOST["Analyzer host<br/>what an analyzer may ask of the worker:<br/>files, the synced build, class loaders, scratch trees"]
-        WS["Workspace<br/>synced models, classpaths,<br/>per-file baseline slices, analyzer jars"]
-    end
-
-    subgraph ANALYZERS["Analyzer modules, found on the worker's class path"]
-        subgraph PLAN["Planning halves, in the worker's class loader"]
-            LI["analyzer-lint"]
-            DT["analyzer-detekt<br/>with type resolution and without"]
-            SP["analyzer-spotless"]
-            BU["analyzer-buf<br/>the build's executable,<br/>one process per run"]
-        end
-        subgraph TOOLS["Tool halves, each in a class loader over the tool's own jars"]
-            LT["lint<br/>cached compiler sessions,<br/>one run in each at a time"]
-            DTT["detekt<br/>syntax only: concurrent requests<br/>type resolution: cached compiler sessions,<br/>one run in each at a time"]
-            ST["Spotless<br/>the build's own steps and libraries"]
-        end
-    end
-
-    subgraph REPO["A checkout and its repository's other worktrees"]
-        GR["Gradle with the sync plugin<br/>says which analyzers cover which files"]
-        SRC["Sources, configs, baselines, version catalog"]
-        OUT["Build outputs<br/>lint models, module jars and classes, rule jars"]
-    end
-
-    CX -- "other hooks" --> MCP
-    CX -- "session start" --> CLI
-    CC -- "session start, prompt" --> CLI
-    CC -- "tool and stop hooks" --> HTTP
-    MCP --> SOCK
-    CLI --> SOCK
-    SOCK --> GUIDE
-    HTTP --> GUIDE
-    GUIDE --> SCHED
-    SCHED --> LI
-    SCHED --> DT
-    SCHED --> SP
-    SCHED --> BU
-    LI --> LT
-    DT --> DTT
-    SP --> ST
-    LI --> HOST
-    DT --> HOST
-    SP --> HOST
-    BU --> HOST
-    HOST --> WS
-    WS -- "sync" --> GR
-    WS --> SRC
-    WS --> OUT
+    H -- "hooks" --> G
+    G --> S
+    S --> L & D & P & B
+    L & D & P & B --> W
+    W --> C
 ```
 
 ## What it runs
