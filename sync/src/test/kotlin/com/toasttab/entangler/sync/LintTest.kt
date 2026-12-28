@@ -13,6 +13,7 @@ import org.gradle.api.artifacts.transform.TransformAction
 import org.gradle.api.artifacts.transform.TransformOutputs
 import org.gradle.api.artifacts.transform.TransformParameters
 import org.gradle.api.attributes.Attribute
+import org.gradle.api.attributes.Usage
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
 import org.junit.jupiter.api.Test
@@ -139,6 +140,24 @@ class LintTest {
         assertThat(lint["unable"] as String).endsWith("Could not find com.android.tools.lint:lint-gradle:32.5.1.")
         assertThat(lint["classpath"]).isNull()
         assertThat(lint["agp"]).isEqualTo("9.5.1")
+    }
+
+    @Test
+    fun `reports the project that provides the test fixtures the sources use`() {
+        androidLint(project)
+        val lender = checkout.child("lender")
+        lender.pluginManager.apply("java-library")
+        lender.pluginManager.apply("java-test-fixtures")
+        project.configurations.create("compileClasspath")
+        val tests = project.configurations.create("testCompileClasspath")
+        tests.attributes.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, Usage.JAVA_API))
+        project.dependencies.add("testCompileClasspath", project.dependencies.testFixtures(lender))
+        val model = checkout.file("build/intermediates/lint_model/Release/module.xml")
+        checkout.file("build.gradle").setLastModified(model.lastModified() + 2_000)
+
+        val libraries = checkout.reported().at("lint")["libraries"]
+
+        assertThat(libraries).isEqualTo(mapOf("main" to emptyList<String>(), "test" to listOf("project::lender", "fixtures::lender")))
     }
 
     @Test

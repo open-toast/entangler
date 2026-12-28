@@ -156,6 +156,15 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `adds test fixtures found during sync to the classpath from the build output directory`() {
+        val checkout = Checkout(""""libraries": {"main": ["fixtures::extra", "fixtures::plain"], "test": []}, """)
+        checkout.file("extra/build/classesTestFixtures/Fixture.class", COMPILED)
+
+        assertThat(checkout.entries()).contains("extra/build/classesTestFixtures")
+        assertThat(checkout.entries().none { it.startsWith("plain/build/classesTestFixtures") }).isTrue()
+    }
+
+    @Test
     fun `the next request uses the synced classpath even if the cache is fresh`() {
         val before = Checkout()
         val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)

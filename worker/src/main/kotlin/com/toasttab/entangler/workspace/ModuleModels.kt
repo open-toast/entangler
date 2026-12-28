@@ -358,13 +358,18 @@ internal class ModuleModels(
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val libraries = project?.lint?.libraries.orEmpty()
         val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
-        val (projects, files) = synced.partition { it.startsWith(PROJECT) }
+        val (fixtures, others) = synced.partition { it.startsWith(FIXTURES) }
+        val (projects, files) = others.partition { it.startsWith(PROJECT) }
         val (shipped, jars) = files.partition { it.startsWith(LINT_CHECKS) }
         val checks = (model.checks + shipped.map { Path.of(it.removePrefix(LINT_CHECKS)) }.filter { it.exists() }).distinct()
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
         val added = projects.map { it.removePrefix(PROJECT).trim(':').replace(':', '/') }.filter { it !in known && it != module }.distinct()
-        val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + jars.map(Path::of).filter { it.exists() }
-        val stamp = "${place.stamp}|$written|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}"
+        val lent =
+            fixtures.map { it.removePrefix(FIXTURES).trim(':').replace(':', '/') }.filter { it != module }.distinct()
+                .flatMap { fixtureOutputs(declaredOutputs(worktree, worktree.root, it)) }
+        val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + lent + jars.map(Path::of).filter { it.exists() }
+        val borrowed = lent.maxOfOrNull { it.toFile().lastModified() } ?: 0
+        val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}"
         val main = mainCoverage(place.root, project)?.main
         val tests = if (place.test) place.coverage.test + place.coverage.fixtures else emptyList()
         val visible = (main.orEmpty() + place.coverage.main + tests + listOfNotNull(beyond?.directory)).distinct()
@@ -458,6 +463,17 @@ internal class ModuleModels(
                 .firstOrNull { it.isDirectory() }
         }.distinct()
 
+    private fun fixtureOutputs(main: List<Path>): List<Path> =
+        main.mapNotNull { output ->
+            (output.nameCount - 1 downTo 1).firstNotNullOfOrNull { at ->
+                val name = output.getName(at).toString()
+                val fixtures = if (name == JVM_MAIN) JVM_FIXTURES else name + FIXTURES_SUFFIX
+                val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount) else null
+                val parent = output.root.resolve(output.subpath(0, at)).resolve(fixtures)
+                (rest?.let(parent::resolve) ?: parent).takeIf { it.isDirectory() }
+            }
+        }.distinct()
+
     private fun classOutputs(worktree: Worktree, root: Path, module: String): List<Path> =
         declaredOutputs(worktree, root, module).filter { it.exists() }
 
@@ -477,6 +493,9 @@ internal class ModuleModels(
 }
 
 private const val PROJECT = "project:"
+private const val FIXTURES = "fixtures:"
+private const val FIXTURES_SUFFIX = "TestFixtures"
+private const val JVM_FIXTURES = "testFixtures"
 private const val LIBRARY = "library:"
 private const val DESUGARS_LIBRARY = "full"
 private const val LINT_CHECKS = "lint:"
