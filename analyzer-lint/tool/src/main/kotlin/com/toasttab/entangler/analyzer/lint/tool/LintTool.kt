@@ -90,8 +90,7 @@ class LintTool :
                     val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
                     return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, main.reused)
                 }
-                val note = main.leftOut.takeIf { it.isNotEmpty() }?.let { "$LEFT_OUT ${it.joinToString(", ")}" }
-                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, main.reused)
+                ToolReply(ToolOutcome.TOLD, null, findings, emptyList(), null, main.reused)
             }
         } finally {
             seats.leave(seat, request.limit)
@@ -155,5 +154,3 @@ class Surroundings(
     val resourcesStamp: String,
     val backported: List<File>,
 )
-
-private const val LEFT_OUT = "not checked, because they list the module's files:"
