@@ -26,6 +26,7 @@ import com.toasttab.entangler.analyzer.lint.lintVersion
 import com.toasttab.entangler.analyzer.lint.runs
 import com.toasttab.entangler.analyzer.spotless.spotless
 import com.toasttab.entangler.analyzer.spotless.state
+import com.toasttab.entangler.workspace.StoredModel
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.isSource
@@ -97,7 +98,7 @@ private class Synced(
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
             Instant.ofEpochMilli(written[it] ?: 0)
         }
 }
@@ -165,8 +166,21 @@ class WiringTest {
     }
 
     @Test
+    fun `skips malformed sections and rejects malformed models`() {
+        val odd = BUILD.replace("\"lib\": [\"/gradle/cache/spotless-lib-4.12.0.jar\"]", "\"lib\": {\"jar\": true}")
+        val model = WiringReader(builtIn.parsers).build("", StoredModel.read(odd)!!)
+        val root = model.at("").single()
+
+        assertThat(odd).isNotEqualTo(BUILD)
+        assertThat(root.section("spotless")).isNull()
+        assertThat(root.section("detekt")).isNotNull()
+        assertThat(StoredModel.read(BUILD.replace("\"projects\": [", "\"projects\": 3, \"other\": ["))).isNull()
+        assertThat(StoredModel.read("not json")).isNull()
+    }
+
+    @Test
     fun `includes all untyped detekt tasks when check runs none`() {
-        val unchecked = WiringReader(builtIn.parsers).build("", parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
+        val unchecked = WiringReader(builtIn.parsers).build("", StoredModel.read(BUILD.replace("\"checked\": true, ", ""))!!)
         val wiring = Wiring(listOf(unchecked), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
@@ -180,7 +194,9 @@ class WiringTest {
             "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
         )
         val wiring =
-            Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(checked)!!)), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
+            Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(checked)!!)), emptyList(), builtIn, {
+                "one"
+            }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
         assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")

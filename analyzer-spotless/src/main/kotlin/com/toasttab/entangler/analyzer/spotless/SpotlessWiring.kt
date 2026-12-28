@@ -21,9 +21,9 @@ import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Tree
-import com.toasttab.entangler.analyzer.api.list
-import com.toasttab.entangler.analyzer.api.str
-import com.toasttab.entangler.analyzer.api.strings
+import com.toasttab.entangler.analyzer.api.TreeReport
+import com.toasttab.entangler.analyzer.api.reported
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.util.Base64
 
@@ -71,29 +71,60 @@ internal val Reported.states: List<StepState>
 internal object SpotlessSections : SectionParser {
     override val id: String = "spotless"
 
-    override fun project(section: JsonObject, sharing: Sharing): SpotlessWiring =
-        SpotlessWiring(
-            lib = sharing.texts(section.strings("lib")),
+    override fun project(section: JsonObject, sharing: Sharing): SpotlessWiring {
+        val report = section.reported<SpotlessReport>()
+        return SpotlessWiring(
+            lib = sharing.texts(report.lib),
             formats =
-            section.list("formats").filterIsInstance<JsonObject>().map { format ->
+            report.formats.map { format ->
                 SpotlessFormat(
-                    name = sharing.text(format.str("name").orEmpty()),
-                    ending = sharing.text(format.str("ending").orEmpty()),
-                    encoding = sharing.text(format.str("encoding").orEmpty()),
-                    targets = sharing.trees(format, "targets"),
-                    excluded = sharing.trees(format, "excluded"),
-                    steps = format.list("steps").filterIsInstance<JsonObject>().map {
-                        SpotlessStep(sharing.text(it.str("name").orEmpty()), sharing.text(it.str("state").orEmpty()))
-                    },
-                    unable = format.str("unable"),
+                    name = sharing.text(format.name),
+                    ending = sharing.text(format.ending),
+                    encoding = sharing.text(format.encoding),
+                    targets = sharing.trees(format.targets),
+                    excluded = sharing.trees(format.excluded),
+                    steps = format.steps.map { SpotlessStep(sharing.text(it.name), sharing.text(it.state.orEmpty())) },
+                    unable = format.unable,
                 )
             },
         )
+    }
 
     override fun names(section: JsonObject): List<String> =
-        section.list("formats").filterIsInstance<JsonObject>().flatMap { it.list("steps") }.filterIsInstance<JsonObject>()
-            .mapNotNull { it.str("state") }
+        section.reported<SpotlessReport>().formats.flatMap { it.steps }.mapNotNull { it.state }
 
-    override fun shared(entry: JsonObject): StepState =
-        StepState(Base64.getDecoder().decode(entry.str("bytes").orEmpty()), entry.strings("local"), entry.strings("fetched"))
+    override fun shared(entry: JsonObject): StepState {
+        val report = entry.reported<StepStateReport>()
+        return StepState(Base64.getDecoder().decode(report.bytes), report.local, report.fetched)
+    }
 }
+
+@Serializable
+private class SpotlessReport(
+    val lib: List<String> = emptyList(),
+    val formats: List<FormatReport> = emptyList()
+)
+
+@Serializable
+private class FormatReport(
+    val name: String = "",
+    val ending: String = "",
+    val encoding: String = "",
+    val targets: List<TreeReport> = emptyList(),
+    val excluded: List<TreeReport> = emptyList(),
+    val steps: List<StepReport> = emptyList(),
+    val unable: String? = null,
+)
+
+@Serializable
+private class StepReport(
+    val name: String = "",
+    val state: String? = null
+)
+
+@Serializable
+private class StepStateReport(
+    val bytes: String = "",
+    val local: List<String> = emptyList(),
+    val fetched: List<String> = emptyList()
+)

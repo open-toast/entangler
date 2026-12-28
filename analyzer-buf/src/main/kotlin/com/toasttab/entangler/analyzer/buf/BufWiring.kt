@@ -18,9 +18,8 @@ package com.toasttab.entangler.analyzer.buf
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
-import com.toasttab.entangler.analyzer.api.bool
-import com.toasttab.entangler.analyzer.api.list
-import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.analyzer.api.reported
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 class BufModule(
@@ -61,18 +60,38 @@ internal val ProjectWiring.buf: BufWiring?
 internal object BufSections : SectionParser {
     override val id: String = "buf"
 
-    override fun project(section: JsonObject, sharing: Sharing): BufWiring =
-        BufWiring(
-            dir = sharing.text(section.str("dir").orEmpty()),
-            exe = section.str("exe"),
-            config = section.str("config"),
-            configHash = section.str("configHash"),
-            formats = section.bool("format"),
-            workspaceFile = section.bool("workspaceFile"),
-            modules = section.list("modules").filterIsInstance<JsonObject>().map {
-                BufModule(sharing.text(it.str("dir").orEmpty()), sharing.text(it.str("name").orEmpty()), it.bool("linted"))
-            },
-            workspace = section.str("workspace"),
-            unable = section.str("unable"),
+    override fun project(section: JsonObject, sharing: Sharing): BufWiring {
+        val report = section.reported<BufReport>()
+        return BufWiring(
+            dir = sharing.text(report.dir),
+            exe = report.exe,
+            config = report.config,
+            configHash = report.configHash,
+            formats = report.format,
+            workspaceFile = report.workspaceFile,
+            modules = report.modules.map { BufModule(sharing.text(it.dir), sharing.text(it.name), it.linted) },
+            workspace = report.workspace,
+            unable = report.unable,
         )
+    }
 }
+
+@Serializable
+private class BufReport(
+    val dir: String = "",
+    val exe: String? = null,
+    val config: String? = null,
+    val configHash: String? = null,
+    val format: Boolean = false,
+    val workspaceFile: Boolean = false,
+    val modules: List<BufModuleReport> = emptyList(),
+    val workspace: String? = null,
+    val unable: String? = null,
+)
+
+@Serializable
+private class BufModuleReport(
+    val dir: String = "",
+    val name: String = "",
+    val linted: Boolean = false
+)

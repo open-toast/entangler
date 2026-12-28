@@ -20,11 +20,9 @@ import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.Tree
-import com.toasttab.entangler.analyzer.api.bool
-import com.toasttab.entangler.analyzer.api.list
-import com.toasttab.entangler.analyzer.api.obj
-import com.toasttab.entangler.analyzer.api.str
-import com.toasttab.entangler.analyzer.api.strings
+import com.toasttab.entangler.analyzer.api.TreeReport
+import com.toasttab.entangler.analyzer.api.reported
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 class DetektTask(
@@ -91,42 +89,81 @@ internal val ProjectWiring.detekt: DetektWiring?
 internal object DetektSections : SectionParser {
     override val id: String = "detekt"
 
-    override fun project(section: JsonObject, sharing: Sharing): DetektWiring =
-        DetektWiring(
-            version = section.str("version"),
-            plugins = sharing.texts(section.strings("plugins")),
-            classpath = sharing.jars(section.strings("classpath")),
-            pluginClasspath = sharing.jars(section.strings("pluginClasspath")),
-            unable = section.str("unable"),
+    override fun project(section: JsonObject, sharing: Sharing): DetektWiring {
+        val report = section.reported<DetektReport>()
+        return DetektWiring(
+            version = report.version,
+            plugins = sharing.texts(report.plugins),
+            classpath = sharing.jars(report.classpath),
+            pluginClasspath = sharing.jars(report.pluginClasspath),
+            unable = report.unable,
             tasks =
-            section.list("tasks").filterIsInstance<JsonObject>().map { task ->
+            report.tasks.map { task ->
                 DetektTask(
-                    name = sharing.text(task.str("name").orEmpty()),
-                    typed = task.bool("typed"),
-                    checked = task.bool("checked"),
-                    configs = sharing.texts(task.strings("configs")),
-                    baseline = task.str("baseline")?.let(sharing::text),
-                    buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
-                    jvmTarget = task.str("jvmTarget")?.let(sharing::text),
-                    compiler = task.obj("compiler")?.let { compiler(it, sharing) },
-                    sources = sharing.trees(task, "sources"),
-                    patterns = sharing.patterns(task),
+                    name = sharing.text(task.name),
+                    typed = task.typed,
+                    checked = task.checked,
+                    configs = sharing.texts(task.configs),
+                    baseline = task.baseline?.let(sharing::text),
+                    buildUponDefaultConfig = task.buildUponDefaultConfig,
+                    jvmTarget = task.jvmTarget?.let(sharing::text),
+                    compiler = task.compiler?.let { compiler(it, sharing) },
+                    sources = sharing.trees(task.sources),
+                    patterns = sharing.patterns(task.includes, task.excludes),
                 )
             },
         )
+    }
 
-    private fun compiler(source: JsonObject, sharing: Sharing): CompilerSettings {
-        val optIn = source.strings("optIn").takeIf { it.isNotEmpty() }?.let { listOf("-opt-in", it.joinToString(",")) }.orEmpty()
-        val explicitApi = listOfNotNull(source.str("explicitApi")?.let { "-Xexplicit-api=$it" })
+    private fun compiler(report: CompilerReport, sharing: Sharing): CompilerSettings {
+        val optIn = report.optIn.takeIf { it.isNotEmpty() }?.let { listOf("-opt-in", it.joinToString(",")) }.orEmpty()
+        val explicitApi = listOfNotNull(report.explicitApi?.let { "-Xexplicit-api=$it" })
         val settings =
             CompilerSettings(
-                languageVersion = source.str("languageVersion"),
-                apiVersion = source.str("apiVersion"),
-                arguments = source.strings("arguments") + optIn + explicitApi,
-                plugins = source.strings("plugins"),
-                pluginOptions = source.strings("pluginOptions"),
-                unable = source.str("unable"),
+                languageVersion = report.languageVersion,
+                apiVersion = report.apiVersion,
+                arguments = report.arguments + optIn + explicitApi,
+                plugins = report.plugins,
+                pluginOptions = report.pluginOptions,
+                unable = report.unable,
             )
         return sharing.same(settings) { it.copy(plugins = sharing.jars(it.plugins)) }
     }
 }
+
+@Serializable
+private class DetektReport(
+    val version: String? = null,
+    val plugins: List<String> = emptyList(),
+    val classpath: List<String> = emptyList(),
+    val pluginClasspath: List<String> = emptyList(),
+    val unable: String? = null,
+    val tasks: List<DetektTaskReport> = emptyList(),
+)
+
+@Serializable
+private class DetektTaskReport(
+    val name: String = "",
+    val typed: Boolean = false,
+    val checked: Boolean = false,
+    val configs: List<String> = emptyList(),
+    val baseline: String? = null,
+    val buildUponDefaultConfig: Boolean = false,
+    val jvmTarget: String? = null,
+    val compiler: CompilerReport? = null,
+    val sources: List<TreeReport> = emptyList(),
+    val includes: List<String> = emptyList(),
+    val excludes: List<String> = emptyList(),
+)
+
+@Serializable
+private class CompilerReport(
+    val languageVersion: String? = null,
+    val apiVersion: String? = null,
+    val arguments: List<String> = emptyList(),
+    val plugins: List<String> = emptyList(),
+    val pluginOptions: List<String> = emptyList(),
+    val unable: String? = null,
+    val optIn: List<String> = emptyList(),
+    val explicitApi: String? = null,
+)

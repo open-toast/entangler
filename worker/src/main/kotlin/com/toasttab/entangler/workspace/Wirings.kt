@@ -24,23 +24,13 @@ import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
-import com.toasttab.entangler.analyzer.api.int
-import com.toasttab.entangler.analyzer.api.list
-import com.toasttab.entangler.analyzer.api.long
-import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.analyzer.api.sha256
-import com.toasttab.entangler.analyzer.api.str
-import com.toasttab.entangler.analyzer.api.strings
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.sha256
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import org.tomlj.Toml
 import java.io.File
 import java.io.IOException
@@ -264,8 +254,8 @@ internal class Wirings(
         return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic, logicFiles)
     }
 
-    private fun current(stored: JsonObject?): JsonObject? =
-        stored?.takeIf { it.int(FORMAT) == MODEL_FORMAT }
+    private fun current(stored: StoredModel?): StoredModel? =
+        stored?.takeIf { it.format == MODEL_FORMAT }
 
     private fun load(file: Path, build: String): BuildModel? {
         val stamp = disk.stamp(file)
@@ -273,7 +263,7 @@ internal class Wirings(
         val read =
             runCatching {
                 val text = file.readText()
-                val model = current(parseObject(text))?.let { WiringReader(roster.parsers).build(build, it) }
+                val model = current(StoredModel.read(text))?.let { WiringReader(roster.parsers).build(build, it) }
                 Loaded(stamp, if (model == null) 1 else text.length, model)
             }.getOrNull() ?: return null
         loaded.put(file, read)
@@ -467,17 +457,19 @@ internal class Wirings(
     private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant, before: List<String>): String? {
         val root = worktree.root
         val now = clock()
-        val reported =
+        val projects =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
+                val script = ProjectReport.of(project).script
                 JsonObject(
                     project +
                         mapOf(
-                            "scriptHash" to JsonPrimitive(project.str("script")?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT),
+                            "scriptHash" to JsonPrimitive(script?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT),
                             "synced" to JsonPrimitive(now.toEpochMilli())
                         )
                 )
             }
-        check(reported.isNotEmpty()) { "Gradle reported no projects" }
+        check(projects.isNotEmpty()) { "Gradle reported no projects" }
+        val reported = projects.map(ProjectReport::of)
         val shared =
             runCatching { out.resolve(SHARED).listDirectoryEntries() }.getOrDefault(emptyList()).associate { section ->
                 section.name to
@@ -485,49 +477,39 @@ internal class Wirings(
                         .mapNotNull { held -> parseObject(held.readText())?.let { held.name.removeSuffix(".json") to it } }.toMap()
             }
         val follows = follows(root, build, reported, shared)
-        val included = reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty()
+        val included = reported.firstOrNull { it.path == ":" }?.included.orEmpty()
         val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
-        val read = files + reported.mapNotNull { it.str("script") } + catalogs(build)
+        val read = files + reported.mapNotNull { it.script } + catalogs(build)
         if (before.any { it !in files } || written(root, read, started)) {
             return null
         }
         val logic = logic(root, files, follows)
         val directory = store(worktree.repo.main, build).createDirectories()
         val file = directory.resolve("$logic.json")
-        val fresh = reported.mapTo(mutableSetOf()) { it.str("dir") to it.str("scriptHash") }
-        val stored = file.takeIf { it.exists() }?.let { current(parseObject(it.readText())) }
+        val fresh = reported.mapTo(mutableSetOf()) { it.dir to it.scriptHash }
+        val stored = file.takeIf { it.exists() }?.let { current(StoredModel.read(it.readText())) }
         val earlier =
-            stored?.list("projects").orEmpty().filterIsInstance<JsonObject>()
-                .filter { (it.str("dir") to it.str("scriptHash")) !in fresh }
-                .groupBy {
-                    it.str("dir")
-                }.values.flatMap { variants -> variants.sortedByDescending { it.long("synced") ?: 0 }.take(VARIANTS_KEPT - 1) }
-        val kept = reported + earlier
+            stored?.projects.orEmpty().map { it to ProjectReport.of(it) }
+                .filter { (_, report) -> (report.dir to report.scriptHash) !in fresh }
+                .groupBy { (_, report) -> report.dir }
+                .values.flatMap { variants -> variants.sortedByDescending { (_, report) -> report.synced }.take(VARIANTS_KEPT - 1) }
+        val kept = projects.zip(reported) + earlier
         val merged =
-            (stored?.obj(SHARED)?.keys.orEmpty() + shared.keys).associateWith { section ->
+            (stored?.shared?.keys.orEmpty() + shared.keys).associateWith { section ->
                 val parsers = roster.parsers.filter { it.id == section }
-                val named = parsers.flatMap { parser -> kept.flatMap { names(parser, it) } }.toSet()
-                val entries = stored?.obj(SHARED)?.obj(section).orEmpty() + shared[section].orEmpty()
-                JsonObject(if (parsers.isEmpty()) entries else entries.filterKeys { it in named })
+                val named = parsers.flatMap { parser -> kept.flatMap { (_, report) -> names(parser, report) } }.toSet()
+                val entries = stored?.shared?.get(section).orEmpty() + shared[section].orEmpty()
+                if (parsers.isEmpty()) entries else entries.filterKeys { it in named }
             }
         val model =
-            buildJsonObject {
-                put(FORMAT, MODEL_FORMAT)
-                putJsonArray("follows") {
-                    follows.forEach { follow ->
-                        addJsonObject {
-                            put("tool", follow.tool)
-                            put("version", follow.version)
-                            put("catalog", follow.catalog)
-                            put("key", follow.key)
-                        }
-                    }
-                }
-                put(SHARED, JsonObject(merged))
-                put("projects", JsonArray(kept))
-            }
+            StoredModel(
+                MODEL_FORMAT,
+                follows.map { StoredFollow(it.tool, it.version, it.catalog, it.key) },
+                merged,
+                kept.map { (project, _) -> project }
+            )
         val written = directory.resolve("$logic.json.part")
-        written.writeText(model.toString())
+        written.writeText(model.text())
         Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         directory.listDirectoryEntries("*.json").filter {
             it != file && Duration.between(Files.getLastModifiedTime(it).toInstant(), now) > KEPT
@@ -535,12 +517,12 @@ internal class Wirings(
         return "${reported.size} projects"
     }
 
-    private fun names(parser: SectionParser, project: JsonObject): List<String> =
-        project.obj(SECTIONS)?.obj(parser.id)?.let(parser::names).orEmpty()
+    private fun names(parser: SectionParser, project: ProjectReport): List<String> =
+        project.sections[parser.id]?.let { section -> runCatching { parser.names(section) }.getOrNull() }.orEmpty()
 
-    private fun follows(root: Path, build: String, projects: List<JsonObject>, shared: Map<String, Map<String, JsonObject>>): List<Follow> {
+    private fun follows(root: Path, build: String, projects: List<ProjectReport>, shared: Map<String, Map<String, JsonObject>>): List<Follow> {
         val reader = WiringReader(roster.parsers)
-        val held = reader.shared(JsonObject(shared.mapValues { JsonObject(it.value) })).mapValues { it.value.values }
+        val held = reader.shared(shared).mapValues { it.value.values }
         val reported = Reported(projects.map { reader.project(build, it) }, held)
         val versions = roster.analyzers.flatMapTo(mutableSetOf()) { it.tooling.versions(reported) }
         val catalogs =

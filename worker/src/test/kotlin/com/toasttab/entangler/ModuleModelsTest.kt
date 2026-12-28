@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.StoredModel
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
@@ -57,7 +58,7 @@ private class Checkout(
         MODEL.replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""").replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     var preferred = emptyList<String>()
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
@@ -190,7 +191,9 @@ class ModuleModelsTest {
         wiring =
             Wiring(
                 listOf(
-                    WiringReader(builtIn.parsers).build("", parseObject(after.model.replace(after.added.toString(), before.added.toString()))!!)
+                    WiringReader(
+                        builtIn.parsers
+                    ).build("", StoredModel.read(after.model.replace(after.added.toString(), before.added.toString()))!!)
                 ),
                 emptyList(),
                 builtIn,

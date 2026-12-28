@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.AnalyzerHost
+import com.toasttab.entangler.workspace.ProjectReport
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
@@ -177,10 +178,10 @@ internal class FormattedBuild(
         }
 
     fun rootProject(): ProjectWiring =
-        WiringReader(builtIn.parsers).project("", parseObject(reported.resolve("%.json").readText())!!)
+        WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%.json").readText())!!))
 
     fun otherProject(): ProjectWiring =
-        WiringReader(builtIn.parsers).project("", parseObject(reported.resolve("%other.json").readText())!!)
+        WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%other.json").readText())!!))
 
     fun state(id: String): JsonObject =
         parseObject(reported.resolve("shared/spotless/$id.json").readText())!!

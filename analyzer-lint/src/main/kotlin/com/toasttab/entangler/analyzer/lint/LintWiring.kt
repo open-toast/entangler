@@ -18,10 +18,8 @@ package com.toasttab.entangler.analyzer.lint
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
-import com.toasttab.entangler.analyzer.api.bool
-import com.toasttab.entangler.analyzer.api.obj
-import com.toasttab.entangler.analyzer.api.str
-import com.toasttab.entangler.analyzer.api.strings
+import com.toasttab.entangler.analyzer.api.reported
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -53,19 +51,33 @@ internal val ProjectWiring.lint: LintWiring?
 internal object LintSections : SectionParser {
     override val id: String = "lint"
 
-    override fun project(section: JsonObject, sharing: Sharing): LintWiring =
-        LintWiring(
-            agp = section.str("agp")?.let(sharing::text),
-            version = section.str("version")?.let(sharing::text),
-            checks = sharing.texts(section.strings("checks")),
-            config = section.str("config")?.let(sharing::text),
-            baseline = section.str("baseline")?.let(sharing::text),
-            variants = section.obj("variants")?.let { reported ->
-                reported.keys.associateWith { sharing.texts(reported.strings(it)) }
-            }.orEmpty(),
-            groovy = sharing.texts(section.strings("groovy")),
-            classpath = sharing.jars(section.strings("classpath")),
-            unable = section.str("unable"),
-            dependencies = section.bool("dependencies"),
+    override fun project(section: JsonObject, sharing: Sharing): LintWiring {
+        val report = section.reported<LintReport>()
+        return LintWiring(
+            agp = report.agp?.let(sharing::text),
+            version = report.version?.let(sharing::text),
+            checks = sharing.texts(report.checks),
+            config = report.config?.let(sharing::text),
+            baseline = report.baseline?.let(sharing::text),
+            variants = report.variants.mapValues { (_, tasks) -> sharing.texts(tasks) },
+            groovy = sharing.texts(report.groovy),
+            classpath = sharing.jars(report.classpath),
+            unable = report.unable,
+            dependencies = report.dependencies,
         )
+    }
 }
+
+@Serializable
+private class LintReport(
+    val agp: String? = null,
+    val version: String? = null,
+    val checks: List<String> = emptyList(),
+    val config: String? = null,
+    val baseline: String? = null,
+    val variants: Map<String, List<String>> = emptyMap(),
+    val groovy: List<String> = emptyList(),
+    val classpath: List<String> = emptyList(),
+    val unable: String? = null,
+    val dependencies: Boolean = false,
+)

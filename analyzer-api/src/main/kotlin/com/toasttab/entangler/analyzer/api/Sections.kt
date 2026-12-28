@@ -25,7 +25,10 @@ interface SectionParser {
     /** The ID of the sync reader that produces these sections. */
     val id: String
 
-    /** Decodes a project's section into the type returned by [ProjectWiring.section]. */
+    /**
+     * Decodes a project's section with [reported] into the type returned by [ProjectWiring.section]. The analyzer defines
+     * this type because the worker doesn't know the section's structure.
+     */
     fun project(section: JsonObject, sharing: Sharing): Any
 
     /** Returns the IDs of entries [section] shares with other projects. The worker drops entries that no stored project references. */
@@ -49,11 +52,11 @@ interface Sharing {
     /** Returns the same list for projects that report the same jars. */
     fun jars(paths: List<String>): List<String>
 
-    /** Returns the trees listed under [key] in [source], each with its `path`, `includes` and `excludes`. */
-    fun trees(source: JsonObject, key: String): List<Tree>
+    /** Returns the trees the sync listed in [reported]. */
+    fun trees(reported: List<TreeReport>): List<Tree>
 
-    /** Returns the `includes` and `excludes` patterns from [source]. */
-    fun patterns(source: JsonObject): Patterns
+    /** Returns the same object for equal [includes] and [excludes] lists. */
+    fun patterns(includes: List<String>, excludes: List<String>): Patterns
 
     /** Applies [finish] to the first [value] and reuses the result for all equal values. */
     fun <T : Any> same(value: T, finish: (T) -> T): T
