@@ -81,10 +81,6 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 - Fewer CI loops: 0 of 83 sessions with entangler ended with a change that fails Spotless, detekt, detekt with type resolution, Android lint or compilation, against 24 of 74 without it. Each of those is a failed CI run, then another agent turn and another run.
 - Same result: a judge model scored each final change blind on a 0 to 100 scale. The mean was 75.0 with entangler and 76.3 without. That difference is within the noise: grading the same session a second time moves its score with a standard deviation of 5 points.
 
-## Why
-
-Static-analysis failures are a common reason a pull request's build fails. Left alone, harnesses run minutes-long, CPU-hogging Gradle tasks to replicate CI's checks. Entangler runs the same analyzers on each file as the agent edits it, with the project's own rules, configuration and baselines.
-
 ## How it works
 
 When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on). After that, hooks report the findings the session's changes introduce:
