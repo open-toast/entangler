@@ -79,7 +79,7 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 - Faster: 11% to 62% less time per session. Sessions with entangler spent less time in Gradle for every model.
 - Cheaper: 38% and 56% less for the two GPT models, and within 4% either way for the Claude models.
 - Fewer CI loops: 0 of 83 sessions with entangler ended with a change that fails Spotless, detekt, detekt with type resolution, Android lint or compilation, against 24 of 74 without it. Each of those is a failed CI run, then another agent turn and another run.
-- Same result: a judge model scored each final change blind on a 0 to 100 scale. The mean was 75.0 with entangler and 76.3 without. That difference is within the noise: grading the same session a second time moves its score with a standard deviation of 5 points.
+- Same result: a [blind judge](evals/README.md#quality) scored the final changes as equivalent with and without entangler.
 
 ## How it works
 
