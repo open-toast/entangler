@@ -160,3 +160,7 @@ A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-awa
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.
 - [worker-client](worker-client/README.md): worker connections, process execution and file helpers for command modules.
 - [buildSrc](buildSrc/README.md): how the build is set up.
+
+## License
+
+[Apache License 2.0](LICENSE).

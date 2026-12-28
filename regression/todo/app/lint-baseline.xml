@@ -8,7 +8,7 @@
         errorLine2="                                                   ~~~">
         <location
             file="src/main/kotlin/com/example/todo/TaskFormatter.kt"
-            line="16"
+            line="31"
             column="52"/>
     </issue>
 

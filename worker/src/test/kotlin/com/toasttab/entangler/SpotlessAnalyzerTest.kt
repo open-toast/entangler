@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
@@ -13,6 +28,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Year
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -83,6 +99,17 @@ class SpotlessAnalyzerTest {
 
         assertThat(findings("notes/a.txt", "one  \ntwo").map { it.message }).containsExactly(rewrite)
         assertThat(formatted("notes/a.txt", "one  \ntwo").content).isEqualTo("one\ntwo\n")
+    }
+
+    @Test
+    fun `adds missing license headers and preserves the year in existing headers`() {
+        val header = HEADER.replace("\$YEAR", Year.now().toString())
+        val step = "com.diffplug.spotless.generic.LicenseHeaderStep"
+        val rewrite = "Spotless's $step would rewrite this file, starting at this line, which would read: ${header.trim()}"
+
+        assertThat(findings("licensed/a.txt", "text\n").map { it.message }).containsExactly(rewrite)
+        assertThat(formatted("licensed/a.txt", "text\n").content).isEqualTo("${header}text\n")
+        assertThat(findings("licensed/b.txt", "# Copyright (c) 2020 Example\ntext\n")).isEmpty()
     }
 
     @Test
