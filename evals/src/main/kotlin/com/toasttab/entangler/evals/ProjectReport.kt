@@ -53,20 +53,22 @@ internal fun projectReport(rows: List<ResultRow>, grades: List<Grade>, variable:
             val both = { places: Int, unit: String, key: (Session) -> Double? ->
                 pair.joinToString(" / ") { group -> middle(group, key)?.let { it.fixed(places) + unit } ?: "n/a" }
             }
-            listOf(
-                short(model),
-                level,
-                pair.joinToString(" / ") { group -> middle(group) { it.row.cost }?.let(::dollars) ?: "n/a" },
-                both(1, " min") { it.seconds / MINUTE },
-                both(1, " min") { it.gradleSeconds / MINUTE },
-                both(0, "") { it.row.gradleRuns.toDouble() },
-                both(0, "") { it.static.size.toDouble() },
-                both(1, " min") { session -> session.static.sumOf { it.seconds } / MINUTE },
-                both(2, " M") { session -> session.tokens.values.sum() / MILLION },
-                both(0, " k") { it.uncached / THOUSAND },
-                pair.joinToString(" / ") { clean(it) },
-                pair.joinToString(" / ") { group -> group.count { it.baselined }.toString() },
-            ).takeIf { pair.any { it.isNotEmpty() } }
+            val row =
+                listOf(
+                    short(model),
+                    level,
+                    pair.joinToString(" / ") { group -> middle(group) { it.row.cost }?.let(::dollars) ?: "n/a" },
+                    both(1, " min") { it.seconds / MINUTE },
+                    both(1, " min") { it.gradleSeconds / MINUTE },
+                    both(0, "") { it.row.gradleRuns.toDouble() },
+                    both(0, "") { it.static.size.toDouble() },
+                    both(1, " min") { session -> session.static.sumOf { it.seconds } / MINUTE },
+                    both(2, " M") { session -> session.tokens.values.sum() / MILLION },
+                    both(0, " k") { it.uncached / THOUSAND },
+                    pair.joinToString(" / ") { clean(it) },
+                    pair.joinToString(" / ") { group -> group.count { it.baselined }.toString() },
+                )
+            row.takeIf { pair.any { it.isNotEmpty() } }
         }
     val names = listOf("shape") + sessions.flatMap { it.checks.keys }.toSortedSet()
     val failed =

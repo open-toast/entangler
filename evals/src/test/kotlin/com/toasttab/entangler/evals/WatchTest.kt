@@ -94,9 +94,8 @@ class WatchTest {
         val notes = { text: String -> notes(project, directory.toString(), directory.resolve("one").toString(), text) }
 
         assertThat(notes("/jdk/bin/java -jar $directory/one/gradle/wrapper/gradle-wrapper.jar check; git push")).isEmpty()
-        assertThat(
-            notes("/jdk/bin/java -jar $directory/two/gradle/wrapper/gradle-wrapper.jar check")
-        ).containsExactly("runs Gradle outside its checkout")
+        assertThat(notes("/jdk/bin/java -jar $directory/two/gradle/wrapper/gradle-wrapper.jar check"))
+            .containsExactly("runs Gradle outside its checkout")
         assertThat(notes("/jdk/bin/java -cp x Worker git push")).isEmpty()
     }
 
@@ -137,15 +136,16 @@ class WatchTest {
         val directory = temporary()
         val project = project(directory, "")
 
-        val result = evals(
-            machine(directory),
-            places(directory)
-        ).test(listOf("project", "watch", "--project", project.file.toString(), "--brief"))
+        val result =
+            evals(machine(directory), places(directory))
+                .test(listOf("project", "watch", "--project", project.file.toString(), "--brief"))
 
-        assertThat(result.stdout.lines().drop(1)).containsExactly(
-            "    00:05 cpu 99.0%  git push origin main' \\< /dev/null   <<< changes git state",
-            "one has 2 sessions in its checkout   <<< a session from an earlier run was left running: run the stop command",
-            "",
-        ).inOrder()
+        assertThat(result.stdout.lines().drop(1))
+            .containsExactly(
+                "    00:05 cpu 99.0%  git push origin main' \\< /dev/null   <<< changes git state",
+                "one has 2 sessions in its checkout   <<< a session from an earlier run was left running: run the stop command",
+                "",
+            )
+            .inOrder()
     }
 }

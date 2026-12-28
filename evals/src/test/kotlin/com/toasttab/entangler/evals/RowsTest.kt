@@ -54,18 +54,14 @@ class RowsTest {
 
     @Test
     fun `sums known session costs`() {
-        assertThat(
-            spent(
-                listOf(
-                    """{"run": "a", "cost_usd": 1.5}""",
-                    """{"run": "b", "cost_usd": null}""",
-                    """{"run": "c"}""",
-                    """{"run": "d", "cost_usd": 2}"""
-                ).map {
-                    row<ResultRow>(it)!!
-                }
+        val lines =
+            listOf(
+                """{"run": "a", "cost_usd": 1.5}""",
+                """{"run": "b", "cost_usd": null}""",
+                """{"run": "c"}""",
+                """{"run": "d", "cost_usd": 2}"""
             )
-        ).isEqualTo(3.5)
+        assertThat(spent(lines.map { row<ResultRow>(it)!! })).isEqualTo(3.5)
     }
 
     @Test

@@ -82,7 +82,8 @@ class ProjectRunTest {
             .containsExactlyElementsIn(
                 start + listOf("workspace-write", "-m", "openai.gpt-6.1-sol", "-c", "sandbox_workspace_write.network_access=true", "-c") +
                     "sandbox_workspace_write.writable_roots=$roots" + end
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -91,10 +92,12 @@ class ProjectRunTest {
 
         reset(machine, Path.of("/work/wt"), "abc")
 
-        assertThat(machine.ran).containsExactly(
-            listOf("git", "-C", "/work/wt", "reset", "--quiet", "--hard", "abc"),
-            listOf("git", "-C", "/work/wt", "clean", "--quiet", "-fd"),
-        ).inOrder()
+        assertThat(machine.ran)
+            .containsExactly(
+                listOf("git", "-C", "/work/wt", "reset", "--quiet", "--hard", "abc"),
+                listOf("git", "-C", "/work/wt", "clean", "--quiet", "-fd"),
+            )
+            .inOrder()
     }
 
     @Test
@@ -126,9 +129,8 @@ class ProjectRunTest {
         directory.file("one/src/main/A.kt", "import rx.Single\n")
         directory.file("one/gone.txt", "")
 
-        assertThat(
-            shape(directory.resolve("one"), project.tasks[0])
-        ).isEqualTo(false to ShapeNote(listOf("val x"), listOf("rx"), listOf("gone.txt")))
+        assertThat(shape(directory.resolve("one"), project.tasks[0]))
+            .isEqualTo(false to ShapeNote(listOf("val x"), listOf("rx"), listOf("gone.txt")))
     }
 
     @Test
@@ -143,9 +145,9 @@ class ProjectRunTest {
         val grade = grade(machine, project, directory.resolve("one"), mapOf("A" to "1"), project.tasks[0], 1)
         val graded = written(grade)
 
-        assertThat(
-            graded.keys
-        ).containsExactly("shape_passes", "shape_note", "tests_before", "tests_after", "files_changed", "checks", "passes").inOrder()
+        assertThat(graded.keys)
+            .containsExactly("shape_passes", "shape_note", "tests_before", "tests_after", "files_changed", "checks", "passes")
+            .inOrder()
         assertThat(graded.number("tests_before")).isEqualTo(1.0)
         assertThat(graded.number("tests_after")).isEqualTo(2.0)
         assertThat(graded.number("files_changed")).isEqualTo(2.0)
@@ -154,12 +156,14 @@ class ProjectRunTest {
         assertThat(graded.child("checks").child("unit_tests")).isEqualTo(json("""{"passes": true, "seconds": 7.1, "failed": [], "note": ""}"""))
         assertThat(graded.child("checks").child("lint").need("note")).hasLength(1500)
         assertThat(grade.checks.getValue("lint").failed).containsExactly(":m:lint")
-        assertThat(machine.timed).containsExactly(
-            listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:test", ":n:test"),
-            listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:lint", ":n:lint"),
-            listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:lint", ":n:lint"),
-            listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":c:compileKotlin"),
-        ).inOrder()
+        assertThat(machine.timed)
+            .containsExactly(
+                listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:test", ":n:test"),
+                listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:lint", ":n:lint"),
+                listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":m:lint", ":n:lint"),
+                listOf("./gradlew", "--console=plain", "-q", "--continue", "--no-watch-fs", ":c:compileKotlin"),
+            )
+            .inOrder()
         assertThat(machine.pauses).containsExactly(Duration.ofSeconds(20))
         assertThat(grade.failing()).containsExactly("lint")
     }
@@ -212,7 +216,8 @@ class ProjectRunTest {
             .containsExactly(
                 "--strict-mcp-config", "--model", "claude-m", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep,Skill,Agent,TodoWrite",
                 "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "40",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(session.directory).isEqualTo(directory.resolve("one"))
         assertThat(session.limit).isEqualTo(Duration.ofSeconds(120))
         assertThat(session.environment).containsAtLeast(
@@ -244,16 +249,13 @@ class ProjectRunTest {
         directory.file("one/gone.txt", "")
         machine.outcome = { Outcome(if (":m:lint" in it) 1 else 0, "", 9.0) }
 
-        val result = evals(
-            machine,
-            places(directory)
-        ).test(listOf("project", "run", "--project", project.file.toString(), "--stream", "one", "--tasks", "a"))
+        val result =
+            evals(machine, places(directory))
+                .test(listOf("project", "run", "--project", project.file.toString(), "--stream", "one", "--tasks", "a"))
 
-        assertThat(
-            result.stdout.lines().map {
-                it.substringAfter("gradle 1 runs 3 s  ")
-            }
-        ).containsExactly("FAILS lint,shape", "FAILS lint,shape", "").inOrder()
+        assertThat(result.stdout.lines().map { it.substringAfter("gradle 1 runs 3 s  ") })
+            .containsExactly("FAILS lint,shape", "FAILS lint,shape", "")
+            .inOrder()
         assertThat(records(project.results).map { it.need("arm") }).containsExactly("off", "on").inOrder()
         assertThat(rows<ResultRow>(project.results).map { it.deferred == true || it.passes == true }.toSet()).containsExactly(false)
         assertThat(records(project.results).first()["entangler"].toString()).isEqualTo("null")
@@ -272,9 +274,10 @@ class ProjectRunTest {
         directory.file("var/results.jsonl", "{\"cost_usd\": 2.0}\n")
         val capped = evals(machine, places(directory)).test(words)
 
-        assertThat(
-            untouched.stderr
-        ).startsWith("the harness left the home it was given untouched, so it ran in another: name its own executable as the stream's command")
+        assertThat(untouched.stderr)
+            .startsWith(
+                "the harness left the home it was given untouched, so it ran in another: name its own executable as the stream's command"
+            )
         assertThat(capped.stderr).isEqualTo("stopped: $2.00 is already spent, and the cap is $2.00\n")
         assertThat(machine.sessions).hasSize(1)
     }
@@ -286,10 +289,9 @@ class ProjectRunTest {
         val machine = machine(directory)
         machine.outcome = { Outcome(0, "", 2.0) }
 
-        val result = evals(
-            machine,
-            places(directory)
-        ).test(listOf("project", "run", "--project", project.file.toString(), "--stream", "one", "--grade-only"))
+        val result =
+            evals(machine, places(directory))
+                .test(listOf("project", "run", "--project", project.file.toString(), "--stream", "one", "--grade-only"))
 
         assertThat(result.stdout).isEqualTo(
             "a {\"unit_tests\":$PASSED,\"lint\":$PASSED}\nb {}\n"
@@ -318,12 +320,14 @@ class ProjectRunTest {
 
         gradePending(machine, project, project.stream("one"), directory.resolve("one"), emptyMap(), printed::add)
 
-        assertThat(records(project.grades).drop(1)).containsExactly(
-            json("""{"passes": false, "apply_error": "does not apply", "checks": {}, "shape_passes": false, "run": "a-1"}"""),
-            json(
-                """{"shape_passes": true, "shape_note": {"missing": [], "present": [], "kept": []}, "tests_before": 0, "tests_after": 0, "files_changed": 0, "checks": {}, "passes": true, "run": "b-2"}"""
-            ),
-        ).inOrder()
+        assertThat(records(project.grades).drop(1))
+            .containsExactly(
+                json("""{"passes": false, "apply_error": "does not apply", "checks": {}, "shape_passes": false, "run": "a-1"}"""),
+                json(
+                    """{"shape_passes": true, "shape_note": {"missing": [], "present": [], "kept": []}, "tests_before": 0, "tests_after": 0, "files_changed": 0, "checks": {}, "passes": true, "run": "b-2"}"""
+                ),
+            )
+            .inOrder()
         assertThat(printed).containsExactly("graded ${"a-1".padEnd(70)} FAILS shape", "graded ${"b-2".padEnd(70)} passes").inOrder()
         assertThat(machine.ran.filter { "apply" in it }.map { it.drop(3) }).containsExactly(
             listOf("apply", "--binary", "--whitespace=nowarn", directory.resolve("var/runs/a-1/change.diff").toString()),
@@ -339,18 +343,14 @@ class ProjectRunTest {
         directory.file("var/results.jsonl", """{"run": "b-2", "stream": "two", "task": "b", "deferred": true, "tests_before": 0}""")
         directory.file("var/runs/b-2/change.diff", "")
 
-        val result = evals(
-            machine(directory),
-            places(directory)
-        ).test(listOf("project", "run", "--project", project.file.toString(), "--stream", "two", "--grade-pending"))
+        val result =
+            evals(machine(directory), places(directory))
+                .test(listOf("project", "run", "--project", project.file.toString(), "--stream", "two", "--grade-pending"))
 
         assertThat(result.stdout).isEqualTo("graded ${"b-2".padEnd(70)} passes\n")
-        assertThat(
-            evals(
-                machine(directory),
-                places(directory)
-            ).test(listOf("project", "run", "--project", project.file.toString(), "--stream", "none")).stderr
-        )
-            .endsWith("has no stream named none\n")
+        val refused =
+            evals(machine(directory), places(directory))
+                .test(listOf("project", "run", "--project", project.file.toString(), "--stream", "none"))
+        assertThat(refused.stderr).endsWith("has no stream named none\n")
     }
 }

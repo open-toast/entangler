@@ -130,16 +130,10 @@ class SessionsTest {
         harnessHome(directory.resolve("off"), "codex", directory.resolve("src").toString(), "off")
 
         assertThat(on).isEqualTo("CODEX_HOME" to directory.resolve("on").toString())
-        assertThat(
-            directory.resolve("on").listDirectoryEntries().map {
-                it.name
-            }
-        ).containsExactly("auth.json", "config.toml", "hooks.json", "model_catalog.json")
-        assertThat(
-            directory.resolve("off").listDirectoryEntries().map {
-                it.name
-            }
-        ).containsExactly("auth.json", "config.toml", "model_catalog.json")
+        assertThat(directory.resolve("on").listDirectoryEntries().map { it.name })
+            .containsExactly("auth.json", "config.toml", "hooks.json", "model_catalog.json")
+        assertThat(directory.resolve("off").listDirectoryEntries().map { it.name })
+            .containsExactly("auth.json", "config.toml", "model_catalog.json")
         assertThat(directory.resolve("on/config.toml").readText()).contains("[mcp_servers.entangler]")
     }
 
@@ -158,9 +152,8 @@ class SessionsTest {
             .containsExactlyElementsIn(listOf("claude-alt", "-p", "Do it.") + CLAUDE_TAIL + "2.5")
             .inOrder()
         assertThat(words(Harness("claude", null, true, "40"), "m-1", long, "/work/repo", "/home/dev", TOOLS, WORKSPACE)[2]).isEqualTo(long)
-        assertThat(
-            words(Harness("claude", null, true, "40"), "m-1", long.drop(1), "/work/repo", "/home/dev", TOOLS, WORKSPACE)[2]
-        ).startsWith("/goal x")
+        assertThat(words(Harness("claude", null, true, "40"), "m-1", long.drop(1), "/work/repo", "/home/dev", TOOLS, WORKSPACE)[2])
+            .startsWith("/goal x")
     }
 
     @Test
@@ -176,12 +169,11 @@ class SessionsTest {
                     "Do it."
                 )
 
-        assertThat(
-            words(Harness("codex", "/opt/codex", true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE)
-        ).containsExactlyElementsIn(expected).inOrder()
-        assertThat(
-            words(Harness("codex", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE).first()
-        ).isEqualTo("codex")
+        assertThat(words(Harness("codex", "/opt/codex", true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE))
+            .containsExactlyElementsIn(expected)
+            .inOrder()
+        assertThat(words(Harness("codex", null, true, "15"), "m-1", "Do it.", "/work/repo", "/home/dev", TOOLS, WORKSPACE).first())
+            .isEqualTo("codex")
     }
 
     @Test
@@ -191,20 +183,20 @@ class SessionsTest {
 
         writeTranscript(file, events)
 
-        assertThat(
-            file.readText()
-        ).isEqualTo("{\"at\":0.13,\"event\":{\"type\":\"system\"}}\n{\"at\":2.0,\"event\":{\"type\":\"result\",\"n\":1}}\n")
+        assertThat(file.readText())
+            .isEqualTo("{\"at\":0.13,\"event\":{\"type\":\"system\"}}\n{\"at\":2.0,\"event\":{\"type\":\"result\",\"n\":1}}\n")
         assertThat(readTranscript(file)).containsExactly(Timed(0.13, events[0].event), events[1]).inOrder()
     }
 
     @Test
     fun `counts entangler activity from session events`() {
-        val events =
+        val lines =
             listOf(
                 """{"micros": 1500, "analyses": [{"micros": 2500000, "cached": false}, {"micros": 9, "cached": true}], "told": [{}, {}], "blocked": true}""",
                 """{"micros": 2499, "told": []}""",
                 """{"analyses": [{"micros": 1234}]}""",
-            ).map { LoggedEvent.read(it)!! }
+            )
+        val events = lines.map { LoggedEvent.read(it)!! }
         val expected =
             """{"hooks": 3, "hook_seconds": 0.004, "analyses": 3, "analyses_cached": 1, "analysis_seconds": 2.501, "findings_told": 2, "stops_held": 1}"""
 

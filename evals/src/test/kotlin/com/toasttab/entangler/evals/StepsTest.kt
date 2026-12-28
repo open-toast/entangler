@@ -40,13 +40,15 @@ class StepsTest {
     fun `runs tasks without entangler then with it on each repeat`() {
         val steps = steps(project(temporary(), ", \"repeats\": 2"))
 
-        assertThat(steps.take(5)).containsExactly(
-            Step(1, 1, "a", "off"),
-            Step(2, 1, "a", "on"),
-            Step(3, 1, "b", "off"),
-            Step(4, 1, "b", "on"),
-            Step(5, 2, "a", "off"),
-        ).inOrder()
+        assertThat(steps.take(5))
+            .containsExactly(
+                Step(1, 1, "a", "off"),
+                Step(2, 1, "a", "on"),
+                Step(3, 1, "b", "off"),
+                Step(4, 1, "b", "on"),
+                Step(5, 2, "a", "off"),
+            )
+            .inOrder()
         assertThat(steps).hasSize(8)
         assertThat(steps(project(temporary(), ""))).hasSize(4)
     }
@@ -58,23 +60,24 @@ class StepsTest {
         val machine = FakeMachine(directory.toString())
         machine.answer = { if (it.first() == "ps") Ran(0, daemons(directory), "") else Ran(0, "", "") }
 
-        val result = evals(
-            machine,
-            places(directory)
-        ).test(listOf("project", "steps", "--project", project.file.toString(), "--first", "2", "--last", "3"))
+        val result =
+            evals(machine, places(directory))
+                .test(listOf("project", "steps", "--project", project.file.toString(), "--first", "2", "--last", "3"))
 
         val runner = listOf("project", "run", "--project", project.file.toString(), "--stream")
         assertThat(result.stderr).isEmpty()
-        assertThat(machine.started).containsExactly(
-            runner + listOf("one", "--tasks", "a", "--arms", "on", "--defer-grading"),
-            runner + listOf("two", "--tasks", "a", "--arms", "on", "--defer-grading"),
-            runner + listOf("one", "--grade-pending"),
-            runner + listOf("two", "--grade-pending"),
-            runner + listOf("one", "--tasks", "b", "--arms", "off", "--defer-grading"),
-            runner + listOf("two", "--tasks", "b", "--arms", "off", "--defer-grading"),
-            runner + listOf("one", "--grade-pending"),
-            runner + listOf("two", "--grade-pending"),
-        ).inOrder()
+        assertThat(machine.started)
+            .containsExactly(
+                runner + listOf("one", "--tasks", "a", "--arms", "on", "--defer-grading"),
+                runner + listOf("two", "--tasks", "a", "--arms", "on", "--defer-grading"),
+                runner + listOf("one", "--grade-pending"),
+                runner + listOf("two", "--grade-pending"),
+                runner + listOf("one", "--tasks", "b", "--arms", "off", "--defer-grading"),
+                runner + listOf("two", "--tasks", "b", "--arms", "off", "--defer-grading"),
+                runner + listOf("one", "--grade-pending"),
+                runner + listOf("two", "--grade-pending"),
+            )
+            .inOrder()
         assertThat(project.variable.resolve("steps.log").readText()).isEqualTo(
             "$NOW step 2 on start a 1\n$NOW step 2 on sessions-ended a 1\n$NOW step 2 on graded a 1\n" +
                 "$NOW step 3 off start b 1\n$NOW step 3 off sessions-ended b 1\n$NOW step 3 off graded b 1\n"

@@ -126,8 +126,9 @@ private class Codex : Reading() {
             close(item?.id, at)
         } else if (said.type == "turn.completed") {
             val cached = said.usage?.cached?.toLong() ?: 0L
-            val used = mapOf("cached_input" to cached, "input" to (said.usage?.input?.toLong() ?: 0L) - cached) +
-                ("output" to (said.usage?.output?.toLong() ?: 0L))
+            val used =
+                mapOf("cached_input" to cached, "input" to (said.usage?.input?.toLong() ?: 0L) - cached) +
+                    ("output" to (said.usage?.output?.toLong() ?: 0L))
             turns += 1
             tokens = tokens.mapValues { (kind, count) -> count + (used[kind] ?: 0L) }
         }

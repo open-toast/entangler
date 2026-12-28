@@ -110,12 +110,14 @@ internal class ProjectFile(
         streams.values.mapNotNull { it.gradleHome }.map { path(it) }
 
     fun gradle(stream: Stream): Map<String, String> =
-        stream.gradleHome?.let {
-            mapOf(
-                "GRADLE_USER_HOME" to path(it).toString(),
-                "GRADLE_RO_DEP_CACHE" to path(settings.dependencyCache.needed("dependency_cache")).toString()
-            )
-        }.orEmpty()
+        stream.gradleHome
+            ?.let {
+                mapOf(
+                    "GRADLE_USER_HOME" to path(it).toString(),
+                    "GRADLE_RO_DEP_CACHE" to path(settings.dependencyCache.needed("dependency_cache")).toString()
+                )
+            }
+            .orEmpty()
 
     fun checks(task: Task): List<Pair<String, List<String>>> {
         val named = settings.checks.map { (name, form) -> name to task.modules.map { module(form, it) } }

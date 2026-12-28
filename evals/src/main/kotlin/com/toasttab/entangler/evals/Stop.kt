@@ -63,7 +63,8 @@ internal fun ending(
                 isSession(process.command) -> if (worktrees.any { it in directoryOf(process.pid) }) tree(process.pid) else emptyList()
                 else -> emptyList()
             }
-        }.plus(daemons(listing, homes))
+        }
+        .plus(daemons(listing, homes))
         .distinct()
         .filterNot { it in mine }
 }

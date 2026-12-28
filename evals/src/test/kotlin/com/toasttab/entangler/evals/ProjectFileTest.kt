@@ -84,13 +84,15 @@ class ProjectFileTest {
     fun `runs the project's Gradle tasks for each module in the task`() {
         val project = project(temporary(), "")
 
-        assertThat(project.checks(project.tasks[0])).containsExactly(
-            "unit_tests" to listOf(":m:test", ":n:test"),
-            "lint" to listOf(":m:lint", ":n:lint")
-        ).inOrder()
-        assertThat(
-            project.checks(project.tasks[1])
-        ).containsExactly("unit_tests" to emptyList<String>(), "lint" to emptyList<String>()).inOrder()
+        assertThat(project.checks(project.tasks[0]))
+            .containsExactly(
+                "unit_tests" to listOf(":m:test", ":n:test"),
+                "lint" to listOf(":m:lint", ":n:lint")
+            )
+            .inOrder()
+        assertThat(project.checks(project.tasks[1]))
+            .containsExactly("unit_tests" to emptyList<String>(), "lint" to emptyList<String>())
+            .inOrder()
     }
 
     @Test

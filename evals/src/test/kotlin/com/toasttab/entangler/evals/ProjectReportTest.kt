@@ -96,9 +96,8 @@ class ProjectReportTest {
         val variable = temporary()
         recorded(variable)
 
-        assertThat(
-            projectReport(ran(rows(variable.resolve("results.jsonl"))), rows(variable.resolve("grades.jsonl")), variable)
-        ).isEqualTo(REPORT)
+        assertThat(projectReport(ran(rows(variable.resolve("results.jsonl"))), rows(variable.resolve("grades.jsonl")), variable))
+            .isEqualTo(REPORT)
     }
 
     @Test
@@ -108,11 +107,10 @@ class ProjectReportTest {
         assertThat(report).contains("| m | easy | $1.50 / $2.50 | 5.0 min / 10.0 min | 0.5 min / 2.0 min | 1 / 3 | 0 / 0 | 0.0 min / 0.0 min |")
         assertThat(report).contains("| 0 of 0 / 0 of 0 | 0 / 0 |")
         assertThat(report).contains("| with | 0 | 0 |\n| without | 0 | 0 |")
-        assertThat(
-            report
-        ).contains(
-            "| Summed Gradle time | Cost | Mean load | Passes every check |\n|---|---|---|---|---|---|---|---|---|---|\n\n"
-        )
+        assertThat(report)
+            .contains(
+                "| Summed Gradle time | Cost | Mean load | Passes every check |\n|---|---|---|---|---|---|---|---|---|---|\n\n"
+            )
     }
 
     @Test

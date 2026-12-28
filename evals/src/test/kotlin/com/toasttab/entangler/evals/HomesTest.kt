@@ -43,10 +43,9 @@ class HomesTest {
         source.file("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
         directory.file("gradle/home-1/gradle.properties", "old")
 
-        val result = evals(
-            machine,
-            places(directory)
-        ).test(listOf("project", "homes", "--project", project.file.toString(), "--from", source.toString()))
+        val result =
+            evals(machine, places(directory))
+                .test(listOf("project", "homes", "--project", project.file.toString(), "--from", source.toString()))
 
         val home = directory.resolve("gradle/home-1")
         assertThat(result.stdout).isEqualTo("$home\n${directory.resolve("gradle/ro")}\n")
@@ -68,9 +67,12 @@ class HomesTest {
         directory.file(".gradle/caches/modules-2/x", "")
         directory.file(".gradle/wrapper/x", "")
         Files.createSymbolicLink(
-            directory.resolve("gradle/home-1").also {
-                Files.createDirectories(it)
-            }.resolve("wrapper"),
+            directory
+                .resolve("gradle/home-1")
+                .also {
+                    Files.createDirectories(it)
+                }
+                .resolve("wrapper"),
             directory.resolve("elsewhere")
         )
 

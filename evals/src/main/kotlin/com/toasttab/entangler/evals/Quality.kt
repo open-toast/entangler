@@ -64,10 +64,7 @@ internal class ProjectQuality(
     machine: Machine
 ) : ProjectCommand(machine, "quality") {
     private val judging by Judging()
-    private val checkouts by option(
-        "--checkout",
-        help = "A directory with the project's files at the commit the sessions started from. Each one given seats one judge at a time"
-    ).path().multiple(required = true)
+    private val checkouts by option("--checkout", help = CHECKOUT_HELP).path().multiple(required = true)
 
     override fun help(context: Context): String =
         """
@@ -263,6 +260,8 @@ private val HEADER =
         listOf("Suppressions added")
 private val JUDGE_LIMIT = Duration.ofMinutes(30)
 private const val JUDGE_TOOLS = "Read,Grep,Glob"
+private const val CHECKOUT_HELP =
+    "A directory with the project's files at the commit the sessions started from. Each one given seats one judge at a time"
 private const val JUDGED =
     "The judge is Claude Code on the model named by --judge, with an empty home that holds only the sign-in and tools that only\n" +
         "        read. It is given the task and the diff, and works in the code with the change applied. It is never told the arm, the\n" +

@@ -104,8 +104,9 @@ internal class ProjectRun(
         reset(machine, worktree, project.base)
         val before = tests(worktree, task)
         val home = directory.resolve("home")
-        val given = machine.environment + project.gradle(stream) + offline(directory) +
-            harnessHome(home, harness.name, source(harness.name, stream.home, machine.home), arm)
+        val given =
+            machine.environment + project.gradle(stream) + offline(directory) +
+                harnessHome(home, harness.name, source(harness.name, stream.home, machine.home), arm)
         val environment = given - (WITHHELD + project.settings.withheld).toSet()
         val sandbox = if (project.settings.codexFullAccess) "danger-full-access" else WORKSPACE
         val words =
@@ -115,9 +116,11 @@ internal class ProjectRun(
         val ended = finished.ended
         val usage = finished.usage
         machine.run(listOf("git", "-C", worktree.toString(), "add", "--all", "--intent-to-add"), null)
-        directory.resolve(
-            "change.diff"
-        ).writeText(machine.run(listOf("git", "-C", worktree.toString(), "diff", "--binary", project.base), null).output)
+        directory
+            .resolve(
+                "change.diff"
+            )
+            .writeText(machine.run(listOf("git", "-C", worktree.toString(), "diff", "--binary", project.base), null).output)
         val grade = if (deferGrading) null else grade(machine, project, worktree, environment, task, before)
         val row =
             ResultRow(

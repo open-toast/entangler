@@ -157,10 +157,12 @@ class QualityTest {
         assertThat(fed.environment["HOME"]).isEqualTo(directory.toString())
         assertThat(homes).containsExactly("settings.json {\"env\":{\"A\":\"1\"},\"apiKeyHelper\":\"helper\"}")
         assertThat(Path.of(fed.environment.getValue("CLAUDE_CONFIG_DIR")).exists()).isFalse()
-        assertThat(machine.ran).containsExactly(
-            listOf("git", "-C", checkout.toString(), "apply", "--whitespace=nowarn", diff),
-            listOf("git", "-C", checkout.toString(), "apply", "-R", "--whitespace=nowarn", diff),
-        ).inOrder()
+        assertThat(machine.ran)
+            .containsExactly(
+                listOf("git", "-C", checkout.toString(), "apply", "--whitespace=nowarn", diff),
+                listOf("git", "-C", checkout.toString(), "apply", "-R", "--whitespace=nowarn", diff),
+            )
+            .inOrder()
         val graded = GRADED.replace("\"diff_bytes\": 8", "\"diff_bytes\": ${"diff $run\n".length}")
         assertThat(records(project.quality).single()).isEqualTo(json("{\"run\": \"$run\", $graded}"))
     }
@@ -212,15 +214,17 @@ class QualityTest {
 
         val result = judged(machine, project, "--checkout", directory.resolve("one").toString())
 
-        assertThat(notes).containsExactly(
-            "one apply r1",
-            "one judge r1",
-            "one revert r1",
-            "one apply r2",
-            "one apply r3",
-            "one judge r3",
-            "one revert r3",
-        ).inOrder()
+        assertThat(notes)
+            .containsExactly(
+                "one apply r1",
+                "one judge r1",
+                "one revert r1",
+                "one apply r2",
+                "one apply r3",
+                "one judge r3",
+                "one revert r3",
+            )
+            .inOrder()
         val printed = result.stdout.lines()
         assertThat(printed.first()).isEqualTo("FAILED r1: the judge ended with 1: boom")
         assertThat(printed[1]).startsWith("FAILED r2: git -C ${directory.resolve("one")} apply --whitespace=nowarn ")
@@ -238,22 +242,26 @@ class QualityTest {
 
         judged(machine, project, "--checkout", directory.resolve("one").toString(), "--checkout", directory.resolve("two").toString())
 
-        assertThat(notes.filter { it.startsWith("one ") }).containsExactly(
-            "one apply r1",
-            "one judge r1",
-            "one revert r1",
-            "one apply r3",
-            "one judge r3",
-            "one revert r3",
-        ).inOrder()
-        assertThat(notes.filter { it.startsWith("two ") }).containsExactly(
-            "two apply r2",
-            "two judge r2",
-            "two revert r2",
-            "two apply r4",
-            "two judge r4",
-            "two revert r4",
-        ).inOrder()
+        assertThat(notes.filter { it.startsWith("one ") })
+            .containsExactly(
+                "one apply r1",
+                "one judge r1",
+                "one revert r1",
+                "one apply r3",
+                "one judge r3",
+                "one revert r3",
+            )
+            .inOrder()
+        assertThat(notes.filter { it.startsWith("two ") })
+            .containsExactly(
+                "two apply r2",
+                "two judge r2",
+                "two revert r2",
+                "two apply r4",
+                "two judge r4",
+                "two revert r4",
+            )
+            .inOrder()
         assertThat(records(project.quality).map { it.need("run") }).containsExactly("r1", "r2", "r3", "r4")
     }
 
@@ -304,10 +312,12 @@ class QualityTest {
 
         val result = judged(machine, project, "--checkout", directory.resolve("one").toString())
 
-        assertThat(result.stdout.lines().take(2)).containsExactly(
-            "FAILED r1: no JSON object in the reply: I cannot score this.",
-            "FAILED r2: score out of range: ${json(SCORES.replace("\"idiom\": 3", "\"idiom\": 6"))}",
-        ).inOrder()
+        assertThat(result.stdout.lines().take(2))
+            .containsExactly(
+                "FAILED r1: no JSON object in the reply: I cannot score this.",
+                "FAILED r2: score out of range: ${json(SCORES.replace("\"idiom\": 3", "\"idiom\": 6"))}",
+            )
+            .inOrder()
         assertThat(records(project.quality).map { it.need("run") }).containsExactly("r3")
         assertThat(machine.ran.count { "-R" in it }).isEqualTo(3)
     }
@@ -338,11 +348,9 @@ class QualityTest {
         assertThat(machine.fed[1].input).isEqualTo("TASK\nDo A.\n\nDIFF\n")
         assertThat(rows.map { it.number("diff_bytes") }).containsExactly(400_001.0, 0.0).inOrder()
         assertThat(rows.map { it["truncated"].toString() }).containsExactly("true", "false").inOrder()
-        assertThat(
-            machine.ran.map {
-                it.drop(3).take(2)
-            }
-        ).containsExactly(listOf("apply", "--whitespace=nowarn"), listOf("apply", "-R")).inOrder()
+        assertThat(machine.ran.map { it.drop(3).take(2) })
+            .containsExactly(listOf("apply", "--whitespace=nowarn"), listOf("apply", "-R"))
+            .inOrder()
     }
 
     @Test
