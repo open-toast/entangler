@@ -239,9 +239,7 @@ internal class LintAnalyzer(
         "${tools.askCreated(id) { it.count() }.sum()} sessions"
 
     private fun directoryConfigs(target: Target): List<String> =
-        generateSequence(target.relPath.substringBeforeLast('/', "")) {
-            it.substringBeforeLast('/', "")
-        }
+        generateSequence(target.relPath.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }
             .takeWhile { it.isNotEmpty() }
             .map { "$it/lint.xml" }
             .toList()

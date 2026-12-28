@@ -219,15 +219,17 @@ internal class Install(
 
             is Http -> Installed(type = "http", url = "$origin$HOOK_PATH${harness.name}", timeout = handler.timeout)
 
-            is McpTool ->
-                Installed(
-                    type = "mcp_tool",
-                    server = "entangler",
-                    tool = MCP_TOOL,
-                    input = mapOf("event" to "hook_event_name") + (listOf("session_id", "cwd") + handler.fields).associateWith { it },
-                    timeout = handler.timeout,
-                )
-                    .filled()
+            is McpTool -> {
+                val tool =
+                    Installed(
+                        type = "mcp_tool",
+                        server = "entangler",
+                        tool = MCP_TOOL,
+                        input = mapOf("event" to "hook_event_name") + (listOf("session_id", "cwd") + handler.fields).associateWith { it },
+                        timeout = handler.timeout,
+                    )
+                tool.filled()
+            }
         }
 
     private fun strip(toml: String): String {

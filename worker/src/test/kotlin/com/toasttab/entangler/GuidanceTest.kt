@@ -1068,9 +1068,7 @@ class GuidanceTest {
 
         assertThat(advised).contains("lint in that command repeats analyzers that had already checked the 1 source file this branch changes")
         assertThat(withImage).isEqualTo(NOTHING)
-        assertThat(
-            parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict")
-        )
+        assertThat(parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict"))
             .isEqualTo("not checked, the branch changes $IMAGE")
     }
 
@@ -1194,9 +1192,7 @@ class GuidanceTest {
         synced.report(synced.main, ROOT_PROJECT, APP_PROJECT.replace(""""tasks": {""", LINTED), emptyMap())
         sync()
 
-        assertThat(
-            said(hook("SessionStart"))
-        )
+        assertThat(said(hook("SessionStart")))
             .contains("One exception: lint here reads Kotlin files, a module's own build scripts and its XML resources")
     }
 
@@ -1422,9 +1418,7 @@ class GuidanceTest {
         assertThat(first).isEqualTo(naming(SOURCE))
         assertThat(between).isEqualTo(naming(SOURCE))
         assertThat(second).isEqualTo(naming(OTHER))
-        assertThat(
-            holding(hook("Stop"))
-        )
+        assertThat(holding(hook("Stop")))
             .contains("2 files have static-analysis findings from this session. Run ${home.launcher} check $SOURCE $OTHER and")
     }
 

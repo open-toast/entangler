@@ -49,7 +49,7 @@ internal fun FormatExtension.hashCommentedLicenseHeader(project: Project) {
 
 private const val BLOCK_COMMENTED_DELIMITER = """(?!/\*\n \* Copyright \(c\) )\S"""
 
-private val HASH_COMMENTED_DELIMITER =
+private val HASH_COMMENTED_LINES =
     listOf(
         """Copyright \(c\) """,
         "Licensed under the Apache License",
@@ -62,4 +62,4 @@ private val HASH_COMMENTED_DELIMITER =
         "See the License for",
         "limitations under the License"
     )
-        .joinToString("|", "(?!#\\n|# (", "))\\S")
+private val HASH_COMMENTED_DELIMITER = HASH_COMMENTED_LINES.joinToString("|", "(?!#\\n|# (", "))\\S")

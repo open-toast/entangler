@@ -192,12 +192,13 @@ internal class DetektAnalyzer(
         val own = root.resolve(target.relPath)
         val beside =
             classpath.sources.flatMap { directory ->
-                runCatching {
-                    Files
-                        .find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
-                        .use { found -> found.map { it to Files.getLastModifiedTime(it) }.toList() }
-                }
-                    .getOrDefault(emptyList())
+                val found =
+                    runCatching {
+                        Files
+                            .find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
+                            .use { files -> files.map { it to Files.getLastModifiedTime(it) }.toList() }
+                    }
+                found.getOrDefault(emptyList())
             }
         val used =
             host.build

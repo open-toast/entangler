@@ -81,9 +81,7 @@ class CompilerErrorsTest {
         assertThat(REBUILDING.outcome).isEqualTo(Outcome.FAILED)
         assertThat(REBUILDING.unsettled).isTrue()
         assertThat(REBUILDING.findings + REBUILDING.errors).isEmpty()
-        assertThat(
-            REBUILDING.note
-        )
+        assertThat(REBUILDING.note)
             .isEqualTo("a build was rewriting the classes this file compiles against: check again once the build has ended")
     }
 }

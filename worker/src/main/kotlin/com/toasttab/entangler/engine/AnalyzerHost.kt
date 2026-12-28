@@ -120,9 +120,7 @@ internal class AnalyzerHost(
         written.get(directory) { module ->
             val scripts = runCatching { module.listDirectoryEntries("*.gradle*") }.getOrDefault(emptyList())
             val sources =
-                runCatching {
-                    Files.walk(module.resolve("src")).use { walked -> walked.filter { !it.toString().endsWith(KOTLIN) }.toList() }
-                }
+                runCatching { Files.walk(module.resolve("src")).use { walked -> walked.filter { !it.toString().endsWith(KOTLIN) }.toList() } }
                     .getOrDefault(emptyList())
             (scripts + sources).maxOfOrNull { it.toFile().lastModified() } ?: 0
         }

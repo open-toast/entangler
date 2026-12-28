@@ -64,11 +64,7 @@ class SpotlessTest {
         val formats = reported.at("sections").at("spotless").all("formats")
 
         assertThat(formats.map { it["name"] }).containsExactly("kotlin", "notes").inOrder()
-        assertThat(
-            formats.map { format ->
-                format.all("steps").map { it["name"] }
-            }
-        )
+        assertThat(formats.map { format -> format.all("steps").map { it["name"] } })
             .containsExactly(listOf("ktlint"), listOf("trim", "end"))
             .inOrder()
         assertThat(formats.map { it["ending"] to it["encoding"] }).containsExactly("UNIX" to "UTF-8", "WINDOWS" to "ISO-8859-1").inOrder()

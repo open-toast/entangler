@@ -22,9 +22,7 @@ import com.toasttab.entangler.analyzer.api.find
 internal fun lintBaseline(bytes: ByteArray): BaselineIndex {
     val spans =
         baselineSpans(bytes, { issue(bytes, it) }, ISSUE_CLOSE) { at, end ->
-            generateSequence(bytes.find(FILE, at)) {
-                bytes.find(FILE, it + FILE.size)
-            }
+            generateSequence(bytes.find(FILE, at)) { bytes.find(FILE, it + FILE.size) }
                 .takeWhile { it in at..<end }
                 .mapNotNull { file ->
                     val close = bytes.find(QUOTE, file + FILE.size)

@@ -54,23 +54,24 @@ class ExtensionTest {
         }
         worktree.resolve("app").createDirectories()
         val checks = Checks(printed::add)
-        Extending(
-            home = home,
-            sample = sample,
-            worktree = worktree,
-            checks = checks,
-            launch = { words ->
-                launched += words
-                seen += there() to worktree.resolve("app/note.sample").exists()
-                when (words.first()) {
-                    "check" -> if (there()) checked else "app/note.sample\n"
-                    "status" -> status
-                    else -> ""
-                }
-            },
-            greeted = { told(there()) },
-        )
-            .run()
+        val extending =
+            Extending(
+                home = home,
+                sample = sample,
+                worktree = worktree,
+                checks = checks,
+                launch = { words ->
+                    launched += words
+                    seen += there() to worktree.resolve("app/note.sample").exists()
+                    when (words.first()) {
+                        "check" -> if (there()) checked else "app/note.sample\n"
+                        "status" -> status
+                        else -> ""
+                    }
+                },
+                greeted = { told(there()) },
+            )
+        extending.run()
         return checks.finish()
     }
 

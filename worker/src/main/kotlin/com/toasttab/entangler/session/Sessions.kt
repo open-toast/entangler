@@ -310,9 +310,7 @@ internal class Sessions(
 
 internal fun <T : Any> await(future: CompletableFuture<out T?>, deadline: Duration): T? {
     val remaining = deadline - monotonic()
-    return runCatching {
-        if (remaining.isPositive) future.get(remaining.toNanos(), TimeUnit.NANOSECONDS) else future.getNow(null)
-    }
+    return runCatching { if (remaining.isPositive) future.get(remaining.toNanos(), TimeUnit.NANOSECONDS) else future.getNow(null) }
         .getOrNull()
 }
 

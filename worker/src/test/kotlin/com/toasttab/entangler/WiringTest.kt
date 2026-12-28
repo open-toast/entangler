@@ -146,14 +146,10 @@ class WiringTest {
 
         assertThat(compiler.languageVersion).isEqualTo("2.3")
         assertThat(compiler.apiVersion).isNull()
-        assertThat(
-            compiler.arguments
-        )
+        assertThat(compiler.arguments)
             .containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict")
             .inOrder()
-        assertThat(
-            compiler.plugins
-        )
+        assertThat(compiler.plugins)
             .containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar")
             .inOrder()
         assertThat(compiler.pluginOptions).containsExactly("plugin:app.plugin:report=<checkout>/build/report")
@@ -277,9 +273,7 @@ class WiringTest {
         assertThat(wiring.owner(SOURCE)!!.path).isEqualTo(":app")
         assertThat(wiring.owner(added)!!.path).isEqualTo(":")
         assertThat(wiring.outdated(added, "added")).isEmpty()
-        assertThat(
-            Synced(written = mapOf("added/build.gradle.kts" to 1)).wiring.outdated(added, "added")
-        )
+        assertThat(Synced(written = mapOf("added/build.gradle.kts" to 1)).wiring.outdated(added, "added"))
             .containsExactly("" to "added is not synced")
         assertThat(Synced(written = mapOf("settings.gradle" to 1)).wiring.outdated(added, "added")).containsExactly("" to "added is not synced")
         assertThat(Synced(written = mapOf("app/build.gradle" to 1, "other/settings.gradle" to 1)).wiring.outdated(added, "added")).isEmpty()
@@ -327,15 +321,12 @@ class WiringTest {
 
     @Test
     fun `tasks are uncovered if the worker lacks any analyzer they run`() {
-        val tasks =
-            Synced(
-                build =
-                BUILD.replace(
-                    """"bufLint": ["buf"]""",
-                    """"bufLint": ["buf"], "sampleCheck": ["sample"], "bothCheck": ["detekt", "sample"]"""
-                )
+        val build =
+            BUILD.replace(
+                """"bufLint": ["buf"]""",
+                """"bufLint": ["buf"], "sampleCheck": ["sample"], "bothCheck": ["detekt", "sample"]"""
             )
-                .wiring.tasks
+        val tasks = Synced(build = build).wiring.tasks
 
         assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck", "bufLint")
     }
@@ -407,9 +398,7 @@ class WiringTest {
     fun `lint also reads Gradle files except the project's own scripts`() {
         val tasks = Synced().wiring.tasks
 
-        assertThat(
-            tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "app/build.gradle.kts", "settings.gradle", "build.gradle.kts"))
-        )
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "app/build.gradle.kts", "settings.gradle", "build.gradle.kts")))
             .isNull()
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "gradle/publishing.gradle"))).isEqualTo("gradle/publishing.gradle")
         assertThat(tasks.alsoReads(setOf("lint"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
@@ -441,9 +430,7 @@ class WiringTest {
         assertThat(tasks.alsoReads(setOf("detekt", "spotless"), listOf("app/src/main/res/drawable-hdpi/icon.png"))).isNull()
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/values/strings.xml"))).isEqualTo("app/values/strings.xml")
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout.xml"))).isEqualTo("app/src/main/res/layout.xml")
-        assertThat(
-            tasks.alsoReads(setOf("lint"), listOf("app/src/main/assets/res/layout/a.xml"))
-        )
+        assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/assets/res/layout/a.xml")))
             .isEqualTo("app/src/main/assets/res/layout/a.xml")
         assertThat(isSource("app/src/main/res/drawable-hdpi/icon.png")).isFalse()
         assertThat(isSource("app/src/main/AndroidManifest.xml")).isFalse()

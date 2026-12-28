@@ -60,15 +60,16 @@ internal class Extension : CliktCommand(name = "extension") {
         val status =
             withTodo(telling = true, scratch = listOf(SCRATCH)) { prepared ->
                 val worker = prepared.worker
-                Extending(
-                    home = prepared.installation.home,
-                    sample = sampleDirectory(),
-                    worktree = prepared.worktree,
-                    checks = prepared.checks,
-                    launch = { worker.launcher(*it.toTypedArray()) },
-                    greeted = { session -> HookSession(worker::ask, session, prepared.worktree).hook("SessionStart").text },
-                )
-                    .run()
+                val extending =
+                    Extending(
+                        home = prepared.installation.home,
+                        sample = sampleDirectory(),
+                        worktree = prepared.worktree,
+                        checks = prepared.checks,
+                        launch = { worker.launcher(*it.toTypedArray()) },
+                        greeted = { session -> HookSession(worker::ask, session, prepared.worktree).hook("SessionStart").text },
+                    )
+                extending.run()
             }
         throw ProgramResult(status)
     }

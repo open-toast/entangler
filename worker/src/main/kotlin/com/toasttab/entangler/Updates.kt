@@ -97,19 +97,21 @@ internal class Updates(
     }
 }
 
-internal fun mainCommit(checkout: Path): String? =
-    runCatching {
-        val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, listOf("config", "--get", "core.sshCommand"))?.trim() ?: "ssh"
-        val quiet =
-            mapOf(
-                "GIT_TERMINAL_PROMPT" to "0",
-                "GIT_ASKPASS" to "true",
-                "SSH_ASKPASS_REQUIRE" to "never",
-                "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
-            )
-        git(checkout, listOf("ls-remote", "origin", "refs/heads/main"), quiet)?.substringBefore('\t')
-    }
-        .getOrNull()
+internal fun mainCommit(checkout: Path): String? {
+    val asked =
+        runCatching {
+            val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, listOf("config", "--get", "core.sshCommand"))?.trim() ?: "ssh"
+            val quiet =
+                mapOf(
+                    "GIT_TERMINAL_PROMPT" to "0",
+                    "GIT_ASKPASS" to "true",
+                    "SSH_ASKPASS_REQUIRE" to "never",
+                    "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
+                )
+            git(checkout, listOf("ls-remote", "origin", "refs/heads/main"), quiet)?.substringBefore('\t')
+        }
+    return asked.getOrNull()
+}
 
 private val COMMIT = Regex("[a-f0-9]{40}")
 private val REFRESH = Duration.ofHours(1)

@@ -117,11 +117,7 @@ class ShadowsTest {
         shadows.trim()
 
         assertThat(settings.exists()).isFalse()
-        assertThat(
-            shadows.kept("classpath", "app/src/A.kt", "class A\n") {
-                it.write("settings.xml", "<lint/>").readText()
-            }
-        )
+        assertThat(shadows.kept("classpath", "app/src/A.kt", "class A\n") { it.write("settings.xml", "<lint/>").readText() })
             .isEqualTo("<lint/>")
     }
 

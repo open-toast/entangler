@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import kotlin.io.path.writeText
 
-private val LOG =
+private val LINES =
     listOf(
         """{"session":"a","harness":"claude","event":"PostToolUse","micros":1000,"withheld":2,""" +
             """"analyses":[{"analyzer":"lint","outcome":"OK","micros":40000,"cached":false},""" +
@@ -32,7 +32,7 @@ private val LOG =
         """{"session":"a","harness":"claude","event":"Stop","micros":5000,"blocked":true,"resolved":2,"unresolved":1}""",
         "cut off mid-wr",
     )
-        .joinToString("\n")
+private val LOG = LINES.joinToString("\n")
 
 class ReportTest {
     private val log = Files.createTempDirectory("report").resolve("events.jsonl")
@@ -63,14 +63,13 @@ class ReportTest {
 
     @Test
     fun `counts failures by analyzer and error and shows when and where each last occurred`() {
-        log.writeText(
+        val lines =
             listOf(
                 """{"at":1798147082000,"analyses":[{"file":"app/A.kt","analyzer":"lint","outcome":"FAILED","note":"boom\nat X"}]}""",
                 """{"at":1798150682000,"analyses":[{"file":"app/B.kt","analyzer":"lint","outcome":"FAILED","note":"boom\nat Y"},""" +
                     """{"file":"app/B.kt","analyzer":"detekt","outcome":"OK"}]}""",
             )
-                .joinToString("\n")
-        )
+        log.writeText(lines.joinToString("\n"))
 
         val report = Report.render(log).lines().map { it.trim() }
 

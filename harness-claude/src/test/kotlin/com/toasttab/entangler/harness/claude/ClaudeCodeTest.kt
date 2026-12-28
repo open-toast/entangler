@@ -51,9 +51,7 @@ class ClaudeCodeTest {
                 HookPayload.read("""{"hook_event_name":"SubagentStop","session_id":"s","agent_id":"a"}""")!!
             )!!
 
-        assertThat(
-            CLAUDE.reply(stop, Answer(hold = "r"))
-        )
+        assertThat(CLAUDE.reply(stop, Answer(hold = "r")))
             .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}""")
         assertThat(CLAUDE.reply(ending, Answer(hold = "r")))
             .isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"r"}}""")

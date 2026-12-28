@@ -268,13 +268,13 @@ internal class Wirings(
     private fun load(file: Path, build: String): BuildModel? {
         val stamp = disk.stamp(file)
         loaded.getIfPresent(file)?.takeIf { it.stamp == stamp }?.let { return it.model }
-        val read =
+        val attempt =
             runCatching {
                 val text = file.readText()
                 val model = current(StoredModel.read(text))?.let { WiringReader(roster.parsers).build(build, it) }
                 Loaded(stamp, if (model == null) 1 else text.length, model)
             }
-                .getOrNull() ?: return null
+        val read = attempt.getOrNull() ?: return null
         loaded.put(file, read)
         return read.model
     }

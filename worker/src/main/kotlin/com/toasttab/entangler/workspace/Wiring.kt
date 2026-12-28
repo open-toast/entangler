@@ -118,9 +118,7 @@ internal class Wiring(
 
     private fun holding(relPath: String): List<ProjectWiring> =
         holders.get(relPath.substringBeforeLast('/', "")) { start ->
-            generateSequence(start) {
-                if (it.isEmpty()) null else it.substringBeforeLast('/', "")
-            }
+            generateSequence(start) { if (it.isEmpty()) null else it.substringBeforeLast('/', "") }
                 .flatMap { dir -> models.asSequence().mapNotNull { current(it, dir) } }
                 .toList()
         }

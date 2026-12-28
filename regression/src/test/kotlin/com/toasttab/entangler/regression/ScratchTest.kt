@@ -62,9 +62,7 @@ class ScratchTest {
     fun `creates a faulty layout, its landscape version, a landscape-only layout and an ids layout`() {
         val names = Scratch.LAYOUTS.keys.map { it.substringAfter("/res/") }
 
-        assertThat(
-            names
-        )
+        assertThat(names)
             .containsExactly(
                 "layout/entangler_regression.xml",
                 "layout-land/entangler_regression.xml",

@@ -41,18 +41,10 @@ class HomeTest {
         val home = homeOf(root, NAMED)!!
 
         assertThat(home.port).isEqualTo(47916)
-        assertThat(
-            listOf(home.logs, home.cache, home.run).map {
-                it.toString()
-            }
-        )
+        assertThat(listOf(home.logs, home.cache, home.run).map { it.toString() })
             .containsExactly("/state/logs", "/state/cache", "/run/entangler")
             .inOrder()
-        assertThat(
-            listOf(home.socket, home.lock).map {
-                it.toString()
-            }
-        )
+        assertThat(listOf(home.socket, home.lock).map { it.toString() })
             .containsExactly("/run/entangler/worker.sock", "/run/entangler/worker.lock")
         assertThat(listOf(home.sync, home.scratch, home.update).map { it.toString() })
             .containsExactly("/state/cache/sync", "/state/cache/tmp", "/state/cache/update.json")

@@ -185,7 +185,7 @@ internal class BufAnalyzer(
                 }
         }
         val others = entries.filter { it.name != name }
-        val fingerprint =
+        val parts =
             listOf(
                 host.files.stamp(exe),
                 sha256(workspace.orEmpty()),
@@ -195,7 +195,7 @@ internal class BufAnalyzer(
                 sha256(others.joinToString("\n") { it.name }),
                 host.files.identity(others.map { it.file }),
             )
-                .joinToString("#")
+        val fingerprint = parts.joinToString("#")
         return Setup(exe, workspace, others, name, arguments, buf.formats, unbuilt, fingerprint)
     }
 
