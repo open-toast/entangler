@@ -42,9 +42,8 @@ class JfrOwnersTest {
     @Test
     fun `counts samples by the owner of frames below the root`() {
         assertThat(attribute(samples(), LINT, listOf(CHECKS), null)).containsExactly("ApiDetector", 1, NO_OWNER, 1)
-        assertThat(
-            attribute(samples(), Regex("Thread\\.run"), listOf(CHECKS, RULES), null)
-        ).containsExactly("ApiDetector", 1, NO_OWNER, 1, "LongMethod", 1)
+        assertThat(attribute(samples(), Regex("Thread\\.run"), listOf(CHECKS, RULES), null))
+            .containsExactly("ApiDetector", 1, NO_OWNER, 1, "LongMethod", 1)
         assertThat(attribute(samples(), Regex("NoTool"), listOf(CHECKS), null)).isEmpty()
     }
 
@@ -65,9 +64,9 @@ class JfrOwnersTest {
 
     @Test
     fun `reads samples and prints their owners`() {
-        val result = JfrOwners {
-            LISTING.lineSequence()
-        }.test(listOf("analysis-.*", "Thread\\.run", "\\.lint\\.checks\\.", "\\.rules\\.", "--rows", "2"))
+        val result =
+            JfrOwners { LISTING.lineSequence() }
+                .test(listOf("analysis-.*", "Thread\\.run", "\\.lint\\.checks\\.", "\\.rules\\.", "--rows", "2"))
 
         assertThat(result.stdout).isEqualTo("samples under Thread\\.run: 3\n 33.3%  ApiDetector\n 33.3%  (none)\n")
     }

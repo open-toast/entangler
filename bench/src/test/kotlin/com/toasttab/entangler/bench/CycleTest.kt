@@ -45,7 +45,8 @@ class CycleTest {
                 "|---|---|---|",
                 "| detekt | 3.4 | 2, 5 |",
                 "| lint | 10.0 | 10 |",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -53,9 +54,9 @@ class CycleTest {
         val fake = fake()
         val worktree = fake.files("A.kt", "B.kt")
 
-        val result = Cycle(
-            fake.client
-        ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.2"))
+        val result =
+            Cycle(fake.client)
+                .test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.2"))
 
         val lines = result.stdout.lines()
         assertThat(lines[0]).isEqualTo("20 checks in 0 s on 1 thread(s), wall p50 10 ms")
@@ -79,15 +80,12 @@ class CycleTest {
         val worktree = fake.files("A.kt", "B.kt")
         fake.inStep(2, Duration.ofMillis(50), "// cycle ")
 
-        val result = Cycle(
-            fake.client
-        ).test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.1", "--threads", "2"))
+        val result =
+            Cycle(fake.client)
+                .test(listOf(worktree.toString(), "--files", fake.home.resolve("files.txt").toString(), "--seconds", "0.1", "--threads", "2"))
 
         assertThat(result.stdout).startsWith("4 checks in 0 s on 2 thread(s), wall p50 50 ms\n")
-        assertThat(
-            fake.checked.map {
-                it.second
-            }.filter { it.endsWith(" 1\n") }.map { it.lines().first() }
-        ).containsExactly("// A.kt", "// B.kt")
+        assertThat(fake.checked.map { it.second }.filter { it.endsWith(" 1\n") }.map { it.lines().first() })
+            .containsExactly("// A.kt", "// B.kt")
     }
 }

@@ -40,7 +40,8 @@ class JfrTreeTest {
                 "      2  analysis-1                         0 in native code",
                 "      1  analysis-2                         1 in native code",
                 "      1  main                               0 in native code",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -57,7 +58,8 @@ class JfrTreeTest {
                 " 33.3%  com.example.lint.checks.ApiDetector.visit",
                 " 33.3%  java.io.FileInputStream.readBytes",
                 " 33.3%  $VISITOR",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -68,7 +70,8 @@ class JfrTreeTest {
                 "100.0%  LintTool.analyze",
                 "   50.0%  ApiDetector.visit",
                 "   50.0%  FileInputStream.readBytes",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -76,9 +79,9 @@ class JfrTreeTest {
         assertThat(callTree(samples(), THREADS, 50.0, null, 60, null).subList(1, 4))
             .containsExactly("100.0%  Thread.run", "   66.7%  LintTool.analyze", "--- top self frames")
             .inOrder()
-        assertThat(
-            callTree(samples(), THREADS, 2.0, null, 0, null).subList(1, 3)
-        ).containsExactly("100.0%  Thread.run", "--- top self frames").inOrder()
+        assertThat(callTree(samples(), THREADS, 2.0, null, 0, null).subList(1, 3))
+            .containsExactly("100.0%  Thread.run", "--- top self frames")
+            .inOrder()
     }
 
     @Test
@@ -92,7 +95,8 @@ class JfrTreeTest {
                 "--- top self frames",
                 " 50.0%  (cut)",
                 " 50.0%  java.io.FileInputStream.readBytes",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(callTree(samples(), THREADS, 2.0, "LintTool", 60, "LintTool")[2]).isEqualTo("   50.0%  ApiDetector.visit")
     }
 
@@ -105,14 +109,15 @@ class JfrTreeTest {
                 "100.0%  LintTool.analyze ... FileInputStream.readBytes (2 frames)",
                 "--- top self frames",
                 "100.0%  java.io.FileInputStream.readBytes",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
     fun `returns an empty tree for no samples`() {
-        assertThat(
-            callTree(samples(), "nothing", 2.0, null, 60, null)
-        ).containsExactly("samples on nothing: 0 (0 in native code)", "--- top self frames").inOrder()
+        assertThat(callTree(samples(), "nothing", 2.0, null, 60, null))
+            .containsExactly("samples on nothing: 0 (0 in native code)", "--- top self frames")
+            .inOrder()
     }
 
     @Test

@@ -32,9 +32,9 @@ internal class Coverage(
 ) : CliktCommand(name = "coverage") {
     private val worktree by argument(help = "The worktree to sample").path()
     private val perSet by option(help = "Files to sample from each source set").int().default(120)
-    private val sets by option(
-        help = "Source sets, separated by commas"
-    ).split(",").default(listOf("main", "test", "testFixtures", "androidTest"))
+    private val sets by option(help = "Source sets, separated by commas")
+        .split(",")
+        .default(listOf("main", "test", "testFixtures", "androidTest"))
     private val seed by option(help = "The seed of the sample").int().default(7)
     private val exclude by option(help = "Path prefixes to leave out, separated by commas").split(",").default(emptyList())
     private val batch by option(help = "Files to send in one check").int().default(30)

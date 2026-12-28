@@ -23,11 +23,9 @@ class JfrSamplesTest {
     fun `reads requested event fields and lists frames from innermost to outermost`() {
         val events = events(LISTING.lineSequence(), SAMPLES).toList()
 
-        assertThat(
-            events.map {
-                it.kind
-            }
-        ).containsExactly("jdk.ExecutionSample", NATIVE_SAMPLE, "jdk.ExecutionSample", "jdk.ExecutionSample").inOrder()
+        assertThat(events.map { it.kind })
+            .containsExactly("jdk.ExecutionSample", NATIVE_SAMPLE, "jdk.ExecutionSample", "jdk.ExecutionSample")
+            .inOrder()
         assertThat(events[0].fields).containsEntry("sampledThread", "\"analysis-1\" (javaThreadId = 12)")
         assertThat(events[0].fields).containsEntry("state", "\"STATE_RUNNABLE\"")
         assertThat(events[0].frames)
@@ -61,9 +59,8 @@ class JfrSamplesTest {
             .containsExactly("java.lang.Thread.run", "com.example.LintTool.analyze", "com.example.lint.checks.ApiDetector.visit")
             .inOrder()
         assertThat(stacks(LISTING.lineSequence(), Regex("analysis")).toList()).isEmpty()
-        assertThat(
-            stacks(sequenceOf("jdk.ExecutionSample {", "  sampledThread = \"main\" (javaThreadId = 1)", "}"), Regex("main")).toList()
-        ).isEmpty()
+        assertThat(stacks(sequenceOf("jdk.ExecutionSample {", "  sampledThread = \"main\" (javaThreadId = 1)", "}"), Regex("main")).toList())
+            .isEmpty()
     }
 
     @Test

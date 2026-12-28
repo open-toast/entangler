@@ -55,9 +55,8 @@ class GitTest {
         fake.runs = { command ->
             val printed =
                 when {
-                    "-z" in command && command[4] == "ls-files" && command.size == 6 -> List(300) {
-                        "f$it"
-                    }.joinToString("\u0000", postfix = "\u0000")
+                    "-z" in command && command[4] == "ls-files" && command.size == 6 ->
+                        List(300) { "f$it" }.joinToString("\u0000", postfix = "\u0000")
 
                     "symbolic-ref" in command -> "refs/remotes/origin/main\n"
 
@@ -76,23 +75,14 @@ class GitTest {
         assertThat(lines[2]).matches("\\| version, which is what starting git costs \\| \\d+ \\| \\d+ \\| \\d+ \\|")
         assertThat(lines.last()).startsWith("| the root build's logic files, once a minute | ")
         assertThat(fake.ran.map { it.take(4) }.toSet()).containsExactly(LOCKLESS)
-        assertThat(
-            fake.ran.count {
-                it.drop(4) ==
-                    listOf("status", "--porcelain=v2", "--branch", "--no-renames", "--untracked-files=normal", "-z")
-            }
-        ).isEqualTo(2)
+        val status = listOf("status", "--porcelain=v2", "--branch", "--no-renames", "--untracked-files=normal", "-z")
+        assertThat(fake.ran.count { it.drop(4) == status }).isEqualTo(2)
         assertThat(fake.ran.count { it.drop(4) == listOf("merge-base", "HEAD", "refs/remotes/origin/main") }).isEqualTo(3)
-        assertThat(
-            fake.ran.count {
-                it.drop(4) == listOf("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", "abc123", "HEAD")
-            }
-        ).isEqualTo(2)
+        assertThat(fake.ran.count { it.drop(4) == listOf("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", "abc123", "HEAD") })
+            .isEqualTo(2)
         val batches = fake.ran.indices.filter { fake.ran[it].drop(4) == listOf("cat-file", "--batch") }.map { fake.inputs[it] }
         assertThat(batches).containsExactly(
-            List(20) {
-                "HEAD:f${it * 10}\n"
-            }.joinToString(""),
+            List(20) { "HEAD:f${it * 10}\n" }.joinToString(""),
             List(20) { "HEAD:f${it * 10}\n" }.joinToString("")
         )
     }

@@ -40,9 +40,10 @@ internal class Load(
 ) : CliktCommand(name = "load") {
     private val worktree by argument(help = "The worktree the files are in").path()
     private val files by filesOption()
-    private val sessions by option(
-        help = "Session counts, separated by commas, one row each"
-    ).int().split(",").default(listOf(1, 2, 4, 6, 8, 10))
+    private val sessions by option(help = "Session counts, separated by commas, one row each")
+        .int()
+        .split(",")
+        .default(listOf(1, 2, 4, 6, 8, 10))
     private val seconds by option(help = "How long each row runs").double().default(20.0)
     private val thinkMs by option(help = "The wait between a session's checks, or 0 for back to back").double().default(0.0)
     private val warmSeconds by option(help = "How long the unmeasured warm-up runs").double().default(40.0)
@@ -211,10 +212,11 @@ internal fun loadCells(
     analyzers: List<String>
 ): List<String> {
     val every = stage.wall.values.flatten()
-    val slowdown = stage.wall.filter { (index, values) -> values.isNotEmpty() && (alone[index] ?: 0.0) != 0.0 }.map { (index, values) ->
-        median(values) /
-            alone.getValue(index)
-    }
+    val slowdown =
+        stage.wall.filter { (index, values) -> values.isNotEmpty() && (alone[index] ?: 0.0) != 0.0 }.map { (index, values) ->
+            median(values) /
+                alone.getValue(index)
+        }
     val expected = stage.wall.entries.sumOf { (index, values) -> values.size * (aloneProcessor[index] ?: 0.0) }
     return listOf(
         sessions.toString(),

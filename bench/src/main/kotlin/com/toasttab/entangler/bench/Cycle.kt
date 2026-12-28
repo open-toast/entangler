@@ -61,12 +61,13 @@ internal class Cycle(
                     while (client.time.nanos() < deadline) {
                         val path = paths[(index + round) % paths.size]
                         round++
-                        val (elapsed, analyses) = client.time.timed {
-                            client.check(
-                                path,
-                                contents.getValue(path) + "\n// cycle $salt $index $round\n"
-                            )
-                        }
+                        val (elapsed, analyses) =
+                            client.time.timed {
+                                client.check(
+                                    path,
+                                    contents.getValue(path) + "\n// cycle $salt $index $round\n"
+                                )
+                            }
                         synchronized(lock) {
                             wall += elapsed
                             for (analysis in analyses) {

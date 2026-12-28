@@ -35,9 +35,9 @@ internal class Idle(
     private val client: Client
 ) : CliktCommand(name = "idle") {
     private val files by argument(help = "Files in one worktree").path().multiple(required = true)
-    private val gaps by option(
-        help = "Seconds of idleness to measure after, separated by commas"
-    ).split(",").default(listOf("0", "2", "10", "70", "150"))
+    private val gaps by option(help = "Seconds of idleness to measure after, separated by commas")
+        .split(",")
+        .default(listOf("0", "2", "10", "70", "150"))
     private val rounds by option(help = "Times to wait each gap and check").int().default(3)
     private val collections by option(help = "Full collections to run over each gap").int().default(0)
     private val hooks by option(help = "Seconds between events after a shell command during each gap, or 0 for none").double().default(0.0)

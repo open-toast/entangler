@@ -45,9 +45,8 @@ class IdleTest {
 
     @Test
     fun `uses code cache usage as the compiled code size`() {
-        assertThat(
-            compiledMegabytes("CodeCache: size=245760Kb, used=116543Kb, max_used=120000Kb, free=129217Kb\n bounds [0x1, 0x2]")
-        ).isEqualTo(113)
+        assertThat(compiledMegabytes("CodeCache: size=245760Kb, used=116543Kb, max_used=120000Kb, free=129217Kb\n bounds [0x1, 0x2]"))
+            .isEqualTo(113)
         assertThat(compiledMegabytes("4242:\ncom.sun.tools.attach.AttachNotSupportedException")).isEqualTo(0)
     }
 
@@ -55,9 +54,8 @@ class IdleTest {
     fun `shows the gap, wall times, analyzer timings and compiled code size per row`() {
         val inside = mapOf("spotless" to listOf(15.6, 35.7), "lint" to listOf(78.4))
 
-        assertThat(
-            idleRow(0.0, listOf(31.2, 60.0), inside, listOf("spotless", "detekt", "lint"), 148)
-        ).isEqualTo("| 0 s | 46 / 60 | 26 / 36 | 0 / 0 | 78 / 78 | 148 MB |")
+        assertThat(idleRow(0.0, listOf(31.2, 60.0), inside, listOf("spotless", "detekt", "lint"), 148))
+            .isEqualTo("| 0 s | 46 / 60 | 26 / 36 | 0 / 0 | 78 / 78 | 148 MB |")
         assertThat(idleRow(1200.0, emptyList(), emptyMap(), emptyList(), 5)).isEqualTo("| 1200 s | 0 / 0 | 5 MB |")
         assertThat(idleRow(0.5, emptyList(), emptyMap(), emptyList(), 5)).startsWith("| 0.5 s |")
     }
@@ -79,7 +77,8 @@ class IdleTest {
                 "",
                 "Analyzers: ms inside the analyzer, p50 / p90. Heap 23 MB used of 4096 MB committed, resident 2 MB.",
                 "",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(fake.started).isEqualTo(1)
         assertThat(fake.checked).hasSize(2 + 1 + 2 * 2)
         assertThat(fake.checked.map { it.second }.toSet()).hasSize(7)

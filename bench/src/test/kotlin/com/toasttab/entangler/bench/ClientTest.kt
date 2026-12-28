@@ -72,9 +72,9 @@ class ClientTest {
         val worktree = fake.files("a/A.kt", "B.kt")
         fake.home.resolve("files.txt").toFile().appendText("\n  \n")
 
-        assertThat(
-            listed(fake.home.resolve("files.txt"), worktree)
-        ).containsExactly(worktree.resolve("a/A.kt"), worktree.resolve("B.kt")).inOrder()
+        assertThat(listed(fake.home.resolve("files.txt"), worktree))
+            .containsExactly(worktree.resolve("a/A.kt"), worktree.resolve("B.kt"))
+            .inOrder()
     }
 
     @Test

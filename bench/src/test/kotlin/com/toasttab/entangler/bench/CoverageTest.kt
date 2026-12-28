@@ -75,7 +75,8 @@ class CoverageTest {
                 "main detekt-tr DEGRADED x1: sibling N not compiled",
                 "main lint SKIPPED x2: no lint model for N files in N modules",
                 "test detekt FAILED x1: it broke",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -92,22 +93,21 @@ class CoverageTest {
         val worktree = fake.files("A.kt")
         fake.runs = { command -> Ran(0, if (command.first() == "git") TRACKED else PRINTED, "") }
 
-        val result = Coverage(
-            fake.client
-        ).test(listOf(worktree.toString(), "--sets", "main,test,androidTest", "--per-set", "2", "--batch", "1", "--exclude", "lib/"))
+        val result =
+            Coverage(fake.client)
+                .test(listOf(worktree.toString(), "--sets", "main,test,androidTest", "--per-set", "2", "--batch", "1", "--exclude", "lib/"))
 
-        assertThat(
-            result.stdout.lines().take(5)
-        ).containsExactly(
-            "main: 2 of 2 files",
-            "test: 1 of 1 files",
-            "androidTest: 0 of 0 files",
-            "",
-            "| Source set | Analyzer | OK | DEGRADED | SKIPPED | FAILED |"
-        ).inOrder()
-        assertThat(
-            result.stdout
-        ).contains("| main | lint | 0 | 0 | 4 | 0 |\n| main | detekt-tr | 0 | 2 | 0 | 0 |\n| test | detekt | 2 | 0 | 0 | 0 |")
+        assertThat(result.stdout.lines().take(5))
+            .containsExactly(
+                "main: 2 of 2 files",
+                "test: 1 of 1 files",
+                "androidTest: 0 of 0 files",
+                "",
+                "| Source set | Analyzer | OK | DEGRADED | SKIPPED | FAILED |"
+            )
+            .inOrder()
+        assertThat(result.stdout)
+            .contains("| main | lint | 0 | 0 | 4 | 0 |\n| main | detekt-tr | 0 | 2 | 0 | 0 |\n| test | detekt | 2 | 0 | 0 | 0 |")
         assertThat(result.stdout).endsWith("test lint SKIPPED x2: no lint model for N files in N modules\n")
         assertThat(fake.ran.first()).containsExactly("git", "-C", worktree.toString(), "ls-files", "*.kt").inOrder()
         val checks = fake.ran.drop(1)

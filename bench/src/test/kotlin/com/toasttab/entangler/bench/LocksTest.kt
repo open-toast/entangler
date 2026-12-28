@@ -131,11 +131,8 @@ class LocksTest {
     @Test
     fun `reads the listing and takes the row limit as the second argument`() {
         assertThat(Locks { WAITING.lineSequence() }.test(listOf("analysis-.*")).stdout).isEqualTo(REPORT + "\n")
-        assertThat(
-            Locks {
-                WAITING.lineSequence()
-            }.test(listOf("analysis-.*", "2")).stdout
-        ).isEqualTo(REPORT.lines().dropLast(1).joinToString("\n", postfix = "\n"))
+        assertThat(Locks { WAITING.lineSequence() }.test(listOf("analysis-.*", "2")).stdout)
+            .isEqualTo(REPORT.lines().dropLast(1).joinToString("\n", postfix = "\n"))
         assertThat(Locks { emptySequence() }.test(listOf("x", "many")).statusCode).isEqualTo(1)
     }
 }

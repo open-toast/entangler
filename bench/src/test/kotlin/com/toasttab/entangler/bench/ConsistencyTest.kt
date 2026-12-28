@@ -24,9 +24,8 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
 private fun FakeWorker.consistency(vararg more: String) =
-    Consistency(
-        client
-    ).test(listOf(files("A.kt", "b/B.kt").toString(), "--files", home.resolve("files.txt").toString(), "--seconds", "0.2") + more)
+    Consistency(client)
+        .test(listOf(files("A.kt", "b/B.kt").toString(), "--files", home.resolve("files.txt").toString(), "--seconds", "0.2") + more)
 
 class ConsistencyTest {
     @TempDir
@@ -54,9 +53,8 @@ class ConsistencyTest {
         val result = fake.consistency("--threads", "2")
 
         val lines = result.stdout.lines()
-        assertThat(
-            lines[0]
-        ).isEqualTo("reference: 2 files, 0 with findings, 0 findings, 0 analyses not OK, 0 files differ between two runs alone")
+        assertThat(lines[0])
+            .isEqualTo("reference: 2 files, 0 with findings, 0 findings, 0 analyses not OK, 0 files differ between two runs alone")
         assertThat(lines[1]).matches("concurrent: 2 threads, [1-9]\\d* checks, [1-9]\\d* analyses, 0 differences")
         assertThat(result.statusCode).isEqualTo(0)
         assertThat(fake.started).isEqualTo(1)
@@ -74,9 +72,8 @@ class ConsistencyTest {
 
         assertThat(result.statusCode).isEqualTo(1)
         assertThat(result.stdout).containsMatch("concurrent: 1 threads, \\d+ checks, \\d+ analyses, [1-9]\\d* differences")
-        assertThat(
-            result.stdout
-        ).containsMatch(" {2}(A.kt|b/B.kt) detekt\n {4}alone: {6}Verdict\\(outcome=OK, found=\\[]\\)\n {4}concurrent: Verdict.*Late")
+        assertThat(result.stdout)
+            .containsMatch(" {2}(A.kt|b/B.kt) detekt\n {4}alone: {6}Verdict\\(outcome=OK, found=\\[]\\)\n {4}concurrent: Verdict.*Late")
         assertThat(result.stdout.lines().count { it.startsWith("    alone:") }).isAtMost(10)
     }
 
@@ -88,9 +85,8 @@ class ConsistencyTest {
 
         val result = fake.consistency()
 
-        assertThat(
-            result.stdout
-        ).startsWith("reference: 1 files, 0 with findings, 0 findings, 0 analyses not OK, 1 files differ between two runs alone\n")
+        assertThat(result.stdout)
+            .startsWith("reference: 1 files, 0 with findings, 0 findings, 0 analyses not OK, 1 files differ between two runs alone\n")
         assertThat(result.statusCode).isEqualTo(1)
     }
 
@@ -106,7 +102,8 @@ class ConsistencyTest {
                 "reference: 2 files, 0 with findings, 0 findings, 2 analyses not OK, 0 files differ between two runs alone",
                 "  not OK: A.kt lint: SKIPPED no lint model",
                 "  not OK: b/B.kt lint: SKIPPED no lint model",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(result.statusCode).isEqualTo(0)
     }
 }

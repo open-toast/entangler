@@ -43,7 +43,8 @@ class RulesTest {
                 "| ApiDetector | 30.0% | 12.12 |",
                 "| (2 more) | 20.0% | 8.08 |",
                 "",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(rulesSection("lint", 40.0, counts, 20).subList(5, 7))
             .containsExactly("| (annotation checks) | 10.0% | 4.00 |", "| (compiler diagnostics, for the compile check) | 10.0% | 4.00 |")
             .inOrder()
@@ -86,18 +87,19 @@ class RulesTest {
         val arguments =
             listOf(
                 "--files",
-                fake.home.resolve(
-                    "files.txt"
-                ).toString(),
+                fake.home
+                    .resolve(
+                        "files.txt"
+                    )
+                    .toString(),
                 "--sessions", "1", "--seconds", "0.1", "--warm-seconds", "0", "--rows", "1"
             )
 
         val result = Rules(fake.client, 0.1).test(listOf(worktree.toString()) + arguments + listOf("--name", "trial"))
 
         val lines = result.stdout.lines()
-        assertThat(
-            lines[0]
-        ).matches("1 sessions, 0 s, [\\d.]+ checks/s, wall p50 / p90 / p99 \\d+ / \\d+ / \\d+ ms, 3 samples on analysis threads")
+        assertThat(lines[0])
+            .matches("1 sessions, 0 s, [\\d.]+ checks/s, wall p50 / p90 / p99 \\d+ / \\d+ / \\d+ ms, 3 samples on analysis threads")
         assertThat(lines.drop(1))
             .containsExactly(
                 "",
@@ -115,7 +117,8 @@ class RulesTest {
                 "| LongMethod | 100.0% | 2.00 |",
                 "",
                 "",
-            ).inOrder()
+            )
+            .inOrder()
         val profile = fake.home.resolve("bench/profile.sh").toString()
         assertThat(fake.ran.filter { it.first() == profile })
             .containsExactly(listOf(profile, "start", "trial"), listOf(profile, "stop", "trial"), listOf(profile, "samples", "trial"))

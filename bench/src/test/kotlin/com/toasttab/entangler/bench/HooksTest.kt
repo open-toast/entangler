@@ -126,14 +126,14 @@ class HooksTest {
                 "Stop",
                 "PostToolUse",
                 "Stop",
-            ).inOrder()
+            )
+            .inOrder()
         assertThat(steps.map { it.event.sessionId }.toSet()).containsExactly("bench-1")
         assertThat(steps.map { it.event.cwd }.toSet()).containsExactly("/checkout")
         assertThat(steps[2].event.input().text("file_path")).isEqualTo("/checkout/A.kt")
         assertThat(steps[3].event.toolName).isEqualTo("Write")
-        assertThat(
-            steps[4].event.input()
-        ).containsExactly("file_path", JsonPrimitive("/checkout/A.kt"), "content", JsonPrimitive("edited"))
+        assertThat(steps[4].event.input())
+            .containsExactly("file_path", JsonPrimitive("/checkout/A.kt"), "content", JsonPrimitive("edited"))
         assertThat(steps[5].event.input().text("command")).isEqualTo("git status --short")
         assertThat(steps[7].event.input().text("command")).isEqualTo("./gradlew spotlessCheck detekt")
         assertThat(steps[9].event.toolName).isEqualTo("Grep")
@@ -204,11 +204,9 @@ class HooksTest {
 
         assertThat(played.id).matches("bench-[0-9a-f]{32}")
         assertThat(played.measured).containsExactlyElementsIn(CLAUDE_STEPS.take(9).mapIndexed { index, name -> name to index + 1.0 }).inOrder()
-        assertThat(
-            harness.sent.map {
-                it.first
-            }
-        ).containsExactly("opening", "prompt", "tool", "tool", "tool", "tool", "tool", "tool", "tool").inOrder()
+        assertThat(harness.sent.map { it.first })
+            .containsExactly("opening", "prompt", "tool", "tool", "tool", "tool", "tool", "tool", "tool")
+            .inOrder()
         assertThat(harness.contents.take(4).toSet()).containsExactly("// A.kt\n")
         assertThat(harness.contents[4]).matches("// A.kt\n\n// hooks \\d+ [0-9a-f]{8}\n")
         assertThat(harness.sent[3].second.input().text("content")).isEqualTo(harness.contents[4])
@@ -288,7 +286,8 @@ class HooksTest {
                 "| Session start | 90.0 / 100.0 ms | 16.0 ms |",
                 "| Stop | 7.0 / 8.0 ms | 0.0 ms |",
                 "",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test

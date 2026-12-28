@@ -65,9 +65,9 @@ class LoadTest {
 
     @Test
     fun `leaves slowdown and CPU comparisons blank without solo measurements`() {
-        assertThat(
-            loadCells(2, STAGE, emptyMap(), emptyMap(), emptyList())
-        ).containsExactly("2", "2.0", "25 / 40 / 40", "", "", "1.5", "0.2%").inOrder()
+        assertThat(loadCells(2, STAGE, emptyMap(), emptyMap(), emptyList()))
+            .containsExactly("2", "2.0", "25 / 40 / 40", "", "", "1.5", "0.2%")
+            .inOrder()
         assertThat(loadCells(2, STAGE, mapOf(0 to 0.0, 1 to 20.0), emptyMap(), emptyList())[3]).isEqualTo("2.00 / 2.00")
     }
 
@@ -116,9 +116,9 @@ class LoadTest {
     fun `warms up, checks each file alone and prints a row per session count`() {
         val fake = fake()
 
-        val result = Load(
-            fake.client
-        ).test(fake.listing() + listOf("--sessions", "1,2", "--seconds", "0.1", "--warm-seconds", "0.1", "--alone-seconds", "0.1"))
+        val result =
+            Load(fake.client)
+                .test(fake.listing() + listOf("--sessions", "1,2", "--seconds", "0.1", "--warm-seconds", "0.1", "--alone-seconds", "0.1"))
 
         val lines = result.stdout.lines()
         assertThat(lines[0]).isEqualTo("Alone, median wall ms per file: 10, 10")
@@ -136,15 +136,14 @@ class LoadTest {
         val fake = fake()
         fake.answer = { _, _ -> reply(analysis("detekt", "SKIPPED", note = "no config")) }
 
-        val result = Load(
-            fake.client
-        ).test(fake.listing() + listOf("--sessions", "1", "--seconds", "0.1", "--warm-seconds", "0", "--alone-seconds", "0"))
+        val result =
+            Load(fake.client)
+                .test(fake.listing() + listOf("--sessions", "1", "--seconds", "0.1", "--warm-seconds", "0", "--alone-seconds", "0"))
 
         val lines = result.stdout.lines()
         assertThat(lines[0]).startsWith("| Sessions | Checks/s | ")
-        assertThat(
-            lines[2]
-        ).matches("\\| 1 \\| [\\d.]+ \\| \\d+ / \\d+ / \\d+ \\|  \\|  \\| 3 / 3 \\(2\\) \\| 0\\.0 \\| 0\\.0% \\| 23 / 7 / 2 \\|")
+        assertThat(lines[2])
+            .matches("\\| 1 \\| [\\d.]+ \\| \\d+ / \\d+ / \\d+ \\|  \\|  \\| 3 / 3 \\(2\\) \\| 0\\.0 \\| 0\\.0% \\| 23 / 7 / 2 \\|")
         assertThat(lines[3]).matches("<!-- [1-9]\\d* x detekt SKIPPED no config -->")
     }
 }

@@ -53,12 +53,11 @@ class BurstTest {
                 "detekt     request to result 3 / 3 (max 3), inside 2 / 2",
                 "differences from alone: 0",
                 "",
-            ).inOrder()
-        assertThat(
-            fake.checked.take(6).map {
-                it.first.substringAfterLast("/")
-            }
-        ).containsExactly("A.kt", "A.kt", "B.kt", "B.kt", "P.kt", "P.kt").inOrder()
+            )
+            .inOrder()
+        assertThat(fake.checked.take(6).map { it.first.substringAfterLast("/") })
+            .containsExactly("A.kt", "A.kt", "B.kt", "B.kt", "P.kt", "P.kt")
+            .inOrder()
         assertThat(fake.checked.drop(6)).hasSize(9)
         assertThat(fake.checked.map { it.second }.filter { it.startsWith("// A.kt\n") }.toSet()).hasSize(5)
     }
@@ -73,11 +72,9 @@ class BurstTest {
 
         val lines = result.stdout.trimEnd().lines()
         assertThat(lines).contains("differences from alone: 9")
-        assertThat(
-            lines.takeLast(4).map {
-                it.substringBefore(":")
-            }
-        ).containsExactly("   round 0, A.kt", "   round 0, B.kt", "   round 0, P.kt", "   round 1, A.kt").inOrder()
+        assertThat(lines.takeLast(4).map { it.substringBefore(":") })
+            .containsExactly("   round 0, A.kt", "   round 0, B.kt", "   round 0, P.kt", "   round 1, A.kt")
+            .inOrder()
         assertThat(lines.last()).contains("Late")
     }
 }

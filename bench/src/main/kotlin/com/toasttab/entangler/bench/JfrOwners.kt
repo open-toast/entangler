@@ -50,7 +50,8 @@ internal class JfrOwners(
 }
 
 internal fun owner(frames: List<String>, patterns: List<Regex>): String =
-    patterns.firstNotNullOfOrNull { pattern -> frames.map { classOf(it) }.firstOrNull { pattern.containsMatchIn(it) } }
+    patterns
+        .firstNotNullOfOrNull { pattern -> frames.map { classOf(it) }.firstOrNull { pattern.containsMatchIn(it) } }
         ?.substringBefore("$")
         ?.substringAfterLast(".")
         ?: NO_OWNER

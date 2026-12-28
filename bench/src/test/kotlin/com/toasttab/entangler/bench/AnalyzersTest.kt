@@ -65,7 +65,8 @@ class AnalyzersTest {
                 "|---|---|---|---|",
                 "| todo `.kt`, 12 files | spotless | 14 ms | 20.3 / 20.3 ms |",
                 "| todo `.kt`, 12 files | lint | 556 ms | 70.0 / 129.7 ms |",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -81,9 +82,9 @@ class AnalyzersTest {
         val kotlin = project.file("src/A.kt")
         val toml = project.file("libs.versions.toml")
 
-        val result = Analyzers(
-            fake.client
-        ).test(listOf(kotlin.toString(), toml.toString(), "--warm-up", "1", "--paused", "2", "--pause-ms", "0"))
+        val result =
+            Analyzers(fake.client)
+                .test(listOf(kotlin.toString(), toml.toString(), "--warm-up", "1", "--paused", "2", "--pause-ms", "0"))
 
         assertThat(result.stdout).isEqualTo(
             HEADER +
@@ -91,11 +92,9 @@ class AnalyzersTest {
                 "| project `.toml`, 1 files | spotless | 2 ms | 2.0 / 2.0 ms |\n| project `.toml`, 1 files | detekt | 2 ms | 2.0 / 2.0 ms |\n"
         )
         assertThat(fake.started).isEqualTo(1)
-        assertThat(
-            fake.checked.map {
-                it.first
-            }
-        ).containsExactly(*listOf(kotlin, toml, kotlin, toml, kotlin, kotlin, toml, toml).map { it.toString() }.toTypedArray()).inOrder()
+        assertThat(fake.checked.map { it.first })
+            .containsExactly(*listOf(kotlin, toml, kotlin, toml, kotlin, kotlin, toml, toml).map { it.toString() }.toTypedArray())
+            .inOrder()
         assertThat(fake.checked.map { it.second }.toSet()).hasSize(8)
         assertThat(fake.checked.first().second).matches("content\n\n// bench \\d+ 1\n")
         assertThat(fake.checked[1].second).matches("content\n\n# bench \\d+ 2\n")
@@ -103,9 +102,11 @@ class AnalyzersTest {
 
     @Test
     fun `uses the label instead of the repository name in each row`() {
-        val result = Analyzers(
-            fake().client
-        ).test(listOf(project().file("A.kt").toString(), "--label", "Small project", "--warm-up", "0", "--paused", "1", "--pause-ms", "0"))
+        val result =
+            Analyzers(fake().client)
+                .test(
+                    listOf(project().file("A.kt").toString(), "--label", "Small project", "--warm-up", "0", "--paused", "1", "--pause-ms", "0")
+                )
 
         assertThat(result.stdout).contains("| Small project `.kt`, 1 files | detekt | 2 ms | 2.0 / 2.0 ms |")
     }

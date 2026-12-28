@@ -34,11 +34,12 @@ class MainTest {
         val result = bench(fake().client) { emptySequence() }.test("--help")
 
         assertThat(result.statusCode).isEqualTo(0)
-        assertThat(
-            Regex("^ {2}([a-z-]+) ", RegexOption.MULTILINE).findAll(result.stdout.substringAfter("Commands:")).map {
-                it.groupValues[1]
-            }.toList()
-        )
+        val commands =
+            Regex("^ {2}([a-z-]+) ", RegexOption.MULTILINE)
+                .findAll(result.stdout.substringAfter("Commands:"))
+                .map { it.groupValues[1] }
+                .toList()
+        assertThat(commands)
             .containsExactly(
                 "analyzers",
                 "burst",
@@ -54,7 +55,8 @@ class MainTest {
                 "locks",
                 "rules",
                 "threads",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test

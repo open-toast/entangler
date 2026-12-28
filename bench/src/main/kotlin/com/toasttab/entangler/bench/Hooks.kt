@@ -83,11 +83,12 @@ internal class Hooks(
         (if (harness == "claude") Claude(client) else Codex(client, System.getenv("SHELL") ?: "/bin/zsh")).use { sender ->
             for (quiet in listOf(false, true)) {
                 val skipped = if (quiet) 1 else skip ?: edited.size
-                val runs =
+                val sessions =
                     List(skipped + rounds) { number ->
                         val path = if (quiet) null else edited[number % edited.size]
                         session(sender, if (quiet) "/" else root.toString(), path, think, client.time)
-                    }.drop(skipped)
+                    }
+                val runs = sessions.drop(skipped)
                 val spent = insideWorker(client.eventsOf, runs.map { it.id }.toSet())
                 hookTable(if (quiet) "Hook with nothing to do" else "Hook", sender.name, runs, spent).forEach { echo(it) }
             }
