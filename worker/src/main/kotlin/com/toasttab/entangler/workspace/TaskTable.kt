@@ -34,7 +34,7 @@ internal class TaskTable(
         val analyzers = mutableMapOf<String, MutableSet<String>>()
         for (project in projects) {
             for ((name, runs) in project.tasks) {
-                if (name !in umbrellas && runs.all { roster.of(it)?.standIn?.able(project) != false }) {
+                if (name !in umbrellas && runs.all { roster.of(it)?.standIn?.able(project) == true }) {
                     counts.merge(name, 1, Int::plus)
                     analyzers.getOrPut(name) { sortedSetOf() } += runs
                 }

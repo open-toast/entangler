@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.name
 import kotlin.io.path.writeText
 
 private val NAMED =
@@ -82,24 +83,19 @@ class HomeTest {
     }
 
     @Test
-    fun `sync loads only jars from the extensions directory after its own jars`() {
-        val checkout = homeOf(root.resolve("checkout"), NAMED)!!
-        val sync = checkout.syncLogic.createDirectories()
+    fun `sync loads only jars present in the extensions directory at home creation, after its own jars`() {
+        val before = homeOf(root.resolve("checkout"), NAMED)!!
+        val sync = before.syncLogic.createDirectories()
         listOf("sync.jar", "analyzer-one-sync.jar", "model.init.gradle").forEach { sync.resolve(it).writeText("") }
-        assertThat(checkout.extensionJars()).isEmpty()
         val extensions = root.resolve("checkout/extensions").createDirectories()
-        listOf("b.jar", "a.jar", "README.md").forEach { extensions.resolve(it).writeText("") }
+        listOf("b.jar", "a.jar", "C.JAR", "d.Jar", "README.md").forEach { extensions.resolve(it).writeText("") }
         extensions.resolve("tools").createDirectories().resolve("half.jar").writeText("")
+        val checkout = homeOf(root.resolve("checkout"), NAMED)!!
 
+        assertThat(before.extensionJars).isEmpty()
+        assertThat(before.syncJars()).containsExactly(sync.resolve("analyzer-one-sync.jar"), sync.resolve("sync.jar")).inOrder()
         assertThat(checkout.extensions).isEqualTo(extensions)
-        assertThat(checkout.extensionJars()).containsExactly(extensions.resolve("a.jar"), extensions.resolve("b.jar")).inOrder()
-        assertThat(checkout.syncJars())
-            .containsExactly(
-                sync.resolve("analyzer-one-sync.jar"),
-                sync.resolve("sync.jar"),
-                extensions.resolve("a.jar"),
-                extensions.resolve("b.jar")
-            )
-            .inOrder()
+        assertThat(checkout.extensionJars.map { it.name }).containsExactly("C.JAR", "a.jar", "b.jar").inOrder()
+        assertThat(checkout.syncJars().map { it.name }).containsExactly("analyzer-one-sync.jar", "sync.jar", "C.JAR", "a.jar", "b.jar").inOrder()
     }
 }

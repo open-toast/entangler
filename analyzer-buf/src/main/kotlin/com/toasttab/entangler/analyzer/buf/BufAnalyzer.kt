@@ -33,7 +33,6 @@ import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.str
-import com.toasttab.entangler.analyzer.buf.BufWiring
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream

@@ -20,12 +20,12 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.TaskProvider
 
-class Needs(
+internal class Needs(
     val names: List<String>,
     val opaque: Boolean
 )
 
-fun ProjectReader.needs(owner: Task): Needs {
+internal fun ProjectReader.needs(owner: Task): Needs {
     val wanted = mutableListOf<String>()
     var opaque = false
 

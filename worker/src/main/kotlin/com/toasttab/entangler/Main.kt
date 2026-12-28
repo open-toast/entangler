@@ -75,7 +75,7 @@ internal class Worker(
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
-    private val extensions = home.extensionJars().map { it.name }
+    private val extensions = home.extensionJars.map { it.name }
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
     private val wirings =

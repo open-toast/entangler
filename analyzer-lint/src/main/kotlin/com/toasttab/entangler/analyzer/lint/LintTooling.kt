@@ -20,7 +20,6 @@ import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.ResolvedTool
 import com.toasttab.entangler.analyzer.api.Tooling
 import com.toasttab.entangler.analyzer.api.Versioned
-import com.toasttab.entangler.analyzer.lint.LintWiring
 
 internal object LintTooling : Tooling {
     override fun tools(project: ProjectWiring): List<ResolvedTool> =

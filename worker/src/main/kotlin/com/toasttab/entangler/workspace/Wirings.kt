@@ -126,7 +126,7 @@ internal class Wirings(
     private class Loaded(
         val stamp: String,
         val characters: Int,
-        val model: BuildModel
+        val model: BuildModel?
     )
 
     private val views = Refreshed<Worktree, Wiring>(VIEW, UNUSED, refresher, ::monotonic, ::look)
@@ -273,7 +273,8 @@ internal class Wirings(
         val read =
             runCatching {
                 val text = file.readText()
-                current(parseObject(text))?.let { Loaded(stamp, text.length, WiringReader(roster.parsers).build(build, it)) }
+                val model = current(parseObject(text))?.let { WiringReader(roster.parsers).build(build, it) }
+                Loaded(stamp, if (model == null) 1 else text.length, model)
             }.getOrNull() ?: return null
         loaded.put(file, read)
         return read.model
@@ -504,8 +505,10 @@ internal class Wirings(
         val kept = reported + earlier
         val merged =
             (stored?.obj(SHARED)?.keys.orEmpty() + shared.keys).associateWith { section ->
-                val named = roster.parsers.filter { it.id == section }.flatMap { parser -> kept.flatMap { names(parser, it) } }.toSet()
-                JsonObject((stored?.obj(SHARED)?.obj(section).orEmpty() + shared[section].orEmpty()).filterKeys { it in named })
+                val parsers = roster.parsers.filter { it.id == section }
+                val named = parsers.flatMap { parser -> kept.flatMap { names(parser, it) } }.toSet()
+                val entries = stored?.obj(SHARED)?.obj(section).orEmpty() + shared[section].orEmpty()
+                JsonObject(if (parsers.isEmpty()) entries else entries.filterKeys { it in named })
             }
         val model =
             buildJsonObject {

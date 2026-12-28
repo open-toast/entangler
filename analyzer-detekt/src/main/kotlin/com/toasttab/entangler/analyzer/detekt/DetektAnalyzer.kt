@@ -39,9 +39,6 @@ import com.toasttab.entangler.analyzer.api.steady
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
-import com.toasttab.entangler.analyzer.detekt.CompilerSettings
-import com.toasttab.entangler.analyzer.detekt.DetektTask
-import com.toasttab.entangler.analyzer.detekt.DetektWiring
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource

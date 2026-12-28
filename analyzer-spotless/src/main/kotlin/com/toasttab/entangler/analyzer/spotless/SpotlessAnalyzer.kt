@@ -31,9 +31,6 @@ import com.toasttab.entangler.analyzer.api.formatting
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
-import com.toasttab.entangler.analyzer.spotless.SpotlessFormat
-import com.toasttab.entangler.analyzer.spotless.SpotlessWiring
-import com.toasttab.entangler.analyzer.spotless.StepState
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import java.nio.file.Path

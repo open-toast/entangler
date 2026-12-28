@@ -300,6 +300,18 @@ class WiringTest {
     }
 
     @Test
+    fun `tasks are uncovered if the worker lacks any analyzer they run`() {
+        val tasks = Synced(
+            build = BUILD.replace(
+                """"bufLint": ["buf"]""",
+                """"bufLint": ["buf"], "sampleCheck": ["sample"], "bothCheck": ["detekt", "sample"]"""
+            )
+        ).wiring.tasks
+
+        assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck", "bufLint")
+    }
+
+    @Test
     fun `typed detekt tasks are not covered when the project's compile classpath is unknown`() {
         val compile = BUILD.lines().single { it.trim().startsWith("\"compile\": {\"models\": [\"app/") }
 

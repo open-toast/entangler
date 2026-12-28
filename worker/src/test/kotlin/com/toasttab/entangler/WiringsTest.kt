@@ -112,6 +112,35 @@ class WiringsTest {
     }
 
     @Test
+    fun `reads a model in an older worker's format only once until it changes`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+        val stored = synced.models().single()
+        val current = stored.readText()
+        val written = stored.toFile().lastModified()
+        stored.writeText(current.replace("\"format\":2", "\"format\":1"))
+        stored.toFile().setLastModified(written)
+        val wirings = synced.wirings()
+        val earlier = wirings.describe(synced.worktree)
+        stored.writeText(current)
+        stored.toFile().setLastModified(written)
+
+        assertThat(earlier.single()).contains("not synced")
+        assertThat(wirings.describe(synced.worktree)).isEqualTo(earlier)
+    }
+
+    @Test
+    fun `sync keeps shared data for sections the worker cannot parse`() {
+        val synced = SyncedRepository()
+        synced.main.resolve("reported/shared/sample").createDirectories().resolve("x.json").writeText("""{"kept": true}""")
+
+        synced.wirings().sync(synced.worktree)
+        synced.wirings().sync(synced.worktree)
+
+        assertThat(synced.models().single().readText()).contains(""""sample":{"x":{"kept":true}}""")
+    }
+
+    @Test
     fun `uses a stale model until the next sync when the sync script or logic changes`() {
         for (part in listOf(Home::syncScript, { home: Home -> home.syncLogic.resolve("sync.jar") })) {
             val synced = SyncedRepository()

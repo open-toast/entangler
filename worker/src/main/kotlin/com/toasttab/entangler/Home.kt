@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 
 internal class Directories(
     val logs: Path,
@@ -49,12 +50,14 @@ internal class Home(
     val tools: Path = distribution.resolve("tools")
     val launcher: Path = root.resolve("bin/entangle")
 
-    fun extensionJars(): List<Path> =
-        jarsIn(extensions)
+    val extensionJars: List<Path> =
+        runCatching { extensions.listDirectoryEntries().filter { JAR_ENDINGS.any(it.name::endsWith) }.sorted() }.getOrDefault(emptyList())
 
     fun syncJars(): List<Path> =
-        jarsIn(syncLogic) + extensionJars()
+        jarsIn(syncLogic) + extensionJars
 }
+
+private val JAR_ENDINGS = listOf(".jar", ".JAR")
 
 private fun jarsIn(directory: Path): List<Path> =
     runCatching { directory.listDirectoryEntries("*.jar").sorted() }.getOrDefault(emptyList())
