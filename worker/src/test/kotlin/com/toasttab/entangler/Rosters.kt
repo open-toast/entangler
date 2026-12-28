@@ -20,13 +20,24 @@ import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.StandIn
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Tooling
+import com.toasttab.entangler.analyzer.buf.BufStandIn
+import com.toasttab.entangler.analyzer.buf.BufTooling
+import com.toasttab.entangler.analyzer.detekt.DetektStandIn
+import com.toasttab.entangler.analyzer.detekt.DetektTooling
 import com.toasttab.entangler.analyzer.lint.LintStandIn
+import com.toasttab.entangler.analyzer.lint.LintTooling
+import com.toasttab.entangler.analyzer.spotless.SpotlessStandIn
+import com.toasttab.entangler.analyzer.spotless.SpotlessTooling
 
 private class Named(
     override val id: String,
+    override val cost: Int,
+    override val standIn: StandIn,
+    override val tooling: Tooling,
+    override val rank: Int = cost,
     override val establishes: Set<Ground> = emptySet(),
     override val restsOn: Set<Ground> = setOf(Ground.SOURCE),
-    override val standIn: StandIn = StandIn.Whole,
 ) : Analyzer {
     override fun plan(target: Target): Plan =
         Plan.NotApplicable
@@ -35,10 +46,10 @@ private class Named(
 internal val builtIn =
     Roster {
         listOf(
-            Named("spotless", establishes = setOf(Ground.SOURCE), restsOn = emptySet()),
-            Named("detekt"),
-            Named("detekt-tr", establishes = setOf(Ground.COMPILES)),
-            Named("lint", restsOn = setOf(Ground.SOURCE, Ground.COMPILES), standIn = LintStandIn),
-            Named("buf"),
+            Named("spotless", 10, SpotlessStandIn, SpotlessTooling, establishes = setOf(Ground.SOURCE), restsOn = emptySet()),
+            Named("buf", 20, BufStandIn, BufTooling, rank = 60),
+            Named("detekt", 30, DetektStandIn(false), DetektTooling),
+            Named("detekt-tr", 40, DetektStandIn(true), DetektTooling, establishes = setOf(Ground.COMPILES)),
+            Named("lint", 50, LintStandIn, LintTooling, restsOn = setOf(Ground.SOURCE, Ground.COMPILES)),
         )
     }

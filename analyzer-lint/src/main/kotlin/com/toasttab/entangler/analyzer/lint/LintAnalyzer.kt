@@ -58,6 +58,7 @@ internal class LintAnalyzer(
     override val cost = COST
     override val restsOn = setOf(Ground.SOURCE, Ground.COMPILES)
     override val standIn = LintStandIn
+    override val tooling = LintTooling
 
     private class Inputs(
         val target: Target,
@@ -420,7 +421,7 @@ internal fun declaredInSources(module: Path, message: String, exists: (Path) -> 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
-private const val XML = ".xml"
+internal const val XML = ".xml"
 private const val UNREPORTED = "the build was synced before a sync reported lint's jars: sync again"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")
@@ -439,6 +440,6 @@ internal const val LINT = "lint"
 private const val COST = 50
 private const val TOOL_HALF = "analyzer-lint-tool.jar"
 
-private val PROJECT_SCRIPTS = listOf("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
+internal val PROJECT_SCRIPTS = listOf("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
 
 private const val CATALOG = "gradle/libs.versions.toml"

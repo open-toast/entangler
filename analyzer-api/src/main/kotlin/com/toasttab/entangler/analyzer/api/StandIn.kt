@@ -26,6 +26,21 @@ interface StandIn {
     val exception: String?
         get() = null
 
+    /**
+     * Returns true if the analyzer reproduces its Gradle tasks' results in [project]. The worker can cover a task only if every
+     * analyzer it runs does.
+     */
+    fun able(project: ProjectWiring): Boolean =
+        true
+
+    /** Returns the inputs the analyzer's Gradle tasks read but the worker's analyzer skips. */
+    fun unread(reported: Reported): Unread =
+        Unread.NOTHING
+
+    /** Returns the files referenced by entries on [line] of the analyzer's baseline. */
+    fun baselined(line: String): List<String> =
+        emptyList()
+
     /** Returns the variants for which [task] in [project] runs the analyzer, or an empty list if the task names none. */
     fun variants(project: ProjectWiring, task: String): List<String> =
         emptyList()

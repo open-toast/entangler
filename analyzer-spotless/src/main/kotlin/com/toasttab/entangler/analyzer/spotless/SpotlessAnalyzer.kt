@@ -73,6 +73,8 @@ internal class SpotlessAnalyzer(
     override val cost = COST
     override val establishes = setOf(Ground.SOURCE)
     override val restsOn = emptySet<Ground>()
+    override val standIn = SpotlessStandIn
+    override val tooling = SpotlessTooling
     private val tools = host.tools.pool(SpotlessSettings::class.java)
 
     override fun plan(target: Target): Plan {

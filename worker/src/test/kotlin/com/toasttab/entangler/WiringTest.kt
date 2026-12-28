@@ -16,17 +16,17 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.ResolvedTool
 import com.toasttab.entangler.analyzer.api.antRegex
 import com.toasttab.entangler.analyzer.buf.buf
+import com.toasttab.entangler.analyzer.detekt.composeDetektVersion
 import com.toasttab.entangler.analyzer.detekt.detekt
+import com.toasttab.entangler.analyzer.lint.lintVersion
+import com.toasttab.entangler.analyzer.lint.runs
 import com.toasttab.entangler.analyzer.spotless.spotless
-import com.toasttab.entangler.workspace.ResolvedTool
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
-import com.toasttab.entangler.workspace.composeDetektVersion
 import com.toasttab.entangler.workspace.isSource
-import com.toasttab.entangler.workspace.lintVersion
-import com.toasttab.entangler.workspace.runs
 import org.junit.jupiter.api.Test
 import java.time.Instant
 

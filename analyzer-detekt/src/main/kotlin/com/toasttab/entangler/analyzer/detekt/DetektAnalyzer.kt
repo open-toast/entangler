@@ -79,6 +79,8 @@ internal class DetektAnalyzer(
     override val id = if (full) DETEKT_TYPED else DETEKT
     override val cost = if (full) TYPED_COST else COST
     override val establishes = if (full) setOf(Ground.COMPILES) else emptySet()
+    override val standIn = DetektStandIn(full)
+    override val tooling = DetektTooling
 
     override fun plan(target: Target): Plan {
         val checkout = target.checkout

@@ -16,7 +16,6 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.Fresh
-import com.toasttab.entangler.analyzer.api.LintWiring
 import org.tomlj.Toml
 import org.tomlj.TomlTable
 import java.nio.file.Files
@@ -25,25 +24,6 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
-
-internal enum class Tool(
-    val key: String,
-    val groups: List<String>
-) {
-    DETEKT("detekt", listOf("dev.detekt")),
-    COMPOSE_DETEKT("compose-detekt", listOf("io.nlopez.compose.rules")),
-
-    ANDROID_LINT("android-lint", listOf("com.android.tools.build", "com.android.application", "com.android.library")),
-}
-
-internal fun composeDetektVersion(coordinate: String): String? =
-    coordinate.removePrefix(COMPOSE_DETEKT_MODULE).takeIf { it != coordinate }
-
-internal fun lintVersion(agp: String): String? =
-    agp.substringBefore('.').toIntOrNull()?.let { "${it + AGP_TO_LINT_MAJOR}.${agp.substringAfter('.')}" }
-
-internal val LintWiring.runs: String?
-    get() = version ?: agp?.let(::lintVersion)
 
 internal class Toolchain(
     fresh: Duration
@@ -107,5 +87,3 @@ internal fun catalogReferences(toml: TomlTable): Map<String, Set<String>> {
 }
 
 private val RICH_VERSION_KEYS = listOf("require", "strictly", "prefer")
-private const val COMPOSE_DETEKT_MODULE = "io.nlopez.compose.rules:detekt:"
-private const val AGP_TO_LINT_MAJOR = 23

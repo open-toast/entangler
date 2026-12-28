@@ -207,8 +207,11 @@ internal class GradleAdvice(
             return emptyList()
         }
         val touched = (changes.files + deleted).mapTo(mutableSetOf()) { it.substringAfterLast('/') }
-        return baselines.filter { readBaselineChanges(root, changes.base, it)?.let(touched::containsAll) == true }
+        return baselines.filter { readBaselineChanges(root, changes.base, it, ::baselined)?.let(touched::containsAll) == true }
     }
+
+    private fun baselined(line: String): List<String> =
+        roster.analyzers.flatMap { it.standIn.baselined(line) }
 
     private fun unchecked(why: String, files: Int): Review =
         Review(why, files, null, 0, emptyList())

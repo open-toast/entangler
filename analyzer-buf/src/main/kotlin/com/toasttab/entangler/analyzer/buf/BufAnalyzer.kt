@@ -71,6 +71,9 @@ internal class BufAnalyzer(
 
     override val id = BUF
     override val cost = COST
+    override val rank = RANK
+    override val standIn = BufStandIn
+    override val tooling = BufTooling
     private val listings = host.fresh<Pair<Path, Boolean>, List<Path>>()
 
     override fun plan(target: Target): Plan {
@@ -249,8 +252,9 @@ internal class BufAnalyzer(
 
 internal const val BUF = "buf"
 private const val COST = 20
+private const val RANK = 60
 
-private val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
+internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 private const val ARCHIVE = "-#format=zip"
 private const val WORKSPACE = "buf.yaml"
 private const val PROTO = "proto"

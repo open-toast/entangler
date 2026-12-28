@@ -19,16 +19,11 @@ import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.Reported
+import com.toasttab.entangler.analyzer.api.ResolvedTool
 import com.toasttab.entangler.analyzer.api.StepState
 import com.toasttab.entangler.analyzer.api.Synced
 import java.time.Instant
-
-internal data class ResolvedTool(
-    val name: String,
-    val version: String?,
-    val jars: List<String>,
-    val unable: String?
-)
 
 internal class Follow(
     val tool: String,
@@ -64,7 +59,9 @@ internal class Wiring(
 
     private val projects by lazy { models.flatMap { it.latest() } }
 
-    val tasks: TaskTable by lazy { TaskTable(projects, models.flatMap { it.states.values }, roster) }
+    private val reported by lazy { Reported(projects, models.flatMap { it.states.values }) }
+
+    val tasks: TaskTable by lazy { TaskTable(reported, roster) }
 
     override fun <T : Any> nearest(relPath: String, pick: (ProjectWiring) -> T?): T? =
         holding(relPath).firstNotNullOfOrNull(pick)
@@ -106,21 +103,11 @@ internal class Wiring(
         models.firstNotNullOfOrNull { current(it, dir) }
 
     fun tools(): List<ResolvedTool> =
-        projects.flatMap { project ->
-            val detekt = project.detekt
-            listOfNotNull(
-                detekt?.let { ResolvedTool(DETEKT, it.version, it.classpath, it.unable) },
-                detekt?.pluginClasspath?.takeIf { it.isNotEmpty() }?.let { ResolvedTool(DETEKT_RULES, null, it, null) },
-                project.lint?.let { ResolvedTool(LINT, it.runs, it.classpath, it.unable) },
-            )
-        }.distinct().sortedWith(compareBy({ it.name }, { it.version.orEmpty() }))
+        projects.flatMap { project -> roster.analyzers.flatMap { it.tooling.tools(project) } }
+            .distinct().sortedWith(compareBy({ it.name }, { it.version.orEmpty() }))
 
     fun artifacts(): Set<String> =
-        (
-            projects.flatMap { it.detekt?.plugins.orEmpty() + it.lint?.checks.orEmpty() } +
-                models.flatMap { it.states.values }.flatMap { it.local }
-            )
-            .filterTo(sortedSetOf()) { it.endsWith(".jar") && !it.startsWith('/') }
+        roster.analyzers.flatMap { it.tooling.artifacts(reported) }.filterTo(sortedSetOf()) { it.endsWith(".jar") && !it.startsWith('/') }
 
     private fun holding(relPath: String): List<ProjectWiring> =
         holders.get(relPath.substringBeforeLast('/', "")) { start ->
@@ -141,18 +128,6 @@ internal class Wiring(
 internal const val NO_SCRIPT = "none"
 internal val BUILD_SCRIPTS = listOf("build.gradle", "build.gradle.kts")
 internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
-
-internal val PROJECT_SCRIPTS = BUILD_SCRIPTS + SETTINGS
-internal const val SPOTLESS = "spotless"
-internal const val DETEKT = "detekt"
-
-internal const val DETEKT_RULES = "detekt rules"
-
-internal const val DETEKT_TYPED = "detekt-tr"
-internal const val LINT = "lint"
-internal const val BUF = "buf"
-
-internal val BUF_SETTINGS = listOf("buf.yaml", "buf.work.yaml", "buf.lock")
 
 private fun sourceSet(relPath: String, dir: String): String? =
     relPath.removePrefix(if (dir.isEmpty()) "" else "$dir/").split('/').takeIf { it.size > 2 && it.first() == "src" }?.get(1)

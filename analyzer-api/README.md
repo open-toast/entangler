@@ -7,7 +7,10 @@ The contract between the worker and the analyzers it hosts, and between the two 
 | Type | Contract |
 |---|---|
 | `AnalyzerProvider` | What a module registers in `META-INF/services`. It is handed the `Host` and returns the module's analyzers |
-| `Analyzer` | An id, a cost, a `Plan` for a `Target`, and optionally formatting, trimming, releasing and a count of what it keeps |
+| `Analyzer` | An id, a cost, a `Plan` for a `Target`, and optionally formatting, trimming, releasing and a count of what it keeps. It also says what its findings rest on, how it stands in for its Gradle tasks and what a build resolves for it |
+| `Ground` | A fact about content that one analyzer's verdict establishes and other analyzers' findings rest on: that it is source, or that it compiles. The worker believes a finding when every analyzer that ran on the content and establishes a ground it rests on says the ground holds |
+| `StandIn` | What an analyzer says of the Gradle tasks that run it: whether it can stand in for them in a project, what they read that it does not, which variants a task asks for, whether a task also judges a project's dependencies, what a deleted file leaves behind, how to read its baseline's entries, and the exception an agent is told |
+| `Tooling` | What a build resolved for an analyzer: its tools and jars, the rule jars built in the repository, and the versions a catalog may pin |
 | `Target` | A checkout, a path relative to it and the content to analyze, which is never read from disk |
 | `Plan` | `NotApplicable`, `Skip` with a counted code and a reason, or `Run` with a fingerprint, the compiler session it keeps and a body |
 | `Verdict` | An `Outcome`, findings, a note, whether the run built its session, and the compiler errors it vouches for |
