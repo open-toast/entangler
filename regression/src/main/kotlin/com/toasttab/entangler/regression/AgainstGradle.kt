@@ -25,8 +25,11 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
         same places as the task that runs that analyzer, and when the scratch file's three problems are among them. Another
         scratch file passes a property of its own where lint forbids it, which lint tells from what the reference resolves to, and
         both must report it. A third declares a fragment that lint forbids behind a base class of the same file, which both must
-        report, and calls a newer platform method behind a version check declared in another file, which neither may. The build's lint also checks test sources, so the same holds for lint on a scratch file among the
-        module's tests. Lint checks
+        report, and calls a newer platform method behind a version check declared in another file, which neither may. A fourth
+        fills a string resource with too few values and gives a library a number it has no name for, which lint tells from the
+        module's resources and the library's annotations, and both must report the two. The build's lint also checks test
+        sources, so the same holds for lint on a scratch file among the module's tests, and on one among its test fixtures, which
+        calls what lint allows only test sources to call. Lint checks
         resources too, so it also holds for lint on every XML resource of the module's main sources, which are four scratch
         layouts: one with three problems, the same layout for a wide screen with none, one for a wide screen alone, which is
         a problem, and one that names a view of the first layout and a view no layout has. Then holds when the worker's format command leaves an unformatted scratch file as the module's Spotless task
@@ -48,8 +51,8 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
             withTodo(
                 telling = false,
                 scratch =
-                MAIN_SCRATCH +
-                    listOf(TEST_RELATIVE, Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE, Scratch.MANIFEST_RELATIVE) +
+                MAIN_SCRATCH + TEST_SCRATCH +
+                    listOf(Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE, Scratch.MANIFEST_RELATIVE) +
                     Scratch.LAYOUTS.keys
             ) { prepared ->
                 val worktree = prepared.worktree
@@ -59,6 +62,8 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
                 worktree.resolve(Scratch.RELATIVE).writeText(Scratch.TYPED_PROBLEMS)
                 worktree.resolve(Scratch.REFERENCE_RELATIVE).writeText(Scratch.REFERENCE)
                 worktree.resolve(Scratch.SIBLINGS_RELATIVE).writeText(Scratch.SIBLINGS)
+                worktree.resolve(Scratch.GIVEN_RELATIVE).writeText(Scratch.GIVEN)
+                worktree.resolve(Scratch.FIXTURE_RELATIVE).also { it.parent.createDirectories() }.writeText(Scratch.FIXTURE)
                 testPath.parent.createDirectories()
                 testPath.writeText(Scratch.PROBLEMS.replace(Scratch.NAME, TEST_NAME))
                 Scratch.LAYOUTS.forEach { (layout, content) ->
@@ -68,6 +73,8 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
                 testPath.deleteExisting()
                 worktree.resolve(Scratch.REFERENCE_RELATIVE).deleteExisting()
                 worktree.resolve(Scratch.SIBLINGS_RELATIVE).deleteExisting()
+                worktree.resolve(Scratch.GIVEN_RELATIVE).deleteExisting()
+                worktree.resolve(Scratch.FIXTURE_RELATIVE).deleteExisting()
                 Scratch.LAYOUTS.keys.forEach { worktree.resolve(it).deleteExisting() }
                 comparison.format()
                 worktree.resolve(Scratch.RELATIVE).deleteExisting()
@@ -107,7 +114,7 @@ internal class GradleComparison(
             }
         }
         val script = module.resolve(BUILD_SCRIPT)
-        val files = sources + listOf(worktree.resolve(TEST_RELATIVE), script) + resources
+        val files = sources + listOf(worktree.resolve(TEST_RELATIVE), worktree.resolve(Scratch.FIXTURE_RELATIVE), script) + resources
         val said = checked(launcher(listOf("check") + files.map { it.toString() }))
         for ((analyzer, byFile) in reports) {
             val task = TASKS.getValue(analyzer).name
@@ -141,6 +148,15 @@ internal class GradleComparison(
         checks.expect(referring.all { it }, "and both report ${Scratch.REFERENCE_RULE} in $OWN_PROPERTY", referring)
         val extending = both(reports, said, "lint", Scratch.SIBLINGS_RELATIVE, Scratch.SIBLINGS_RULE)
         checks.expect(extending.all { it }, "and both report ${Scratch.SIBLINGS_RULE} in $OWN_BASE", extending)
+        for (rule in Scratch.GIVEN_RULES) {
+            val given = both(reports, said, "lint", Scratch.GIVEN_RELATIVE, rule)
+            checks.expect(given.all { it }, "and both report $rule in $GIVEN_BESIDE", given)
+        }
+        reports["lint"]?.let { byFile ->
+            val unlike = differing(listOf(worktree.resolve(Scratch.FIXTURE_RELATIVE)), said, "lint", byFile)
+            val fixtures = "lint reports what Gradle's ${TASKS.getValue("lint").name} does in the scratch file among the test fixtures"
+            checks.expect(unlike.isEmpty(), fixtures, unlike.joinToString("\n"))
+        }
     }
 
     private fun differing(
@@ -294,7 +310,9 @@ private const val TEST_NAME = Scratch.NAME + "Test"
 private val TEST_RELATIVE = Scratch.RELATIVE.replace("/src/main/", "/src/test/").replace(Scratch.NAME, TEST_NAME)
 private const val OWN_PROPERTY = "the scratch file that refers to its own property"
 private const val OWN_BASE = "the scratch file that extends a class of its own"
-private val MAIN_SCRATCH = listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, Scratch.SIBLINGS_RELATIVE)
+private const val GIVEN_BESIDE = "the scratch file that uses the module's resources and a library's annotations"
+private val MAIN_SCRATCH = listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, Scratch.SIBLINGS_RELATIVE, Scratch.GIVEN_RELATIVE)
+private val TEST_SCRATCH = listOf(TEST_RELATIVE, Scratch.FIXTURE_RELATIVE)
 private const val GRADLE_OUTPUT_KEPT = 4000
 
 private val TOLD = Regex("""(?m)^\s+(\d+):(\d+) \S+: does not compile for ${Scratch.VARIANT_TOLD}: (.*)$""")

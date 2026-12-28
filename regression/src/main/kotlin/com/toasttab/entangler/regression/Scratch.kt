@@ -145,6 +145,26 @@ internal object Scratch {
             "    /** The current time where the platform can tell it. */\n" +
             "    fun now(): Long = if (modern()) java.time.Instant.now().toEpochMilli() + count else 0\n}\n"
     const val SIBLINGS_RULE = "ValidFragment"
+    const val GIVEN_NAME = NAME + "Given"
+    const val GIVEN_RELATIVE = "$SOURCE_DIRECTORY/$GIVEN_NAME.kt"
+
+    const val GIVEN =
+        "package $PACKAGE\n\nimport android.content.Context\nimport android.view.LayoutInflater\nimport android.view.View\n" +
+            "import androidx.exifinterface.media.ExifInterface\nimport java.io.InputStream\n\n" +
+            "/** Uses what lint reads beside the file. */\nclass $GIVEN_NAME {\n" +
+            "    /** How many tasks are left, as [context] words it. */\n" +
+            "    fun left(context: Context): String = context.getString(R.string.tasks_left, 1)\n\n" +
+            "    /** The details of the picture in [stream]. */\n" +
+            "    fun details(stream: InputStream): ExifInterface = ExifInterface(stream, 5)\n\n" +
+            "    /** A row of the platform's for [context]. */\n" +
+            "    fun row(context: Context): View = LayoutInflater.from(context).inflate(android.R.layout.simple_list_item_1, null)\n}\n"
+    val GIVEN_RULES = listOf("StringFormatMatches", "WrongConstant")
+    const val FIXTURE_NAME = NAME + "Fixture"
+    const val FIXTURE_RELATIVE = "app/src/testFixtures/kotlin/com/example/todo/$FIXTURE_NAME.kt"
+
+    const val FIXTURE =
+        "package $PACKAGE\n\n/** Starts a test from no reminders. */\nclass $FIXTURE_NAME {\n" +
+            "    /** Forgets what [reminders] counted. */\n    fun fresh(reminders: Reminders) = reminders.reset()\n}\n"
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")
