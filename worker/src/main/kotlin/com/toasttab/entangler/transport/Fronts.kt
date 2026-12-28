@@ -138,7 +138,9 @@ internal class Fronts(
             }
             return
         }
-        val line = readLine(input)
+        val request = readLine(input)
+        val ended = request.startsWith(ASK)
+        val line = request.removePrefix(ASK)
         val words = line.split(' ').filter { it.isNotEmpty() }
         val reply =
             when (words.firstOrNull()) {
@@ -147,7 +149,7 @@ internal class Fronts(
                 "CHECK" -> checkContent(line, input)
                 else -> ""
             }
-        output.write(reply.toByteArray())
+        output.write((if (ended) reply + END else reply).toByteArray())
         output.flush()
     }
 
@@ -251,6 +253,10 @@ internal class Fronts(
         }
     }
 }
+
+internal const val ASK = "ASK "
+
+internal const val END = "\u001E\n"
 
 internal const val MCP_TOOL = "static_analysis"
 

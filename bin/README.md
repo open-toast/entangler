@@ -2,7 +2,9 @@
 
 `bin/entangle <command>` talks to the worker over its Unix socket. Commands that need the worker start it if necessary. File and directory arguments can be relative and contain spaces; tabs and line breaks are refused.
 
-Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply.
+A command whose worker goes away before it has answered prints nothing on standard output, says so in one line on standard error and exits with 1. An unfinished answer is not printed.
+
+Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0.
 
 | Command | What it does |
 |---|---|

@@ -59,8 +59,27 @@ tab=$(printf '\t')
 newline='
 '
 
+# The worker ends its answer to a request that starts with ASK with a line that holds this byte alone, which tells a whole
+# answer, even an empty one, from a connection the worker closed before it had answered.
+end=$(printf '\036')
+
 send() {
     nc -U "$socket" 2>/dev/null
+}
+
+# Sends a request and leaves the worker's answer in answer. Returns 2 when the worker cannot be reached and 1 when the
+# connection closed before the answer was whole.
+whole() {
+    answer=$(printf 'ASK %s' "$1" | send) || return 2
+    case "$answer" in
+        *"$end") answer=${answer%"$end"} ;;
+        *) return 1 ;;
+    esac
+}
+
+unanswered() {
+    directories
+    echo "entangler: the worker went away before it answered; see $logs/worker.log" >&2
 }
 
 running() {
@@ -160,8 +179,24 @@ start_worker() {
     return 1
 }
 
+# Prints the worker's answer to a command, starting a worker when none is running. An answer that is not whole is not printed.
 ask() {
-    printf '%s\n' "$1" | send || { start_worker && printf '%s\n' "$1" | send; }
+    whole "$1$newline"
+    case $? in
+        0) ;;
+        2)
+            start_worker || return 1
+            whole "$1$newline" || {
+                unanswered
+                return 1
+            }
+            ;;
+        *)
+            unanswered
+            return 1
+            ;;
+    esac
+    printf '%s' "$answer"
 }
 
 # Whether the worker's process has ended, within so many tenths of a second.
@@ -183,11 +218,10 @@ stop_worker() {
 
 case "${1:-}" in
     hook)
-        payload=$(cat)
-        reply=$(printf 'HOOK %s\n%s' "${2:-}" "$payload" | send) ||
-            { start_worker >/dev/null 2>&1 && reply=$(printf 'HOOK %s\n%s' "${2:-}" "$payload" | send); }
-        [ -n "$reply" ] || reply='{}'
-        printf '%s\n' "$reply"
+        request="HOOK ${2:-}$newline$(cat)"
+        whole "$request" || { [ $? -eq 2 ] && start_worker >/dev/null 2>&1 && whole "$request"; } || answer=
+        [ -n "$answer" ] || answer='{}'
+        printf '%s\n' "$answer"
         ;;
     start)
         running || start_worker
