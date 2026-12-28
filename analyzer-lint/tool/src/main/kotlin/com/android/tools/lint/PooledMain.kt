@@ -4,7 +4,6 @@ import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.resources.ResourceRepository
 import com.android.resources.ResourceType
 import com.android.tools.lint.checks.DesugaredMethodLookup
-import com.android.tools.lint.checks.LayoutInflationDetector
 import com.android.tools.lint.client.api.LintDriver
 import com.android.tools.lint.client.api.LintListener
 import com.android.tools.lint.client.api.LintRequest
@@ -25,6 +24,7 @@ import com.toasttab.entangler.analyzer.lint.tool.InMemoryClasses
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryResolution
 import com.toasttab.entangler.analyzer.lint.tool.Seat
 import com.toasttab.entangler.analyzer.lint.tool.Surroundings
+import com.toasttab.entangler.analyzer.lint.tool.Unanswered
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.kotlinFile
@@ -37,9 +37,10 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
 import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.uast.UCallExpression
+import org.jetbrains.uast.UElement
 import org.jetbrains.uast.UFile
 import org.jetbrains.uast.UastFacade
+import org.jetbrains.uast.visitor.AbstractUastVisitor
 import org.w3c.dom.Document
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -113,6 +114,7 @@ class PooledMain(
     private var pin: Any? = null
     private var loaded: KtFile? = null
     private var classes: InMemoryClasses? = null
+    private val unanswered = Unanswered()
 
     override fun run(args: Array<String>): Int {
         try {
@@ -238,27 +240,31 @@ class PooledMain(
             if (!kotlin || scope == ResourceRepositoryScope.ANDROID) {
                 return super.getResources(project, scope)
             }
-            return seat.resources?.takeIf { it.first == surroundings.resourcesStamp }?.second
-                ?: LintResourceRepository.createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
-                    .also { seat.resources = surroundings.resourcesStamp to it }
+            val kept =
+                seat.resources?.takeIf { it.first == surroundings.resourcesStamp }?.second
+                    ?: LintResourceRepository.createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
+                        .also { seat.resources = surroundings.resourcesStamp to it }
+            return unanswered.noting(kept)
         }
 
-        /**
-         * When lint runs on a Kotlin file alone, the inflation check reports every layout it can't find. In a build it reports
-         * only layouts it has read.
-         */
         override fun report(context: Context, incident: Incident, format: TextFormat) {
-            if (kotlin && incident.issue == LayoutInflationDetector.ISSUE && !declared(context.project, incident)) {
+            if (unanswered.explains(incident.issue) { named(incident) }) {
                 return
             }
             super.report(context, incident, format)
         }
 
-        private fun declared(project: Project, incident: Incident): Boolean {
-            val inflated = (incident.scope as? UCallExpression)?.valueArguments?.firstOrNull()
-            val layout = inflated?.let { ResourceReference.get(it) }?.name ?: return true
-            val resources = getResources(project, ResourceRepositoryScope.LOCAL_DEPENDENCIES)
-            return resources.hasResources(ResourceNamespace.TODO(), ResourceType.LAYOUT, layout)
+        private fun named(incident: Incident): Set<Pair<ResourceType, String>> {
+            val named = mutableSetOf<Pair<ResourceType, String>>()
+            (incident.scope as? UElement)?.accept(
+                object : AbstractUastVisitor() {
+                    override fun visitElement(node: UElement): Boolean {
+                        ResourceReference.get(node)?.let { named += it.type to it.name }
+                        return false
+                    }
+                }
+            )
+            return named
         }
 
         override fun disposeProjects(knownProjects: Collection<Project>) {
