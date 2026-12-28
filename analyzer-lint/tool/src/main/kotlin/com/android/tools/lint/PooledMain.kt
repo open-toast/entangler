@@ -11,6 +11,7 @@ import com.android.tools.lint.client.api.ResourceReference
 import com.android.tools.lint.client.api.ResourceRepositoryScope
 import com.android.tools.lint.client.api.UastParser
 import com.android.tools.lint.detector.api.Context
+import com.android.tools.lint.detector.api.INSTRUMENTATION_TEST_FOLDERS
 import com.android.tools.lint.detector.api.Incident
 import com.android.tools.lint.detector.api.Issue
 import com.android.tools.lint.detector.api.JavaContext
@@ -18,7 +19,9 @@ import com.android.tools.lint.detector.api.PartialResult
 import com.android.tools.lint.detector.api.Project
 import com.android.tools.lint.detector.api.Scope
 import com.android.tools.lint.detector.api.SourceSetType
+import com.android.tools.lint.detector.api.TEST_FIXTURES_FOLDERS
 import com.android.tools.lint.detector.api.TextFormat
+import com.android.tools.lint.detector.api.UNIT_TEST_FOLDERS
 import com.toasttab.entangler.analyzer.lint.tool.DirectoryReaders
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryClasses
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryResolution
@@ -217,6 +220,13 @@ class PooledMain(
             pooled = true
             if (kotlin && sourceSet != null && surroundings.backported.isNotEmpty()) {
                 projects.forEach { it.putClientProperty(sourceSet, backported()) }
+            }
+            if (kotlin) {
+                projects.forEach {
+                    it.putClientProperty(UNIT_TEST_FOLDERS, surroundings.unitTests)
+                    it.putClientProperty(INSTRUMENTATION_TEST_FOLDERS, surroundings.instrumentedTests)
+                    it.putClientProperty(TEST_FIXTURES_FOLDERS, surroundings.testFixtures)
+                }
             }
         }
 

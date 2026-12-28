@@ -1,0 +1,110 @@
+package com.android.tools.lint.detector.api
+
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import java.lang.invoke.MethodHandles
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * A wrapper for lint's [Project] getters that lets clients supply unit test, instrumented test and test fixture directories
+ * through [UNIT_TEST_FOLDERS], [INSTRUMENTATION_TEST_FOLDERS] and [TEST_FIXTURES_FOLDERS], respectively. Each getter falls
+ * back to lint's result if its property is unset. Lint returns empty lists unless the project comes from a Gradle lint
+ * model. Projects loaded from descriptors can't be subclassed and have no way to set these directories.
+ *
+ * Install the wrapper before anything in the class loader uses [Project]. It defines a modified copy of lint's class with
+ * the getters wrapped and must be in the same package as [Project] to define it.
+ */
+object AnsweredFolders {
+    private val installed = AtomicBoolean()
+
+    /** Defines [Project] once per class loader. If the lint version is unsupported, reports it and leaves lint's getters unchanged. */
+    fun install() {
+        if (!installed.compareAndSet(false, true)) {
+            return
+        }
+        try {
+            val stock = checkNotNull(javaClass.classLoader.getResourceAsStream("$PROJECT.class")) { "no $PROJECT.class" }
+            MethodHandles.lookup().defineClass(checkNotNull(answering(stock.use { it.readBytes() })) { "$PROJECT has other getters" })
+        } catch (failure: LinkageError) {
+            report(failure)
+        } catch (failure: Exception) {
+            report(failure)
+        }
+    }
+
+    internal fun answering(stock: ByteArray): ByteArray? {
+        val reader = ClassReader(stock)
+        val writer = ClassWriter(reader, 0)
+        var wrapped = 0
+        val wrapping =
+            object : ClassVisitor(Opcodes.ASM9, writer) {
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<String>?,
+                ): MethodVisitor? {
+                    val key = KEYS[name]
+                    if (key == null || descriptor != GETTER || access and Opcodes.ACC_STATIC != 0) {
+                        return super.visitMethod(access, name, descriptor, signature, exceptions)
+                    }
+                    wrapped++
+                    answer(super.visitMethod(access, name, descriptor, signature, exceptions), reader.className, name, key)
+                    return super.visitMethod(Opcodes.ACC_PRIVATE or Opcodes.ACC_SYNTHETIC, name + STOCK, descriptor, signature, exceptions)
+                }
+            }
+        reader.accept(wrapping, 0)
+        return writer.toByteArray().takeIf { wrapped == KEYS.size }
+    }
+
+    private fun answer(method: MethodVisitor, owner: String, name: String, key: String) {
+        val stock = Label()
+        method.visitCode()
+        method.visitVarInsn(Opcodes.ALOAD, 0)
+        method.visitLdcInsn(key)
+        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, "getClientProperty", "(Ljava/lang/Object;)Ljava/lang/Object;", false)
+        method.visitVarInsn(Opcodes.ASTORE, 1)
+        method.visitVarInsn(Opcodes.ALOAD, 1)
+        method.visitTypeInsn(Opcodes.INSTANCEOF, LIST)
+        method.visitJumpInsn(Opcodes.IFEQ, stock)
+        method.visitVarInsn(Opcodes.ALOAD, 1)
+        method.visitTypeInsn(Opcodes.CHECKCAST, LIST)
+        method.visitInsn(Opcodes.ARETURN)
+        method.visitLabel(stock)
+        method.visitFrame(Opcodes.F_APPEND, 1, arrayOf("java/lang/Object"), 0, null)
+        method.visitVarInsn(Opcodes.ALOAD, 0)
+        method.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name + STOCK, GETTER, false)
+        method.visitInsn(Opcodes.ARETURN)
+        method.visitMaxs(2, 2)
+        method.visitEnd()
+    }
+
+    private fun report(failure: Throwable) {
+        System.err.println("entangler: lint's projects name no test or test-fixture source folders: $failure")
+    }
+}
+
+/** Client property key for the list of files that [Project] returns from `getUnitTestSourceFolders`. */
+const val UNIT_TEST_FOLDERS = "entangler.unitTestSourceFolders"
+
+/** Client property key for the list of files that [Project] returns from `getInstrumentationTestSourceFolders`. */
+const val INSTRUMENTATION_TEST_FOLDERS = "entangler.instrumentationTestSourceFolders"
+
+/** Client property key for the list of files that [Project] returns from `getTestFixturesSourceFolders`. */
+const val TEST_FIXTURES_FOLDERS = "entangler.testFixturesSourceFolders"
+
+private const val PROJECT = "com/android/tools/lint/detector/api/Project"
+private const val LIST = "java/util/List"
+private const val GETTER = "()Ljava/util/List;"
+private const val STOCK = "\$stock"
+private val KEYS =
+    mapOf(
+        "getUnitTestSourceFolders" to UNIT_TEST_FOLDERS,
+        "getInstrumentationTestSourceFolders" to INSTRUMENTATION_TEST_FOLDERS,
+        "getTestFixturesSourceFolders" to TEST_FIXTURES_FOLDERS,
+    )

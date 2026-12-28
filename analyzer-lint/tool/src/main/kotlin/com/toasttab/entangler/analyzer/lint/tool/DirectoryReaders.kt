@@ -60,7 +60,17 @@ internal object DirectoryReaders {
 }
 
 private const val PROJECT = "com/android/tools/lint/detector/api/Project"
-private val DIRECTORIES = setOf("getDir", "getReferenceDir", "getJavaSourceFolders", "getTestSourceFolders", "getGeneratedSourceFolders")
+private val DIRECTORIES =
+    setOf(
+        "getDir",
+        "getReferenceDir",
+        "getJavaSourceFolders",
+        "getTestSourceFolders",
+        "getUnitTestSourceFolders",
+        "getInstrumentationTestSourceFolders",
+        "getTestFixturesSourceFolders",
+        "getGeneratedSourceFolders",
+    )
 private val LISTING =
     mapOf(
         "java/io/File" to setOf("list", "listFiles"),

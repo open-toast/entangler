@@ -13,6 +13,7 @@ import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
@@ -23,6 +24,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
+import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.settings.LintSource
 import java.nio.file.Path
@@ -53,6 +55,7 @@ internal class LintAnalyzer(
         val manifest: LintManifest?,
         val named: List<LintSource>,
         val resources: String,
+        val folders: TestFolders,
     )
 
     private enum class Kind {
@@ -113,6 +116,7 @@ internal class LintAnalyzer(
                 val manifest = lintManifest(checkout.root, classpath, disk, mergedFrom)
                 val named = if (kind == Kind.KOTLIN) named(target, classpath) else emptyList()
                 val resources = if (kind == Kind.KOTLIN) held(classpath.facts.resources) else ""
+                val folders = if (kind == Kind.KOTLIN) existing(classpath.facts.tests, disk::exists) else TestFolders.NONE
                 val inputs =
                     Inputs(
                         target,
@@ -128,11 +132,25 @@ internal class LintAnalyzer(
                         manifest,
                         named,
                         resources,
+                        folders,
                     )
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { checkout.root.resolve(it) } + manifest?.reads.orEmpty()
                 val read = sha256(named.joinToString("|") { "${it.path}:${sha256(it.content)}" })
-                val parts = listOf(toolStamp, disk.identity(settings), manifest?.unsure.orEmpty(), environment(inputs), read, resources)
+                val answered =
+                    listOf(folders.unit, folders.instrumented, folders.fixtures).joinToString("#") { directories ->
+                        directories.joinToString("|") { checkout.root.relativize(it).toString() }
+                    }
+                val parts =
+                    listOf(
+                        toolStamp,
+                        disk.identity(settings),
+                        manifest?.unsure.orEmpty(),
+                        environment(inputs),
+                        read,
+                        resources,
+                        answered,
+                    )
                 inputs to parts.joinToString("#")
             }
         val first = runs.first().first
@@ -284,6 +302,7 @@ internal class LintAnalyzer(
                     resources = if (inputs.kind == Kind.KOTLIN) classpath.facts.resources.map { it.toString() } else emptyList(),
                     resourcesStamp = inputs.resources,
                     backported = classpath.facts.backported.map { it.toString() },
+                    folders = lintFolders(inputs.folders, root, shadow.root, shadow.file),
                 )
             val request =
                 ToolRequest(
@@ -341,6 +360,18 @@ internal class LintAnalyzer(
 
     private fun escape(text: String): String =
         text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
+}
+
+internal fun existing(folders: TestFolders, exists: (Path) -> Boolean): TestFolders =
+    TestFolders(folders.unit.filter(exists), folders.instrumented.filter(exists), folders.fixtures.filter(exists))
+
+internal fun lintFolders(folders: TestFolders, checkout: Path, tree: Path, file: Path): LintFolders {
+    fun answered(directories: List<Path>): List<String> =
+        directories.flatMap { directory ->
+            val kept = tree.resolve(checkout.relativize(directory))
+            listOfNotNull(directory, kept.takeIf(file::startsWith))
+        }.map { it.toString() }
+    return LintFolders(answered(folders.unit), answered(folders.instrumented), answered(folders.fixtures))
 }
 
 internal fun resourceRoots(relPath: String): List<String> {

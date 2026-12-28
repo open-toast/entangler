@@ -6,6 +6,7 @@ import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.lint.LintManifest
 import com.toasttab.entangler.analyzer.lint.lintManifest
 import com.toasttab.entangler.analyzer.lint.withFacts
@@ -75,7 +76,7 @@ private class Manifests(
                 checks = emptyList(),
                 variant = "debug",
                 library = library,
-                facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList()),
+                facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE),
             )
         return lintManifest(root, classpath, disk, seen)
     }

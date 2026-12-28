@@ -4,6 +4,7 @@ import com.android.ide.common.resources.ResourceRepository
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
 import com.android.tools.lint.checks.DesugaredMethodLookup
+import com.android.tools.lint.detector.api.AnsweredFolders
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
@@ -32,6 +33,7 @@ class LintTool :
     private val seats = Places(InstantSource.system(), Seat::dispose)
 
     init {
+        AnsweredFolders.install()
         EventThread.retire()
     }
 
@@ -69,7 +71,10 @@ class LintTool :
                             settings.sourceSet,
                             settings.resources.map(::File),
                             settings.resourcesStamp,
-                            settings.backported.map(::File)
+                            settings.backported.map(::File),
+                            settings.folders.unitTests.map(::File),
+                            settings.folders.instrumentedTests.map(::File),
+                            settings.folders.testFixtures.map(::File),
                         ),
                     )
                 val exit = main.run(settings.args.toTypedArray())
@@ -141,16 +146,22 @@ class Seat internal constructor(
 }
 
 /**
- * Lint inputs the build supplies for a Kotlin file in addition to its classpath.
+ * Inputs the build's lint task supplies alongside a Kotlin file's classpath.
  *
- * @property sourceSet lint's name for the source set, or an empty string if there's no Kotlin file
- * @property resources directories where lint looks for the module's resources
+ * @property sourceSet lint's name for the file's source type, or an empty string if there's no Kotlin file
+ * @property resources directories lint searches for the module's resources
  * @property resourcesStamp identifier for the contents of [resources]
  * @property backported files listing what the build desugars when core library desugaring is enabled
+ * @property unitTests unit test source directories reported by lint's project
+ * @property instrumentedTests instrumented test source directories reported by lint's project
+ * @property testFixtures test fixture source directories reported by lint's project
  */
 class Surroundings(
     val sourceSet: String,
     val resources: List<File>,
     val resourcesStamp: String,
     val backported: List<File>,
+    val unitTests: List<File>,
+    val instrumentedTests: List<File>,
+    val testFixtures: List<File>,
 )

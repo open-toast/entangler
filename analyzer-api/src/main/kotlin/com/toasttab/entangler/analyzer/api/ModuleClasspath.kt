@@ -35,13 +35,43 @@ enum class SourceKind {
         get() = this == UNIT_TESTS || this == INSTRUMENTATION_TESTS || this == UNKNOWN_TEST
 }
 
+/**
+ * Source set information the Gradle lint task supplies alongside the classpath, using the lint model's terminology.
+ *
+ * @property kind lint's source type for this source set
+ * @property resources the module's resource directories, which lint searches only for main sources
+ * @property annotations annotation archives for Android libraries on the classpath
+ * @property desugaring the build's desugaring settings in lint's project format, or null for lint's defaults
+ * @property backported files listing what the build desugars when core library desugaring is enabled
+ * @property tests the module's test and test fixture source directories
+ */
 class SourceFacts(
     val kind: SourceKind,
     val resources: List<Path>,
     val annotations: List<Path>,
     val desugaring: String?,
     val backported: List<Path>,
+    val tests: TestFolders,
 )
+
+/**
+ * Test and test fixture source directories listed in the module's lint model, including directories that don't
+ * exist.
+ *
+ * @property unit unit test source directories
+ * @property instrumented instrumented test source directories
+ * @property fixtures test fixture source directories
+ */
+class TestFolders(
+    val unit: List<Path>,
+    val instrumented: List<Path>,
+    val fixtures: List<Path>,
+) {
+    companion object {
+        /** An empty set of unit test, instrumented test and test fixture directories. */
+        val NONE = TestFolders(emptyList(), emptyList(), emptyList())
+    }
+}
 
 data class ModuleClasspath(
     val module: String,

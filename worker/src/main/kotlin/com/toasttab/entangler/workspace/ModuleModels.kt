@@ -12,6 +12,7 @@ import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.monotonic
@@ -384,6 +385,13 @@ internal class ModuleModels(
         if (last?.stamp == stamp) {
             return last
         }
+        val directory = worktree.root.resolve(module)
+        val folders =
+            TestFolders(
+                (place.coverage.unit + listOfNotNull(beyond?.directory)).map(directory::resolve),
+                place.coverage.instrumented.map(directory::resolve),
+                place.coverage.fixtures.map(directory::resolve),
+            )
         val entries = newer.toMutableSet()
         model.libraries.zip(offered).forEach { (library, offer) ->
             entries += (library as? Jars)?.paths ?: offer!!.entries
@@ -408,7 +416,7 @@ internal class ModuleModels(
             checks,
             place.coverage.variant,
             model.library,
-            SourceFacts(kind, resources, model.annotations, model.desugaring, model.backported),
+            SourceFacts(kind, resources, model.annotations, model.desugaring, model.backported, folders),
         )
     }
 

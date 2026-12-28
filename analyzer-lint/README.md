@@ -55,13 +55,14 @@ When it is not sure, lint is not told that it was given a manifest, so the check
 
 An issue whose check asked for partial results, which is how a check gathers what it finds across the modules of an application, is placed at no line.
 
-The supplied content is served from memory in a module of its own, together with the other Kotlin files of its module that the request supplies. Three parts make lint treat those files as it treats source on disk:
+The supplied content is served from memory in a module of its own, together with the other Kotlin files of its module that the request supplies. Four parts make lint treat those files as it treats source on disk:
 
 | Part | What it does |
 |---|---|
 | `InMemoryResolution` | Resolves a reference to what Java sees of a declaration in those files |
 | `InMemoryClasses` | Answers for the classes those files declare when a class is looked up by qualified name, ahead of the project's source roots and classpath |
 | `DirectoryReaders` | Names the checks to leave out because they list the module's files |
+| `AnsweredFolders` | Has lint's project name the module's test and test-fixture source folders |
 
 The project's manifest is the one the planning half decided a build would merge, and lint reads it as the merged manifest. When the request says it may be out of date, `MANIFEST` is taken out of the scope.
 
@@ -72,8 +73,11 @@ For a Kotlin file the settings also carry what the build's lint task gives lint 
 | `sourceSet` | Sets the file's `SourceSetType` and whether it is a test source. Test fixtures are listed as main sources so that every check runs, and marked as test sources |
 | `resources`, `resourcesStamp` | Resource directories read into one repository per environment, kept until the stamp changes. It answers every project scope; the framework's resources stay lint's own |
 | `backported` | The build's lists of desugared methods, read once per environment and attached to the project for the file's source set |
+| `folders` | The unit-test, instrumented-test and test-fixture source directories the file's lint model lists that exist. Lint's project answers with them, as a lint task's does |
 
 The repository records each resource lookup by a check that returns no items. An incident is dropped when its issue is one whose check reads resource files when a run has them, that check asked in vain for a resource, and the code the incident is about names that resource. A build's lint task hands such a check the module's resource files, and the check concludes nothing there about a resource whose file it was not handed.
+
+Lint's `Project` answers for those three kinds of folders with an empty list unless it was built from a Gradle lint model, and a project read from a descriptor cannot be told them. `AnsweredFolders` defines `Project` from lint's own class with the three getters wrapped, before anything in the class loader uses it: a getter returns the list `PooledMain` put on the project, else lint's own answer. Each directory is given where it is in the checkout, and the one the file is in also where the kept tree holds it, which is the path lint and the file's syntax tree name the file by. A lint version whose `Project` lacks a getter is reported once in `worker.out` and keeps lint's answers.
 
 `InMemoryResolution` stands in for Kotlin UAST's resolution service. UAST resolves a reference to what Java sees of a declaration only when the declaration is in a source module, and the supplied content is in a module of its own. Without it a reference to a property, parameter, local variable or local function of the file under analysis resolves to Kotlin syntax, which checks that follow references do not read.
 

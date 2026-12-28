@@ -2,9 +2,12 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.configurations
 import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.declaredInSources
+import com.toasttab.entangler.analyzer.lint.existing
+import com.toasttab.entangler.analyzer.lint.lintFolders
 import com.toasttab.entangler.analyzer.lint.resourcesBeside
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -106,5 +109,19 @@ class LintAnalyzerTest {
         assertThat(declaredInSources(module, MISSING.format("com.other.Dial"), Files::exists)).isFalse()
         assertThat(declaredInSources(module, "names no class", Files::exists)).isFalse()
         assertThat(declaredInSources(root.resolve("absent"), MISSING.format("com.example.Dial"), Files::exists)).isFalse()
+    }
+
+    @Test
+    fun `lint gets existing test and fixture folders and the file's folder in lint's working tree`() {
+        val tree = root.resolve("tree")
+        val unit = listOf("app/src/test/java", "app/src/test/kotlin").map(root::resolve)
+        val folders = TestFolders(unit, listOf(root.resolve("app/src/androidTest/kotlin")), listOf(root.resolve("app/src/testFixtures/kotlin")))
+        listOf(unit[1], folders.fixtures[0]).forEach { it.createDirectories() }
+
+        val told = lintFolders(existing(folders, Files::exists), root, tree, tree.resolve("app/src/test/kotlin/com/example/ATest.kt"))
+
+        assertThat(told.unitTests).containsExactly("$root/app/src/test/kotlin", "$tree/app/src/test/kotlin").inOrder()
+        assertThat(told.instrumentedTests).isEmpty()
+        assertThat(told.testFixtures).containsExactly("$root/app/src/testFixtures/kotlin")
     }
 }
