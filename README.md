@@ -37,7 +37,7 @@ If an update changes the hooks, Codex asks you to trust them again.
 
 ## Entangler in action
 
-These excerpts are from a Claude Code session in this repository that was splitting the harness code out of the worker. Each shows what a hook told the agent and what the agent did next.
+These excerpts are from an agent session in this repository that was splitting the harness code out of the worker. Each shows what a hook told the agent and what the agent did next.
 
 The agent gives a file a different name from its one class and renames it seven seconds later:
 
@@ -79,11 +79,11 @@ This repository's static analysis reports problems your changes introduced. Fix 
 - Baseline findings are subtracted where analysis is reliable; [multi-file and compiler limits](worker/README.md#findings) affect attribution.
 - A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also gets what the analyzers found in the files the branch changes.
 - If findings remain when the agent stops, the stop hook keeps the agent from finishing once, and tells it how many files have findings and the command that prints them.
-- Claude Code routes a subagent's findings to that subagent, then to the parent after it stops. Codex attributes files to the session.
+- Where the harness tells subagents apart, a subagent's findings go to that subagent, then to its parent after it stops. Otherwise they go to the session.
 
 ## Performance
 
-What each hook does in Claude Code, and how long the agent waits for it:
+What each hook does, and how long the agent waits for it:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
@@ -110,11 +110,11 @@ The reply after an edit waits for the slowest analyzer that covers the file. On 
 | Spotless (buf format) | Small project, `.proto` | 62.3 / 64.8 ms |
 | buf lint | Small project, `.proto` | 71.7 / 75.2 ms |
 
-Measured on an Apple M5 Max with JDK 27. Hook times cover 12 sessions, each editing one Kotlin file in the large project. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. Codex's numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
+Measured with Claude Code on an Apple M5 Max with JDK 27. Hook times cover 12 sessions, each editing one Kotlin file in the large project. Events are spaced 2 s apart, because agents pause between edits: across 226 local agent transcripts the median gap before an edit is 9.6 s, so a 94 ms reply adds 1.0%. The other harnesses' numbers and the other file types are in the [performance record](bench/README.md#current-numbers).
 
 ## Architecture
 
-Hooks talk to one background process per installation, the worker. Claude Code uses loopback HTTP; Codex and the command line use a Unix socket. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
+Hooks talk to one background process per installation, the worker. Each harness reaches it over loopback HTTP or a Unix socket, as does the command line. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
 ## Supported analyzers
 
