@@ -42,9 +42,12 @@ private fun plan(relPath: String, content: String, checkout: Worktree = formatte
     analyzer.plan(formatted.target(checkout, relPath, content))
 
 private fun findings(relPath: String, content: String, checkout: Worktree = formatted.worktree): List<Finding> =
-    assertInstanceOf(Plan.Run::class.java, plan(relPath, content, checkout)).body().also {
-        assertWithMessage(it.note).that(it.outcome).isEqualTo(Outcome.OK)
-    }.findings
+    assertInstanceOf(Plan.Run::class.java, plan(relPath, content, checkout))
+        .body()
+        .also {
+            assertWithMessage(it.note).that(it.outcome).isEqualTo(Outcome.OK)
+        }
+        .findings
 
 private fun formatted(relPath: String, content: String): Formatting.Done =
     assertInstanceOf(Formatting.Done::class.java, analyzer.format(formatted.target(formatted.worktree, relPath, content)))
@@ -167,7 +170,8 @@ class SpotlessAnalyzerTest {
 
         assertThat(
             configs
-        ).containsExactly("/checkout/app/src/.editorconfig", "/checkout/app/.editorconfig", "/checkout/.editorconfig", "/.editorconfig")
+        )
+            .containsExactly("/checkout/app/src/.editorconfig", "/checkout/app/.editorconfig", "/checkout/.editorconfig", "/.editorconfig")
             .inOrder()
     }
 

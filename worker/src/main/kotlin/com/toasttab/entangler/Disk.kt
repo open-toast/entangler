@@ -99,7 +99,9 @@ internal class Disk(
 
     private fun stampOf(file: Path): String =
         try {
-            file.fileSystem.provider().readAttributesIfExists(file, BasicFileAttributes::class.java)
+            file.fileSystem
+                .provider()
+                .readAttributesIfExists(file, BasicFileAttributes::class.java)
                 ?.let { "$file:${it.lastModifiedTime().to(TimeUnit.NANOSECONDS)}:${it.size()}${if (it.isDirectory) entries(file) else ""}" }
                 ?: MISSING
         } catch (_: IOException) {

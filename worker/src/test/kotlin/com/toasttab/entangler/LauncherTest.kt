@@ -159,7 +159,10 @@ class LauncherTest {
     }
 
     private fun where(environment: Map<String, String>): Map<String, String> =
-        run("", "where", environment = environment).output.lines().filter { it.isNotEmpty() }
+        run("", "where", environment = environment)
+            .output
+            .lines()
+            .filter { it.isNotEmpty() }
             .associate { it.substringBefore(' ') to it.substringAfter(' ') }
 
     /**
@@ -329,10 +332,12 @@ class LauncherTest {
 
         listOf("check", "format").forEach { assertThat(run("", it, "a/B.kt", "/abs/C.kt").output).isEqualTo(SAID) }
 
-        assertThat(commands).containsExactly(
-            listOf("check", "$elsewhere/a/B.kt", "/abs/C.kt"),
-            listOf("format", "$elsewhere/a/B.kt", "/abs/C.kt"),
-        ).inOrder()
+        assertThat(commands)
+            .containsExactly(
+                listOf("check", "$elsewhere/a/B.kt", "/abs/C.kt"),
+                listOf("format", "$elsewhere/a/B.kt", "/abs/C.kt"),
+            )
+            .inOrder()
     }
 
     @Test
@@ -342,10 +347,12 @@ class LauncherTest {
         run("", "check", "a b/One.kt", "/c d/Two.kt")
         run("", "sync", "e f")
 
-        assertThat(commands).containsExactly(
-            listOf("check", "$elsewhere/a b/One.kt", "/c d/Two.kt"),
-            listOf("sync", "$elsewhere/e f"),
-        ).inOrder()
+        assertThat(commands)
+            .containsExactly(
+                listOf("check", "$elsewhere/a b/One.kt", "/c d/Two.kt"),
+                listOf("sync", "$elsewhere/e f"),
+            )
+            .inOrder()
     }
 
     @Test
@@ -379,11 +386,13 @@ class LauncherTest {
         run("", "sync", "sub")
         run("", "sync", "/abs")
 
-        assertThat(commands).containsExactly(
-            listOf("sync", "$elsewhere"),
-            listOf("sync", "$elsewhere/sub"),
-            listOf("sync", "/abs"),
-        ).inOrder()
+        assertThat(commands)
+            .containsExactly(
+                listOf("sync", "$elsewhere"),
+                listOf("sync", "$elsewhere/sub"),
+                listOf("sync", "/abs"),
+            )
+            .inOrder()
     }
 
     @Test
@@ -454,7 +463,8 @@ class LauncherTest {
     fun `caller's JVM options come last and override the launcher's`() {
         val words = started(mapOf("JAVA_OPTS" to "-Dfirst=1", "ENTANGLER_OPTS" to "-Xmx3g"))
 
-        assertThat(words).containsAtLeast("-Xms4g", "-Xmx4g", "-Dfirst=1", "-Xmx3g", "com.toasttab.entangler.MainKt", "serve", home.toString())
+        assertThat(words)
+            .containsAtLeast("-Xms4g", "-Xmx4g", "-Dfirst=1", "-Xmx3g", "com.toasttab.entangler.MainKt", "serve", home.toString())
             .inOrder()
     }
 

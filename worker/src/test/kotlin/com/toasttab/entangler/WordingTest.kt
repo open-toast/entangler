@@ -62,15 +62,17 @@ class WordingTest {
         val lines = wording.introduced(findings, 3).lines()
 
         assertThat(lines.first()).isEqualTo("This repository's static analysis reports problems your changes introduced. Fix them now.")
-        assertThat(lines.drop(1)).containsExactly(
-            "app/A.kt",
-            "  1:3 detekt Marked: says so",
-            "  2:3 detekt Marked: says so",
-            "app/B.kt",
-            "  1:3 detekt Marked: says so",
-            "and 3 more",
-            "",
-        ).inOrder()
+        assertThat(lines.drop(1))
+            .containsExactly(
+                "app/A.kt",
+                "  1:3 detekt Marked: says so",
+                "  2:3 detekt Marked: says so",
+                "app/B.kt",
+                "  1:3 detekt Marked: says so",
+                "and 3 more",
+                "",
+            )
+            .inOrder()
         assertThat(wording.introduced(findings, 0)).doesNotContain("more")
     }
 

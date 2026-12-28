@@ -157,9 +157,12 @@ internal class SyncedRepository {
         root.resolve("runs").takeIf { it.exists() }?.readLines()?.size ?: 0
 
     fun models(): List<Path> =
-        home.sync.takeIf {
-            it.exists()
-        }?.let { Files.walk(it).use { paths -> paths.filter { path -> path.toString().endsWith(".json") }.toList() } }.orEmpty()
+        home.sync
+            .takeIf {
+                it.exists()
+            }
+            ?.let { Files.walk(it).use { paths -> paths.filter { path -> path.toString().endsWith(".json") }.toList() } }
+            .orEmpty()
 
     fun agp(wirings: Wirings, worktree: Worktree = this.worktree): String? =
         wirings.of(worktree).at("app")?.lint?.agp

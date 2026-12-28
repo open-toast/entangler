@@ -61,13 +61,16 @@ internal fun catalogVersions(catalog: Path): Map<String, String> =
 
 internal fun catalogVersions(toml: TomlTable): Map<String, String> {
     val versions = toml.getTable("versions") ?: return emptyMap()
-    return versions.keySet().mapNotNull { name ->
-        when (val value = versions.get(listOf(name))) {
-            is String -> name to value
-            is TomlTable -> RICH_VERSION_KEYS.firstNotNullOfOrNull(value::getString)?.let { name to it }
-            else -> null
+    return versions
+        .keySet()
+        .mapNotNull { name ->
+            when (val value = versions.get(listOf(name))) {
+                is String -> name to value
+                is TomlTable -> RICH_VERSION_KEYS.firstNotNullOfOrNull(value::getString)?.let { name to it }
+                else -> null
+            }
         }
-    }.toMap()
+        .toMap()
 }
 
 internal fun catalogReferences(toml: TomlTable): Map<String, Set<String>> {

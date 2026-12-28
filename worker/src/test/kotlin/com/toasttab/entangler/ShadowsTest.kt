@@ -44,18 +44,20 @@ class ShadowsTest {
         val threads = Executors.newFixedThreadPool(8)
 
         val read =
-            threads.invokeAll(
-                List(64) { index ->
-                    Callable {
-                        shadows.kept("classpath", "app/src/A$index.kt", "class A$index\n") { shadow ->
-                            if (inside.incrementAndGet() > 1) {
-                                overlaps.incrementAndGet()
+            threads
+                .invokeAll(
+                    List(64) { index ->
+                        Callable {
+                            shadows.kept("classpath", "app/src/A$index.kt", "class A$index\n") { shadow ->
+                                if (inside.incrementAndGet() > 1) {
+                                    overlaps.incrementAndGet()
+                                }
+                                shadow.file.readText().also { inside.decrementAndGet() }
                             }
-                            shadow.file.readText().also { inside.decrementAndGet() }
                         }
                     }
-                }
-            ).map { it.get() }
+                )
+                .map { it.get() }
         threads.shutdown()
 
         assertThat(overlaps.get()).isEqualTo(0)
@@ -64,10 +66,11 @@ class ShadowsTest {
 
     @Test
     fun `keeps the tree after analysis but removes the analyzed file`() {
-        val (root, file) = shadows(Duration.ofMinutes(1)).kept("classpath", "app/src/A.kt", "class A\n") {
-            it.write("settings.xml", "<lint/>") to
-                it.file
-        }
+        val (root, file) =
+            shadows(Duration.ofMinutes(1)).kept("classpath", "app/src/A.kt", "class A\n") {
+                it.write("settings.xml", "<lint/>") to
+                    it.file
+            }
 
         assertThat(root.exists()).isTrue()
         assertThat(file.exists()).isFalse()
@@ -118,7 +121,8 @@ class ShadowsTest {
             shadows.kept("classpath", "app/src/A.kt", "class A\n") {
                 it.write("settings.xml", "<lint/>").readText()
             }
-        ).isEqualTo("<lint/>")
+        )
+            .isEqualTo("<lint/>")
     }
 
     @Test

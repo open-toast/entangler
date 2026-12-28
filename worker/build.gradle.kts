@@ -155,10 +155,12 @@ buildConfig {
     packageName("com.toasttab.entangler")
     buildConfigField(
         "COMMIT",
-        providers.exec {
-            commandLine("git", "-C", layout.settingsDirectory.asFile.path, "rev-parse", "HEAD")
-            isIgnoreExitValue = true
-        }.standardOutput.asText.map { it.trim() },
+        providers
+            .exec {
+                commandLine("git", "-C", layout.settingsDirectory.asFile.path, "rev-parse", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput.asText
+            .map { it.trim() },
     )
 }
 

@@ -93,7 +93,8 @@ class FormatTest {
         assertThat(rewrite { error("broke") }).startsWith("app/src/A.kt: java.lang.IllegalStateException: broke")
         assertThat(
             Format(Worktrees(), synced.wirings(), emptyList()).rewrite(outside)
-        ).isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
+        )
+            .isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
         assertThat(file.readText()).isEqualTo(UNTIDY)
     }
 }

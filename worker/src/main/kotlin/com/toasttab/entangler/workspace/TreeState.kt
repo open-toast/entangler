@@ -93,7 +93,8 @@ internal fun readTreeState(root: Path): TreeState? {
         if (directories.isEmpty()) {
             emptyList()
         } else {
-            (git(root, listOf("ls-files", "--others", "--exclude-standard", "-z", "--") + directories) ?: return null).split(NUL)
+            (git(root, listOf("ls-files", "--others", "--exclude-standard", "-z", "--") + directories) ?: return null)
+                .split(NUL)
                 .filter(String::isNotEmpty)
         }
     return TreeState(commit, present + inside.take(UNTRACKED_LIMIT), inside.size <= UNTRACKED_LIMIT)
@@ -105,8 +106,12 @@ internal fun gitDirectory(root: Path): Path? {
         Files.isDirectory(dotGit) -> dotGit
 
         Files.isRegularFile(dotGit) ->
-            runCatching { Files.readAllLines(dotGit) }.getOrDefault(emptyList())
-                .firstOrNull { it.startsWith(GIT_DIRECTORY) }?.removePrefix(GIT_DIRECTORY)?.trim()?.let { root.resolve(it).normalize() }
+            runCatching { Files.readAllLines(dotGit) }
+                .getOrDefault(emptyList())
+                .firstOrNull { it.startsWith(GIT_DIRECTORY) }
+                ?.removePrefix(GIT_DIRECTORY)
+                ?.trim()
+                ?.let { root.resolve(it).normalize() }
 
         else -> null
     }
@@ -141,16 +146,21 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map
             passed = passed && (floor != null || taken.size == fresh.size)
         }
         Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet())
-    }.getOrNull()
+    }
+        .getOrNull()
 
 internal fun readHead(root: Path): String? =
     git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
 
 internal fun readCommitsSince(root: Path, since: String): List<Commit> {
-    val moves = git(
-        root,
-        listOf("reflog", "show", "-n", REFLOG_LIMIT.toString(), "--format=%H %gs", "HEAD")
-    )?.lines().orEmpty().filter(String::isNotEmpty)
+    val moves =
+        git(
+            root,
+            listOf("reflog", "show", "-n", REFLOG_LIMIT.toString(), "--format=%H %gs", "HEAD")
+        )
+            ?.lines()
+            .orEmpty()
+            .filter(String::isNotEmpty)
     val after = moves.takeWhile { !it.startsWith(since) }
     if (after.size == moves.size) {
         return emptyList()
@@ -171,7 +181,8 @@ internal fun readBranchChanges(root: Path, tree: TreeState): BranchChanges? {
 
 internal fun readBaselineChanges(root: Path, base: String, baseline: String, about: (String) -> List<String>): Set<String>? {
     val diff = git(root, listOf("diff", "--unified=0", "--no-renames", base, "--", baseline)) ?: return null
-    return diff.lineSequence()
+    return diff
+        .lineSequence()
         .filter { (it.startsWith("+") || it.startsWith("-")) && !it.startsWith("+++") && !it.startsWith("---") }
         .flatMap { line -> about(line).map { it.substringAfterLast('/') } }
         .toSet()

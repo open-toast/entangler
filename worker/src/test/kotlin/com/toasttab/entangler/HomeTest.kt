@@ -45,12 +45,15 @@ class HomeTest {
             listOf(home.logs, home.cache, home.run).map {
                 it.toString()
             }
-        ).containsExactly("/state/logs", "/state/cache", "/run/entangler").inOrder()
+        )
+            .containsExactly("/state/logs", "/state/cache", "/run/entangler")
+            .inOrder()
         assertThat(
             listOf(home.socket, home.lock).map {
                 it.toString()
             }
-        ).containsExactly("/run/entangler/worker.sock", "/run/entangler/worker.lock")
+        )
+            .containsExactly("/run/entangler/worker.sock", "/run/entangler/worker.lock")
         assertThat(listOf(home.sync, home.scratch, home.update).map { it.toString() })
             .containsExactly("/state/cache/sync", "/state/cache/tmp", "/state/cache/update.json")
             .inOrder()

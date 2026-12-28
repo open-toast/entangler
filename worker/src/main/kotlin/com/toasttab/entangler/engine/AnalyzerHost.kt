@@ -122,7 +122,8 @@ internal class AnalyzerHost(
             val sources =
                 runCatching {
                     Files.walk(module.resolve("src")).use { walked -> walked.filter { !it.toString().endsWith(KOTLIN) }.toList() }
-                }.getOrDefault(emptyList())
+                }
+                    .getOrDefault(emptyList())
             (scripts + sources).maxOfOrNull { it.toFile().lastModified() } ?: 0
         }
 

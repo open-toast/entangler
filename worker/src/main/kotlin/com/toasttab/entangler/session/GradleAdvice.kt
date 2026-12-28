@@ -110,12 +110,13 @@ internal class GradleAdvice(
             covered.mapValues { (task, analyzers) ->
                 val alsoRead = table.alsoReads(analyzers, read)
                 val limit = if (analyzers.any(roster::compiles)) MAX_REVIEWED_COMPILING else MAX_REVIEWED
-                val beyond = analyzers.firstNotNullOfOrNull { analyzer ->
-                    table.judgedBeyond(analyzer, task, paths, sources)?.let {
-                        analyzer to
-                            it
+                val beyond =
+                    analyzers.firstNotNullOfOrNull { analyzer ->
+                        table.judgedBeyond(analyzer, task, paths, sources)?.let {
+                            analyzer to
+                                it
+                        }
                     }
-                }
                 when {
                     alsoRead != null -> "the branch changes $alsoRead"
                     sources.size > limit -> "the branch changes ${sources.size} source files"
@@ -143,9 +144,10 @@ internal class GradleAdvice(
         val changed =
             sources.map { relPath ->
                 val content = readSource(root.resolve(relPath)) ?: return unchecked("$relPath could not be read", sources.size)
-                val then = before[relPath]?.let {
-                    Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started, session.id), roster)
-                }
+                val then =
+                    before[relPath]?.let {
+                        Snapshot(it, wiring, scheduler.submit(Target(worktree, relPath, it), started, session.id), roster)
+                    }
                 Triple(
                     relPath,
                     Snapshot(content, wiring, scheduler.submit(Target(worktree, relPath, content), started, session.id), roster),

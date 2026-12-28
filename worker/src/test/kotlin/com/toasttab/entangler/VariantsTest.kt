@@ -69,10 +69,12 @@ class VariantsTest {
                 CompileError(3, 28, "Unresolved reference\n    'tooling'.", "UNRESOLVED_REFERENCE"),
             )
 
-        assertThat(elsewhere(errors, "Release")).containsExactly(
-            Finding("kotlin", "UNRESOLVED_REFERENCE", "does not compile for release: Unresolved reference 'tooling'.", 3, 28),
-            Finding("kotlin", "UNRESOLVED_REFERENCE", "does not compile for release: Unresolved reference 'Preview'.", 12, 5),
-        ).inOrder()
+        assertThat(elsewhere(errors, "Release"))
+            .containsExactly(
+                Finding("kotlin", "UNRESOLVED_REFERENCE", "does not compile for release: Unresolved reference 'tooling'.", 3, 28),
+                Finding("kotlin", "UNRESOLVED_REFERENCE", "does not compile for release: Unresolved reference 'Preview'.", 12, 5),
+            )
+            .inOrder()
         assertThat(elsewhere(errors.take(1), "DefaultRelease").single().message).startsWith("does not compile for defaultRelease: ")
     }
 

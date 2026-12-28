@@ -29,7 +29,8 @@ import kotlin.io.path.name
 internal fun sweep(scratch: Path, owned: Set<String>, age: Duration, clock: InstantSource): List<Path> {
     val before = clock.instant() - age
     val stale =
-        runCatching { scratch.listDirectoryEntries() }.getOrDefault(emptyList())
+        runCatching { scratch.listDirectoryEntries() }
+            .getOrDefault(emptyList())
             .filter { it.name !in owned && newest(it)?.isBefore(before) == true }
     return stale.filter { entry -> runCatching { entry.deleteRecursively() }.isSuccess }
 }

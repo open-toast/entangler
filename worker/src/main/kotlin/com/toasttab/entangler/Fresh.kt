@@ -46,7 +46,11 @@ internal class Refreshed<K : Any, V : Any>(
     read: (K, V?) -> V
 ) {
     private val answers =
-        Caffeine.newBuilder().refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1))).expireAfterAccess(unused).executor(refresher)
+        Caffeine
+            .newBuilder()
+            .refreshAfterWrite(interval.coerceAtLeast(Duration.ofNanos(1)))
+            .expireAfterAccess(unused)
+            .executor(refresher)
             .ticker { now().toNanos() }
             .build(
                 object : CacheLoader<K, V> {

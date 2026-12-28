@@ -248,9 +248,10 @@ class SyncQueueTest {
         val child = directory.resolve("child")
         val stop = CompletableFuture<Unit>()
         val command = listOf("sh", "-c", "sleep 600 & echo $! > child.part; mv child.part child; wait")
-        val exit = CompletableFuture.supplyAsync {
-            GradleProcess.run(command, directory, directory.resolve("printed"), Duration.ofMinutes(10), stop)
-        }
+        val exit =
+            CompletableFuture.supplyAsync {
+                GradleProcess.run(command, directory, directory.resolve("printed"), Duration.ofMinutes(10), stop)
+            }
         await { child.exists() }
         val started = ProcessHandle.of(child.readText().trim().toLong()).get()
 

@@ -148,10 +148,14 @@ class WiringTest {
         assertThat(compiler.apiVersion).isNull()
         assertThat(
             compiler.arguments
-        ).containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict").inOrder()
+        )
+            .containsExactly("-Xcontext-parameters", "-opt-in", "app.Risky,app.Other", "-Xexplicit-api=strict")
+            .inOrder()
         assertThat(
             compiler.plugins
-        ).containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar").inOrder()
+        )
+            .containsExactly("/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar")
+            .inOrder()
         assertThat(compiler.pluginOptions).containsExactly("plugin:app.plugin:report=<checkout>/build/report")
         assertThat(compiler.unable).isNull()
         assertThat(wiring.detekt(SOURCE, false)!!.second.compiler).isNull()
@@ -189,14 +193,18 @@ class WiringTest {
 
     @Test
     fun `includes any typed detekt task run by check regardless of configuration`() {
-        val checked = BUILD.replace(
-            "\"name\": \"detektRelease\", \"typed\": true, ",
-            "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
-        )
+        val checked =
+            BUILD.replace(
+                "\"name\": \"detektRelease\", \"typed\": true, ",
+                "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
+            )
         val wiring =
-            Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(checked)!!)), emptyList(), builtIn, {
-                "one"
-            }) { Instant.EPOCH }
+            Wiring(
+                listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(checked)!!)),
+                emptyList(),
+                builtIn,
+                { "one" }
+            ) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
         assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")
@@ -221,7 +229,8 @@ class WiringTest {
 
         assertThat(inModule.dir to holder).isEqualTo("app" to "app/src/main/proto")
         assertThat(inModule.modules.map { it.name to it.linted })
-            .containsExactly("src-main-proto" to true, "build-extracted--include--protos-main" to false).inOrder()
+            .containsExactly("src-main-proto" to true, "build-extracted--include--protos-main" to false)
+            .inOrder()
         assertThat(wiring.buf("app/build/extracted-include-protos/main/acme/v1/dependency.proto")!!.first.dir).isEmpty()
         assertThat(wiring.buf("schema/acme/v1/item.proto")!!.second).isEmpty()
         assertThat(wiring.buf(SOURCE)).isNull()
@@ -270,7 +279,8 @@ class WiringTest {
         assertThat(wiring.outdated(added, "added")).isEmpty()
         assertThat(
             Synced(written = mapOf("added/build.gradle.kts" to 1)).wiring.outdated(added, "added")
-        ).containsExactly("" to "added is not synced")
+        )
+            .containsExactly("" to "added is not synced")
         assertThat(Synced(written = mapOf("settings.gradle" to 1)).wiring.outdated(added, "added")).containsExactly("" to "added is not synced")
         assertThat(Synced(written = mapOf("app/build.gradle" to 1, "other/settings.gradle" to 1)).wiring.outdated(added, "added")).isEmpty()
     }
@@ -317,12 +327,15 @@ class WiringTest {
 
     @Test
     fun `tasks are uncovered if the worker lacks any analyzer they run`() {
-        val tasks = Synced(
-            build = BUILD.replace(
-                """"bufLint": ["buf"]""",
-                """"bufLint": ["buf"], "sampleCheck": ["sample"], "bothCheck": ["detekt", "sample"]"""
+        val tasks =
+            Synced(
+                build =
+                BUILD.replace(
+                    """"bufLint": ["buf"]""",
+                    """"bufLint": ["buf"], "sampleCheck": ["sample"], "bothCheck": ["detekt", "sample"]"""
+                )
             )
-        ).wiring.tasks
+                .wiring.tasks
 
         assertThat(tasks.covered.keys).containsExactly("detekt", "detektDebug", "lint", "lintDebug", "spotlessCheck", "bufLint")
     }
@@ -396,7 +409,8 @@ class WiringTest {
 
         assertThat(
             tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "app/build.gradle.kts", "settings.gradle", "build.gradle.kts"))
-        ).isNull()
+        )
+            .isNull()
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/build.gradle", "gradle/publishing.gradle"))).isEqualTo("gradle/publishing.gradle")
         assertThat(tasks.alsoReads(setOf("lint"), listOf("gradle/libs.versions.toml"))).isEqualTo("gradle/libs.versions.toml")
     }
@@ -429,7 +443,8 @@ class WiringTest {
         assertThat(tasks.alsoReads(setOf("lint"), listOf("app/src/main/res/layout.xml"))).isEqualTo("app/src/main/res/layout.xml")
         assertThat(
             tasks.alsoReads(setOf("lint"), listOf("app/src/main/assets/res/layout/a.xml"))
-        ).isEqualTo("app/src/main/assets/res/layout/a.xml")
+        )
+            .isEqualTo("app/src/main/assets/res/layout/a.xml")
         assertThat(isSource("app/src/main/res/drawable-hdpi/icon.png")).isFalse()
         assertThat(isSource("app/src/main/AndroidManifest.xml")).isFalse()
     }

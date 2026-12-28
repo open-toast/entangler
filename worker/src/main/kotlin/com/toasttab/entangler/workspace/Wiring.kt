@@ -74,9 +74,13 @@ internal class Wiring(
         holding(relPath).firstOrNull()
 
     fun outdated(relPath: String, nearest: String?): List<Pair<String, String>> {
-        val reasons = unsynced.filter {
-            it.isEmpty() || relPath.startsWith("$it/")
-        }.map { it to "its build logic has no synced model" }.toMutableList()
+        val reasons =
+            unsynced
+                .filter {
+                    it.isEmpty() || relPath.startsWith("$it/")
+                }
+                .map { it to "its build logic has no synced model" }
+                .toMutableList()
         val owner = owner(relPath) ?: return reasons
         if (owner.scriptHash != hashOf(owner)) {
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
@@ -104,8 +108,10 @@ internal class Wiring(
         models.firstNotNullOfOrNull { current(it, dir) }
 
     fun tools(): List<ResolvedTool> =
-        projects.flatMap { project -> roster.analyzers.flatMap { it.tooling.tools(project) } }
-            .distinct().sortedWith(compareBy({ it.name }, { it.version.orEmpty() }))
+        projects
+            .flatMap { project -> roster.analyzers.flatMap { it.tooling.tools(project) } }
+            .distinct()
+            .sortedWith(compareBy({ it.name }, { it.version.orEmpty() }))
 
     fun artifacts(): Set<String> =
         roster.analyzers.flatMap { it.tooling.artifacts(reported) }.filterTo(sortedSetOf()) { it.endsWith(".jar") && !it.startsWith('/') }
@@ -114,7 +120,9 @@ internal class Wiring(
         holders.get(relPath.substringBeforeLast('/', "")) { start ->
             generateSequence(start) {
                 if (it.isEmpty()) null else it.substringBeforeLast('/', "")
-            }.flatMap { dir -> models.asSequence().mapNotNull { current(it, dir) } }.toList()
+            }
+                .flatMap { dir -> models.asSequence().mapNotNull { current(it, dir) } }
+                .toList()
         }
 
     private fun current(model: BuildModel, dir: String): ProjectWiring? {

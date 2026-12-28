@@ -121,7 +121,11 @@ internal class Wirings(
 
     private val views = Refreshed<Worktree, Wiring>(VIEW, UNUSED, refresher, ::monotonic, ::look)
     private val loaded =
-        Caffeine.newBuilder().maximumWeight(MODEL_CHARACTERS_KEPT).weigher<Path, Loaded> { _, it -> it.characters }.executor(Runnable::run)
+        Caffeine
+            .newBuilder()
+            .maximumWeight(MODEL_CHARACTERS_KEPT)
+            .weigher<Path, Loaded> { _, it -> it.characters }
+            .executor(Runnable::run)
             .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
     private val lines = ConcurrentHashMap<String, Line>()
@@ -146,9 +150,13 @@ internal class Wirings(
     fun prefer(worktree: Worktree, tasks: Map<String, Set<String>>, files: List<String>) {
         val wiring = of(worktree)
         val variants =
-            files.mapNotNull { wiring.owner(it) }.distinct().flatMap { project ->
-                tasks.flatMap { (task, analyzers) -> analyzers.flatMap { roster.of(it)?.standIn?.variants(project, task).orEmpty() } }
-            }.distinct()
+            files
+                .mapNotNull { wiring.owner(it) }
+                .distinct()
+                .flatMap { project ->
+                    tasks.flatMap { (task, analyzers) -> analyzers.flatMap { roster.of(it)?.standIn?.variants(project, task).orEmpty() } }
+                }
+                .distinct()
         if (variants.isNotEmpty()) {
             preferred.merge(worktree.root, variants) { before, asked -> (before + asked).distinct() }
         }
@@ -265,7 +273,8 @@ internal class Wirings(
                 val text = file.readText()
                 val model = current(StoredModel.read(text))?.let { WiringReader(roster.parsers).build(build, it) }
                 Loaded(stamp, if (model == null) 1 else text.length, model)
-            }.getOrNull() ?: return null
+            }
+                .getOrNull() ?: return null
         loaded.put(file, read)
         return read.model
     }
@@ -275,17 +284,26 @@ internal class Wirings(
             return emptyList()
         }
         val settings = git(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }).orEmpty()
-        return settings.lineSequence().filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct().filter {
-            it.isEmpty() ||
-                !root.resolve("$it/$WRAPPER").exists()
-        }.toList()
+        return settings
+            .lineSequence()
+            .filter(String::isNotEmpty)
+            .map { it.substringBeforeLast('/', "") }
+            .distinct()
+            .filter {
+                it.isEmpty() ||
+                    !root.resolve("$it/$WRAPPER").exists()
+            }
+            .toList()
     }
 
     private fun logic(root: Path, files: List<String>, follows: List<Follow>): String {
         val contents = files.joinToString("\n") { "$it ${named(root.resolve(it))}" }
         val pinned =
-            follows.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
-                .distinct().sorted().joinToString("\n")
+            follows
+                .map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
+                .distinct()
+                .sorted()
+                .joinToString("\n")
         return sha256("$contents\n${disk.identity(listOf(home.syncScript) + home.syncJars())}\n$pinned").take(NAME_LENGTH)
     }
 
@@ -473,8 +491,10 @@ internal class Wirings(
         val shared =
             runCatching { out.resolve(SHARED).listDirectoryEntries() }.getOrDefault(emptyList()).associate { section ->
                 section.name to
-                    runCatching { section.listDirectoryEntries("*.json") }.getOrDefault(emptyList())
-                        .mapNotNull { held -> parseObject(held.readText())?.let { held.name.removeSuffix(".json") to it } }.toMap()
+                    runCatching { section.listDirectoryEntries("*.json") }
+                        .getOrDefault(emptyList())
+                        .mapNotNull { held -> parseObject(held.readText())?.let { held.name.removeSuffix(".json") to it } }
+                        .toMap()
             }
         val follows = follows(root, build, reported, shared)
         val included = reported.firstOrNull { it.path == ":" }?.included.orEmpty()
@@ -489,10 +509,14 @@ internal class Wirings(
         val fresh = reported.mapTo(mutableSetOf()) { it.dir to it.scriptHash }
         val stored = file.takeIf { it.exists() }?.let { current(StoredModel.read(it.readText())) }
         val earlier =
-            stored?.projects.orEmpty().map { it to ProjectReport.of(it) }
+            stored
+                ?.projects
+                .orEmpty()
+                .map { it to ProjectReport.of(it) }
                 .filter { (_, report) -> (report.dir to report.scriptHash) !in fresh }
                 .groupBy { (_, report) -> report.dir }
-                .values.flatMap { variants -> variants.sortedByDescending { (_, report) -> report.synced }.take(VARIANTS_KEPT - 1) }
+                .values
+                .flatMap { variants -> variants.sortedByDescending { (_, report) -> report.synced }.take(VARIANTS_KEPT - 1) }
         val kept = projects.zip(reported) + earlier
         val merged =
             (stored?.shared?.keys.orEmpty() + shared.keys).associateWith { section ->
@@ -511,9 +535,12 @@ internal class Wirings(
         val written = directory.resolve("$logic.json.part")
         written.writeText(model.text())
         Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        directory.listDirectoryEntries("*.json").filter {
-            it != file && Duration.between(Files.getLastModifiedTime(it).toInstant(), now) > KEPT
-        }.forEach { it.deleteIfExists() }
+        directory
+            .listDirectoryEntries("*.json")
+            .filter {
+                it != file && Duration.between(Files.getLastModifiedTime(it).toInstant(), now) > KEPT
+            }
+            .forEach { it.deleteIfExists() }
         return "${reported.size} projects"
     }
 
@@ -526,14 +553,17 @@ internal class Wirings(
         val reported = Reported(projects.map { reader.project(build, it) }, held)
         val versions = roster.analyzers.flatMapTo(mutableSetOf()) { it.tooling.versions(reported) }
         val catalogs =
-            catalogs(build).filter { root.resolve(it).exists() }
+            catalogs(build)
+                .filter { root.resolve(it).exists() }
                 .map { catalog -> Toml.parse(root.resolve(catalog)).let { Triple(catalog, catalogVersions(it), catalogReferences(it)) } }
-        return versions.mapNotNull { (tool, groups, version) ->
-            catalogs.firstNotNullOfOrNull { (catalog, pinned, references) ->
-                val keys = references.filterKeys { it in groups }.values.flatten().distinct().filter { pinned[it] == version }
-                keys.singleOrNull()?.let { Follow(tool, version, catalog, it) }
+        return versions
+            .mapNotNull { (tool, groups, version) ->
+                catalogs.firstNotNullOfOrNull { (catalog, pinned, references) ->
+                    val keys = references.filterKeys { it in groups }.values.flatten().distinct().filter { pinned[it] == version }
+                    keys.singleOrNull()?.let { Follow(tool, version, catalog, it) }
+                }
             }
-        }.distinctBy { listOf(it.tool, it.version, it.catalog, it.key) }
+            .distinctBy { listOf(it.tool, it.version, it.catalog, it.key) }
     }
 
     private fun catalogs(build: String): List<String> =
@@ -543,9 +573,11 @@ internal class Wirings(
         build.ifEmpty { "." }
 
     private fun store(main: Path, build: String): Path =
-        home.sync.resolve(
-            "${main.name}-${sha256(main.toString()).take(REPO_HASH_LENGTH)}"
-        ).resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
+        home.sync
+            .resolve(
+                "${main.name}-${sha256(main.toString()).take(REPO_HASH_LENGTH)}"
+            )
+            .resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
 
 internal fun syncArguments(script: Path, logic: List<Path>, out: Path, root: Path): List<String> =
@@ -566,7 +598,10 @@ internal fun interface SyncRunner {
 internal object GradleProcess : SyncRunner {
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val builder =
-            ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile())
+            ProcessBuilder(command)
+                .directory(directory.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(output.toFile())
                 .redirectInput(ProcessBuilder.Redirect.from(NOTHING))
         builder.environment().putIfAbsent("JAVA_HOME", System.getProperty("java.home"))
         val process = builder.start()

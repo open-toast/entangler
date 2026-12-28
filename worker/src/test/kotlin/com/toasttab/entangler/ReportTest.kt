@@ -31,7 +31,8 @@ private val LOG =
         """{"session":"b","harness":"codex","event":"PreToolUse","micros":9000,"tasks":{"asked":"detekt lint","verdict":"nothing found"}}""",
         """{"session":"a","harness":"claude","event":"Stop","micros":5000,"blocked":true,"resolved":2,"unresolved":1}""",
         "cut off mid-wr",
-    ).joinToString("\n")
+    )
+        .joinToString("\n")
 
 class ReportTest {
     private val log = Files.createTempDirectory("report").resolve("events.jsonl")
@@ -67,7 +68,8 @@ class ReportTest {
                 """{"at":1798147082000,"analyses":[{"file":"app/A.kt","analyzer":"lint","outcome":"FAILED","note":"boom\nat X"}]}""",
                 """{"at":1798150682000,"analyses":[{"file":"app/B.kt","analyzer":"lint","outcome":"FAILED","note":"boom\nat Y"},""" +
                     """{"file":"app/B.kt","analyzer":"detekt","outcome":"OK"}]}""",
-            ).joinToString("\n")
+            )
+                .joinToString("\n")
         )
 
         val report = Report.render(log).lines().map { it.trim() }

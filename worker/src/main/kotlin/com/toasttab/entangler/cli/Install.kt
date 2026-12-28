@@ -87,7 +87,8 @@ internal class Install(
                 val hooks =
                     rewrite(directory.resolve(setup.file), "wrote") { kept ->
                         kept +
-                            setup.hooks.associate { it.moment.label to group(it.matcher, handler(harness, it.handler)) }
+                            setup.hooks
+                                .associate { it.moment.label to group(it.matcher, handler(harness, it.handler)) }
                                 .mapValues { (event, ours) -> JsonArray(kept[event].orEmpty() + ours) }
                     }
                 listOf(hooks) + listOfNotNull(setup.server?.let { register(directory.resolve(it.file), it.entry) })
@@ -123,8 +124,10 @@ internal class Install(
         if (target.parent != userHome) {
             return listOf(target).filter { it.isDirectory() }
         }
-        return runCatching { userHome.listDirectoryEntries() }.getOrDefault(emptyList())
-            .filter { it.isDirectory() && (it.name == target.name || it.name.startsWith("${target.name}-")) }.sorted()
+        return runCatching { userHome.listDirectoryEntries() }
+            .getOrDefault(emptyList())
+            .filter { it.isDirectory() && (it.name == target.name || it.name.startsWith("${target.name}-")) }
+            .sorted()
     }
 
     private fun content(file: Path): String? =
@@ -160,22 +163,27 @@ internal class Install(
     }
 
     private fun rewrite(file: Path, did: String, add: (Map<String, JsonArray>) -> Map<String, JsonArray>): String {
-        val settings = if (file.exists()) {
-            parseObject(
-                file.readText()
-            ) ?: return "left $file alone: it is not a JSON object"
-        } else {
-            JsonObject(emptyMap())
-        }
+        val settings =
+            if (file.exists()) {
+                parseObject(
+                    file.readText()
+                ) ?: return "left $file alone: it is not a JSON object"
+            } else {
+                JsonObject(emptyMap())
+            }
         val kept =
-            settings.obj("hooks").orEmpty().mapValues { (_, groups) ->
-                JsonArray(
-                    (groups as? JsonArray).orEmpty().mapNotNull { group ->
-                        val handlers = (group as? JsonObject)?.list("hooks").orEmpty().filterNot(::ours)
-                        if (group !is JsonObject || handlers.isEmpty()) null else JsonObject(group + ("hooks" to JsonArray(handlers)))
-                    }
-                )
-            }.filterValues { it.isNotEmpty() }
+            settings
+                .obj("hooks")
+                .orEmpty()
+                .mapValues { (_, groups) ->
+                    JsonArray(
+                        (groups as? JsonArray).orEmpty().mapNotNull { group ->
+                            val handlers = (group as? JsonObject)?.list("hooks").orEmpty().filterNot(::ours)
+                            if (group !is JsonObject || handlers.isEmpty()) null else JsonObject(group + ("hooks" to JsonArray(handlers)))
+                        }
+                    )
+                }
+                .filterValues { it.isNotEmpty() }
         val hooks = add(kept)
         val result = if (hooks.isEmpty()) settings - "hooks" else settings + ("hooks" to JsonObject(hooks))
         file.parent.createDirectories()
@@ -185,7 +193,8 @@ internal class Install(
 
     private fun ours(handler: JsonElement): Boolean {
         val installed = installed(handler) ?: return false
-        return installed.url?.let(ourUrl::matches) == true || installed.command?.startsWith("$LAUNCHER hook ") == true ||
+        return installed.url?.let(ourUrl::matches) == true ||
+            installed.command?.startsWith("$LAUNCHER hook ") == true ||
             installed.server == "entangler"
     }
 
@@ -217,7 +226,8 @@ internal class Install(
                     tool = MCP_TOOL,
                     input = mapOf("event" to "hook_event_name") + (listOf("session_id", "cwd") + handler.fields).associateWith { it },
                     timeout = handler.timeout,
-                ).filled()
+                )
+                    .filled()
         }
 
     private fun strip(toml: String): String {

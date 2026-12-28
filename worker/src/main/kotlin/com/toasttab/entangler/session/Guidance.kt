@@ -140,13 +140,14 @@ internal class Guidance(
                     }
                 }
 
-                Moment.PROMPT -> if (heard) {
-                    if (!session.greeted) {
-                        advice = greet(session, concerned)
+                Moment.PROMPT ->
+                    if (heard) {
+                        if (!session.greeted) {
+                            advice = greet(session, concerned)
+                        }
+                        fold(session, concerned, monotonic())
+                        fresh += gather(session, actor, monotonic(), record, near)
                     }
-                    fold(session, concerned, monotonic())
-                    fresh += gather(session, actor, monotonic(), record, near)
-                }
 
                 Moment.STOP -> {
                     event.running?.let { listed ->
@@ -158,14 +159,15 @@ internal class Guidance(
                     }
                 }
 
-                Moment.SUBAGENT_STOP -> if (actor != null) {
-                    if (heard && !event.held) {
-                        blocked = stop(session, event, record, fresh)
+                Moment.SUBAGENT_STOP ->
+                    if (actor != null) {
+                        if (heard && !event.held) {
+                            blocked = stop(session, event, record, fresh)
+                        }
+                        if (blocked == null) {
+                            release(session, actor)
+                        }
                     }
-                    if (blocked == null) {
-                        release(session, actor)
-                    }
-                }
             }
             log.append(record.entry(event, started, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
@@ -247,7 +249,9 @@ internal class Guidance(
     }
 
     private fun greet(session: Session, concerned: List<Checkout>): String? =
-        concerned.firstOrNull()?.let { wirings.of(it.worktree).tasks }
+        concerned
+            .firstOrNull()
+            ?.let { wirings.of(it.worktree).tasks }
             ?.let { tasks -> wording.standing(tasks.common(), tasks.also(), tasks.exceptions()) }
             ?.also { session.greeted = true }
 
@@ -354,9 +358,15 @@ internal class Guidance(
     private fun unanalyzed(state: FileState): Unanalyzed? {
         val current = state.current ?: return null
         val failed =
-            current.analyses.mapNotNull { (analyzer, analysis) ->
-                analysis.getNow(null)?.verdict?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }?.let { analyzer to it }
-            }.filter { (analyzer, _) -> !resolves(analyzer) || !unsynced(state, current) }
+            current.analyses
+                .mapNotNull { (analyzer, analysis) ->
+                    analysis
+                        .getNow(null)
+                        ?.verdict
+                        ?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }
+                        ?.let { analyzer to it }
+                }
+                .filter { (analyzer, _) -> !resolves(analyzer) || !unsynced(state, current) }
         return failed.takeIf { it.isNotEmpty() }?.let { found ->
             Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty(), found.any { it.second.unsettled })
         }
@@ -366,11 +376,14 @@ internal class Guidance(
         untold.forEach { (state, _) -> state.unanalyzed = state.current }
         val (unsettled, failed) = untold.partition { it.second.unsettled }
         return listOfNotNull(
-            unsettled.takeIf {
-                it.isNotEmpty()
-            }?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
+            unsettled
+                .takeIf {
+                    it.isNotEmpty()
+                }
+                ?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
             failed.takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event.cwd) },
-        ).joinToString("")
+        )
+            .joinToString("")
     }
 
     private fun unanalyzed(failed: List<Pair<FileState, Unanalyzed>>, cwd: Path?): String {
@@ -588,9 +601,8 @@ internal class Guidance(
             adopted += state
         }
         val root = checkout.worktree.root
-        for (state in session.files.values.filter {
-            it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.differing
-        }) {
+        val restored = session.files.values.filter { it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.differing }
+        for (state in restored) {
             if (readSource(root.resolve(state.relPath)) != state.current?.content) {
                 refreshLater(session, state)
                 adopted += state

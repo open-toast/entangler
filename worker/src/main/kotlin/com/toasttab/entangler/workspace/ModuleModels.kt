@@ -166,13 +166,15 @@ internal class ModuleModels(
         val removed = difference.lacks.mapNotNullTo(mutableSetOf(), ::jar)
         model.libraries.forEach { library ->
             when (library) {
-                is Jars -> if (library.key in lacked) {
-                    removed += library.paths
-                }
+                is Jars ->
+                    if (library.key in lacked) {
+                        removed += library.paths
+                    }
 
-                is Dependency -> if ("$PROJECT:${library.module.replace('/', ':')}" in lacked) {
-                    removed += offer(worktree, model.place.root, library.module).entries
-                }
+                is Dependency ->
+                    if ("$PROJECT:${library.module.replace('/', ':')}" in lacked) {
+                        removed += offer(worktree, model.place.root, library.module).entries
+                    }
             }
         }
         difference.lacks.mapNotNull(::directory).forEach { removed += offer(worktree, worktree.root, it).entries }
@@ -203,9 +205,11 @@ internal class ModuleModels(
     private fun beyond(sources: Sources, project: ProjectWiring?): Beyond? {
         val name = sources.directory.removePrefix("src/")
         val libraries = project?.compile?.libraries.orEmpty()
-        return libraries.entries.firstOrNull { (kind, _) ->
-            kind !in MODELED && name.startsWith(kind)
-        }?.let { Beyond(sources.directory, it.value) }
+        return libraries.entries
+            .firstOrNull { (kind, _) ->
+                kind !in MODELED && name.startsWith(kind)
+            }
+            ?.let { Beyond(sources.directory, it.value) }
     }
 
     private fun locate(sources: Sources, project: ProjectWiring?, directory: String): Located? {
@@ -300,11 +304,13 @@ internal class ModuleModels(
                 }
             },
             checks =
-            described.mapNotNull { library ->
-                val folder = library.getAttribute("folder")
-                val jar = library.getAttribute("lintJar")
-                if (folder.isEmpty() || jar.isEmpty()) null else Path.of(folder).resolve(jar).takeIf { it.exists() }
-            }.distinct(),
+            described
+                .mapNotNull { library ->
+                    val folder = library.getAttribute("folder")
+                    val jar = library.getAttribute("lintJar")
+                    if (folder.isEmpty() || jar.isEmpty()) null else Path.of(folder).resolve(jar).takeIf { it.exists() }
+                }
+                .distinct(),
             compileTarget = moduleElement.getAttribute("compileTarget"),
             manifest =
             if (android) {
@@ -329,15 +335,17 @@ internal class ModuleModels(
                 ignoreTestFixtures = options?.getAttribute("ignoreTestFixturesSources") == "true",
             ),
             annotations =
-            compiled.mapNotNull { library ->
-                val folder = library.getAttribute("folder")
-                val archive = library.getAttribute("externalAnnotations")
-                if (folder.isEmpty() || archive.isEmpty() || library.getAttribute("project").isNotEmpty()) {
-                    null
-                } else {
-                    Path.of(folder).resolve(archive).takeIf { it.exists() }
+            compiled
+                .mapNotNull { library ->
+                    val folder = library.getAttribute("folder")
+                    val archive = library.getAttribute("externalAnnotations")
+                    if (folder.isEmpty() || archive.isEmpty() || library.getAttribute("project").isNotEmpty()) {
+                        null
+                    } else {
+                        Path.of(folder).resolve(archive).takeIf { it.exists() }
+                    }
                 }
-            }.distinct(),
+                .distinct(),
             desugaring = DESUGARS_LIBRARY.takeIf { desugars },
             backported =
             if (desugars) {
@@ -381,7 +389,10 @@ internal class ModuleModels(
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
         val added = projects.mapNotNull(::directory).filter { it !in known && it != module }.distinct()
         val lent =
-            fixtures.map { it.removePrefix(FIXTURES).trim(':').replace(':', '/') }.filter { it != module }.distinct()
+            fixtures
+                .map { it.removePrefix(FIXTURES).trim(':').replace(':', '/') }
+                .filter { it != module }
+                .distinct()
                 .flatMap { fixtureOutputs(declaredOutputs(worktree, worktree.root, it)) }
         val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + lent + jars.map(Path::of).filter { it.exists() }
         val borrowed = lent.maxOfOrNull { it.toFile().lastModified() } ?: 0
@@ -469,33 +480,41 @@ internal class ModuleModels(
     }
 
     private fun testOutputs(main: List<Path>, variant: String): List<Path> =
-        main.mapNotNull { output ->
-            val at = (0 until output.nameCount).lastOrNull { output.getName(it).toString() == variant } ?: return@mapNotNull null
-            val parent = output.root.resolve(output.subpath(0, at))
-            val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount).toString() else ""
-            runCatching { parent.listDirectoryEntries().map { it.fileName.toString() } }.getOrDefault(emptyList())
-                .filter { it.endsWith(UNIT_TEST) || (variant == JVM_MAIN && it == JVM_TEST) }
-                .sortedBy { if (it.startsWith(variant)) 0 else 1 }
-                .map { tests ->
-                    val named = rest.replace(
-                        variant.replaceFirstChar(Char::uppercase),
-                        tests.replaceFirstChar(Char::uppercase)
-                    ).replace(variant, tests)
-                    if (named.isEmpty()) parent.resolve(tests) else parent.resolve(tests).resolve(named)
-                }
-                .firstOrNull { it.isDirectory() }
-        }.distinct()
+        main
+            .mapNotNull { output ->
+                val at = (0 until output.nameCount).lastOrNull { output.getName(it).toString() == variant } ?: return@mapNotNull null
+                val parent = output.root.resolve(output.subpath(0, at))
+                val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount).toString() else ""
+                runCatching { parent.listDirectoryEntries().map { it.fileName.toString() } }
+                    .getOrDefault(emptyList())
+                    .filter { it.endsWith(UNIT_TEST) || (variant == JVM_MAIN && it == JVM_TEST) }
+                    .sortedBy { if (it.startsWith(variant)) 0 else 1 }
+                    .map { tests ->
+                        val named =
+                            rest
+                                .replace(
+                                    variant.replaceFirstChar(Char::uppercase),
+                                    tests.replaceFirstChar(Char::uppercase)
+                                )
+                                .replace(variant, tests)
+                        if (named.isEmpty()) parent.resolve(tests) else parent.resolve(tests).resolve(named)
+                    }
+                    .firstOrNull { it.isDirectory() }
+            }
+            .distinct()
 
     private fun fixtureOutputs(main: List<Path>): List<Path> =
-        main.mapNotNull { output ->
-            (output.nameCount - 1 downTo 1).firstNotNullOfOrNull { at ->
-                val name = output.getName(at).toString()
-                val fixtures = if (name == JVM_MAIN) JVM_FIXTURES else name + FIXTURES_SUFFIX
-                val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount) else null
-                val parent = output.root.resolve(output.subpath(0, at)).resolve(fixtures)
-                (rest?.let(parent::resolve) ?: parent).takeIf { it.isDirectory() }
+        main
+            .mapNotNull { output ->
+                (output.nameCount - 1 downTo 1).firstNotNullOfOrNull { at ->
+                    val name = output.getName(at).toString()
+                    val fixtures = if (name == JVM_MAIN) JVM_FIXTURES else name + FIXTURES_SUFFIX
+                    val rest = if (at + 1 < output.nameCount) output.subpath(at + 1, output.nameCount) else null
+                    val parent = output.root.resolve(output.subpath(0, at)).resolve(fixtures)
+                    (rest?.let(parent::resolve) ?: parent).takeIf { it.isDirectory() }
+                }
             }
-        }.distinct()
+            .distinct()
 
     private fun classOutputs(worktree: Worktree, root: Path, module: String): List<Path> =
         declaredOutputs(worktree, root, module).filter { it.exists() }

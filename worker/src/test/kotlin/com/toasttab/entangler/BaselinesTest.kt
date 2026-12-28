@@ -160,11 +160,14 @@ class BaselinesTest {
         val expected = List(64) { alone.slice(baseline, FILES[it % 2], ::detektBaseline).readText() }
         val threads = Executors.newFixedThreadPool(16)
 
-        val slices = threads.invokeAll(
-            List(64) {
-                Callable { baselines.slice(baseline, FILES[it % 2], ::detektBaseline).readText() }
-            }
-        ).map { it.get() }
+        val slices =
+            threads
+                .invokeAll(
+                    List(64) {
+                        Callable { baselines.slice(baseline, FILES[it % 2], ::detektBaseline).readText() }
+                    }
+                )
+                .map { it.get() }
         threads.shutdown()
 
         assertThat(slices).isEqualTo(expected)

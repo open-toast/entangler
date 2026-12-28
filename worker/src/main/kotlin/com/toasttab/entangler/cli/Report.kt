@@ -65,21 +65,36 @@ internal object Report {
             }
             val failed = events.flatMap { event -> event.analyses.filter { it.outcome == "FAILED" }.map { event to it } }
             append("\nanalyses that failed: ${failed.size}\n")
-            failed.groupBy { (_, analysis) -> "${analysis.analyzer}: ${analysis.note.orEmpty().lineSequence().first().take(200)}" }
-                .entries.sortedByDescending { it.value.size }.take(20).forEach { (what, group) ->
+            failed
+                .groupBy { (_, analysis) -> "${analysis.analyzer}: ${analysis.note.orEmpty().lineSequence().first().take(200)}" }
+                .entries
+                .sortedByDescending { it.value.size }
+                .take(20)
+                .forEach { (what, group) ->
                     val (event, analysis) = group.last()
                     val time = Instant.ofEpochMilli(event.at).toString().take(16)
                     append("  %4d %s, last %s in %s\n".format(group.size, what, time, analysis.file))
                 }
             append("\nfindings told to the agent: ${told.size}, withheld as unreliable: ${events.sumOf { it.withheld }}\n")
-            told.groupingBy { "${it.analyzer} ${it.rule}" }.eachCount().entries.sortedByDescending { it.value }.take(20)
+            told
+                .groupingBy { "${it.analyzer} ${it.rule}" }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(20)
                 .forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append(
                 "\nGradle asked for tasks the analyzers repeat: ${asking.size} times, in ${asking.map { it.session }.distinct().size} " +
                     "of $sessions sessions\n"
             )
-            asking.mapNotNull { it.tasks }.groupingBy { "${it.verdict}: ${it.asked}" }.eachCount().entries
-                .sortedByDescending { it.value }.take(20).forEach { append("  %4d %s\n".format(it.value, it.key)) }
+            asking
+                .mapNotNull { it.tasks }
+                .groupingBy { "${it.verdict}: ${it.asked}" }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(20)
+                .forEach { append("  %4d %s\n".format(it.value, it.key)) }
             append("\nturn ends ${stops.size}, blocked ${stops.count { it.blocked }}, ")
             append(
                 "findings fixed before the turn ended ${stops.sumOf { it.resolved ?: 0 }}, still present ${stops.sumOf { it.unresolved ?: 0 }}\n"
