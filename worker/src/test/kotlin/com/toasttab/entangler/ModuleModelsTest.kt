@@ -252,18 +252,15 @@ class ModuleModelsTest {
     }
 
     @Test
-    fun `uses another variant's test fixtures only if neither variant has its own source directory`() {
+    fun `if only another variant has fixtures built, reports unbuilt fixtures and the requested compile task`() {
         val checkout = Checkout()
         checkout.tested(FIXTURES)
         val release = checkout.file("app/build/out/releaseTestFixtures/classes/Fixture.class", COMPILED).parent
 
-        assertThat(checkout.find("src/test")!!.entries).contains(release)
+        val test = checkout.find("src/test")!!
 
-        checkout.root.resolve("app/src/testFixturesDebug/kotlin").createDirectories()
-        val apart = checkout.find("src/test")!!
-
-        assertThat(apart.entries).doesNotContain(release)
-        assertThat(apart.unbuilt.map { it.classes }).contains("debug test fixtures")
+        assertThat(test.entries).doesNotContain(release)
+        assertThat(test.unbuilt.map { it.classes to it.builder }).contains("debug test fixtures" to ":app:compileDebugTestFixturesKotlin")
     }
 
     @Test

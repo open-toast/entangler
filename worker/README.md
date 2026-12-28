@@ -136,8 +136,7 @@ Type-aware runs take turns within a kept compiler session, and syntax-only and f
 A lint model names a project of the build, or its test fixtures, as a library with a jar in Gradle's transform cache, which Gradle deletes in time. When that jar is gone, `ModuleModels` puts on the classpath, in order:
 
 1. For a project's main classes: what the project offers under the checkout the model was written in, else in this worktree.
-2. For test fixtures: the class directories this worktree compiled them to for the model's variant, else the most recently built in another worktree.
-3. For test fixtures: another variant's class directories, this worktree's first, when the module has no `src/testFixtures<Variant>` directory.
+2. For test fixtures: the class directories this worktree compiled them to for the model's variant, else the most recently built in another worktree. Another variant's classes are never taken.
 
 The Kotlin files of the fixtures that were written after the classes taken, and that differ from the copy in the worktree that built them, are compiled beside the file. When nothing is found the source set is listed as unbuilt, with its source directories and its compile task. So are the module's own main classes and unit tests when no worktree has them. The classpath's stamp covers what was taken, the stale files and what is unbuilt.
 

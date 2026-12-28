@@ -551,50 +551,27 @@ internal class ModuleModels(
     private fun lend(worktree: Worktree, module: String, variant: String?, models: List<Coverage>): Lent? {
         val roots = worktree.buildRoots()
 
-        fun at(root: Path, wanted: String?): Lent? {
-            val model = models.firstOrNull { it.variant == wanted } ?: models.firstOrNull()
+        fun at(root: Path): Lent? {
+            val model = models.firstOrNull { it.variant == variant } ?: models.firstOrNull()
             val directories =
-                if (model == null || wanted == null) {
+                if (model == null || variant == null) {
                     fixtureOutputs(declaredOutputs(worktree, root, module)).filter {
-                        wanted == null ||
-                            it.any { name -> name.toString() == wanted + FIXTURES_SUFFIX }
+                        variant == null ||
+                            it.any { name -> name.toString() == variant + FIXTURES_SUFFIX }
                     }
                 } else {
-                    model.outputs.map { root.resolve(module).resolve(renamed(it, model.variant, wanted)) }
+                    model.outputs.map { root.resolve(module).resolve(renamed(it, model.variant, variant)) }
                 }
             val held = directories.filter(::holds)
             if (held.isEmpty()) {
                 return null
             }
-            val compiled = compiled("$root|$module|$wanted|fixtures", held)
+            val compiled = compiled("$root|$module|$variant|fixtures", held)
             return Lent(held, if (compiled > 0) compiled else held.maxOf { it.toFile().lastModified() }, root)
         }
 
-        fun first(variants: List<String?>): Lent? =
-            variants.firstNotNullOfOrNull { at(roots.first(), it) }
-                ?: roots.drop(1).flatMap { root -> variants.mapNotNull { at(root, it) } }.maxByOrNull { it.written }
-        first(listOf(variant))?.let { return it }
-        val model = models.firstOrNull()
-        if (variant == null || model == null || apart(worktree.root.resolve(module))) {
-            return null
-        }
-        return first(roots.flatMap { variants(it.resolve(module), model) }.distinct() - variant)
+        return at(roots.first()) ?: roots.drop(1).mapNotNull(::at).maxByOrNull { it.written }
     }
-
-    private fun variants(module: Path, model: Coverage): List<String> =
-        model.outputs.flatMap { output ->
-            val path = Path.of(output)
-            val at =
-                (0 until path.nameCount).firstOrNull { path.getName(it).toString() == model.variant + FIXTURES_SUFFIX }
-                    ?: return@flatMap emptyList()
-            val parent = if (at == 0) module else module.resolve(path.subpath(0, at))
-            runCatching {
-                parent.listDirectoryEntries("*$FIXTURES_SUFFIX")
-            }.getOrDefault(emptyList()).map { it.fileName.toString().removeSuffix(FIXTURES_SUFFIX) }
-        }
-
-    private fun apart(module: Path): Boolean =
-        runCatching { module.resolve("src").listDirectoryEntries("$JVM_FIXTURES?*") }.getOrDefault(emptyList()).isNotEmpty()
 
     private fun holdsJava(directory: Path): Boolean =
         runCatching {

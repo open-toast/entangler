@@ -25,11 +25,10 @@ With type resolution:
 - The file compiles with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins.
 - Up to 24 Kotlin files go along as source, in this order:
   1. The module's files that the file names.
-  2. Each source set the classpath lists as [unbuilt](../worker/README.md#workspace-workspace) that declares something the file names, whole, when it holds only Kotlin and fits in the room the first leave. One that holds Java or is too large is left to the files the file names.
-  3. The files the classpath lists as newer than classes taken from another variant or another worktree.
-  4. The module's Kotlin files written since its classes were compiled, and the main sources the checkout has changed in the modules it uses.
+  2. The files the classpath lists as newer than classes taken from another worktree.
+  3. The module's Kotlin files written since its classes were compiled, and the main sources the checkout has changed in the modules it uses.
 - A package that only files given as source declare is not resolved: the compiler session knows the packages of its classpath. A file that imports from one stays `DEGRADED`.
-- A file with compiler errors whose unresolved names are declared in the sources of an unbuilt source set is `DEGRADED` with those source sets in its verdict and none of its errors told. Its note starts `not built here:` and names each with the Gradle task that compiles it.
+- A file with compiler errors whose unresolved names are declared in the sources of a source set the classpath lists as [unbuilt](../worker/README.md#workspace-workspace) is `DEGRADED` with those source sets in its verdict and none of its errors told. Its note starts `not built here:` and names each with the Gradle task that compiles it.
 - A file with compiler errors is `DEGRADED`. Its errors are vouched for, and told as `kotlin` findings, when the build is synced as the checkout is, a lint model covers the sources and the classpath has not changed under the run. While a build may have code yet to generate, a file with an unresolved reference has none told.
 - A run that fails or finds compiler errors while the classpath changes under it, by its stamp or by entries that were there and are gone, answers `FAILED` and unsettled, with nothing of the file: a build was rewriting the classes, and the file is to be checked again.
 - A file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is a `kotlin` finding that names the variant.

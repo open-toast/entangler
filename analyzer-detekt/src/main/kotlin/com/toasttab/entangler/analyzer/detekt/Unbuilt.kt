@@ -16,7 +16,6 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.toasttab.entangler.analyzer.api.KOTLIN
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -33,20 +32,6 @@ internal fun unbuilt(own: Path, content: String, sources: List<Path>, outputs: L
         val directory = sources.firstOrNull { file.startsWith(it) }
         file != own && directory != null && file.isRegularFile() && !built(directory.relativize(file).toString().removeSuffix(KOTLIN), outputs)
     }
-}
-
-internal fun wholeOf(sources: List<Path>, room: Int): List<Path>? {
-    val files =
-        sources.flatMap { directory ->
-            val held =
-                runCatching {
-                    Files
-                        .find(directory, Int.MAX_VALUE, { file, facts -> facts.isRegularFile && COMPILED.any(file.toString()::endsWith) })
-                        .use { found -> found.limit(room + 1L).toList() }
-                }
-            held.getOrDefault(emptyList())
-        }
-    return files.sorted().takeIf { it.isNotEmpty() && it.size <= room && it.all { file -> file.toString().endsWith(KOTLIN) } }
 }
 
 internal fun filed(content: String, sources: List<Path>, names: Set<String>): Boolean {

@@ -50,21 +50,6 @@ class UnbuiltTest {
         unbuilt(own, CONTENT, listOf(main, tests), listOf(classes)).map { root.relativize(it).toString() }
 
     @Test
-    fun `compiles all files in a nonempty Kotlin-only source set within the file limit`() {
-        val fixtures = root.resolve("src/testFixtures/kotlin")
-        val first = file(fixtures, "app/Fixture.kt")
-        val second = file(fixtures, "app/more/Other.kt")
-        file(fixtures, "app/notes.txt")
-
-        assertThat(wholeOf(listOf(fixtures, root.resolve("src/testFixtures/java")), 2)).containsExactly(first, second).inOrder()
-        assertThat(wholeOf(listOf(fixtures), 1)).isNull()
-        assertThat(wholeOf(listOf(root.resolve("src/absent")), 2)).isNull()
-
-        file(fixtures, "app/Legacy.java")
-        assertThat(wholeOf(listOf(fixtures), 5)).isNull()
-    }
-
-    @Test
     fun `matches names to files in the current package or along imports but excludes member names`() {
         val fixtures = root.resolve("src/testFixtures/java")
         file(fixtures, "app/Built.java")

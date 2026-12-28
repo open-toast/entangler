@@ -138,7 +138,7 @@ data class Unbuilt(
  * @property library whether the build treats the module as a library rather than an application or a module built into one
  * @property facts other inputs the Gradle lint task passes to lint for these sources, as recorded in the lint model
  * @property unbuilt source sets these sources compile against whose classes are missing from [entries]
- * @property stale Kotlin files newer than their classes in [entries] from another variant or worktree. For classes built in
+ * @property stale Kotlin test fixture files newer than the classes in [entries] that replace a missing jar. For classes built in
  *     another worktree, only files that differ from that worktree's copy qualify
  */
 data class ModuleClasspath(
