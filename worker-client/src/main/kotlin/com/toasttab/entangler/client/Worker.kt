@@ -3,7 +3,6 @@ package com.toasttab.entangler.client
 import kotlinx.serialization.json.JsonObject
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import kotlin.io.path.exists
@@ -16,10 +15,7 @@ class Worker(
     fun ask(request: String): String =
         SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
             channel.connect(UnixDomainSocketAddress.of(installation.socket))
-            val bytes = ByteBuffer.wrap(request.toByteArray())
-            while (bytes.hasRemaining()) {
-                channel.write(bytes)
-            }
+            Channels.newOutputStream(channel).write(request.toByteArray())
             channel.shutdownOutput()
             Channels.newInputStream(channel).readAllBytes().decodeToString()
         }

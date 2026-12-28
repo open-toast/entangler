@@ -18,9 +18,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
@@ -157,7 +159,7 @@ internal class Install(
                     }
                 )
             }.filterValues { it.isNotEmpty() }
-        val hooks = add(kept).filterValues { it.isNotEmpty() }
+        val hooks = add(kept)
         val result = if (hooks.isEmpty()) settings - "hooks" else settings + ("hooks" to JsonObject(hooks))
         file.parent.createDirectories()
         file.writeText(pretty.encodeToString(JsonObject.serializer(), JsonObject(result)) + "\n")
@@ -172,14 +174,12 @@ internal class Install(
 
     private fun group(matcher: String?, handler: JsonObject): JsonArray =
         buildJsonArray {
-            add(
-                buildJsonObject {
-                    if (matcher != null) {
-                        put("matcher", matcher)
-                    }
-                    put("hooks", buildJsonArray { add(handler) })
+            addJsonObject {
+                if (matcher != null) {
+                    put("matcher", matcher)
                 }
-            )
+                putJsonArray("hooks") { add(handler) }
+            }
         }
 
     private fun handler(harness: Harness, handler: Handler): JsonObject =

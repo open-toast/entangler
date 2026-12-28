@@ -90,12 +90,9 @@ class DetektTool :
         fullSlots.close()
     }
 
-    private fun slots(full: Boolean): Places<Slot> =
-        if (full) fullSlots else lightSlots
-
     override fun analyze(request: ToolRequest<DetektSettings>): ToolReply {
         val settings = request.settings
-        val slots = slots(settings.full)
+        val slots = if (settings.full) fullSlots else lightSlots
         val slot = slots.enter(request.environment) { Slot(request.environment) }
         val turn = slot.turn.takeIf { settings.full }
         turn?.lock()

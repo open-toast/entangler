@@ -6,9 +6,9 @@ import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.time.Duration
 import java.time.Instant
 
@@ -58,20 +58,17 @@ internal class Record {
                 put("unanalyzed", unanalyzed)
             }
             tasks?.let { put("tasks", it) }
-            put("analyses", buildJsonArray { analyses.forEach(::add) })
-            put(
-                "told",
-                buildJsonArray {
-                    fresh.forEach { told ->
-                        addJsonObject {
-                            put("file", told.relPath)
-                            put("analyzer", told.finding.analyzer)
-                            put("rule", told.finding.rule)
-                            put("line", told.finding.line)
-                        }
+            putJsonArray("analyses") { analyses.forEach(::add) }
+            putJsonArray("told") {
+                fresh.forEach { told ->
+                    addJsonObject {
+                        put("file", told.relPath)
+                        put("analyzer", told.finding.analyzer)
+                        put("rule", told.finding.rule)
+                        put("line", told.finding.line)
                     }
-                },
-            )
+                }
+            }
         }
 }
 

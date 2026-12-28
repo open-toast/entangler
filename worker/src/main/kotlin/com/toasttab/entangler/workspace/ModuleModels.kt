@@ -228,7 +228,7 @@ internal class ModuleModels(
                 unit = element.sources("testSourceProviders") { it.getAttribute("unitTest") == "true" },
                 instrumented = element.sources("testSourceProviders") { it.getAttribute("androidTest") == "true" },
                 fixtures = element.sources("testFixturesSourceProviders"),
-                outputs = element.children("artifact").flatMap { it.getAttribute("classOutputs").split(':') }.filter { it.isNotEmpty() },
+                outputs = element.children("artifact").flatMap { it.files("classOutputs") },
                 manifests = element.listed("sourceProviders", "manifests"),
                 resources = element.children("sourceProviders").flatMap { it.children("sourceProvider") }.flatMap { it.files("resDirectories") },
                 generated = element.children("artifact").flatMap { it.files("generatedResourceFolders") },
@@ -271,14 +271,14 @@ internal class ModuleModels(
             place = place,
             android = android,
             library = type in LIBRARIES,
-            boot = moduleElement.getAttribute("bootClassPath").split(':').filter { it.isNotEmpty() }.map(Path::of),
+            boot = moduleElement.files("bootClassPath").map(Path::of),
             libraries =
             compiled.mapNotNull { library ->
                 val jars = library.getAttribute("jars")
                 val named = library.getAttribute("name")
                 val project = library.getAttribute("project")
                 when {
-                    jars.isNotEmpty() -> Jars(jars.split(':').filter { it.isNotEmpty() }.map(Path::of).filter { it.exists() }, keyOf(named))
+                    jars.isNotEmpty() -> Jars(library.files("jars").map(Path::of).filter { it.exists() }, keyOf(named))
                     project.isNotEmpty() -> Dependency(project.trim(':').replace(':', '/'))
                     else -> null
                 }
@@ -363,7 +363,7 @@ internal class ModuleModels(
         val (shipped, jars) = files.partition { it.startsWith(LINT_CHECKS) }
         val checks = (model.checks + shipped.map { Path.of(it.removePrefix(LINT_CHECKS)) }.filter { it.exists() }).distinct()
         val known = model.libraries.filterIsInstance<Dependency>().mapTo(mutableSetOf()) { it.module }
-        val added = projects.map { it.removePrefix(PROJECT).trim(':').replace(':', '/') }.filter { it !in known && it != module }.distinct()
+        val added = projects.mapNotNull(::directory).filter { it !in known && it != module }.distinct()
         val lent =
             fixtures.map { it.removePrefix(FIXTURES).trim(':').replace(':', '/') }.filter { it != module }.distinct()
                 .flatMap { fixtureOutputs(declaredOutputs(worktree, worktree.root, it)) }

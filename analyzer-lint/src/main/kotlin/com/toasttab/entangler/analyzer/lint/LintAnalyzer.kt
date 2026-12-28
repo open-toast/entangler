@@ -363,7 +363,7 @@ internal fun declaredInSources(module: Path, message: String, exists: (Path) -> 
     val packages = parts.takeWhile { it.firstOrNull()?.isLowerCase() == true }
     val outer = parts.getOrNull(packages.size) ?: return false
     val file = (packages + outer).joinToString("/")
-    return runCatching { module.resolve("src").listDirectoryEntries() }.getOrDefault(emptyList()).any { sourceSet ->
+    return entries(module.resolve("src")).any { sourceSet ->
         SOURCE_DIRECTORIES.any { directory -> SOURCE_KINDS.any { exists(sourceSet.resolve("$directory/$file$it")) } }
     }
 }

@@ -137,12 +137,13 @@ private fun show(node: Node, depth: Int, total: Int, minPercent: Double, maxDept
     }
 }
 
-private fun share(count: Int, total: Int): String =
+internal fun share(count: Int, total: Int): String =
     "${(PERCENT * count / total).fixed(1).padStart(SHARE_WIDTH)}%"
 
 internal fun short(frame: String): String =
-    frame.split(".").let { parts -> if (parts.size > 2) parts.takeLast(2).joinToString(".") else frame }
+    frame.split(".").takeLast(2).joinToString(".")
 
+private const val SHARE_WIDTH = 5
 private const val MIN_PERCENT = 2.0
 private const val MAX_DEPTH = 60
 private const val CHAINED = 0.97

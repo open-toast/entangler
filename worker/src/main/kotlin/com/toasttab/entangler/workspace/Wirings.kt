@@ -19,9 +19,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.tomlj.Toml
 import java.io.IOException
 import java.nio.file.Files
@@ -475,19 +475,16 @@ internal class Wirings(
         val named = (reported + earlier).flatMapTo(mutableSetOf(), ::statesOf)
         val model =
             buildJsonObject {
-                put(
-                    "follows",
-                    buildJsonArray {
-                        follows.forEach { follow ->
-                            addJsonObject {
-                                put("tool", follow.tool)
-                                put("version", follow.version)
-                                put("catalog", follow.catalog)
-                                put("key", follow.key)
-                            }
+                putJsonArray("follows") {
+                    follows.forEach { follow ->
+                        addJsonObject {
+                            put("tool", follow.tool)
+                            put("version", follow.version)
+                            put("catalog", follow.catalog)
+                            put("key", follow.key)
                         }
-                    },
-                )
+                    }
+                }
                 put("states", JsonObject((stored?.obj("states").orEmpty() + states).filterKeys { it in named }))
                 put("projects", JsonArray(reported + earlier))
             }
