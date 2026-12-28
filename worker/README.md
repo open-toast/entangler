@@ -60,6 +60,20 @@ Claude Code sends a subagent's tool calls with the session's id and an `agent_id
 
 Codex's hooks carry no subagent id, so every file is the session's.
 
+### Sessions in one checkout
+
+A checkout scan finds a changed file without seeing who changed it. Each session's shell commands are remembered per checkout as spans of time, from the event before a command to the event after it. A scan gives a file to a session by when the file was last modified:
+
+| The file was last modified | It belongs to |
+|---|---|
+| While only one session's shell command ran in the checkout | That session, whichever session's scan finds it |
+| While no session's command ran, or while several sessions' did | The session that already has it, if that session sent an event in the last five minutes, otherwise the session whose scan finds it |
+
+- A file a session edits itself is that session's, over any scan, for as long as the session sent an event in the last five minutes.
+- A session is not told about a file that has become another session's.
+- A command whose end was never reported counts as running until the session's next prompt or the end of its turn.
+- The latest 64 spans per session and checkout are kept apart, and earlier ones as one span.
+
 ### Findings
 
 - An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.

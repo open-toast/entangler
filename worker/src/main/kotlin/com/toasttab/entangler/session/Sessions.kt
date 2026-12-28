@@ -176,6 +176,49 @@ internal class Checkout(
     var commandEnded: Duration? = null
 }
 
+internal class Shells {
+    private class Span(
+        val start: Instant,
+        var end: Instant?
+    )
+
+    private val spans = ArrayDeque<Span>()
+    private var open = 0
+
+    @Synchronized
+    fun began(at: Instant) {
+        if (open == 0) {
+            spans += Span(at, null)
+            if (spans.size > MAX_SPANS) {
+                val first = spans.removeFirst()
+                val second = spans.removeFirst()
+                spans.addFirst(Span(first.start, second.end))
+            }
+        }
+        open++
+    }
+
+    @Synchronized
+    fun ended(at: Instant) {
+        open = maxOf(open - 1, 0)
+        if (open == 0) {
+            spans.lastOrNull()?.end = at
+        }
+    }
+
+    @Synchronized
+    fun rested(at: Instant) {
+        if (open > 0) {
+            open = 0
+            spans.lastOrNull()?.end = at
+        }
+    }
+
+    @Synchronized
+    fun covers(at: Instant): Boolean =
+        spans.any { it.start <= at && it.end?.let { end -> at <= end } != false }
+}
+
 internal class Session(
     val id: String
 ) {
@@ -208,6 +251,8 @@ internal class Session(
     val reviewed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     val checkouts = mutableMapOf<Path, Checkout>()
+
+    val shells = ConcurrentHashMap<Path, Shells>()
 
     val running = mutableSetOf<String>()
 
@@ -242,6 +287,7 @@ internal class Sessions(
     private val release: (String) -> Int
 ) {
     private val editors = ConcurrentHashMap<Path, Session>()
+    private val holders = ConcurrentHashMap<Path, Session>()
     private val quiets = ConcurrentHashMap<String, Quiet>()
     private val sessions =
         Caffeine
@@ -251,6 +297,7 @@ internal class Sessions(
             .executor(Runnable::run)
             .removalListener<String, Session> { id, session, _ ->
                 editors.values.removeIf { it === session }
+                holders.values.removeIf { it === session }
                 quiets.remove(id)?.cancel()
             }
             .build<String, Session>()
@@ -307,6 +354,35 @@ internal class Sessions(
 
     fun edits(session: Session, file: Path) {
         editors[file] = session
+        holders[file] = session
+    }
+
+    fun takes(session: Session, root: Path, file: Path, written: Instant?): Boolean {
+        if (editedByAnother(session, file)) {
+            return false
+        }
+        val ran = if (written == null) emptyList() else sessions.asMap().values.filter { it.shells[root]?.covers(written) == true }
+        val others = ran.filter { it !== session }
+        val holder =
+            when {
+                ran.isEmpty() || (others.isNotEmpty() && others.size < ran.size) -> holder(file) ?: session
+                others.isEmpty() -> session
+                else -> others.first()
+            }
+        holders[file] = holder
+        return holder === session
+    }
+
+    fun heldByAnother(session: Session, file: Path): Boolean =
+        editedByAnother(session, file) || holder(file)?.let { it !== session } == true
+
+    private fun holder(file: Path): Session? {
+        val holder = holders[file] ?: return null
+        if (holder.lastEvent < Instant.now() - EDITOR_QUIET) {
+            holders.remove(file, holder)
+            return null
+        }
+        return holder
     }
 
     fun editedByAnother(session: Session, file: Path): Boolean {
@@ -366,3 +442,5 @@ internal fun introduced(current: List<Finding>, currentText: String, baseline: L
 }
 
 private val EDITOR_QUIET = Duration.ofMinutes(5)
+
+private const val MAX_SPANS = 64

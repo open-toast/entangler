@@ -733,6 +733,60 @@ class GuidanceTest {
     }
 
     @Test
+    fun `a later shell command in the same checkout does not report another session's shell edit`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL, session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(held("other")).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `only the session whose shell command edited the file gets the report in a shared checkout`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+
+        assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `the first session to find an edit owns it if no shell command was running`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        val reason = held()
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+
+        assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `reports Gradle configuration errors once after the session changes the build`() {
         sync()
         hook("SessionStart")

@@ -23,6 +23,7 @@ import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.session.Shells
 import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.introduced
 import com.toasttab.entangler.session.keys
@@ -45,6 +46,7 @@ private val edited = Path.of("/repo/app/src/A.kt")
 private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value passed for parameter 'b'.", 2, 1)
 private val unwired = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val soon = Duration.ofDays(1)
+private val START = Instant.parse("2026-01-01T00:00:00Z")
 private val IDLE = Duration.ofMinutes(20)
 private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
 
@@ -227,6 +229,89 @@ class SessionsTest {
 
         assertThat(sessions.size).isEqualTo(0)
         assertThat(sessions.editedByAnother(sessions.get("other"), edited)).isFalse()
+    }
+
+    @Test
+    fun `the only session running a shell command during an edit owns it regardless of who finds it`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val finder = sessions.get("finder")
+        val doer = sessions.get("doer")
+        doer.shells.getOrPut(checkout.root, ::Shells).run {
+            began(START)
+            ended(START.plusSeconds(10))
+        }
+        finder.shells.getOrPut(checkout.root, ::Shells).run {
+            began(START.plusSeconds(20))
+            ended(START.plusSeconds(30))
+        }
+
+        val found = sessions.takes(finder, checkout.root, edited, START.plusSeconds(5))
+
+        assertThat(found).isFalse()
+        assertThat(sessions.heldByAnother(finder, edited)).isTrue()
+        assertThat(sessions.takes(doer, checkout.root, edited, START.plusSeconds(5))).isTrue()
+        assertThat(sessions.takes(finder, checkout.root, edited, START.plusSeconds(25))).isTrue()
+        assertThat(sessions.heldByAnother(doer, edited)).isTrue()
+    }
+
+    @Test
+    fun `the owner keeps the file if no session or two sessions ran commands during the edit`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val first = sessions.get("first")
+        val second = sessions.get("second")
+        first.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
+        second.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
+
+        val unheld = sessions.takes(first, checkout.root, edited, START)
+
+        assertThat(unheld).isTrue()
+        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(1))).isFalse()
+        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(25))).isFalse()
+        assertThat(sessions.takes(first, checkout.root, edited, START.plusSeconds(25))).isTrue()
+    }
+
+    @Test
+    fun `the session that finds the edit takes ownership once the previous owner goes idle`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val first = sessions.get("first")
+        val second = sessions.get("second")
+        sessions.takes(first, checkout.root, edited, START)
+
+        first.lastEvent = Instant.now() - Duration.ofMinutes(6)
+
+        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(1))).isTrue()
+        assertThat(sessions.heldByAnother(first, edited)).isTrue()
+    }
+
+    @Test
+    fun `turn end closes a command with no end event and a late end event extends its span`() {
+        val shells = Shells()
+        shells.began(START)
+        shells.began(START.plusSeconds(1))
+        shells.ended(START.plusSeconds(2))
+        val running = shells.covers(START.plusSeconds(60))
+
+        shells.rested(START.plusSeconds(10))
+        val rested = shells.covers(START.plusSeconds(60))
+        shells.ended(START.plusSeconds(90))
+
+        assertThat(running).isTrue()
+        assertThat(rested).isFalse()
+        assertThat(shells.covers(START.plusSeconds(60))).isTrue()
+        assertThat(shells.covers(START.minusSeconds(1))).isFalse()
+    }
+
+    @Test
+    fun `merges the session's oldest command spans into one`() {
+        val shells = Shells()
+        repeat(100) {
+            shells.began(START.plusSeconds(10L * it))
+            shells.ended(START.plusSeconds(10L * it + 1))
+        }
+
+        assertThat(shells.covers(START.plusSeconds(5))).isTrue()
+        assertThat(shells.covers(START.plusSeconds(995))).isFalse()
+        assertThat(shells.covers(START.plusSeconds(990))).isTrue()
     }
 
     @Test

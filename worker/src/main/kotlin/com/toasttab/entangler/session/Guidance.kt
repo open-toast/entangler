@@ -41,6 +41,7 @@ import com.toasttab.entangler.workspace.readSurvey
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -75,6 +76,7 @@ internal class Guidance(
         }
         val session = sessions.get(event.session)
         val arrived = monotonic()
+        val at = Instant.now()
         session.turn.withLock {
             val started = monotonic()
             val heard = started - arrived < heardWithin
@@ -101,6 +103,7 @@ internal class Guidance(
                     before(session, event)
                     if (event.command != null) {
                         commands(session, concerned, actor, ended = null)
+                        concerned.forEach { session.shells.getOrPut(it.worktree.root, ::Shells).began(at) }
                     }
                     if (event.command != null && heard) {
                         val deadline = monotonic() + settings.editWait
@@ -130,11 +133,13 @@ internal class Guidance(
                     }
                     if (event.command != null) {
                         commands(session, concerned, actor, ended = monotonic())
+                        concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
                         concerned.forEach { look(session, it) }
                     }
                 }
 
-                Moment.PROMPT ->
+                Moment.PROMPT -> {
+                    session.shells.values.forEach { it.rested(at) }
                     if (heard) {
                         if (!session.greeted) {
                             advice = greet(session, concerned)
@@ -142,8 +147,10 @@ internal class Guidance(
                         fold(session, concerned, monotonic())
                         fresh += gather(session, actor, monotonic(), record, near)
                     }
+                }
 
                 Moment.STOP -> {
+                    session.shells.values.forEach { it.rested(at) }
                     event.running?.let { listed ->
                         record.released += session.running - listed
                         record.released.forEach { release(session, it) }
@@ -476,7 +483,7 @@ internal class Guidance(
 
     private fun mine(session: Session, actor: String?): List<FileState> =
         session.files.values.filter {
-            it.edited && it.owner == actor && !sessions.editedByAnother(session, it.worktree.root.resolve(it.relPath))
+            it.edited && it.owner == actor && !sessions.heldByAnother(session, it.worktree.root.resolve(it.relPath))
         }
 
     private fun finish(session: Session, deadline: Duration, analyses: Boolean, states: () -> Collection<FileState>) {
@@ -599,12 +606,13 @@ internal class Guidance(
         if (checkout.commandEnded?.let { checkout.lookStarted >= it } == true) {
             checkout.commander = null
         }
+        val root = checkout.worktree.root
         val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
-            if (sessions.editedByAnother(session, checkout.worktree.root.resolve(relPath))) {
+            if (!sessions.takes(session, root, root.resolve(relPath), survey.modified[relPath]?.toInstant())) {
                 continue
             }
-            val state = state(session, checkout.worktree.root.resolve(relPath)) ?: continue
+            val state = state(session, root.resolve(relPath)) ?: continue
             baselineLater(session, state, before)
             if (!state.edited || owner != null) {
                 state.owner = owner
@@ -614,7 +622,6 @@ internal class Guidance(
             refreshLater(session, state)
             adopted += state
         }
-        val root = checkout.worktree.root
         val restored = session.files.values.filter { it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.differing }
         for (state in restored) {
             if (readSource(root.resolve(state.relPath)) != state.current?.content) {
