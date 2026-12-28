@@ -247,7 +247,7 @@ internal class Guidance(
 
     private fun greet(session: Session, concerned: List<Checkout>): String? =
         concerned.firstOrNull()?.let { wirings.of(it.worktree).tasks }
-            ?.let { tasks -> wording.standing(tasks.common(), tasks.exceptions()) }
+            ?.let { tasks -> wording.standing(tasks.common(), tasks.also(), tasks.exceptions()) }
             ?.also { session.greeted = true }
 
     private fun recheck(session: Session, concerned: List<Worktree>, states: () -> Collection<FileState>) {

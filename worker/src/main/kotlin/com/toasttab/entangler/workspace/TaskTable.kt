@@ -62,6 +62,9 @@ internal class TaskTable(
         }
     }
 
+    fun also(): List<String> =
+        covered.values.flatten().distinct().mapNotNull { roster.of(it)?.standIn?.also }
+
     fun exceptions(): List<String> =
         covered.values.flatten().distinct().mapNotNull { roster.of(it)?.standIn?.exception }
 

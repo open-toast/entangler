@@ -105,16 +105,17 @@ internal class Wording(
             "seconds: $command check <file>...\n"
     }
 
-    fun standing(tasks: List<String>, exceptions: List<String>): String? {
+    fun standing(tasks: List<String>, also: List<String>, exceptions: List<String>): String? {
         if (tasks.isEmpty()) {
             return null
         }
+        val more = also.joinToString("") { " $it" }
         val exception = exceptions.joinToString("") { " One exception: $it" }
         return "entangler: this repository's static analysis runs here as you work. The analyzers behind the Gradle tasks " +
             "${tasks.joinToString(", ")} check each source file you change, by an edit or through the shell. Their findings on your " +
             "changes reach you with a later tool call, and anything left is reported before you finish. Do not run those tasks through " +
             "Gradle to validate your changes: they repeat the same analyzers and take minutes. The same goes for an umbrella task that " +
-            "includes them, such as check or build: run the tasks you do need, such as the tests, by name.$exception To verify files " +
+            "includes them, such as check or build: run the tasks you do need, such as the tests, by name.$more$exception To verify files " +
             "yourself, run $command check <file>... which prints what each analyzer finds, in seconds. To format a file as the " +
             "repository's formatter would: $command format <file>\n"
     }

@@ -27,6 +27,13 @@ interface StandIn {
         get() = null
 
     /**
+     * A sentence telling the agent what the analyzer reports beyond what the task names suggest, or null if there's
+     * nothing to add.
+     */
+    val also: String?
+        get() = null
+
+    /**
      * Returns true if the analyzer reproduces its Gradle tasks' results in [project]. The worker can cover a task only if every
      * analyzer it runs does.
      */

@@ -93,7 +93,7 @@ At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by defa
 
 ### Gradle tasks
 
-Standing advice names the analyzer tasks to skip and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
+Standing advice names the analyzer tasks to skip, says that compiler errors in changed Kotlin files are reported too when typed detekt stands in for its tasks, and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
 
 | Scope | Reasons to withhold advice |
 |---|---|
