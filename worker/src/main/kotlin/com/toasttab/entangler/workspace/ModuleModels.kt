@@ -160,7 +160,7 @@ internal class ModuleModels(
         val found = seen(Sources(worktree, module, sources, null))
         val model = found.model ?: return null
         val usual = found.classpath?.takeIf { it.modeled && it.test == (kind == TEST_KIND) } ?: return null
-        val apart = found.wiring.at(module)?.lint?.apart?.takeIf { it.from.equals(usual.variant, ignoreCase = true) } ?: return null
+        val apart = found.wiring.at(module)?.compile?.apart?.takeIf { it.from.equals(usual.variant, ignoreCase = true) } ?: return null
         val difference = apart.kinds[kind]?.entries?.firstOrNull { it.key.equals(variant, ignoreCase = true) }?.value ?: return null
         val lacked = difference.lacks.toSet()
         val removed = difference.lacks.mapNotNullTo(mutableSetOf(), ::jar)
@@ -202,7 +202,7 @@ internal class ModuleModels(
 
     private fun beyond(sources: Sources, project: ProjectWiring?): Beyond? {
         val name = sources.directory.removePrefix("src/")
-        val libraries = project?.lint?.libraries.orEmpty()
+        val libraries = project?.compile?.libraries.orEmpty()
         return libraries.entries.firstOrNull { (kind, _) ->
             kind !in MODELED && name.startsWith(kind)
         }?.let { Beyond(sources.directory, it.value) }
@@ -210,7 +210,7 @@ internal class ModuleModels(
 
     private fun locate(sources: Sources, project: ProjectWiring?, directory: String): Located? {
         val worktree = sources.worktree
-        val written = project?.lint?.models ?: return null
+        val written = project?.compile?.models ?: return null
         val asked = written.filter { location -> sources.variant?.let { location.contains(it, ignoreCase = true) } == true }
         val others = written - asked.toSet()
 
@@ -372,7 +372,7 @@ internal class ModuleModels(
             )
         val compiled = if (testClasses.isEmpty()) builds.max() else builds.filter { it > 0 }.minOrNull() ?: 0
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
-        val libraries = project?.lint?.libraries.orEmpty()
+        val libraries = project?.compile?.libraries.orEmpty()
         val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
         val (fixtures, others) = synced.partition { it.startsWith(FIXTURES) }
         val (projects, files) = others.partition { it.startsWith(PROJECT) }
@@ -512,7 +512,7 @@ internal class ModuleModels(
     }
 
     private fun mainCoverage(root: Path, project: ProjectWiring?): Coverage? =
-        project?.lint?.models.orEmpty().firstNotNullOfOrNull { location -> coverage(root.resolve(location))?.takeIf { it.main.isNotEmpty() } }
+        project?.compile?.models.orEmpty().firstNotNullOfOrNull { location -> coverage(root.resolve(location))?.takeIf { it.main.isNotEmpty() } }
 }
 
 private const val PROJECT = "project:"

@@ -23,6 +23,10 @@ import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.int
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.obj
+import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.engine.Holders
@@ -62,8 +66,8 @@ private const val AFTER = "class A {\n    val old = name!!\n    val new = other!
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle", "tasks": {"detekt": ["detekt"]}}"""
 private const val APP_PROJECT = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}}"""
 private const val BASELINED_PROJECT =
-    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}, "detekt": {"version": "2.0.0", "plugins": [],
-        "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [], "baseline": "config/baseline.xml"}]}}"""
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "tasks": {"detekt": ["detekt"]}, "sections": {"detekt": {"version": "2.0.0", "plugins": [],
+        "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [], "baseline": "config/baseline.xml"}]}}}"""
 private const val EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SOURCE","old_string":"a","new_string":"b"}"""
 private const val LONGER = "class A {\n    val old = name!!\n    val new = other!!\n    val more = third!!\n}\n"
 private const val PROPOSAL =
@@ -88,9 +92,9 @@ private const val IGNORING = "class A {\n    fun use() {\n        ignored()\n   
 private const val UNCOMPILED = "class A {\n    broken\n}\n"
 private const val MISTYPED = "class A {\n    fun use() {\n        mistyped()\n    }\n}\n"
 private const val TYPED_PROJECT =
-    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "lint": {"agp": "9.5.1", "models": []}, "tasks": {"detektMain": ["detekt-tr"]}}"""
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1"}}, "tasks": {"detektMain": ["detekt-tr"]}}"""
 private const val TYPED_GRADLE = ""","tool_name":"Bash","tool_input":{"command":"./gradlew detektMain"}"""
-private const val LINTED = """"lint": {"agp": "9.5.1", "models": []}, "tasks": {"lint": ["lint"], """
+private const val LINTED = """"compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1"}}, "tasks": {"lint": ["lint"], """
 private const val LINT_GRADLE = ""","tool_name":"Bash","tool_input":{"command":"./gradlew lint"}"""
 private const val LAYOUT = "app/src/main/res/layout/screen.xml"
 private const val OLD_LAYOUT = "app/src/main/res/layout/old.xml"

@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 
 internal class Directories(
     val logs: Path,
@@ -42,10 +43,21 @@ internal class Home(
     val scratch: Path = directories.cache.resolve("tmp")
     val sync: Path = directories.cache.resolve("sync")
     val syncScript: Path = distribution.resolve("sync/model.init.gradle")
-    val syncLogic: Path = distribution.resolve("sync/sync.jar")
+    val syncLogic: Path = distribution.resolve("sync")
+
+    val extensions: Path = root.resolve("extensions")
     val tools: Path = distribution.resolve("tools")
     val launcher: Path = root.resolve("bin/entangle")
+
+    fun extensionJars(): List<Path> =
+        jarsIn(extensions)
+
+    fun syncJars(): List<Path> =
+        jarsIn(syncLogic) + extensionJars()
 }
+
+private fun jarsIn(directory: Path): List<Path> =
+    runCatching { directory.listDirectoryEntries("*.jar").sorted() }.getOrDefault(emptyList())
 
 internal fun homeOf(root: Path, environment: Map<String, String>): Home? {
     val named = DIRECTORIES.map { environment[it]?.takeIf(String::isNotEmpty)?.let(Path::of) ?: return null }

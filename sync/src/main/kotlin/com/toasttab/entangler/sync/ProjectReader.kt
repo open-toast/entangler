@@ -23,21 +23,40 @@ import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.tasks.SourceSetContainer
 import java.io.File
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.ServiceLoader
 
-internal typealias Entry = MutableMap<String, Any?>
+typealias Entry = MutableMap<String, Any?>
 
-internal fun entry(vararg pairs: Pair<String, Any?>): Entry =
+/** Creates an [Entry] from [pairs]. */
+fun entry(vararg pairs: Pair<String, Any?>): Entry =
     linkedMapOf(*pairs)
 
-internal class Model(
+/**
+ * The model reported by one project.
+ *
+ * @property project the project's part of the model as JSON
+ * @property shared JSON data shared with other projects, keyed first by section ID and then by the ID the section assigns
+ *     to each item
+ */
+class Model(
     val project: String,
-    val states: Map<String, String>
+    val shared: Map<String, Map<String, String>>
 )
 
-internal class ProjectReader(
+/**
+ * A reader for one project's static analysis settings from its configured tasks, extensions and configurations. It resolves
+ * dependencies for compile classpaths and for the data each analyzer's [SectionReader] reads. It never compiles or runs
+ * project sources.
+ *
+ * @param root the checkout containing the build. Paths within the checkout are reported relative to this directory.
+ */
+class ProjectReader(
     val project: Project,
     val root: String
 ) {
+    /** The canonical path to the checkout, with symbolic links resolved. */
     val checkout: String = File(root).canonicalPath
 
     /** Task types by task name, read without creating the tasks. */
@@ -46,20 +65,17 @@ internal class ProjectReader(
     /** Task type names keyed by task name. */
     val types: Map<String, String> = classes.mapValues { it.value.name }
 
-    val analysis = linkedMapOf<String, String>()
+    val analysis: MutableMap<String, String> = linkedMapOf()
 
-    val pluginJars = hashMapOf<List<List<String>>, Result<List<String>>>()
+    internal val owned: List<String> = READERS.flatMap { it.owns }
 
+    /** The project's compile dependencies. */
+    val compilation: Compilation by lazy { compilation() }
+
+    /** Returns the model reported by this project. */
     fun read(): Model {
-        val detektTasks = detektTasks()
-        detektTasks.forEach { analysis[it["name"] as String] = if (it["typed"] == true) "detekt-tr" else "detekt" }
-        val lint = lint()
-        val states = linkedMapOf<String, String>()
-        val spotless = spotless(states)
-        val buf = buf()
+        val sections = READERS.mapNotNull { reader -> reader.read(this)?.let { reader.id to it } }
         val graph = TaskGraph(this)
-        detektTasks.forEach { it["checked"] = it["name"] in graph.checked }
-        lint?.let { it.model["variants"] = it.followed(graph) }
         val reported =
             entry(
                 "path" to project.path,
@@ -67,16 +83,15 @@ internal class ProjectReader(
                 "script" to project.buildFile.takeIf { it.exists() }?.let(::rel),
                 "sets" to File(project.projectDir, "src").list().orEmpty().sorted(),
                 "included" to if (project.path == ":") project.gradle.includedBuilds.map { rel(it.projectDir) } else emptyList(),
-                "detekt" to detektTasks.takeIf { it.isNotEmpty() }?.let(::detekt),
-                "lint" to lint?.model,
-                "spotless" to spotless,
-                "buf" to buf,
-                "offers" to offers(lint?.usual.orEmpty()),
+                "compile" to compilation.entry,
+                "sections" to sections.associateTo(linkedMapOf()) { (id, section) -> id to section.entry(graph) },
+                "offers" to offers(compilation.usual),
                 "classes" to classes(),
                 "tasks" to graph.tasks,
                 "umbrellas" to graph.umbrellas
             )
-        return Model(JsonOutput.toJson(reported), states)
+        val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
+        return Model(JsonOutput.toJson(reported), shared)
     }
 
     /** Returns the path to [file] relative to the checkout, or its absolute path if it's outside the checkout. */
@@ -89,6 +104,7 @@ internal class ProjectReader(
         }
     }
 
+    /** Returns the task named [name], creating it if necessary. */
     fun task(name: String): Task =
         project.tasks.named(name).get()
 
@@ -140,3 +156,10 @@ internal class ProjectReader(
 }
 
 private const val UNABLE_LENGTH = 300
+
+private val READERS: List<SectionReader> =
+    ServiceLoader.load(SectionReader::class.java, SectionReader::class.java.classLoader).sortedBy { it.id }
+
+/** Returns the SHA-256 hash of [bytes] in hexadecimal. */
+fun sha256(bytes: ByteArray): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

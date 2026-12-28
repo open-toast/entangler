@@ -36,9 +36,9 @@ import kotlin.io.path.writeText
 private const val MODEL =
     """{
   "projects": [
-    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "lint": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
+    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "compile": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
-     "lint": {"models": ["lib/build/model/debug"]}},
+     "compile": {"models": ["lib/build/model/debug"]}},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]},
     {"path": ":extra", "dir": "extra", "classes": ["extra/build/classes"], "offers": [["extra/build/libs/extra.jar"]]}
   ]
@@ -54,9 +54,10 @@ private class Checkout(
     val added: Path = file("external/added.jar", COMPILED)
     val shipped: Path = file("external/later/lint.jar", COMPILED)
     val model =
-        MODEL.replace(""""lint": {"models": ["app/""", """"lint": {$libraries"models": ["app/""").replace("ADDED", added.toString())
+        MODEL.replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""").replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
-    val wiring = Wiring(listOf(WiringReader().build("", parseObject(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+    val wiring =
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     var preferred = emptyList<String>()
     val models = ModuleModels(Duration.ZERO, Duration.ZERO, Runnable::run, { preferred }) { wiring }
@@ -189,7 +190,7 @@ class ModuleModelsTest {
         wiring =
             Wiring(
                 listOf(
-                    WiringReader().build("", parseObject(after.model.replace(after.added.toString(), before.added.toString()))!!)
+                    WiringReader(builtIn.parsers).build("", parseObject(after.model.replace(after.added.toString(), before.added.toString()))!!)
                 ),
                 emptyList(),
                 builtIn,

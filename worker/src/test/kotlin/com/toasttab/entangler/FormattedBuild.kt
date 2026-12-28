@@ -177,13 +177,13 @@ internal class FormattedBuild(
         }
 
     fun rootProject(): ProjectWiring =
-        WiringReader().project("", parseObject(reported.resolve("%.json").readText())!!)
+        WiringReader(builtIn.parsers).project("", parseObject(reported.resolve("%.json").readText())!!)
 
     fun otherProject(): ProjectWiring =
-        WiringReader().project("", parseObject(reported.resolve("%other.json").readText())!!)
+        WiringReader(builtIn.parsers).project("", parseObject(reported.resolve("%other.json").readText())!!)
 
     fun state(id: String): JsonObject =
-        parseObject(reported.resolve("states/$id.json").readText())!!
+        parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }
 
 internal class FormattedRepository {

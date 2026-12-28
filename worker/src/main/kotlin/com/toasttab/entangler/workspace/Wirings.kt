@@ -22,16 +22,18 @@ import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.Roster
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.analyzer.api.Reported
+import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.int
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.long
+import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.analyzer.api.sha256
-import com.toasttab.entangler.list
-import com.toasttab.entangler.long
+import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.analyzer.api.strings
 import com.toasttab.entangler.monotonic
-import com.toasttab.entangler.obj
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.sha256
-import com.toasttab.entangler.str
-import com.toasttab.entangler.strings
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -40,6 +42,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.tomlj.Toml
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -261,13 +264,16 @@ internal class Wirings(
         return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic, logicFiles)
     }
 
+    private fun current(stored: JsonObject?): JsonObject? =
+        stored?.takeIf { it.int(FORMAT) == MODEL_FORMAT }
+
     private fun load(file: Path, build: String): BuildModel? {
         val stamp = disk.stamp(file)
         loaded.getIfPresent(file)?.takeIf { it.stamp == stamp }?.let { return it.model }
         val read =
             runCatching {
                 val text = file.readText()
-                parseObject(text)?.let { Loaded(stamp, text.length, WiringReader().build(build, it)) }
+                current(parseObject(text))?.let { Loaded(stamp, text.length, WiringReader(roster.parsers).build(build, it)) }
             }.getOrNull() ?: return null
         loaded.put(file, read)
         return read.model
@@ -289,7 +295,7 @@ internal class Wirings(
         val pinned =
             follows.map { "${it.catalog}:${it.key}=${toolchain.versions(root.resolve(it.catalog))[it.key]}" }
                 .distinct().sorted().joinToString("\n")
-        return sha256("$contents\n${disk.identity(listOf(home.syncScript, home.syncLogic))}\n$pinned").take(NAME_LENGTH)
+        return sha256("$contents\n${disk.identity(listOf(home.syncScript) + home.syncJars())}\n$pinned").take(NAME_LENGTH)
     }
 
     private fun named(file: Path): String =
@@ -439,7 +445,7 @@ internal class Wirings(
         val heading = "${clock()} $root ${shown(build)}${if (offline) " offline" else ""}\n"
         val command =
             listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
-                syncArguments(home.syncScript, home.syncLogic, out, root) +
+                syncArguments(home.syncScript, home.syncJars(), out, root) +
                 listOf("--no-scan", "--console=plain", "-q") +
                 listOfNotNull("--offline".takeIf { offline })
         val exit = runner.run(command, root, output, SYNC_LIMIT, stop)
@@ -471,10 +477,13 @@ internal class Wirings(
                 )
             }
         check(reported.isNotEmpty()) { "Gradle reported no projects" }
-        val states =
-            runCatching { out.resolve(STATES).listDirectoryEntries("*.json") }.getOrDefault(emptyList())
-                .mapNotNull { state -> parseObject(state.readText())?.let { state.name.removeSuffix(".json") to it } }.toMap()
-        val follows = follows(root, build, reported, states.values)
+        val shared =
+            runCatching { out.resolve(SHARED).listDirectoryEntries() }.getOrDefault(emptyList()).associate { section ->
+                section.name to
+                    runCatching { section.listDirectoryEntries("*.json") }.getOrDefault(emptyList())
+                        .mapNotNull { held -> parseObject(held.readText())?.let { held.name.removeSuffix(".json") to it } }.toMap()
+            }
+        val follows = follows(root, build, reported, shared)
         val included = reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty()
         val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
         val read = files + reported.mapNotNull { it.str("script") } + catalogs(build)
@@ -485,16 +494,22 @@ internal class Wirings(
         val directory = store(worktree.repo.main, build).createDirectories()
         val file = directory.resolve("$logic.json")
         val fresh = reported.mapTo(mutableSetOf()) { it.str("dir") to it.str("scriptHash") }
-        val stored = file.takeIf { it.exists() }?.let { parseObject(it.readText()) }
+        val stored = file.takeIf { it.exists() }?.let { current(parseObject(it.readText())) }
         val earlier =
             stored?.list("projects").orEmpty().filterIsInstance<JsonObject>()
                 .filter { (it.str("dir") to it.str("scriptHash")) !in fresh }
                 .groupBy {
                     it.str("dir")
                 }.values.flatMap { variants -> variants.sortedByDescending { it.long("synced") ?: 0 }.take(VARIANTS_KEPT - 1) }
-        val named = (reported + earlier).flatMapTo(mutableSetOf(), ::statesOf)
+        val kept = reported + earlier
+        val merged =
+            (stored?.obj(SHARED)?.keys.orEmpty() + shared.keys).associateWith { section ->
+                val named = roster.parsers.filter { it.id == section }.flatMap { parser -> kept.flatMap { names(parser, it) } }.toSet()
+                JsonObject((stored?.obj(SHARED)?.obj(section).orEmpty() + shared[section].orEmpty()).filterKeys { it in named })
+            }
         val model =
             buildJsonObject {
+                put(FORMAT, MODEL_FORMAT)
                 putJsonArray("follows") {
                     follows.forEach { follow ->
                         addJsonObject {
@@ -505,8 +520,8 @@ internal class Wirings(
                         }
                     }
                 }
-                put("states", JsonObject((stored?.obj("states").orEmpty() + states).filterKeys { it in named }))
-                put("projects", JsonArray(reported + earlier))
+                put(SHARED, JsonObject(merged))
+                put("projects", JsonArray(kept))
             }
         val written = directory.resolve("$logic.json.part")
         written.writeText(model.toString())
@@ -517,13 +532,13 @@ internal class Wirings(
         return "${reported.size} projects"
     }
 
-    private fun statesOf(project: JsonObject): List<String> =
-        project.obj("spotless")?.list("formats").orEmpty().filterIsInstance<JsonObject>()
-            .flatMap { it.list("steps") }.filterIsInstance<JsonObject>().mapNotNull { it.str("state") }
+    private fun names(parser: SectionParser, project: JsonObject): List<String> =
+        project.obj(SECTIONS)?.obj(parser.id)?.let(parser::names).orEmpty()
 
-    private fun follows(root: Path, build: String, projects: List<JsonObject>, states: Collection<JsonObject>): List<Follow> {
-        val reader = WiringReader()
-        val reported = Reported(projects.map { reader.project(build, it) }, states.map(reader::state))
+    private fun follows(root: Path, build: String, projects: List<JsonObject>, shared: Map<String, Map<String, JsonObject>>): List<Follow> {
+        val reader = WiringReader(roster.parsers)
+        val held = reader.shared(JsonObject(shared.mapValues { JsonObject(it.value) })).mapValues { it.value.values }
+        val reported = Reported(projects.map { reader.project(build, it) }, held)
         val versions = roster.analyzers.flatMapTo(mutableSetOf()) { it.tooling.versions(reported) }
         val catalogs =
             catalogs(build).filter { root.resolve(it).exists() }
@@ -548,15 +563,15 @@ internal class Wirings(
         ).resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
 
-internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): List<String> =
+internal fun syncArguments(script: Path, logic: List<Path>, out: Path, root: Path): List<String> =
     listOf(
         "-I",
         script.toString(),
         TASK,
-        "-Dentangler.classpath=$logic",
+        "-Dentangler.classpath=${logic.joinToString(File.pathSeparator)}",
         "-Dentangler.out=$out",
         "-Dentangler.root=$root",
-        "-Dentangler.stamp=${listOf(script, logic).joinToString("") { if (it.exists()) sha256(it) else "" }}"
+        "-Dentangler.stamp=${(listOf(script) + logic).joinToString("") { if (it.exists()) sha256(it) else "" }}"
     )
 
 internal fun interface SyncRunner {
@@ -588,7 +603,6 @@ private const val TASK = "entanglerModel"
 
 internal const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
-private const val STATES = "states"
 
 private const val ROOT_BUILD = "root"
 private val LOGIC = BUILD_SCRIPTS + SETTINGS + listOf("gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")
@@ -608,3 +622,7 @@ private const val OFFLINE = "offline mode"
 private const val WENT_WRONG = "* What went wrong:"
 private const val TRY = "* Try:"
 private const val FAILURE_LENGTH = 1_200
+
+private const val FORMAT = "format"
+
+private const val MODEL_FORMAT = 2

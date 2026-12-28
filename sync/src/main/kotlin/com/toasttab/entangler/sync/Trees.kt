@@ -25,7 +25,7 @@ import org.gradle.api.tasks.util.PatternSet
 import java.io.File
 import java.nio.file.Path
 
-internal fun ProjectReader.trees(held: Any?): List<Entry> {
+fun ProjectReader.trees(held: Any?): List<Entry> {
     val found = mutableListOf<Entry>()
 
     fun add(value: Any?) {

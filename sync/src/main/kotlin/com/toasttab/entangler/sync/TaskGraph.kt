@@ -20,12 +20,12 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskCollection
 import org.gradle.api.tasks.TaskProvider
 
-internal class Needs(
+class Needs(
     val names: List<String>,
     val opaque: Boolean
 )
 
-internal fun ProjectReader.needs(owner: Task): Needs {
+fun ProjectReader.needs(owner: Task): Needs {
     val wanted = mutableListOf<String>()
     var opaque = false
 
@@ -65,7 +65,7 @@ private fun ProjectReader.local(reference: String): String? {
     return reference.substringAfterLast(':').takeIf { reference.substringBeforeLast(':') == owner }
 }
 
-internal class TaskGraph(
+class TaskGraph(
     reader: ProjectReader
 ) {
     private val analysis = reader.analysis
@@ -76,8 +76,9 @@ internal class TaskGraph(
     val checked: Set<String>
 
     init {
+        val heavy = HEAVY + reader.owned
         for ((name, type) in reader.types) {
-            if (name in analysis || name == TASK || HEAVY.any(type::startsWith)) {
+            if (name in analysis || name == TASK || heavy.any(type::startsWith)) {
                 continue
             }
             try {
@@ -130,8 +131,6 @@ private val HEAVY =
         "com.android.",
         "org.jetbrains.kotlin.",
         "com.google.devtools.ksp.",
-        "com.diffplug.",
-        "dev.detekt.",
         "org.gradle.api.tasks.",
         "org.gradle.jvm.",
         "org.gradle.language.",

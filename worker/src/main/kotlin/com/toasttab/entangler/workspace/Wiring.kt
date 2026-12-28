@@ -21,7 +21,6 @@ import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.ResolvedTool
-import com.toasttab.entangler.analyzer.api.StepState
 import com.toasttab.entangler.analyzer.api.Synced
 import java.time.Instant
 
@@ -34,7 +33,7 @@ internal class Follow(
 
 internal class BuildModel(
     val follows: List<Follow>,
-    val states: Map<String, StepState>,
+    val shared: Map<String, Map<String, Any>>,
     entries: List<ProjectWiring>
 ) {
     private val byDir: Map<String, List<ProjectWiring>> = entries.sortedByDescending { it.synced }.groupBy { it.dir }
@@ -59,15 +58,17 @@ internal class Wiring(
 
     private val projects by lazy { models.flatMap { it.latest() } }
 
-    private val reported by lazy { Reported(projects, models.flatMap { it.states.values }) }
+    private val reported by lazy {
+        Reported(projects, models.flatMap { it.shared.entries }.groupBy({ it.key }, { it.value.values }).mapValues { it.value.flatten() })
+    }
 
     val tasks: TaskTable by lazy { TaskTable(reported, roster) }
 
     override fun <T : Any> nearest(relPath: String, pick: (ProjectWiring) -> T?): T? =
         holding(relPath).firstNotNullOfOrNull(pick)
 
-    override fun state(id: String): StepState? =
-        models.firstNotNullOfOrNull { it.states[id] }
+    override fun shared(section: String, id: String): Any? =
+        models.firstNotNullOfOrNull { it.shared[section]?.get(id) }
 
     override fun owner(relPath: String): ProjectWiring? =
         holding(relPath).firstOrNull()
@@ -80,9 +81,9 @@ internal class Wiring(
         if (owner.scriptHash != hashOf(owner)) {
             reasons += owner.build to "${owner.script ?: owner.dir} changed since it was synced"
         }
-        if (owner.script != null && owner.lint != null) {
+        if (owner.script != null && owner.compile != null) {
             val script = modified(owner.script)
-            if (owner.lint.models.any { modified("$it/$MODEL_MARKER").let { written -> written > owner.synced && script > written } }) {
+            if (owner.compile.models.any { modified("$it/$MODEL_MARKER").let { written -> written > owner.synced && script > written } }) {
                 reasons += owner.build to "${owner.script} was written again after a build made its lint model"
             }
         }

@@ -40,3 +40,7 @@ Instances are pooled by step, checkout and referenced local files. Each serves o
 A step, and the formatter Spotless loads for it, keeps what it has parsed of a settings file: ktlint keeps every `.editorconfig` it has read for as long as its classes are loaded. Each request names the settings files that could apply to its file with a name for their content. When one holds something else than at the request before, the tool half waits for running requests, drops every pooled instance and closes Spotless's class loaders for the formatters, so the next request reads the files again. The tool half's own class loader and Spotless stay loaded.
 
 Spotless's buf step reads a disk copy supplied by the planning half. Its ktlint step needs the real file to exist and drops its own fixes at the first uncorrectable lint; other steps retain theirs.
+
+## Sync half
+
+`analyzer-spotless/sync` holds `SpotlessReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports its formats and libraries, and shares the serialized steps between projects; see [what the model holds](../sync/README.md#spotless-steps). `SpotlessSections` reads the section back into this module's wiring types.

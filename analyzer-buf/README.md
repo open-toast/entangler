@@ -14,3 +14,7 @@ Runs buf as the build's buf plugin runs it: the build's own executable lints the
 A run's fingerprint names the executable, the workspace file, the arguments, whether the build formats, and the names and contents of the other files of the workspace.
 
 `format` rewrites the file with `buf format` when the build has buf check formatting, for a file Spotless does not cover.
+
+## Sync half
+
+`analyzer-buf/sync` holds `BufReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports the executable, the configuration and the workspace the plugin makes; see [what the model holds](../sync/README.md#buf). `BufSections` reads the section back into this module's wiring types.

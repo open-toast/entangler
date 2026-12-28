@@ -99,7 +99,7 @@ interface Build {
      */
     fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath?
 
-    /** Returns the compile classpaths for [sources] in [module] for the variants that commands in this checkout have requested lint for. */
+    /** Returns the compile classpaths for [sources] in [module] for the variants requested by commands in this checkout. */
     fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath>
 
     /**
@@ -136,7 +136,8 @@ interface Synced {
     /** Returns the nearest synced project whose directory contains [relPath], or null if none does. */
     fun owner(relPath: String): ProjectWiring?
 
-    fun state(id: String): StepState?
+    /** Returns the value shared under [id] by the project sections for sync reader [section], as parsed by its [SectionParser]. */
+    fun shared(section: String, id: String): Any?
 }
 
 /** Isolated class loaders for analyzer tool halves, each with one tool's jars. */

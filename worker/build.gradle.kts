@@ -68,6 +68,10 @@ dependencies {
     "benchmarksImplementation"(project(":analyzer-lint"))
     "benchmarksImplementation"(project(":harness-claude"))
 
+    syncLogic(project(":analyzer-buf:sync"))
+    syncLogic(project(":analyzer-detekt:sync"))
+    syncLogic(project(":analyzer-lint:sync"))
+    syncLogic(project(":analyzer-spotless:sync"))
     syncLogic(project(":sync"))
 
     syncPlugins(libs.buf.gradlePlugin)
@@ -117,7 +121,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
             listOf(
                 "-Dentangler.launcher=${launcher.asFile}",
                 "-Dentangler.syncScript=${syncScript.asFile}",
-                "-Dentangler.syncLogic=${logicJar.singleFile}",
+                "-Dentangler.syncLogic=${logicJar.asPath}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
                 "-Dentangler.tools=${toolJars.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",

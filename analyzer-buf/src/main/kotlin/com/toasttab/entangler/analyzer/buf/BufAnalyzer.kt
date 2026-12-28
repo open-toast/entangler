@@ -16,7 +16,6 @@
 package com.toasttab.entangler.analyzer.buf
 
 import com.toasttab.entangler.analyzer.api.Analyzer
-import com.toasttab.entangler.analyzer.api.BufWiring
 import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Formatting
@@ -30,13 +29,13 @@ import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
+import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.analyzer.buf.BufWiring
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -139,7 +138,7 @@ internal class BufAnalyzer(
         val config = buf.config?.let(root::resolve)
         val inside = target.relPath.removePrefix("$holder/")
         val workspace = buf.workspace
-        if (workspace != null && config != null && buf.config?.startsWith('/') == false &&
+        if (workspace != null && config != null && !buf.config.startsWith('/') &&
             host.files.identity(listOf(config)) != buf.configHash
         ) {
             otherwise(
@@ -269,9 +268,3 @@ internal fun Synced.buf(relPath: String): Pair<BufWiring, String>? =
 
 private fun parseObject(text: String): JsonObject? =
     runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-
-private fun JsonObject.str(key: String): String? =
-    (this[key] as? JsonPrimitive)?.contentOrNull
-
-private fun JsonObject.int(key: String): Int? =
-    (this[key] as? JsonPrimitive)?.intOrNull

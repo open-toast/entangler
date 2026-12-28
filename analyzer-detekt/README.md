@@ -56,6 +56,10 @@ detekt's own task loads no compiler plugins and runs its rules whatever the comp
 
 See [shared helpers](../tool-shared/README.md) for compiler state.
 
+## Sync half
+
+`analyzer-detekt/sync` holds `DetektReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports its version, plugins, jars and tasks, with each typed task's compiler settings; see [what the model holds](../sync/README.md#which-detekt-task-answers-for-a-file). `DetektSections` reads the section back into this module's wiring types.
+
 ## Limits
 
 - The Compose compiler plugin is not loaded, so the errors only it reports, such as a composable call outside a composable function, are not told.

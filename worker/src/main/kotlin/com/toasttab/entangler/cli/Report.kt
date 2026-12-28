@@ -16,13 +16,13 @@
 package com.toasttab.entangler.cli
 
 import com.toasttab.entangler.MICROS_PER_MILLI
-import com.toasttab.entangler.bool
-import com.toasttab.entangler.int
-import com.toasttab.entangler.list
-import com.toasttab.entangler.long
-import com.toasttab.entangler.obj
+import com.toasttab.entangler.analyzer.api.bool
+import com.toasttab.entangler.analyzer.api.int
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.long
+import com.toasttab.entangler.analyzer.api.obj
+import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.parseObject
-import com.toasttab.entangler.str
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import java.time.Instant

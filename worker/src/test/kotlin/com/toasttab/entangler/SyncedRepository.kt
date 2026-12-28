@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler
 
+import com.toasttab.entangler.analyzer.lint.lint
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.SyncRunner
@@ -128,8 +129,8 @@ internal class SyncedRepository {
     fun report(root: Path, agp: String) {
         report(
             root,
-            """{"path": ":", "dir": "", "script": "build.gradle", "detekt": {"version": "2.0.0", "tasks": []}}""",
-            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "lint": {"agp": "$agp", "models": []}}""",
+            """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"detekt": {"version": "2.0.0", "tasks": []}}}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []}, "sections": {"lint": {"agp": "$agp"}}}""",
             emptyMap()
         )
     }
@@ -138,7 +139,7 @@ internal class SyncedRepository {
         val reported = root.resolve("reported").createDirectories()
         reported.resolve("%.json").writeText(rootProject)
         reported.resolve("%app.json").writeText(app)
-        val directory = reported.resolve("states").createDirectories()
+        val directory = reported.resolve("shared/spotless").createDirectories()
         states.forEach { (id, state) -> directory.resolve("$id.json").writeText(state) }
     }
 

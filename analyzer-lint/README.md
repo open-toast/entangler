@@ -87,6 +87,10 @@ Lint's `Project` answers for those three kinds of folders with an empty list unl
 
 See [shared helpers](../tool-shared/README.md) for compiler state.
 
+## Sync half
+
+`analyzer-lint/sync` holds `LintReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports its version, settings, checks, the jars it runs from and the variants its tasks run for; see [what the model holds](../sync/README.md#what-the-model-holds). `LintSections` reads the section back into this module's wiring types.
+
 ## Limits
 
 - A file is linted as its own module's lint task lints it: against that module's manifest, SDK levels and lint settings. A project that sets `checkDependencies` lints the modules it depends on again as part of itself, and may find there what their own tasks do not. That second judgment is not repeated here, and no advice is given about such a project's lint task when the branch changes files outside it.

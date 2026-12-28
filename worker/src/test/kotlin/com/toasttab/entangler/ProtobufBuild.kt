@@ -127,10 +127,10 @@ internal class ProtobufBuild {
         syncOf(root, reported)
 
     fun project(name: String): ProjectWiring =
-        WiringReader().project("", parseObject(reported.resolve("%$name.json").readText())!!)
+        WiringReader(builtIn.parsers).project("", parseObject(reported.resolve("%$name.json").readText())!!)
 
     fun state(id: String): JsonObject =
-        parseObject(reported.resolve("states/$id.json").readText())!!
+        parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }
 
 internal class ProtobufRepository {

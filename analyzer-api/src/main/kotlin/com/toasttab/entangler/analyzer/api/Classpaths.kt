@@ -25,7 +25,7 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
     val sources = sourcesOf(target.relPath, module)
     val missing =
-        if (owner.lint == null) {
+        if (owner.compile == null) {
             "$module does not run Android lint, whose model is where a classpath comes from"
         } else {
             "no worktree has built a lint model that covers $module/$sources"

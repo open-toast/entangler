@@ -74,4 +74,13 @@ class ReflectionTest {
         assertThat(held.field("hidden")).isEqualTo("from the base")
         assertThat(held.field("absent")).isNull()
     }
+
+    @Test
+    fun `implements matches the class itself, superclasses and interfaces`() {
+        assertThat(implements(ArrayList::class.java, "java.util.ArrayList")).isTrue()
+        assertThat(implements(ArrayList::class.java, "java.util.AbstractList")).isTrue()
+        assertThat(implements(ArrayList::class.java, "java.util.Collection")).isTrue()
+        assertThat(implements(ArrayList::class.java, "java.util.Map")).isFalse()
+        assertThat(implements(null, "java.util.Map")).isFalse()
+    }
 }

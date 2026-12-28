@@ -174,7 +174,7 @@ class BufAnalyzerTest {
         val engine =
             SyncedEngine(
                 """{"path": ":", "dir": "", "script": "build.gradle"}""",
-                """{"path": ":app", "dir": "app", "script": "app/build.gradle", "buf": {"dir": "app", "exe": "$buf", "format": true}}"""
+                """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {"buf": {"dir": "app", "exe": "$buf", "format": true}}}"""
             )
         val plan = BufAnalyzer(engine.host).plan(engine.target("app/src/main/proto/item.proto", "syntax = \"proto3\";\n"))
 

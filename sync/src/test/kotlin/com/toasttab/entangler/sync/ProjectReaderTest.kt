@@ -32,16 +32,14 @@ class ProjectReaderTest {
             "script", null,
             "sets", emptyList<String>(),
             "included", emptyList<String>(),
-            "detekt", null,
-            "lint", null,
-            "spotless", null,
-            "buf", null,
+            "compile", null,
+            "sections", emptyMap<String, Any>(),
             "offers", emptyList<Any>(),
             "classes", emptyList<String>(),
             "tasks", emptyMap<String, Any>(),
             "umbrellas", emptyList<String>()
         )
-        assertThat(checkout.reader().read().states).isEmpty()
+        assertThat(checkout.reader().read().shared).isEmpty()
     }
 
     @Test
@@ -91,5 +89,30 @@ class ProjectReaderTest {
         project.extensions.add("sourceSets", "not source sets")
 
         assertThat(checkout.reported()["classes"]).isEqualTo(emptyList<String>())
+    }
+
+    @Test
+    fun `lists declared dependencies without resolving the configuration`() {
+        val declared = project.configurations.create("declared")
+        project.dependencies.add("declared", project.files("libs/local.jar"))
+        project.dependencies.add("declared", checkout.child("beside"))
+        project.dependencies.add("declared", "lib:added:1")
+
+        assertThat(checkout.reader().declared(declared)).containsExactly("libs/local.jar", "project::beside", "lib:added:1")
+        assertThat(checkout.reader().declared(null)).isEmpty()
+    }
+
+    @Test
+    fun `reports the first line of a read error but throws when Gradle is offline`() {
+        val failure = IllegalStateException("could not resolve\nfor these reasons")
+
+        assertThat(checkout.reader().unable(failure)).isEqualTo("java.lang.IllegalStateException: could not resolve")
+        project.gradle.startParameter.isOffline = true
+        assertThat(runCatching { checkout.reader().unable(failure) }.exceptionOrNull()).isSameInstanceAs(failure)
+    }
+
+    @Test
+    fun `names bytes by their SHA-256 hash`() {
+        assertThat(sha256(ByteArray(0))).isEqualTo("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     }
 }

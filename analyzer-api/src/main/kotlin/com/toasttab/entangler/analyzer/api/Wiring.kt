@@ -72,64 +72,6 @@ class Tree(
         inside(relPath) != null
 }
 
-class DetektTask(
-    val name: String,
-    val typed: Boolean,
-    val checked: Boolean,
-    val configs: List<String>,
-    val baseline: String?,
-    val buildUponDefaultConfig: Boolean,
-    val jvmTarget: String?,
-    val compiler: CompilerSettings?,
-    private val sources: List<Tree>,
-    private val patterns: Patterns,
-) {
-    fun covers(relPath: String): Boolean =
-        sources.any { tree -> tree.inside(relPath)?.let(patterns::allow) == true }
-
-    fun configuredLike(other: DetektTask): Boolean =
-        configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
-}
-
-data class CompilerSettings(
-    val languageVersion: String?,
-    val apiVersion: String?,
-    val arguments: List<String>,
-    val plugins: List<String>,
-    val pluginOptions: List<String>,
-    val unable: String?,
-) {
-    companion object {
-        const val CHECKOUT = "<checkout>/"
-    }
-}
-
-class DetektWiring(
-    val version: String?,
-    val plugins: List<String>,
-    val classpath: List<String>,
-    val pluginClasspath: List<String>,
-    val unable: String?,
-    tasks: List<DetektTask>
-) {
-    private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
-    val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
-    val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
-
-    fun task(relPath: String, typed: Boolean): DetektTask? =
-        tasks(typed).firstOrNull { it.covers(relPath) }
-
-    /**
-     * Returns true if all tasks of the selected kind have the same configuration, so any task covering a file can check it.
-     * Selects type-aware tasks when typed is true and plain tasks otherwise.
-     */
-    fun alike(typed: Boolean): Boolean =
-        tasks(typed).let { tasks -> tasks.all { it.configuredLike(tasks.first()) } }
-
-    private fun tasks(typed: Boolean): List<DetektTask> =
-        if (typed) this.typed else plain
-}
-
 /**
  * The differences between a variant's compile classpath and the usual variant's, as resolved during sync. Each
  * repository dependency is listed by `library:<group>:<name>` and the paths to all its jars. Each project in the build
@@ -146,86 +88,40 @@ class Apart(
 class VariantsApart(
     val from: String,
     val kinds: Map<String, Map<String, Apart>>
-)
+) {
+    /** Variants whose compile classpaths differ from the default variant's. */
+    val variants: List<String> = kinds.values.flatMap { it.keys }.distinct()
+}
 
-class LintWiring(
-    val agp: String?,
-    val version: String?,
-    val checks: List<String>,
-    val config: String?,
-    val baseline: String?,
+/**
+ * The project's compile classpaths.
+ *
+ * @property models lint model output paths relative to the checkout, with the default variant first
+ * @property libraries current compile dependencies by source set kind where lint models are missing or stale. Includes `main`
+ *     and `test` if the build script is newer than the models, and `androidTest` and `screenshotTest` if the project has those
+ *     sources. Each entry is a jar path or `project:<path>` for another project in the build.
+ * @property apart differences between variants' compile classpaths, or null if the sync found none
+ */
+class CompileWiring(
     val models: List<String>,
     val libraries: Map<String, List<String>>,
-    val apart: VariantsApart?,
-    val variants: Map<String, List<String>>,
-    val groovy: List<String>,
-    val classpath: List<String>,
-    val unable: String?,
-    val dependencies: Boolean,
+    val apart: VariantsApart?
 )
 
-class SpotlessStep(
-    val name: String,
-    val state: String
-)
-
-class SpotlessFormat(
-    val name: String,
-    val ending: String,
-    val encoding: String,
-    val targets: List<Tree>,
-    private val excluded: List<Tree>,
-    val steps: List<SpotlessStep>,
-    val unable: String?,
-) {
-    fun covers(relPath: String): Boolean =
-        targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
-}
-
-class SpotlessWiring(
-    val lib: List<String>,
-    val formats: List<SpotlessFormat>
-) {
-    fun formats(relPath: String): List<SpotlessFormat> =
-        formats.filter { it.covers(relPath) }
-}
-
-class StepState(
-    val bytes: ByteArray,
-    val local: List<String>,
-    val fetched: List<String>
-)
-
-class BufModule(
-    val dir: String,
-    val name: String,
-    val linted: Boolean
-)
-
-class BufWiring(
-    val dir: String,
-    val exe: String?,
-    val config: String?,
-    val configHash: String?,
-    val formats: Boolean,
-    val workspaceFile: Boolean,
-    val modules: List<BufModule>,
-    val workspace: String?,
-    val unable: String?,
-) {
-    /**
-     * Returns the directory the build lints for the protobuf file at [relPath]. In a workspace, this is the containing module with the
-     * protobuf plugin. Otherwise it's the project directory. Returns null for other files or paths outside the linted directories.
-     */
-    fun holder(relPath: String): String? {
-        if (!relPath.endsWith(PROTO)) {
-            return null
-        }
-        val directories = if (workspace == null) listOf(dir) else modules.filter { it.linted }.map { it.dir }
-        return directories.firstOrNull { it.isEmpty() || relPath.startsWith("$it/") }
-    }
-}
-
+/**
+ * A Gradle project's static analysis configuration as reported during sync.
+ *
+ * @property build build directory relative to the checkout, or an empty string for the build at the checkout root
+ * @property dir project directory relative to the checkout, or an empty string for a project at the checkout root
+ * @property scriptHash hash of the build script's contents at sync time
+ * @property sets source set names from the directories under `src` at sync time, or null if the sync omitted them. Some
+ *     builds create tasks for a source set only once it exists.
+ * @property compile compile classpath information, or null if the Android Gradle plugin writes no lint model for this project
+ * @property offers jars other projects compile against, grouped by variant with the default variant first
+ * @property classes directories where a JVM project writes its compiled main classes
+ * @property tasks tasks that run only analyzers, mapped to the analyzers each runs
+ * @property umbrellas tasks that run analyzers alongside other work
+ */
 class ProjectWiring(
     val build: String,
     val path: String,
@@ -235,14 +131,14 @@ class ProjectWiring(
     val sets: List<String>?,
     val synced: Instant,
     val included: List<String>,
-    val detekt: DetektWiring?,
-    val lint: LintWiring?,
-    val spotless: SpotlessWiring?,
-    val buf: BufWiring?,
+    val compile: CompileWiring?,
+    private val sections: Map<String, Any>,
     val offers: List<List<String>>,
     val classes: List<String>,
     val tasks: Map<String, Set<String>>,
     val umbrellas: Set<String>,
-)
-
-private const val PROTO = ".proto"
+) {
+    /** Returns the project section parsed by the [SectionParser] with ID [id], or null if the project reported no such section. */
+    fun section(id: String): Any? =
+        sections[id]
+}

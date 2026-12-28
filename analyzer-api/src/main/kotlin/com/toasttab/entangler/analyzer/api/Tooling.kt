@@ -19,12 +19,16 @@ package com.toasttab.entangler.analyzer.api
  * Build data from the last sync of a checkout.
  *
  * @property projects each project as of its last sync
- * @property states the Spotless steps referenced by the projects
+ * @param shared parsed values shared across project sections, grouped by sync reader ID
  */
 class Reported(
     val projects: Collection<ProjectWiring>,
-    val states: Collection<StepState>
-)
+    private val shared: Map<String, Collection<Any>>
+) {
+    /** Returns the values shared across project sections for sync reader [section]. */
+    fun shared(section: String): Collection<Any> =
+        shared[section].orEmpty()
+}
 
 /**
  * Inputs the analyzer's Gradle tasks read but the worker's analyzer skips.

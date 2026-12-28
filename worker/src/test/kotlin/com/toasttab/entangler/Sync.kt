@@ -27,7 +27,7 @@ internal fun syncOf(root: Path, reported: Path, vararg more: String): GradleRunn
         .withArguments(
             syncArguments(
                 Path.of(System.getProperty("entangler.syncScript")),
-                Path.of(System.getProperty("entangler.syncLogic")),
+                System.getProperty("entangler.syncLogic").split(File.pathSeparator).map(Path::of),
                 reported,
                 root
             ) +

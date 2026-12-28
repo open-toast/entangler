@@ -41,7 +41,8 @@ private fun resources(root: Path, vararg files: String) {
 private const val ROOT_PROJECT = """{"path": ":", "dir": ""}"""
 
 private fun skipped(resolved: String): String {
-    val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "lint": {"agp": "9.5.1", "models": [], $resolved}}"""
+    val lint = """{"agp": "9.5.1", $resolved}"""
+    val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []}, "sections": {"lint": $lint}}"""
     val engine = SyncedEngine(ROOT_PROJECT, app)
     return (LintAnalyzer(engine.host).plan(engine.target("app/src/main/kotlin/A.kt", "class A\n")) as Plan.Skip).reason
 }

@@ -16,6 +16,8 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.detekt.detekt
+import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
@@ -32,13 +34,13 @@ private val SYNC_LIMIT = Duration.ofMinutes(2)
 private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
 private const val STATE = """{"bytes": "AAEC", "local": [], "fetched": ["$FETCHED_LIB"]}"""
 private const val FORMATTED_ROOT =
-    """{"path": ":", "dir": "", "script": "build.gradle", "spotless": {"lib": ["$FETCHED_LIB"], "formats": [
+    """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"spotless": {"lib": ["$FETCHED_LIB"], "formats": [
   {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], "steps": [{"name": "ktlint", "state": "held"}]}
-]}}"""
+]}}}"""
 
 private const val BUF_ROOT =
-    """{"path": ":", "dir": "", "script": "build.gradle", "buf": {"dir": "", "modules": [],
-  "exe": "/cache/modules-2/files-2.1/build.buf/buf/1.71.0/0a1b/buf-1.71.0-osx-aarch_64.exe"}}"""
+    """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"buf": {"dir": "", "modules": [],
+  "exe": "/cache/modules-2/files-2.1/build.buf/buf/1.71.0/0a1b/buf-1.71.0-osx-aarch_64.exe"}}}"""
 
 class WiringsTest {
     @Test
@@ -96,8 +98,22 @@ class WiringsTest {
     }
 
     @Test
+    fun `ignores models saved by older workers in a different format`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+        val stored = synced.models().single()
+        assertThat(stored.readText()).contains("\"format\":2")
+        stored.writeText(stored.readText().replace("\"format\":2", "\"format\":1"))
+
+        val wirings = synced.wirings()
+
+        assertThat(wirings.of(synced.worktree).unsynced).containsExactly("")
+        assertThat(synced.agp(wirings)).isNull()
+    }
+
+    @Test
     fun `uses a stale model until the next sync when the sync script or logic changes`() {
-        for (part in listOf(Home::syncScript, Home::syncLogic)) {
+        for (part in listOf(Home::syncScript, { home: Home -> home.syncLogic.resolve("sync.jar") })) {
             val synced = SyncedRepository()
             val file = part(synced.home)
             file.parent.createDirectories()

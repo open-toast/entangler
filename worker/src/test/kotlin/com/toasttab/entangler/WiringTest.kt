@@ -21,9 +21,11 @@ import com.toasttab.entangler.analyzer.api.antRegex
 import com.toasttab.entangler.analyzer.buf.buf
 import com.toasttab.entangler.analyzer.detekt.composeDetektVersion
 import com.toasttab.entangler.analyzer.detekt.detekt
+import com.toasttab.entangler.analyzer.lint.lint
 import com.toasttab.entangler.analyzer.lint.lintVersion
 import com.toasttab.entangler.analyzer.lint.runs
 import com.toasttab.entangler.analyzer.spotless.spotless
+import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.isSource
@@ -34,10 +36,11 @@ private const val BUILD =
     """{
   "follows": [{"tool": "detekt", "version": "2.0.0", "catalog": "gradle/libs.versions.toml", "key": "detekt"},
               {"tool": "android-lint", "version": "9.5.1", "catalog": "gradle/libs.versions.toml", "key": "agp"}],
-  "states": {"held": {"bytes": "AAEC", "local": [".editorconfig", "rules/build/libs/ktlint-rules.jar"], "fetched": ["/gradle/cache/ktlint-cli-1.8.0.jar"]}},
+  "shared": {"spotless": {"held": {"bytes": "AAEC", "local": [".editorconfig", "rules/build/libs/ktlint-rules.jar"], "fetched": ["/gradle/cache/ktlint-cli-1.8.0.jar"]}}},
   "projects": [
     {
       "path": ":", "dir": "", "script": "build.gradle", "scriptHash": "root",
+      "sections": {
       "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar"], "unable": "no repository holds it", "tasks": [
         {"name": "detekt", "typed": false, "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "build-logic", "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/build/**"]}], "includes": ["**/*.kt", "**/*.kts"]}
@@ -48,12 +51,14 @@ private const val BUILD =
         {"name": "toml", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["gradle/libs.versions.toml"]}], "steps": [],
          "unable": "no repository holds it"}
       ]},
-      "buf": {"dir": "", "exe": "/gradle/cache/buf.exe", "config": "buf.yaml", "configHash": "named", "format": true, "modules": []},
+      "buf": {"dir": "", "exe": "/gradle/cache/buf.exe", "config": "buf.yaml", "configHash": "named", "format": true, "modules": []}},
       "tasks": {"detekt": ["detekt"], "spotlessCheck": ["spotless"], "check": ["detekt", "spotless"]},
       "umbrellas": ["build"]
     },
     {
       "path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "one", "synced": 2,
+      "compile": {"models": ["app/build/model/debug"]},
+      "sections": {
       "detekt": {"version": "2.0.0", "plugins": ["rules/build/libs/rules.jar", "io.nlopez.compose.rules:detekt:0.7.0"],
        "classpath": ["/gradle/cache/detekt-cli-2.0.0.jar"], "pluginClasspath": ["rules/build/libs/rules.jar", "/gradle/cache/detekt-0.7.0.jar"], "tasks": [
         {"name": "detekt", "typed": false, "checked": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
@@ -66,7 +71,7 @@ private const val BUILD =
         {"name": "detektRelease", "typed": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
       ]},
-      "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "models": ["app/build/model/debug"], "classpath": ["/gradle/cache/lint-gradle-32.5.1.jar"]},
+      "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "classpath": ["/gradle/cache/lint-gradle-32.5.1.jar"]},
       "spotless": {"lib": ["/gradle/cache/spotless-lib-4.12.0.jar"], "formats": [
         {"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "app", "includes": ["src/**/*.kt"]}], "steps": [{"name": "ktlint", "state": "held"}]},
         {"name": "kotlinGradle", "ending": "WINDOWS", "encoding": "UTF-8", "targets": [{"path": "app", "includes": ["*.gradle.kts"]}],
@@ -74,11 +79,11 @@ private const val BUILD =
       ]},
       "buf": {"dir": "app", "exe": "/gradle/cache/buf.exe", "config": "/gradle/cache/buf-configuration.yaml", "workspace": "version: v2",
         "modules": [{"dir": "app/src/main/proto", "name": "src-main-proto", "linted": true},
-                    {"dir": "app/build/extracted-include-protos/main", "name": "build-extracted--include--protos-main"}]},
+                    {"dir": "app/build/extracted-include-protos/main", "name": "build-extracted--include--protos-main"}]}},
       "tasks": {"detekt": ["detekt"], "detektDebug": ["detekt-tr"], "lint": ["lint"], "lintDebug": ["lint"], "spotlessCheck": ["spotless"], "bufLint": ["buf"]},
       "umbrellas": ["check"]
     },
-    {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "lint": {"agp": "9.6.0", "models": []}}
+    {"path": ":app", "dir": "app", "script": "app/build.gradle", "scriptHash": "two", "synced": 1, "compile": {"models": []}, "sections": {"lint": {"agp": "9.6.0"}}}
   ]
 }"""
 
@@ -92,7 +97,7 @@ private class Synced(
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring =
-        Wiring(listOf(WiringReader().build("", parseObject(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
             Instant.ofEpochMilli(written[it] ?: 0)
         }
 }
@@ -161,7 +166,7 @@ class WiringTest {
 
     @Test
     fun `includes all untyped detekt tasks when check runs none`() {
-        val unchecked = WiringReader().build("", parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
+        val unchecked = WiringReader(builtIn.parsers).build("", parseObject(BUILD.replace("\"checked\": true, ", ""))!!)
         val wiring = Wiring(listOf(unchecked), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
@@ -174,7 +179,8 @@ class WiringTest {
             "\"name\": \"detektRelease\", \"typed\": true, ",
             "\"name\": \"detektRelease\", \"typed\": true, \"checked\": true, "
         )
-        val wiring = Wiring(listOf(WiringReader().build("", parseObject(checked)!!)), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
+        val wiring =
+            Wiring(listOf(WiringReader(builtIn.parsers).build("", parseObject(checked)!!)), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/release/kotlin/OnlyRelease.kt", true)!!.second.name).isEqualTo("detektRelease")
         assertThat(wiring.detekt(SOURCE, true)!!.second.name).isEqualTo("detektDebug")
@@ -294,10 +300,10 @@ class WiringTest {
     }
 
     @Test
-    fun `typed detekt tasks aren't covered in projects without lint`() {
-        val lint = BUILD.lines().single { it.trim().startsWith("\"lint\": {\"agp\": \"9.5.1\"") }
+    fun `typed detekt tasks are not covered when the project's compile classpath is unknown`() {
+        val compile = BUILD.lines().single { it.trim().startsWith("\"compile\": {\"models\": [\"app/") }
 
-        val tasks = Synced(build = BUILD.replace(lint, "")).wiring.tasks
+        val tasks = Synced(build = BUILD.replace(compile, "")).wiring.tasks
 
         assertThat(tasks.covered.keys).containsAtLeast("detekt", "spotlessCheck")
         assertThat(tasks.covered.keys).doesNotContain("detektDebug")

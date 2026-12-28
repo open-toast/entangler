@@ -14,12 +14,12 @@
  */
 
 /*
- * Applies the plugin that reports how each project of a build wires its static analysis. The worker names the jar that holds
- * it with -Dentangler.classpath. README.md describes the model.
+ * Applies the plugin that reports how each project of a build wires its static analysis. The worker names the jars that hold
+ * it and the analyzers' readers with -Dentangler.classpath. README.md describes the model.
  */
 initscript {
     dependencies {
-        classpath files(System.getProperty('entangler.classpath'))
+        classpath files(System.getProperty('entangler.classpath').split(File.pathSeparator))
     }
 }
 

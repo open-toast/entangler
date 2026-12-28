@@ -74,10 +74,10 @@ class HomeTest {
         assertThat(checkout.source).isTrue()
         assertThat(checkout.tools).isEqualTo(root.resolve("checkout/build/install/worker/tools"))
         assertThat(checkout.syncScript).isEqualTo(root.resolve("checkout/build/install/worker/sync/model.init.gradle"))
-        assertThat(checkout.syncLogic).isEqualTo(root.resolve("checkout/build/install/worker/sync/sync.jar"))
+        assertThat(checkout.syncLogic).isEqualTo(root.resolve("checkout/build/install/worker/sync"))
         assertThat(distribution.source).isFalse()
         assertThat(distribution.tools).isEqualTo(unpacked.resolve("tools"))
         assertThat(distribution.syncScript).isEqualTo(unpacked.resolve("sync/model.init.gradle"))
-        assertThat(distribution.syncLogic).isEqualTo(unpacked.resolve("sync/sync.jar"))
+        assertThat(distribution.syncLogic).isEqualTo(unpacked.resolve("sync"))
     }
 }

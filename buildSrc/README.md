@@ -9,6 +9,7 @@ Convention plugins configure the modules. The root build enables configuration c
 | `entangler.program` | `entangler.kotlin`, the `application` plugin with native access enabled, `worker-client` and Clikt; the module names its main class |
 | `entangler.analyzer` | `entangler.kotlin`, `analyzer-api` and its signature checks for tests |
 | `entangler.tool-half` | `entangler.kotlin` for a project nested in an analyzer module: a jar named after both, compiled against that module without packaging it |
+| `entangler.sync-half` | `entangler.gradle-logic` for a project nested in an analyzer module: a jar named after both, compiled against `sync` without packaging it, and tested with `sync`'s test fixtures |
 | `entangler.gradle-logic` | `entangler.kotlin`, Gradle API, JVM 17, Kotlin API 2.3 and a 95% JaCoCo line-coverage floor enforced by `check` |
 | `entangler.benchmarks` | A `benchmarks` source set with kotlinx-benchmark, run as `./gradlew :worker:benchmark` |
 | `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, and the license header on the files no module formats |

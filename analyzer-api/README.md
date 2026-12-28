@@ -6,7 +6,8 @@ The contract between the worker and the analyzers it hosts, and between the two 
 
 | Type | Contract |
 |---|---|
-| `AnalyzerProvider` | What a module registers in `META-INF/services`. It is handed the `Host` and returns the module's analyzers |
+| `AnalyzerProvider` | What a module registers in `META-INF/services`. It is handed the `Host` and returns the module's analyzers, and names the module's `SectionParser`s |
+| `SectionParser` | Reads the section a module's [sync reader](../sync/README.md#readers) reported for a project, and what its sections share, into the module's own types. Parsed once per synced model |
 | `Analyzer` | An id, a cost, a `Plan` for a `Target`, and optionally formatting, trimming, releasing and a count of what it keeps. It also says what its findings rest on, how it stands in for its Gradle tasks and what a build resolves for it |
 | `Ground` | A fact about content that one analyzer's verdict establishes and other analyzers' findings rest on: that it is source, or that it compiles. The worker believes a finding when every analyzer that ran on the content and establishes a ground it rests on says the ground holds |
 | `StandIn` | What an analyzer says of the Gradle tasks that run it: whether it can stand in for them in a project, what they read that it does not, which variants a task asks for, whether a task also judges a project's dependencies, what a deleted file leaves behind, how to read its baseline's entries, and the exception an agent is told |
@@ -22,7 +23,8 @@ To add an analyzer:
 
 1. Create a module with the `entangler.analyzer` plugin and implement `AnalyzerProvider`.
 2. Register the class in `META-INF/services/com.toasttab.entangler.analyzer.api.AnalyzerProvider`.
-3. Add the module to the worker's `runtimeOnly` dependencies, and its tool half, when it has one, to the worker's `toolHalves`.
+3. To read the Gradle build, nest a `sync` project with the `entangler.sync-half` plugin, implement a [`SectionReader`](../sync/README.md#readers) there, and return a `SectionParser` with the same id from the provider.
+4. Add the module to the worker's `runtimeOnly` dependencies, its sync half to the worker's `syncLogic` and its tool half, when it has one, to the worker's `toolHalves`.
 
 ## What an analyzer asks of the worker
 
@@ -32,7 +34,7 @@ An analyzer reaches the worker through `Host` and nothing else.
 |---|---|
 | `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file stays as it is |
 | `Build` | The checkout's synced wiring, module classpaths, jars the build resolved, artifacts a worktree built, and what git says differs |
-| `Synced` | One sync's answer for a checkout: the nearest project that holds a file, and Spotless step states |
+| `Synced` | One sync's answer for a checkout: the nearest project that holds a file, and what a reader's sections share |
 | `ToolHalves`, `ToolPool` | The directory of tool-half jars, and isolated class loaders that make and keep tool halves |
 | `Scratch`, `KeptTree` | The cache and temporary directories, an empty directory, one-off copies and trees kept per key |
 | `Baselines` | A per-file slice of a baseline, given a function that says where the baseline's entries are |
@@ -40,7 +42,7 @@ An analyzer reaches the worker through `Host` and nothing else.
 | `Limits` | How many compiler sessions to keep |
 | `Memo` | A short-lived memory for facts another program can change |
 
-The wiring a sync reports is data here: `ProjectWiring` with `DetektWiring`, `LintWiring`, `SpotlessWiring` and `BufWiring`, and `ModuleClasspath` with what a lint model says of a source set. The worker reads them from the [sync](../sync/README.md#what-the-model-holds) and from build outputs, and each analyzer reads its own wiring. `classpath`, `classpaths` and `steady` turn a target into the classpath its source set compiles against.
+The wiring a sync reports is data here: `ProjectWiring` with the generic facts, `CompileWiring` with where a project's compile classpath is described, and `ModuleClasspath` with what a lint model says of a source set. `ProjectWiring.section(id)` returns what the analyzer's `SectionParser` made of its section; each analyzer module defines its own wiring types and accessor. The worker reads the model from the [sync](../sync/README.md#what-the-model-holds) and from build outputs.
 
 Shared by analyzers that read Kotlin or Android sources: `named` and `topLevelNames` find the files of a module that a file names, and `isResource`, `configurations` and `sourcesOf` say where a file is in a module.
 

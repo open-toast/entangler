@@ -74,7 +74,8 @@ internal class Worker(
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
-    private val roster: Roster = Roster { ServiceLoader.load(AnalyzerProvider::class.java).flatMap { it.analyzers(host) } }
+    private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
+    private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
     private val wirings =
         Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, GradleProcess, Instant::now, roster, log::line)
     private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)

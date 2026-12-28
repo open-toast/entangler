@@ -15,4 +15,9 @@
 
 plugins {
     id("entangler.gradle-logic")
+    `java-test-fixtures`
+}
+
+dependencies {
+    testFixturesImplementation(gradleApi())
 }

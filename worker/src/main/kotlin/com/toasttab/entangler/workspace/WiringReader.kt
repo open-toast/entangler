@@ -16,37 +16,34 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.analyzer.api.Apart
-import com.toasttab.entangler.analyzer.api.BufModule
-import com.toasttab.entangler.analyzer.api.BufWiring
-import com.toasttab.entangler.analyzer.api.CompilerSettings
-import com.toasttab.entangler.analyzer.api.DetektTask
-import com.toasttab.entangler.analyzer.api.DetektWiring
-import com.toasttab.entangler.analyzer.api.LintWiring
+import com.toasttab.entangler.analyzer.api.CompileWiring
 import com.toasttab.entangler.analyzer.api.Patterns
 import com.toasttab.entangler.analyzer.api.ProjectWiring
-import com.toasttab.entangler.analyzer.api.SpotlessFormat
-import com.toasttab.entangler.analyzer.api.SpotlessStep
-import com.toasttab.entangler.analyzer.api.SpotlessWiring
-import com.toasttab.entangler.analyzer.api.StepState
+import com.toasttab.entangler.analyzer.api.SectionParser
+import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.Tree
 import com.toasttab.entangler.analyzer.api.VariantsApart
-import com.toasttab.entangler.bool
-import com.toasttab.entangler.list
-import com.toasttab.entangler.lists
-import com.toasttab.entangler.long
-import com.toasttab.entangler.obj
-import com.toasttab.entangler.str
-import com.toasttab.entangler.strings
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.lists
+import com.toasttab.entangler.analyzer.api.long
+import com.toasttab.entangler.analyzer.api.obj
+import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.analyzer.api.strings
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
-import java.util.Base64
 
-internal class WiringReader {
+/**
+ * Use each reader from one thread at a time. Reading a model updates unsynchronized caches shared across models.
+ */
+internal class WiringReader(
+    parsers: List<SectionParser>
+) : Sharing {
+    private val parsers = parsers.associateBy { it.id }
     private val strings = HashMap<String, String>()
     private val patterns = HashMap<Pair<List<String>, List<String>>, Patterns>()
     private val sets = HashMap<List<String>, Set<String>>()
     private val classpaths = HashMap<List<String>, List<String>>()
-    private val compilers = HashMap<CompilerSettings, CompilerSettings>()
+    private val same = HashMap<Any, Any>()
 
     fun build(build: String, source: JsonObject): BuildModel {
         val follows =
@@ -58,95 +55,45 @@ internal class WiringReader {
                     follow.str("key").orEmpty()
                 )
             }
-        val states = source.obj("states")?.entries?.mapNotNull { (id, state) ->
-            (state as? JsonObject)?.let { id to state(it) }
-        }.orEmpty().toMap()
-        return BuildModel(
-            follows,
-            states,
-            source.list("projects").filterIsInstance<JsonObject>().map {
-                project(build, it)
-            }
-        )
+        return BuildModel(follows, shared(source.obj(SHARED)), source.list("projects").filterIsInstance<JsonObject>().map { project(build, it) })
     }
 
-    fun state(source: JsonObject): StepState =
-        StepState(Base64.getDecoder().decode(source.str("bytes").orEmpty()), source.strings("local"), source.strings("fetched"))
+    fun shared(stored: JsonObject?): Map<String, Map<String, Any>> =
+        stored?.keys.orEmpty().mapNotNull { section ->
+            val parser = parsers[section] ?: return@mapNotNull null
+            val held = stored?.obj(section)
+            section to held?.keys.orEmpty().mapNotNull { id -> held?.obj(id)?.let { id to parser.shared(it) } }.toMap()
+        }.toMap()
 
     fun project(build: String, source: JsonObject): ProjectWiring =
         ProjectWiring(
             build = build,
             path = source.str("path").orEmpty(),
-            dir = shared(source.str("dir").orEmpty()),
+            dir = text(source.str("dir").orEmpty()),
             script = source.str("script"),
             scriptHash = source.str("scriptHash") ?: NO_SCRIPT,
-            sets = if ("sets" in source) shared(source.strings("sets")) else null,
+            sets = if ("sets" in source) texts(source.strings("sets")) else null,
             synced = Instant.ofEpochMilli(source.long("synced") ?: 0),
             included = source.strings("included"),
-            detekt = source.obj("detekt")?.let(::detekt),
-            lint = source.obj("lint")?.let(::lint),
-            spotless = source.obj("spotless")?.let(::spotless),
-            buf = source.obj("buf")?.let(::buf),
+            compile = source.obj("compile")?.let(::compile),
+            sections = sections(source.obj(SECTIONS)),
             offers = source.lists("offers"),
             classes = source.strings("classes"),
-            tasks = source.obj("tasks")?.let { tasks -> tasks.keys.associate { shared(it) to sharedSet(tasks.strings(it)) } }.orEmpty(),
+            tasks = source.obj("tasks")?.let { tasks -> tasks.keys.associate { text(it) to sharedSet(tasks.strings(it)) } }.orEmpty(),
             umbrellas = sharedSet(source.strings("umbrellas")),
         )
 
-    private fun detekt(source: JsonObject): DetektWiring =
-        DetektWiring(
-            version = source.str("version"),
-            plugins = shared(source.strings("plugins")),
-            classpath = jars(source.strings("classpath")),
-            pluginClasspath = jars(source.strings("pluginClasspath")),
-            unable = source.str("unable"),
-            tasks =
-            source.list("tasks").filterIsInstance<JsonObject>().map { task ->
-                DetektTask(
-                    name = shared(task.str("name").orEmpty()),
-                    typed = task.bool("typed"),
-                    checked = task.bool("checked"),
-                    configs = shared(task.strings("configs")),
-                    baseline = task.str("baseline")?.let(::shared),
-                    buildUponDefaultConfig = task.bool("buildUponDefaultConfig"),
-                    jvmTarget = task.str("jvmTarget")?.let(::shared),
-                    compiler = task.obj("compiler")?.let(::compiler),
-                    sources = trees(task, "sources"),
-                    patterns = patterns(task),
-                )
-            },
-        )
+    private fun sections(reported: JsonObject?): Map<String, Any> =
+        reported?.keys.orEmpty().mapNotNull { id ->
+            val parser = parsers[id] ?: return@mapNotNull null
+            reported?.obj(id)?.let { id to parser.project(it, this) }
+        }.toMap()
 
-    private fun compiler(source: JsonObject): CompilerSettings {
-        val optIn = source.strings("optIn").takeIf { it.isNotEmpty() }?.let { listOf("-opt-in", it.joinToString(",")) }.orEmpty()
-        val explicitApi = listOfNotNull(source.str("explicitApi")?.let { "-Xexplicit-api=$it" })
-        val settings =
-            CompilerSettings(
-                languageVersion = source.str("languageVersion"),
-                apiVersion = source.str("apiVersion"),
-                arguments = source.strings("arguments") + optIn + explicitApi,
-                plugins = source.strings("plugins"),
-                pluginOptions = source.strings("pluginOptions"),
-                unable = source.str("unable"),
-            )
-        return compilers.getOrPut(settings) { settings.copy(plugins = jars(settings.plugins)) }
-    }
-
-    private fun lint(source: JsonObject): LintWiring =
-        LintWiring(
-            agp = source.str("agp")?.let(::shared),
-            version = source.str("version")?.let(::shared),
-            checks = shared(source.strings("checks")),
-            config = source.str("config")?.let(::shared),
-            baseline = source.str("baseline")?.let(::shared),
+    private fun compile(source: JsonObject): CompileWiring =
+        CompileWiring(
             models = source.strings("models"),
             libraries = source.obj("libraries")?.let { reported -> reported.keys.associateWith(reported::strings) }.orEmpty(),
-            apart = source.obj("apart")?.let(::apart),
-            variants = source.obj("variants")?.let { reported -> reported.keys.associateWith { shared(reported.strings(it)) } }.orEmpty(),
-            groovy = shared(source.strings("groovy")),
-            classpath = jars(source.strings("classpath")),
-            unable = source.str("unable"),
-            dependencies = source.bool("dependencies"),
+            apart = source.obj("apart")?.let(::apart)
         )
 
     private fun apart(source: JsonObject): VariantsApart? {
@@ -162,57 +109,31 @@ internal class WiringReader {
         return VariantsApart(from, kinds)
     }
 
-    private fun spotless(source: JsonObject): SpotlessWiring =
-        SpotlessWiring(
-            lib = shared(source.strings("lib")),
-            formats =
-            source.list("formats").filterIsInstance<JsonObject>().map { format ->
-                SpotlessFormat(
-                    name = shared(format.str("name").orEmpty()),
-                    ending = shared(format.str("ending").orEmpty()),
-                    encoding = shared(format.str("encoding").orEmpty()),
-                    targets = trees(format, "targets"),
-                    excluded = trees(format, "excluded"),
-                    steps = format.list("steps").filterIsInstance<JsonObject>().map {
-                        SpotlessStep(shared(it.str("name").orEmpty()), shared(it.str("state").orEmpty()))
-                    },
-                    unable = format.str("unable"),
-                )
-            },
-        )
+    override fun trees(source: JsonObject, key: String): List<Tree> =
+        source.list(key).filterIsInstance<JsonObject>().map { Tree(text(it.str("path").orEmpty()), patterns(it)) }
 
-    private fun buf(source: JsonObject): BufWiring =
-        BufWiring(
-            dir = shared(source.str("dir").orEmpty()),
-            exe = source.str("exe"),
-            config = source.str("config"),
-            configHash = source.str("configHash"),
-            formats = source.bool("format"),
-            workspaceFile = source.bool("workspaceFile"),
-            modules = source.list("modules").filterIsInstance<JsonObject>().map {
-                BufModule(shared(it.str("dir").orEmpty()), shared(it.str("name").orEmpty()), it.bool("linted"))
-            },
-            workspace = source.str("workspace"),
-            unable = source.str("unable"),
-        )
-
-    private fun trees(source: JsonObject, key: String): List<Tree> =
-        source.list(key).filterIsInstance<JsonObject>().map { Tree(shared(it.str("path").orEmpty()), patterns(it)) }
-
-    private fun patterns(source: JsonObject): Patterns =
+    override fun patterns(source: JsonObject): Patterns =
         patterns.getOrPut(source.strings("includes") to source.strings("excludes")) {
             Patterns(source.strings("includes"), source.strings("excludes"))
         }
 
-    private fun shared(text: String): String =
+    override fun text(text: String): String =
         strings.getOrPut(text) { text }
 
-    private fun shared(texts: List<String>): List<String> =
-        texts.map(::shared)
+    override fun texts(texts: List<String>): List<String> =
+        texts.map(::text)
 
-    private fun jars(paths: List<String>): List<String> =
-        classpaths.getOrPut(paths) { shared(paths) }
+    override fun jars(paths: List<String>): List<String> =
+        classpaths.getOrPut(paths) { texts(paths) }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> same(value: T, finish: (T) -> T): T =
+        same.getOrPut(value) { finish(value) } as T
 
     private fun sharedSet(names: List<String>): Set<String> =
-        sets.getOrPut(names.sorted()) { names.mapTo(mutableSetOf(), ::shared) }
+        sets.getOrPut(names.sorted()) { names.mapTo(mutableSetOf(), ::text) }
 }
+
+internal const val SHARED = "shared"
+
+internal const val SECTIONS = "sections"

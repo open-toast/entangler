@@ -16,43 +16,12 @@
 package com.toasttab.entangler
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 internal fun parseObject(text: String): JsonObject? =
     runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-
-internal fun JsonObject.str(key: String): String? =
-    (this[key] as? JsonPrimitive)?.contentOrNull
-
-internal fun JsonObject.bool(key: String): Boolean =
-    (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
-
-internal fun JsonObject.int(key: String): Int? =
-    (this[key] as? JsonPrimitive)?.intOrNull
-
-internal fun JsonObject.long(key: String): Long? =
-    (this[key] as? JsonPrimitive)?.longOrNull
-
-internal fun JsonObject.obj(key: String): JsonObject? =
-    this[key] as? JsonObject
-
-internal fun JsonObject.list(key: String): List<JsonElement> =
-    (this[key] as? JsonArray).orEmpty()
-
-internal fun JsonObject.strings(key: String): List<String> =
-    list(key).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-
-internal fun JsonObject.lists(key: String): List<List<String>> =
-    list(key).filterIsInstance<JsonArray>().map { inner -> inner.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }
 
 internal fun readJsonObject(input: InputStream): String? {
     val buffer = ByteArrayOutputStream()

@@ -17,8 +17,10 @@ package com.toasttab.entangler
 
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Ground
+import com.toasttab.entangler.analyzer.api.SectionParser
 
 internal class Roster(
+    val parsers: List<SectionParser>,
     load: () -> List<Analyzer>
 ) {
     val analyzers: List<Analyzer> by lazy { load().sortedByDescending { it.cost } }

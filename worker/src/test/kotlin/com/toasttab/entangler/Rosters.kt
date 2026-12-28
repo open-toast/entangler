@@ -21,12 +21,16 @@ import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.StandIn
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.Tooling
+import com.toasttab.entangler.analyzer.buf.BufSections
 import com.toasttab.entangler.analyzer.buf.BufStandIn
 import com.toasttab.entangler.analyzer.buf.BufTooling
+import com.toasttab.entangler.analyzer.detekt.DetektSections
 import com.toasttab.entangler.analyzer.detekt.DetektStandIn
 import com.toasttab.entangler.analyzer.detekt.DetektTooling
+import com.toasttab.entangler.analyzer.lint.LintSections
 import com.toasttab.entangler.analyzer.lint.LintStandIn
 import com.toasttab.entangler.analyzer.lint.LintTooling
+import com.toasttab.entangler.analyzer.spotless.SpotlessSections
 import com.toasttab.entangler.analyzer.spotless.SpotlessStandIn
 import com.toasttab.entangler.analyzer.spotless.SpotlessTooling
 
@@ -44,7 +48,7 @@ private class Named(
 }
 
 internal val builtIn =
-    Roster {
+    Roster(listOf(BufSections, DetektSections, LintSections, SpotlessSections)) {
         listOf(
             Named("spotless", 10, SpotlessStandIn, SpotlessTooling, establishes = setOf(Ground.SOURCE), restsOn = emptySet()),
             Named("buf", 20, BufStandIn, BufTooling, rank = 60),

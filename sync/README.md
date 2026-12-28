@@ -6,16 +6,16 @@ Exports analyzer coverage and inputs from Gradle into models shared by worktrees
 
 1. Find each tracked settings script in a checkout with a root `gradlew`. Leave nested builds with their own wrapper alone.
 2. Run the root wrapper for each build, one build at a time. Retry online when a failed offline run reports an offline dependency error.
-3. Apply `model.init.gradle`, which registers `entanglerModel` in every project to report its analyzer wiring.
+3. Apply `model.init.gradle`, which registers `entanglerModel` in every project. The task reports the project itself and one section for each [reader](#readers) that finds its analyzer wired.
 4. Store the model in `sync/<repository>/<build>/<logic>.json` in the [cache directory](../bin/README.md#state-on-disk).
 
 The wrapper is invoked as:
 
 ```sh
 ./gradlew -p <build> -I <distribution>/sync/model.init.gradle entanglerModel \
-  -Dentangler.classpath=<distribution>/sync/sync.jar \
+  -Dentangler.classpath=<jars of <distribution>/sync and of extensions/> \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
-  -Dentangler.stamp=<hash of the init script and jar> \
+  -Dentangler.stamp=<hash of the init script and jars> \
   --no-scan --console=plain -q --offline
 ```
 
@@ -24,6 +24,22 @@ The wrapper is invoked as:
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). Configuration failures are reported once to sessions that changed an affected file.
 
 Nothing is stored if build logic, a project's build script or a version catalog was written while Gradle ran, or build logic was deleted. A request for the build that finds this [stops the sync](#when-a-sync-runs); otherwise it is found when Gradle ends. The first sync cannot notice a file deleted from an included build while it runs, because that build was not known when the sync began.
+
+## Readers
+
+The sync's own reader reports what is not one analyzer's: the project's path, directory, build script, source sets, included builds, tasks, the jars it offers its dependents, where its classes are compiled to, and the compile classpath facts read from the Android Gradle plugin's lint model tasks.
+
+Each analyzer's part is read by a `SectionReader`:
+
+| Member | Contract |
+|---|---|
+| `id` | The key of the section in a project's `sections` |
+| `owns` | Prefixes of the task types its plugin registers, which the sync never creates |
+| `read(ProjectReader)` | A `Section`, or null when the project does not wire the analyzer. It notes in `analysis` each task that only runs the analyzer |
+| `Section.entry(TaskGraph)` | The section's JSON, once the task graph is known |
+| `Section.shared` | JSON by id that sections of many projects name, written once per build |
+
+A reader is named in `META-INF/services/com.toasttab.entangler.sync.SectionReader` of a jar on the sync's classpath. It runs inside the synced build's Gradle and can use the Gradle API and this module's public helpers: `ProjectReader`, `TaskGraph`, `trees`, and reflection by name (`read`, `field`, `call`), since a build's plugins are loaded by class loaders the sync cannot see. The built-in readers are the `sync` projects nested in `analyzer-lint`, `analyzer-detekt`, `analyzer-spotless` and `analyzer-buf`. In the worker, the analyzer's `SectionParser` reads the section back.
 
 ## What the model holds
 
@@ -47,7 +63,7 @@ Model contracts:
 - Checkout paths are relative; external paths are absolute.
 - Dependency resolution failures produce `unable` notes and permit an online retry after an offline failure.
 - A compiler plugin option is `plugin:<plugin id>:<key>=<value>`. A checkout path in its value starts with `<checkout>/`.
-- `projects` holds project wiring, `states` serialized Spotless steps and `follows` catalog version keys.
+- `projects` holds project wiring, with each reader's section under `sections` by the reader's id and the compile classpath facts under `compile`. `shared` holds what sections share between projects, by reader id: for Spotless, its serialized steps. `follows` holds catalog version keys and `format` names the layout: a model in another layout is not read.
 - The storage directory identifies the build; each project's `umbrellas` lists task names.
 
 Trees are represented by paths and include/exclude patterns. A source directory set carries its own patterns and its filter's. A predicate, or simultaneous include patterns in both, makes the tree `inexact`; a Spotless format covering such a tree is reported as unread.
@@ -122,11 +138,11 @@ A running sync's inputs have changed when a file of the build logic is gone, whe
 
 ## Changing the plugin
 
-The distribution bundles the init script and jar in `sync/`. The plugin targets JVM 17 and Kotlin API 2.3 and reads other plugins through reflection.
+The distribution bundles the init script, the sync's jar and the readers' jars in `sync/`. The plugin targets JVM 17 and Kotlin API 2.3 and reads other plugins through reflection.
 
 | Tests | Coverage |
 |---|---|
-| `sync/src/test` | Readers against plugin stand-ins; `check` enforces 95% line coverage |
+| `sync/src/test`, `analyzer-*/sync/src/test` | The generic reader and each analyzer's reader against plugin stand-ins; `check` enforces 95% line coverage in each module |
 | `worker/src/test` | TestKit builds with real plugins, including configuration cache and isolated projects |
 
 Tests run on the wrapper's Gradle only.

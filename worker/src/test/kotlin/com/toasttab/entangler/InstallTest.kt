@@ -16,6 +16,8 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex

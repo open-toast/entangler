@@ -50,7 +50,7 @@ private fun formatted(relPath: String, content: String): Formatting.Done =
     assertInstanceOf(Formatting.Done::class.java, analyzer.format(formatted.target(formatted.worktree, relPath, content)))
 
 private fun reported(lib: String, format: String, state: String): Plan {
-    val rootProject = """{"path": ":", "dir": "", "spotless": {"lib": ["$lib"], "formats": [$format]}}"""
+    val rootProject = """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["$lib"], "formats": [$format]}}}"""
     val engine = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
     return SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
 }

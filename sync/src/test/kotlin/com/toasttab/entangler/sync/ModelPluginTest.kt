@@ -54,19 +54,19 @@ class ModelPluginTest {
         assertThat(other.target.get().asFile).isEqualTo(File(out, "%other.json"))
         assertThat(parsed(File(out, "%.json").readText())["path"]).isEqualTo(":")
         assertThat(parsed(File(out, "%other.json").readText())["dir"]).isEqualTo("other")
-        assertThat(File(out, "states").list()).isEmpty()
+        assertThat(File(out, "shared").exists()).isFalse()
     }
 
     @Test
-    fun `only the first project to reference a step writes it`() {
+    fun `only the first project to report shared section data writes it`() {
         val task = task(checkout.project)
-        task.states.set(mapOf("kept" to "from this project", "new" to "also from this project"))
-        File(out, "states").mkdirs()
-        File(out, "states/kept.json").writeText("from an earlier project")
+        task.shared.set(mapOf("steps/kept" to "from this project", "steps/new" to "also from this project"))
+        File(out, "shared/steps").mkdirs()
+        File(out, "shared/steps/kept.json").writeText("from an earlier project")
 
         task.write()
 
-        assertThat(File(out, "states/kept.json").readText()).isEqualTo("from an earlier project")
-        assertThat(File(out, "states/new.json").readText()).isEqualTo("also from this project")
+        assertThat(File(out, "shared/steps/kept.json").readText()).isEqualTo("from an earlier project")
+        assertThat(File(out, "shared/steps/new.json").readText()).isEqualTo("also from this project")
     }
 }

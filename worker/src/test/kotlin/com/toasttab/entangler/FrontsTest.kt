@@ -16,6 +16,10 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.int
+import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.analyzer.api.obj
+import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
