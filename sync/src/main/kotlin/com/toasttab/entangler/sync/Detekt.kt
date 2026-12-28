@@ -25,7 +25,7 @@ internal fun ProjectReader.detektTasks(): List<Entry> =
             "configs" to detekt.read<FileCollection>("config").files.map(::rel),
             "baseline" to detekt.read<Provider<FileSystemLocation>>("baseline").orNull?.asFile?.let(::rel),
             "buildUponDefaultConfig" to detekt.read<Provider<Boolean>>("buildUponDefaultConfig").getOrElse(false),
-            "jvmTarget" to (detekt.read<Provider<String>>("jvmTarget").orNull ?: compile?.let(::jvmTarget)),
+            "jvmTarget" to detekt.read<Provider<String>>("jvmTarget").orNull,
             "compiler" to if (typed) compiler(detekt, compile) else null,
             "sources" to trees(detekt.field("sourceFiles")),
             "includes" to (detekt as PatternFilterable).includes.toList(),
@@ -84,9 +84,6 @@ private fun ProjectReader.compileTask(name: String): Task? {
         named != null && (named == compilation || "main$named" == compilation) && implements(type, KOTLIN_COMPILE)
     }?.let { task(it.key) }
 }
-
-private fun jvmTarget(compile: Task): String? =
-    compile.read<Any>("compilerOptions").read<Provider<Any>>("jvmTarget").orNull?.read("target")
 
 internal fun ProjectReader.detekt(tasks: List<Entry>): Entry {
     val detekt =

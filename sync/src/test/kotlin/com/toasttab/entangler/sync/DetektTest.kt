@@ -109,7 +109,7 @@ class DetektTest {
 
         val tasks = checkout.reported().at("detekt").all("tasks").associateBy { it["name"] }
 
-        assertThat(tasks.getValue("detektDebug")["jvmTarget"]).isEqualTo("17")
+        assertThat(tasks.getValue("detektDebug")["jvmTarget"]).isNull()
         assertThat(tasks.getValue("detektDebug")["compiler"]).isEqualTo(
             mapOf(
                 "languageVersion" to "2.3",

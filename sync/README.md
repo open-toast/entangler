@@ -29,7 +29,7 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 
 | Per project | Source |
 |---|---|
-| detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt`, the `detekt` extension and `detektPlugins`. A task without a JVM target has that of the Kotlin compile task of the same sources |
+| detekt version, plugins, tasks, configs, baseline, JVM target and source patterns | `dev.detekt.gradle.Detekt`, the `detekt` extension and `detektPlugins` |
 | For each detekt task with type resolution, what its sources are compiled with: language and API versions, compiler arguments, opt-ins and explicit API mode | The detekt task, which the detekt plugin gives the values of the Kotlin compile task of the same sources |
 | The compiler plugins of those sources, with their options | `pluginClasspath` and `pluginOptions` of that compile task, which is the `KotlinJvmCompile` task named `compile<Compilation>Kotlin<Target>` for `detekt<Compilation><Target>`. A classpath that declares only the scripting plugin every JVM compilation is given is reported empty and not resolved |
 | The jars detekt runs from, and those of its rules | `detektClasspath` and `pluginClasspath` of the project's first detekt task, which the plugin fills from the `detekt` and `detektPlugins` configurations |
