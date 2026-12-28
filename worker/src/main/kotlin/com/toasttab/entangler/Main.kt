@@ -19,6 +19,7 @@ import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
+import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
@@ -58,7 +59,7 @@ internal class Worker(
     private val disk = Disk(FRESH, UNUSED, ::monotonic)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
-    private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, log::line)
+    private val wirings = Wirings(home, disk, toolchain, { Thread.ofVirtual().name("wiring").start(it) }, GradleProcess, Instant::now, log::line)
     private val models = ModuleModels(FRESH, MODULE_LAYOUT, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val analyzers = ServiceLoader.load(AnalyzerProvider::class.java).flatMap { it.analyzers(host) }.sortedByDescending { it.cost }

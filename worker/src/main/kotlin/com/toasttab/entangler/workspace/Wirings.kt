@@ -51,18 +51,41 @@ internal class Wirings(
     private val disk: Disk,
     private val toolchain: Toolchain,
     refresher: Executor,
+    private val runner: SyncRunner,
+    private val clock: () -> Instant,
     private val log: (String) -> Unit,
 ) {
     private class Attempt(
         val at: Instant,
         val running: Boolean,
         val failed: Boolean,
-        val asked: String,
+        val asked: Asked,
         val said: String?
     ) {
-        fun saidFor(asked: String): String? =
+        fun saidFor(asked: Asked): String? =
             said.takeIf { this.asked == asked }
     }
+
+    private data class Asked(
+        val logic: String?,
+        val own: String
+    )
+
+    private class Running(
+        val started: Instant,
+        val before: List<String>,
+        val stop: CompletableFuture<Unit> = CompletableFuture(),
+        val own: MutableMap<String, String> = ConcurrentHashMap()
+    )
+
+    /**
+     * Hold this object's monitor even for reads. Requests and running syncs share the queue.
+     */
+    private class Line(
+        var waiting: Boolean = false,
+        var running: Running? = null,
+        var follow: String? = null
+    )
 
     class Syncing(
         val elapsed: Duration,
@@ -72,7 +95,8 @@ internal class Wirings(
     private class Found(
         val exact: BuildModel?,
         val newest: BuildModel?,
-        val logic: String?
+        val logic: String?,
+        val files: List<String>?
     ) {
         val model = exact ?: newest
     }
@@ -88,6 +112,7 @@ internal class Wirings(
         Caffeine.newBuilder().maximumWeight(MODEL_CHARACTERS_KEPT).weigher<Path, Loaded> { _, it -> it.characters }.executor(Runnable::run)
             .build<Path, Loaded>()
     private val attempts = ConcurrentHashMap<String, Attempt>()
+    private val lines = ConcurrentHashMap<String, Line>()
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
@@ -97,8 +122,7 @@ internal class Wirings(
         views.get(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
-        val module = worktree.moduleOf(relPath)
-        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, reason, asked(worktree, build, module)) }
+        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
     fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
@@ -123,7 +147,7 @@ internal class Wirings(
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
-            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, Instant.now()), took[key]) }
+            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, clock()), took[key]) }
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
@@ -143,27 +167,38 @@ internal class Wirings(
         }
         val build = of(worktree).owner(relPath)?.build.orEmpty()
         val attempt = attempts[key(worktree, build)]?.takeIf { it.said != null } ?: return null
-        return attempt.saidFor(asked(worktree, build, worktree.moduleOf(relPath)))
+        return attempt.saidFor(asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath)))
     }
 
     private fun key(worktree: Worktree, build: String): String =
         "${worktree.root}|$build"
 
-    private fun asked(worktree: Worktree, build: String, module: String?): String {
+    private fun asked(worktree: Worktree, found: Found, build: String, module: String?): Asked {
         val root = worktree.root
-        val logic = find(worktree, build).logic
-        val scripts = BUILD_SCRIPTS.map { root.resolve(listOfNotNull(module, it).joinToString("/")) }
-        val settings = SETTINGS.map { root.resolve(inBuild(build, it)) }
         val sets = module?.let { runCatching { root.resolve("$it/src").listDirectoryEntries().map { set -> set.name }.sorted() }.getOrNull() }
-        return "$logic ${disk.identity(scripts + settings)} $sets"
+        return Asked(found.logic, "${disk.identity(own(build, module).map(root::resolve))} $sets")
     }
+
+    private fun own(build: String, module: String?): List<String> =
+        BUILD_SCRIPTS.map { listOfNotNull(module, it).joinToString("/") } + SETTINGS.map { inBuild(build, it) }
+
+    private fun changed(running: Running, root: Path, found: Found, asked: Asked, build: String, module: String?): Boolean {
+        val named = running.own.putIfAbsent(module.orEmpty(), asked.own)
+        val files = found.files.orEmpty()
+        return (named != null && named != asked.own) ||
+            running.before.any { it !in files } ||
+            written(root, files + catalogs(build) + own(build, module), running.started)
+    }
+
+    private fun written(root: Path, files: List<String>, since: Instant): Boolean =
+        files.any { root.resolve(it).toFile().lastModified() > since.toEpochMilli() }
 
     fun sync(worktree: Worktree): String {
         val builds = builds(worktree.root)
         if (builds.isEmpty()) {
             return "${worktree.root} has no Gradle wrapper and settings script to sync\n"
         }
-        return builds.joinToString("") { build -> syncing.submit<String> { run(worktree, build) }.get() }
+        return builds.joinToString("") { build -> syncing.submit<String> { run(worktree, build, null) }.get() }
     }
 
     fun describe(worktree: Worktree): List<String> =
@@ -200,8 +235,9 @@ internal class Wirings(
         val directory = store(worktree.repo.main, build)
         val files = runCatching { directory.listDirectoryEntries("*.json") }.getOrDefault(emptyList())
         val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
-        val logic = logicFiles(worktree.root, build, newest?.included.orEmpty())?.let { logic(worktree.root, it, newest?.follows.orEmpty()) }
-        return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic)
+        val logicFiles = logicFiles(worktree.root, build, newest?.included.orEmpty())
+        val logic = logicFiles?.let { logic(worktree.root, it, newest?.follows.orEmpty()) }
+        return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic, logicFiles)
     }
 
     private fun load(file: Path, build: String): BuildModel? {
@@ -248,43 +284,84 @@ internal class Wirings(
         return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
     }
 
-    private fun request(worktree: Worktree, build: String, reason: String, asked: String) {
+    private fun request(worktree: Worktree, build: String, relPath: String, reason: String): Boolean {
         val key = key(worktree, build)
-        val now = Instant.now()
-        var mine = false
-        attempts.compute(key) { _, last ->
+        val module = worktree.moduleOf(relPath)
+        val found = find(worktree, build)
+        val asked = asked(worktree, found, build, module)
+        val line = lines.computeIfAbsent(key) { Line() }
+        val running = synchronized(line) { line.running }
+        val stops = running != null && changed(running, worktree.root, found, asked, build, module)
+        synchronized(line) {
+            if (line.running != null) {
+                if (line.running === running && stops) {
+                    line.follow = relPath
+                    if (running.stop.complete(Unit)) {
+                        log("sync of ${worktree.root} ${shown(build)} is stopped: $reason")
+                    }
+                } else if (line.follow == null) {
+                    line.follow = relPath
+                }
+                return line.waiting
+            }
+            if (line.waiting) {
+                return true
+            }
+            val now = clock()
+            val last = attempts[key]
             val rest = if (last?.failed == true) FAILED_REST else REST
-            mine = last == null || !(last.running || (last.asked == asked && Duration.between(last.at, now) < rest))
-            if (mine) Attempt(now, running = true, failed = false, asked, last?.saidFor(asked)) else last
-        }
-        if (!mine) {
-            return
+            if (last != null && last.asked == asked && Duration.between(last.at, now) < rest) {
+                return false
+            }
+            line.waiting = true
+            attempts[key] = Attempt(now, running = true, failed = false, asked, last?.saidFor(asked))
+            finishing.computeIfAbsent(key) { CompletableFuture() }
         }
         log("sync of ${worktree.root} ${shown(build)} asked for: $reason")
-        finishing.computeIfAbsent(key) { CompletableFuture() }
-        syncing.execute { run(worktree, build, asked) }
+        syncing.execute { run(worktree, build, relPath) }
+        return true
     }
 
     @OptIn(ExperimentalPathApi::class)
-    private fun run(worktree: Worktree, build: String, asked: String = ""): String {
+    private fun run(worktree: Worktree, build: String, relPath: String?): String {
         val root = worktree.root
         val key = key(worktree, build)
-        val started = Instant.now()
-        val before = attempts[key]?.saidFor(asked)
-        attempts[key] = Attempt(started, running = true, failed = false, asked, before)
+        val line = lines.computeIfAbsent(key) { Line() }
+        val found = find(worktree, build)
+        val module = relPath?.let(worktree::moduleOf)
+        val asked = relPath?.let { asked(worktree, found, build, module) } ?: Asked(null, "")
+        val started = clock()
+        val running = Running(started, found.files.orEmpty())
+        if (relPath != null) {
+            running.own[module.orEmpty()] = asked.own
+        }
+        val before =
+            synchronized(line) {
+                if (relPath != null) {
+                    line.waiting = false
+                }
+                line.running = running
+                attempts[key]?.saidFor(asked).also { attempts[key] = Attempt(started, running = true, failed = false, asked, it) }
+            }
         var failed = true
         var said = before
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
-        val logic = logicFiles(root, build, find(worktree, build).newest?.included.orEmpty()).orEmpty()
         val result =
             try {
                 out.deleteRecursively()
                 out.createDirectories()
-                val offline = gradle(root, build, out, offline = true)
-                val ran = if (offline.exit != 0 && OFFLINE in offline.output) gradle(root, build, out, offline = false) else offline
-                if (ran.exit == 0) {
+                val offline = gradle(root, build, out, offline = true, running.stop)
+                val ran =
+                    if (offline.exit != 0 && OFFLINE in offline.output && !running.stop.isDone) {
+                        gradle(root, build, out, offline = false, running.stop)
+                    } else {
+                        offline
+                    }
+                if (running.stop.isDone) {
+                    null
+                } else if (ran.exit == 0) {
                     said = null
-                    ingest(worktree, build, out, started, logic).also { failed = false }
+                    ingest(worktree, build, out, started, running.before).also { failed = false }
                 } else {
                     said = wentWrong(ran.output) ?: before
                     "Gradle exit ${ran.exit}, see ${home.logs.resolve(SYNC_LOG)}"
@@ -297,47 +374,55 @@ internal class Wirings(
                 } catch (_: IOException) {
                 }
             }
-        if (result == null) {
-            attempts.remove(key)
-        } else {
-            attempts[key] = Attempt(started, running = false, failed = failed, asked, said)
-        }
+        val ended = clock()
         if (!failed) {
-            took[key] = Duration.between(started, Instant.now())
+            took[key] = Duration.between(started, ended)
         }
         views.clear()
-        finishing.remove(key)?.complete(Unit)
-        val told = result ?: "a build file changed during the sync, so nothing was stored"
-        val line = "${shown(build)}: $told in ${Duration.between(started, Instant.now()).toSeconds()} s"
-        log("sync of $root $line")
-        return "$line\n"
+        val told =
+            result ?: if (running.stop.isDone) {
+                "a build file changed, so the sync was stopped and nothing was stored"
+            } else {
+                "a build file changed during the sync, so nothing was stored"
+            }
+        val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
+        log("sync of $root $summary")
+        end(worktree, build, result != null, Attempt(started, running = false, failed = failed, asked, said))
+        return "$summary\n"
     }
 
-    private fun gradle(root: Path, build: String, out: Path, offline: Boolean): Ran {
+    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt) {
+        val key = key(worktree, build)
+        val line = lines.getValue(key)
+        synchronized(line) {
+            line.running = null
+            if (line.waiting) {
+                attempts[key] = Attempt(attempt.at, running = true, attempt.failed, attempt.asked, attempt.said)
+            } else if (kept) {
+                attempts[key] = attempt
+            } else {
+                attempts.remove(key)
+            }
+            val follow = line.follow
+            line.follow = null
+            if (follow != null && !line.waiting) {
+                outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
+            }
+            if (!line.waiting) {
+                finishing.remove(key)?.complete(Unit)
+            }
+        }
+    }
+
+    private fun gradle(root: Path, build: String, out: Path, offline: Boolean, stop: CompletableFuture<Unit>): Ran {
         val output = out.resolveSibling("${out.name}.log")
-        val heading = "${Instant.now()} $root ${shown(build)}${if (offline) " offline" else ""}\n"
+        val heading = "${clock()} $root ${shown(build)}${if (offline) " offline" else ""}\n"
         val command =
             listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
                 syncArguments(home.syncScript, home.syncLogic, out, root) +
                 listOf("--no-scan", "--console=plain", "-q") +
                 listOfNotNull("--offline".takeIf { offline })
-        val builder =
-            ProcessBuilder(
-                command
-            ).directory(
-                root.toFile()
-            ).redirectErrorStream(
-                true
-            ).redirectOutput(output.toFile()).redirectInput(ProcessBuilder.Redirect.from(NOTHING))
-        builder.environment().putIfAbsent("JAVA_HOME", System.getProperty("java.home"))
-        val process = builder.start()
-        val exit =
-            if (process.waitFor(SYNC_LIMIT.toMinutes(), TimeUnit.MINUTES)) {
-                process.exitValue()
-            } else {
-                process.destroyForcibly()
-                TIMED_OUT
-            }
+        val exit = runner.run(command, root, output, SYNC_LIMIT, stop)
         val printed = runCatching { output.readText() }.getOrDefault("")
         output.deleteIfExists()
         Files.writeString(home.logs.resolve(SYNC_LOG), heading + printed, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
@@ -354,7 +439,7 @@ internal class Wirings(
 
     private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant, before: List<String>): String? {
         val root = worktree.root
-        val now = Instant.now()
+        val now = clock()
         val reported =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
                 JsonObject(
@@ -373,7 +458,7 @@ internal class Wirings(
         val included = reported.firstOrNull { it.str("path") == ":" }?.strings("included").orEmpty()
         val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
         val read = files + reported.mapNotNull { it.str("script") } + catalogs(build)
-        if (before.any { it !in files } || read.any { root.resolve(it).toFile().lastModified() > started.toEpochMilli() }) {
+        if (before.any { it !in files } || written(root, read, started)) {
             return null
         }
         val logic = logic(root, files, follows)
@@ -473,6 +558,30 @@ internal fun syncArguments(script: Path, logic: Path, out: Path, root: Path): Li
         "-Dentangler.root=$root",
         "-Dentangler.stamp=${listOf(script, logic).joinToString("") { if (it.exists()) sha256(it) else "" }}"
     )
+
+internal fun interface SyncRunner {
+    fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int
+}
+
+internal object GradleProcess : SyncRunner {
+    override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
+        val builder =
+            ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile())
+                .redirectInput(ProcessBuilder.Redirect.from(NOTHING))
+        builder.environment().putIfAbsent("JAVA_HOME", System.getProperty("java.home"))
+        val process = builder.start()
+        try {
+            CompletableFuture.anyOf(process.onExit(), stop).get(limit.toMillis(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+        }
+        if (!process.isAlive) {
+            return process.exitValue()
+        }
+        process.descendants().forEach(ProcessHandle::destroyForcibly)
+        process.destroyForcibly().waitFor()
+        return TIMED_OUT
+    }
+}
 
 internal const val WRAPPER = "gradlew"
 private const val TASK = "entanglerModel"

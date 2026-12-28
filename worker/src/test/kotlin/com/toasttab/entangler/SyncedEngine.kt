@@ -4,6 +4,7 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.BaselineSlices
 import com.toasttab.entangler.engine.Shadows
+import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
@@ -12,6 +13,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 
@@ -22,7 +24,7 @@ internal fun hostOver(home: Home, worktree: Worktree): AnalyzerHost {
     }
     val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
     val toolchain = Toolchain(Duration.ZERO)
-    val wirings = Wirings(home, disk, toolchain, Runnable::run) {}
+    val wirings = Wirings(home, disk, toolchain, Runnable::run, GradleProcess, Instant::now) {}
     wirings.sync(worktree)
     return AnalyzerHost(
         home,

@@ -23,7 +23,7 @@ The wrapper is invoked as:
 
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). Configuration failures are reported once to sessions that changed an affected file.
 
-Nothing is stored if build logic, a project's build script or a version catalog was written while Gradle ran, or build logic was deleted. The first sync cannot notice a file deleted from an included build while it runs, because that build was not known when the sync began.
+Nothing is stored if build logic, a project's build script or a version catalog was written while Gradle ran, or build logic was deleted. A request for the build that finds this [stops the sync](#when-a-sync-runs); otherwise it is found when Gradle ends. The first sync cannot notice a file deleted from an included build while it runs, because that build was not known when the sync began.
 
 ## What the model holds
 
@@ -108,7 +108,17 @@ Use the matching model, falling back to the newest. Each model keeps up to three
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 
-Background syncs run one at a time, at most once every 30 minutes per build and worktree, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that discards its model because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
+Background syncs run one at a time across all checkouts. A build of a worktree is synced at most once every 30 minutes, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
+
+Of one build of one worktree at most one sync runs and at most one waits:
+
+| A request arrives while | What happens |
+|---|---|
+| A sync of the build waits | Nothing: the waiting sync reads the files as they are when it starts |
+| A sync of the build runs on inputs that are as they were | The request is remembered, once. When the sync ends it is asked again, and queues a sync only if the build is still outdated for its file |
+| A sync of the build runs and its inputs have changed | The sync is stopped: Gradle and the processes it started are killed and nothing is stored. The remembered request then queues the one sync that follows, which reads the current files |
+
+A running sync's inputs have changed when a file of the build logic is gone, when a file of the build logic, a version catalog, the settings script or the build script of the request's module was written after the sync started, or when that module's scripts or source sets are not what the sync was asked for. Whoever waits for a build waits through the sync that follows a stopped one.
 
 ## Changing the plugin
 

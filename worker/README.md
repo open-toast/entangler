@@ -127,7 +127,7 @@ Type-aware runs take turns within a kept compiler session, and syntax-only and f
 | Part | Responsibility |
 |---|---|
 | `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
-| `Wirings`, `Wiring` | Load [synced models](../sync/README.md) and select the project's analyzers |
+| `Wirings`, `Wiring` | Load [synced models](../sync/README.md), select the project's analyzers and [queue syncs](../sync/README.md#when-a-sync-runs): one thread for all checkouts, and of one build of one checkout at most one sync running and one waiting |
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
@@ -144,7 +144,7 @@ The classpath includes external jars and the module's compiled classes, includin
 
 | Cached data | Refresh and retention |
 |---|---|
-| Worktree wiring | Refresh in the background after a minute; a completed sync clears it |
+| Worktree wiring | Refresh in the background after a minute; a sync that ends clears it |
 | Source-set classpath | Refresh in the background after a second |
 | File attributes | Read again after a second |
 | File hashes, text and jar listings | Reuse while attributes match |
