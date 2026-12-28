@@ -18,7 +18,6 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.analyzer.api.obj
-import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.Command
 import com.toasttab.entangler.harness.Handler
 import com.toasttab.entangler.harness.Harness
@@ -29,16 +28,14 @@ import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.transport.HOOK_PATH
 import com.toasttab.entangler.transport.MCP_TOOL
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -187,45 +184,40 @@ internal class Install(
     }
 
     private fun ours(handler: JsonElement): Boolean {
-        val fields = handler as? JsonObject ?: return false
-        return fields.str("url")?.let(ourUrl::matches) == true || fields.str("command")?.startsWith("$LAUNCHER hook ") == true ||
-            fields.str("server") == "entangler"
+        val installed = installed(handler) ?: return false
+        return installed.url?.let(ourUrl::matches) == true || installed.command?.startsWith("$LAUNCHER hook ") == true ||
+            installed.server == "entangler"
     }
 
-    private fun group(matcher: String?, handler: JsonObject): JsonArray =
-        buildJsonArray {
-            addJsonObject {
-                if (matcher != null) {
-                    put("matcher", matcher)
-                }
-                putJsonArray("hooks") { add(handler) }
-            }
+    private fun installed(handler: JsonElement): Installed? =
+        try {
+            HANDLERS.decodeFromJsonElement<Installed>(handler)
+        } catch (_: SerializationException) {
+            null
         }
 
-    private fun handler(harness: Harness, handler: Handler): JsonObject =
-        buildJsonObject {
-            when (handler) {
-                is Command -> {
-                    put("type", "command")
-                    put("command", listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory).joinToString(" "))
-                }
+    private fun group(matcher: String?, handler: Installed): JsonArray =
+        JsonArray(listOf(HANDLERS.encodeToJsonElement(Group(matcher, listOf(handler)))))
 
-                is Http -> {
-                    put("type", "http")
-                    put("url", "$origin$HOOK_PATH${harness.name}")
-                }
+    private fun handler(harness: Harness, handler: Handler): Installed =
+        when (handler) {
+            is Command ->
+                Installed(
+                    type = "command",
+                    command = listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory).joinToString(" "),
+                    timeout = handler.timeout,
+                )
 
-                is McpTool -> {
-                    put("type", "mcp_tool")
-                    put("server", "entangler")
-                    put("tool", MCP_TOOL)
-                    putJsonObject("input") {
-                        put("event", "\${hook_event_name}")
-                        (listOf("session_id", "cwd") + handler.fields).forEach { put(it, "\${$it}") }
-                    }
-                }
-            }
-            put("timeout", handler.timeout)
+            is Http -> Installed(type = "http", url = "$origin$HOOK_PATH${harness.name}", timeout = handler.timeout)
+
+            is McpTool ->
+                Installed(
+                    type = "mcp_tool",
+                    server = "entangler",
+                    tool = MCP_TOOL,
+                    input = mapOf("event" to "hook_event_name") + (listOf("session_id", "cwd") + handler.fields).associateWith { it },
+                    timeout = handler.timeout,
+                ).filled()
         }
 
     private fun strip(toml: String): String {
@@ -235,6 +227,31 @@ internal class Install(
     }
 }
 
+@Serializable
+private class Group(
+    val matcher: String? = null,
+    val hooks: List<Installed>
+)
+
+@Serializable
+private class Installed(
+    val type: String? = null,
+    val command: String? = null,
+    val url: String? = null,
+    val server: String? = null,
+    val tool: String? = null,
+    val input: Map<String, String>? = null,
+    val timeout: Int? = null,
+) {
+    fun filled(): Installed =
+        Installed(type, command, url, server, tool, input?.mapValues { (_, field) -> "\${$field}" }, timeout)
+}
+
+private val HANDLERS =
+    Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
 private const val LAUNCHER = "~/.entangler/bin/entangle"
 private const val TOML_BEGIN = "# >>> entangler"
 private const val TOML_END = "# <<< entangler"

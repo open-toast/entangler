@@ -17,23 +17,13 @@ package com.toasttab.entangler.transport
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import com.toasttab.entangler.analyzer.api.obj
-import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.NOTHING
-import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.readJsonObject
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -176,73 +166,37 @@ internal class Fronts(
 
     private fun serveMcp(input: InputStream, output: OutputStream) {
         while (true) {
-            val message = readJsonObject(input)?.let(::parseObject) ?: return
-            val id = message["id"] ?: continue
+            val message = McpRequest.read(readJsonObject(input) ?: return) ?: continue
+            val id = message.id ?: continue
             val result =
-                when (message.str("method")) {
+                when (message.method) {
                     "initialize" ->
-                        buildJsonObject {
-                            put("protocolVersion", message.obj("params")?.str("protocolVersion") ?: "2025-03-26")
-                            putJsonObject("capabilities") { putJsonObject("tools") {} }
-                            putJsonObject("serverInfo") {
-                                put("name", "entangler")
-                                put("version", "1")
-                            }
-                        }
+                        mcpResult(
+                            McpInitialized(
+                                message.params?.protocolVersion ?: "2025-03-26",
+                                McpCapabilities(emptyMap()),
+                                McpServer("entangler", "1"),
+                            )
+                        )
 
-                    "ping" -> JsonObject(emptyMap())
+                    "ping" -> mcpResult(emptyMap<String, String>())
 
                     "tools/list" ->
-                        buildJsonObject {
-                            putJsonArray("tools") {
-                                addJsonObject {
-                                    put("name", MCP_TOOL)
-                                    put(
-                                        "description",
-                                        "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model."
-                                    )
-                                    putJsonObject("inputSchema") {
-                                        put("type", "object")
-                                        put("additionalProperties", true)
-                                    }
-                                }
-                            }
-                        }
+                        mcpResult(
+                            McpTools(listOf(McpToolListed(MCP_TOOL, MCP_TOOL_DESCRIPTION, McpSchema("object", additionalProperties = true))))
+                        )
 
                     "tools/call" -> {
-                        val arguments = message.obj("params")?.obj("arguments") ?: JsonObject(emptyMap())
-                        val reply = HookPayload.read(arguments)?.let { answer(caller, it) } ?: NOTHING
-                        buildJsonObject {
-                            putJsonArray("content") {
-                                addJsonObject {
-                                    put("type", "text")
-                                    put("text", reply)
-                                }
-                            }
-                            put("isError", false)
-                        }
+                        val reply = message.params?.arguments?.let(HookPayload::read)?.let { answer(caller, it) } ?: NOTHING
+                        mcpResult(McpCalled(listOf(McpContent("text", reply)), isError = false))
                     }
 
                     else -> null
                 }
-            output.write((response(id, result).toString() + "\n").toByteArray())
+            output.write((McpResponse.to(id, result).line() + "\n").toByteArray())
             output.flush()
         }
     }
-
-    private fun response(id: JsonElement, result: JsonObject?): JsonObject =
-        buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", id)
-            if (result != null) {
-                put("result", result)
-            } else {
-                putJsonObject("error") {
-                    put("code", -32601)
-                    put("message", "method not found")
-                }
-            }
-        }
 
     private fun checkContent(line: String, input: InputStream): String {
         val header = line.removePrefix("CHECK").trim()
@@ -283,5 +237,6 @@ internal const val ASK = "ASK "
 internal const val END = "\u001E\n"
 
 internal const val MCP_TOOL = "static_analysis"
+private const val MCP_TOOL_DESCRIPTION = "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model."
 
 internal const val HOOK_PATH = "/hook/"

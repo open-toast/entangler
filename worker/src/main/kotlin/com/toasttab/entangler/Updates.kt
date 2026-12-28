@@ -15,10 +15,11 @@
 
 package com.toasttab.entangler
 
-import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.workspace.git
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Duration
@@ -80,23 +81,17 @@ internal class Updates(
         difference()?.takeIf { told.add(session) }
 
     private fun read(): Known {
-        val saved = cache.takeIf { it.exists() }?.let { runCatching { parseObject(it.readText()) }.getOrNull() }
-        if (installed == null || saved?.str("installed") != installed) {
+        val saved = cache.takeIf { it.exists() }?.let { runCatching { CACHE.decodeFromString<Checked>(it.readText()) }.getOrNull() }
+        if (installed == null || saved?.installed != installed) {
             return Known(null, Instant.EPOCH)
         }
-        return Known(saved.str("latest")?.takeIf(COMMIT::matches), Instant.ofEpochMilli(saved.str("checkedAt")?.toLongOrNull() ?: 0))
+        return Known(saved.latest?.takeIf(COMMIT::matches), Instant.ofEpochMilli(saved.checkedAt))
     }
 
     private fun write() {
         try {
             cache.parent.createDirectories()
-            cache.writeText(
-                buildJsonObject {
-                    put("installed", installed)
-                    put("latest", known.latest)
-                    put("checkedAt", known.checkedAt.toEpochMilli())
-                }.toString() + "\n"
-            )
+            cache.writeText(CACHE.encodeToString(Checked(installed, known.latest, known.checkedAt.toEpochMilli())) + "\n")
         } catch (_: IOException) {
         }
     }
@@ -118,3 +113,16 @@ private val COMMIT = Regex("[a-f0-9]{40}")
 private val REFRESH = Duration.ofHours(1)
 
 internal const val SHORT_COMMIT = 7
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+private class Checked(
+    @EncodeDefault val installed: String? = null,
+    @EncodeDefault val latest: String? = null,
+    @EncodeDefault val checkedAt: Long = 0,
+)
+
+private val CACHE =
+    Json {
+        ignoreUnknownKeys = true
+    }

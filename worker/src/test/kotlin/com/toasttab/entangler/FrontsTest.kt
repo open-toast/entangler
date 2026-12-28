@@ -285,6 +285,19 @@ class FrontsTest {
     }
 
     @Test
+    fun `handles messages and events with mistyped fields without acting on them`() {
+        McpConnection(socket).use { client ->
+            val odd = client.call("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":["a"]}""")
+            val called = client.call("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"arguments":{"session_id":["s"]}}}""")
+
+            assertThat(odd.obj("error")?.str("message")).isEqualTo("method not found")
+            assertThat(called.obj("result")?.list("content")?.map { (it as JsonObject).str("text") }).containsExactly(NOTHING)
+        }
+        assertThat(ask(socket, "HOOK caller\n" + """{"hook_event_name":"Stop","session_id":7,"cwd":["/a"]}""")).isEqualTo(NOTHING)
+        assertThat(handled()).isEmpty()
+    }
+
+    @Test
     fun `counts an MCP connection only while it is open`() {
         McpConnection(socket).use { client ->
             client.call("""{"jsonrpc":"2.0","id":1,"method":"ping"}""")
