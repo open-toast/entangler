@@ -73,7 +73,8 @@ class TodoTest {
                 listOf("commit", "--quiet", "--message", "The to-do app"),
                 listOf("update-ref", "refs/remotes/origin/main", "HEAD"),
                 listOf("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"),
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -131,12 +132,8 @@ class TodoTest {
     @Test
     fun `changing file contents, name or directory changes the hash`() {
         val hashes =
-            listOf(
-                tree("app/a.txt" to "1"),
-                tree("app/a.txt" to "2"),
-                tree("app/b.txt" to "1"),
-                tree("lib/a.txt" to "1"),
-            ).map { hash(it) }
+            listOf(tree("app/a.txt" to "1"), tree("app/a.txt" to "2"), tree("app/b.txt" to "1"), tree("lib/a.txt" to "1"))
+                .map { hash(it) }
 
         assertThat(hashes).containsNoDuplicates()
     }

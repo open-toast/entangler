@@ -74,13 +74,14 @@ internal class Check(
     }
 
     fun timings(path: String, content: String): String {
-        val (worktree, relPath) = worktrees.find(Path.of(path))
-            ?: return CheckTimings(error = outside(Path.of(path)).trim()).print()
+        val (worktree, relPath) =
+            worktrees.find(Path.of(path))
+                ?: return CheckTimings(error = outside(Path.of(path)).trim()).print()
         val start = monotonic()
         val analyses = scheduler.submit(Target(worktree, relPath, content))
         val finished = ConcurrentHashMap<String, Duration>()
         analyses.forEach { (analyzer, future) -> future.whenComplete { _, _ -> finished[analyzer] = monotonic() } }
-        return CheckTimings(
+        val timed =
             analyses.map { (analyzer, future) ->
                 val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
                 TimedAnalysis(
@@ -93,7 +94,7 @@ internal class Check(
                     found = analysis.verdict.findings.map { "${it.line}:${it.column} ${it.rule} ${it.message}" },
                 )
             }
-        ).print()
+        return CheckTimings(timed).print()
     }
 }
 

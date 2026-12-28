@@ -29,7 +29,8 @@ class AgentsTest {
             .containsExactly(
                 "claude", "-p", "Do it.", "--strict-mcp-config", "--model", "haiku", "--allowedTools", "Bash", "--output-format", "stream-json",
                 "--verbose", "--no-session-persistence", "--max-budget-usd", "1.00",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -40,7 +41,8 @@ class AgentsTest {
             .containsExactly(
                 "claude-alt", "-p", "Do it.", "--strict-mcp-config", "--model", "sonnet", "--allowedTools", "Bash,Read", "--output-format",
                 "stream-json", "--verbose", "--no-session-persistence", "--max-budget-usd", "15",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -71,7 +73,8 @@ class AgentsTest {
                 "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "workspace-write", "-m", "m-1", "-c",
                 "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=$ROOTS", "-C", "/work/repo",
                 "Do it.",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test
@@ -82,7 +85,8 @@ class AgentsTest {
             .containsExactly(
                 "codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "danger-full-access", "-m", "m-1", "-C", "/work/repo",
                 "Do it.",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test

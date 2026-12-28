@@ -83,10 +83,14 @@ class Worker(
             return emptyList()
         }
         return installation.events.useLines { lines ->
-            lines.filter { session in it }.mapNotNull(LoggedEvent::read).filter {
-                it.session ==
-                    session
-            }.toList()
+            lines
+                .filter { session in it }
+                .mapNotNull(LoggedEvent::read)
+                .filter {
+                    it.session ==
+                        session
+                }
+                .toList()
         }
     }
 }

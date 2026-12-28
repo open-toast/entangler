@@ -30,7 +30,8 @@ private val EVENT: JsonObject =
              "tasks": {"asked": ["detekt", 1, "lint"], "verdict": "problems found"}, "told": [{"rule": "NewApi"}, {"rule": "MaxLineLength"}],
              "count": 2, "cost": 0.5, "digits": "7"}
             """
-        ).jsonObject
+        )
+        .jsonObject
 
 class JsonTest {
     @Test
