@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.analyzer.lint.tool
+
+import com.toasttab.entangler.analyzer.api.tool.ToolHalf
+import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import java.io.File
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.ServiceLoader
+import java.util.jar.Attributes
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
+import kotlin.io.path.name
+import kotlin.io.path.outputStream
+import kotlin.io.path.readBytes
+
+private val SHARED = listOf(ToolHalf::class.java.packageName, LintSettings::class.java.packageName)
+
+internal class SharedParent : ClassLoader(getPlatformClassLoader()) {
+    private val worker = SharedParent::class.java.classLoader
+
+    override fun loadClass(name: String, resolve: Boolean): Class<*> =
+        if (name.substringBeforeLast('.') in SHARED) worker.loadClass(name) else super.loadClass(name, resolve)
+}
+
+internal fun checksJar(jar: Path, registry: Class<*>): Path {
+    val manifest = Manifest()
+    manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+    manifest.mainAttributes.putValue("Lint-Registry-v2", registry.name)
+    val directory = registry.packageName.replace('.', '/')
+    val classes = Path.of(registry.protectionDomain.codeSource.location.toURI()).resolve(directory)
+    JarOutputStream(jar.outputStream(), manifest).use { out ->
+        Files.list(classes).use { files -> files.sorted().toList() }.forEach {
+            out.putNextEntry(JarEntry("$directory/${it.name}"))
+            out.write(it.readBytes())
+            out.closeEntry()
+        }
+    }
+    return jar
+}
+
+internal fun <T> withLint(block: (ToolHalf<LintSettings>) -> T): T {
+    val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+    val thread = Thread.currentThread()
+    val previous = thread.contextClassLoader
+    return URLClassLoader(classpath.toTypedArray(), SharedParent()).use { loader ->
+        thread.contextClassLoader = loader
+        try {
+            @Suppress("UNCHECKED_CAST")
+            val half = ServiceLoader.load(ToolHalf::class.java, loader).first() as ToolHalf<LintSettings>
+            try {
+                block(half)
+            } finally {
+                (half as AutoCloseable).close()
+            }
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
+}

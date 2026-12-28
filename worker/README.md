@@ -147,7 +147,8 @@ A lint model identifies source directories and their kind: main sources, unit te
 
 | From the lint model | Given to lint |
 |---|---|
-| The main source providers' resource directories and the artifact's generated ones | The module's resources, for a Kotlin file of the main sources |
+| The main source providers' resource directories and the artifact's generated ones | The module's resources, for a Kotlin file of the main sources, and for one of tests or test fixtures once lint reports on it |
+| The class outputs and libraries of a test or test-fixture model | Whether lint is given the module's resource classes for that source set |
 | `annotations.zip` of each Android library on the compile classpath | Typedefs and other annotations kept outside the library's classes |
 | `coreLibraryDesugaring` and the artifact's lists of desugared methods | Full desugaring with those lists, in place of lint's default |
 | `ignoreTestSources`, `ignoreTestFixturesSources` | Lint is not run on a file of those sources |

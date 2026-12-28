@@ -38,7 +38,7 @@ import kotlin.io.path.writeText
 private const val MODEL =
     """{
   "projects": [
-    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "compiles": ["compileDebugKotlin", "compileDebugTestFixturesKotlin", "compileDebugUnitTestKotlin"], "compile": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
+    {"path": ":app", "dir": "app", "classes": ["app/build/classes"], "offers": [["app/build/jar/debug/classes.jar"]], "compiles": ["compileDebugKotlin", "compileDebugTestFixturesKotlin", "compileDebugUnitTestKotlin"], "compile": {"models": ["app/build/model/debug", "app/build/model/debugUnitTest", "app/build/model/debugTestFixtures", "app/build/model/release"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/jar/debug/classes.jar", "lib/build/jar/debug/R.jar"]],
      "compile": {"models": ["lib/build/model/debug"]}},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes"], "offers": [["plain/build/libs/plain.jar"]]},
@@ -64,6 +64,7 @@ private class Checkout(
     val wiring =
         Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
+    val packaged: Path = file("external/packaged/R.jar", COMPILED)
     var preferred = emptyList<String>()
     val models = ModuleModels(Duration.ZERO, Runnable::run, { preferred }) { wiring }
 
@@ -98,6 +99,8 @@ private class Checkout(
         model.resolve("$of-artifact-dependencies.xml").writeText("""<dependencies><compile roots="$roots"/></dependencies>""")
         model.resolve("$of-artifact-libraries.xml").writeText(
             """<libraries>
+              <library name=":@@:app::debug" project=":app"/>
+              <library name=":@@:app::packaged" jars="$packaged"/>
               <library name=":@@:lib::debug" project=":lib"/>
               <library name=":@@:plain::debug" project=":plain"/>
               <library name="external" jars="$external"/>
@@ -611,7 +614,7 @@ class ModuleModelsTest {
     }
 
     @Test
-    fun `includes module and generated resource directories for main sources only`() {
+    fun `main and test sources both get the module's main and generated resource directories`() {
         val checkout = Checkout()
         checkout.model(
             "debug",
@@ -625,9 +628,48 @@ class ModuleModelsTest {
         )
 
         val resources = checkout.find().facts.resources.map { checkout.root.relativize(it).toString() }
+        val beside = checkout.find("src/test")!!.facts.resources.map { checkout.root.relativize(it).toString() }
 
         assertThat(resources).containsExactly("app/src/main/res", "app/src/debug/res", "app/build/generated/res").inOrder()
-        assertThat(checkout.find("src/test")!!.facts.resources).isEmpty()
+        assertThat(beside).containsExactly("app/src/main/res", "app/src/debug/res", "app/build/generated/res").inOrder()
+    }
+
+    @Test
+    fun `lint gets module resource classes for tests only if their model includes them`() {
+        val checkout = Checkout()
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes:build/r/R.jar" type="MAIN"/>""",
+        )
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/></testSourceProviders>
+               <artifact type="UNIT_TEST"/>""",
+            roots = ":@@:app::debug,:@@:lib::debug,:@@:plain::debug,external",
+        )
+        checkout.model(
+            "debugTestFixtures",
+            """<testFixturesSourceProviders><sourceProvider javaDirectories="src/testFixtures/kotlin"/></testFixturesSourceProviders>
+               <artifact type="TEST_FIXTURES"/>""",
+            roots = ":@@:app::packaged,:@@:lib::debug,:@@:plain::debug,external",
+        )
+        checkout.model(
+            "release",
+            """<testSourceProviders><sourceProvider javaDirectories="src/androidTest/kotlin" androidTest="true"/></testSourceProviders>
+               <artifact classOutputs="build/device/R.jar" type="ANDROID_TEST"/>""",
+            roots = ":@@:app::debug,:@@:lib::debug,:@@:plain::debug,external",
+        )
+        listOf("app/build/r/R.jar", "app/build/device/R.jar", "app/build/jar/debug/classes.jar").forEach { checkout.file(it, COMPILED + 1_000) }
+        val withheld = { sources: String -> checkout.find(sources)!!.facts.withheld.map { checkout.root.relativize(it).toString() } }
+        val fixtures = checkout.find("src/testFixtures")!!.entries.map { checkout.root.relativize(it).toString() }
+
+        assertThat(checkout.entries()).containsAtLeast("app/build/r/R.jar", "lib/build/jar/debug/R.jar")
+        assertThat(fixtures).containsAtLeast("external/packaged/R.jar", "app/build/r/R.jar")
+        assertThat(withheld("src/main")).isEmpty()
+        assertThat(withheld("src/test")).containsExactly("app/build/r/R.jar", "app/build/jar/debug/classes.jar")
+        assertThat(withheld("src/testFixtures")).isEmpty()
+        assertThat(withheld("src/androidTest")).isEmpty()
     }
 
     @Test

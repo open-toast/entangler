@@ -91,7 +91,7 @@ private class Manifests(
                 checks = emptyList(),
                 variant = "debug",
                 library = library,
-                facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE),
+                facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE, emptyList()),
                 unbuilt = emptyList(),
                 stale = emptyList(),
             )

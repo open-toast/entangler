@@ -45,7 +45,7 @@ Coverage:
 
 - Main Kotlin sources: planted findings and baseline filtering for detekt and lint, a lint finding told from what a reference to the file's own property resolves to, one told by following a class to a base declared in the same file, and a newer platform call that lint allows behind a version check declared in another file of the module. One file compiles only with the module's compiler plugin and opt-in.
 - What lint is given beside a main Kotlin file: a string resource filled with too few values, a library call given a number its annotations have no name for, and a layout of the platform's inflated with no parent, which lint reports only for a module's own layout.
-- Test Kotlin sources: the planted lint error.
+- Test Kotlin sources: the planted lint error, and a file that uses the module's resources, where lint reports only the finding its check defers to the report.
 - Test fixtures: a call lint forbids main sources and allows test sources.
 - Module build script: lint findings.
 - XML resources: error severity, warning exclusion, resource variants, missing defaults and references across layouts.

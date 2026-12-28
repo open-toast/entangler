@@ -20,6 +20,7 @@ import com.android.ide.common.resources.ResourceRepository
 import com.android.resources.ResourceType
 import com.android.tools.lint.checks.DesugaredMethodLookup
 import com.android.tools.lint.client.api.LintDriver
+import com.android.tools.lint.client.api.LintDriver.DriverMode
 import com.android.tools.lint.client.api.LintListener
 import com.android.tools.lint.client.api.LintRequest
 import com.android.tools.lint.client.api.ResourceReference
@@ -40,6 +41,7 @@ import com.android.tools.lint.detector.api.UNIT_TEST_FOLDERS
 import com.toasttab.entangler.analyzer.lint.tool.DirectoryReaders
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryClasses
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryResolution
+import com.toasttab.entangler.analyzer.lint.tool.Pass
 import com.toasttab.entangler.analyzer.lint.tool.Seat
 import com.toasttab.entangler.analyzer.lint.tool.Surroundings
 import com.toasttab.entangler.analyzer.lint.tool.Unanswered
@@ -80,6 +82,11 @@ import java.nio.file.Path
  * Each run records whether any check read the merged manifest and which issues collected data for an application-wide decision
  * at the end of analysis. That data covers only one file.
  *
+ * The build's lint task analyzes test sources and test fixtures separately without the module's resources. It saves unresolved
+ * findings for the report phase, when checks can use the main sources' resources. To match that behavior, run [Pass.ANALYSIS]
+ * (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both phases and reads the first phase's output
+ * from the project's partial results directory during the second.
+ *
  * This class must be in lint's package because the client it extends is package-private.
  *
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
@@ -91,6 +98,7 @@ import java.nio.file.Path
  * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
  * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
  * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
+ * @param pass phase of the lint run to perform
  */
 class PooledMain(
     private val seat: Seat,
@@ -102,6 +110,7 @@ class PooledMain(
     private val everyResource: Boolean,
     private val mergedManifest: Boolean,
     private val surroundings: Surroundings,
+    private val pass: Pass,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -194,7 +203,7 @@ class PooledMain(
                     flags.suppressedIds += DirectoryReaders.among(checked).map { it.id }
                 }
             }
-            if (!file.name.endsWith(KOTLIN)) {
+            if (!file.name.endsWith(KOTLIN) || pass == Pass.REPORT) {
                 served = true
             }
             if (!file.name.endsWith(KOTLIN) && !file.name.endsWith(XML)) {
@@ -203,11 +212,11 @@ class PooledMain(
             }
             val projects = knownProjects.flatMap { listOf(it) + it.allLibraries }.distinct()
             val manual = projects.filterIsInstance<ManualProject>()
-            if (driver?.mode == LintDriver.DriverMode.MERGE || manual.size != projects.size) {
+            val kept = seat.environment
+            if (manual.size != projects.size || (driver?.mode == DriverMode.MERGE && kept == null)) {
                 super.initializeProjects(driver, knownProjects)
                 return
             }
-            val kept = seat.environment
             if (kept != null) {
                 uastEnvironment = kept
                 projects.forEach { it.ideaProject = kept.ideaProject }
@@ -255,12 +264,15 @@ class PooledMain(
             if (!kotlin || scope == ResourceRepositoryScope.ANDROID) {
                 return super.getResources(project, scope)
             }
+            if (pass == Pass.ANALYSIS) {
+                return unanswered.noting(LintResourceRepository.Companion.EmptyRepository)
+            }
             val kept =
                 seat.resources?.takeIf { it.first == surroundings.resourcesStamp }?.second
                     ?: LintResourceRepository
                         .createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
                         .also { seat.resources = surroundings.resourcesStamp to it }
-            return unanswered.noting(kept)
+            return if (pass == Pass.REPORT) kept else unanswered.noting(kept)
         }
 
         override fun report(context: Context, incident: Incident, format: TextFormat) {

@@ -37,6 +37,7 @@ private val NO_STRING = Finding("ResourceType", 8, 60)
 private val NO_FRAGMENT = Finding("ValidFragment", 9, 7)
 private val TOO_FEW = Finding("StringFormatMatches", 12, 77)
 private val NO_SUCH_KIND = Finding("WrongConstant", 15, 77)
+private val NO_SUCH_VIEW = Finding("MissingInflatedId", 15, 38)
 private val OLD_DEPENDENCY = Finding("GradleDependency", 12, 5)
 private val MAGIC = Finding("MagicNumber", 9, 20)
 private const val LAYOUT = "app/src/main/res/layout/entangler_regression.xml"
@@ -52,6 +53,8 @@ private val HARDCODED = Finding("HardcodedText", 17, 9)
 private val NO_DEFAULT = Finding("MissingDefaultResource", 2, 2)
 private const val GIVEN_FAILED =
     "FAIL  and both report StringFormatMatches in the scratch file that uses the module's resources and a library's annotations"
+private const val LATE_FAILED =
+    "FAIL  lint reports what Gradle's lintDebug does in the scratch file among the tests that uses the module's resources"
 private const val FIXTURE_FAILED = "FAIL  lint reports what Gradle's lintDebug does in the scratch file among the test fixtures"
 private val REPORTS =
     mapOf(
@@ -70,6 +73,7 @@ private val FOUND =
                 Scratch.SIBLINGS_RELATIVE to setOf(NO_FRAGMENT),
                 Scratch.GIVEN_RELATIVE to setOf(TOO_FEW, NO_SUCH_KIND),
                 TEST_SCRATCH to setOf(NEW_API),
+                Scratch.LATE_RELATIVE to setOf(NO_SUCH_VIEW),
                 SCRIPT to setOf(OLD_DEPENDENCY),
                 LAYOUT to setOf(UNDESCRIBED, TWICE, HARDCODED),
                 ALONE to setOf(NO_DEFAULT),
@@ -100,6 +104,8 @@ private val HELD =
         "ok    and both report ValidFragment in the scratch file that extends a class of its own",
         "ok    and both report StringFormatMatches in the scratch file that uses the module's resources and a library's annotations",
         "ok    and both report WrongConstant in the scratch file that uses the module's resources and a library's annotations",
+        "ok    lint reports what Gradle's lintDebug does in the scratch file among the tests that uses the module's resources",
+        "ok    and both report MissingInflatedId in the scratch file among the tests that uses the module's resources",
         "ok    lint reports what Gradle's lintDebug does in the scratch file among the test fixtures",
     )
 private const val RESOURCES_FAILED = "FAIL  lint reports what Gradle's lintDebug does in each of the module's 4 resource files"
@@ -182,6 +188,7 @@ private class Module(
                 Scratch.SIBLINGS_RELATIVE to Scratch.SIBLINGS,
                 Scratch.GIVEN_RELATIVE to Scratch.GIVEN,
                 Scratch.FIXTURE_RELATIVE to Scratch.FIXTURE,
+                Scratch.LATE_RELATIVE to Scratch.LATE,
                 NEIGHBOR to "",
                 TEST_SCRATCH to Scratch.PROBLEMS,
                 SCRIPT to "",
@@ -350,7 +357,7 @@ class AgainstGradleTest {
             .containsExactly(
                 listOf("check") +
                     listOf(SCRATCH, Scratch.GIVEN_RELATIVE, Scratch.REFERENCE_RELATIVE, Scratch.SIBLINGS_RELATIVE, NEIGHBOR)
-                        .plus(listOf(TEST_SCRATCH, Scratch.FIXTURE_RELATIVE, SCRIPT))
+                        .plus(listOf(TEST_SCRATCH, Scratch.LATE_RELATIVE, Scratch.FIXTURE_RELATIVE, SCRIPT))
                         .plus(CHECKED_LAYOUTS)
                         .map { module.worktree.resolve(it).toString() }
             )
@@ -391,6 +398,8 @@ class AgainstGradleTest {
                 HELD[20],
                 HELD[21],
                 HELD[22],
+                HELD[23],
+                HELD[24],
             )
             .inOrder()
     }
@@ -505,7 +514,7 @@ class AgainstGradleTest {
 
         module.comparison.analyzers()
 
-        assertThat(module.printed.takeLast(14))
+        assertThat(module.printed.takeLast(16))
             .containsExactlyElementsIn(listOf("FAIL  and both report NewApi in the scratch file", "        [true, false]") + HELD.drop(11))
             .inOrder()
     }
@@ -558,6 +567,19 @@ class AgainstGradleTest {
     }
 
     @Test
+    fun `only the file with a worker-only finding in a test using module resources fails comparison`() {
+        val module = module()
+        module.workerFound = FOUND.with("lint", Scratch.LATE_RELATIVE, TOO_FEW, NO_SUCH_VIEW)
+
+        module.comparison.analyzers()
+
+        val sides = "the worker: OK [$NO_SUCH_VIEW, $TOO_FEW], Gradle: [$NO_SUCH_VIEW]"
+
+        assertThat(module.failed()).containsExactly(LATE_FAILED)
+        assertThat(module.printed).contains("        ${Scratch.LATE_RELATIVE}: $sides")
+    }
+
+    @Test
     fun `a worker-only finding in test fixtures fails only the test fixture check`() {
         val module = module()
         module.workerFound = FOUND.with("lint", Scratch.FIXTURE_RELATIVE, NO_STRING)
@@ -580,7 +602,7 @@ class AgainstGradleTest {
             .inOrder()
         assertThat(module.printed).contains("        $WIDE: the worker: OK [$HARDCODED], Gradle: []")
         assertThat(module.printed).contains("        $ALONE: the worker: OK [], Gradle: [$NO_DEFAULT]")
-        assertThat(module.printed.dropLast(7).last()).isEqualTo("        [true, false]")
+        assertThat(module.printed.dropLast(9).last()).isEqualTo("        [true, false]")
     }
 
     @Test
