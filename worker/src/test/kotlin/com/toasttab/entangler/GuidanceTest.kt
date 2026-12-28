@@ -25,11 +25,15 @@ import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
@@ -99,19 +103,31 @@ private class Marked(
 
     val released = CopyOnWriteArrayList<String>()
 
+    val plans = CopyOnWriteArrayList<Pair<Path, Thread>>()
+
+    @Volatile
+    var gate: CountDownLatch? = null
+
+    val waiting = Semaphore(0)
+
     override fun release(environments: Collection<String>): Int {
         released += environments
         return environments.size
     }
 
-    override fun plan(target: Target): Plan =
-        if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
+    override fun plan(target: Target): Plan {
+        plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()
+        return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
             Plan.Skip("classpath", "nothing is built yet")
         } else {
             val strict = strict
             Plan.Run("marked $strict", Plan.Session("marked", "marked", listOf("marked"))) {
+                gate?.let {
+                    waiting.release()
+                    it.await()
+                }
                 Verdict(
                     if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
                     target.content.lines().mapIndexedNotNull { index, line ->
@@ -124,6 +140,7 @@ private class Marked(
                 )
             }
         }
+    }
 }
 
 private class Defaults : Analyzer {
@@ -267,6 +284,7 @@ class GuidanceTest {
     }
 
     private fun settle() {
+        guidance.settle()
         scheduler.settle()
     }
 
@@ -1155,6 +1173,62 @@ class GuidanceTest {
         assertThat(own).isEqualTo(NOTHING)
         assertThat(subagent).contains("3:1 detekt Marked")
         assertThat(parseObject(events.file.readLines().last())!!.str("agent")).isEqualTo("a")
+    }
+
+    @Test
+    fun `plans the event file on the calling thread and other session files in that checkout off-thread`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        settle()
+        marked.plans.clear()
+
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val here = marked.plans.filter { it.second === Thread.currentThread() }.map { it.first }.distinct()
+        val elsewhere = marked.plans.filter { it.second !== Thread.currentThread() }.map { it.first }.distinct()
+        assertThat(here).containsExactly(synced.main.resolve(SOURCE))
+        assertThat(elsewhere).containsExactly(synced.main.resolve(OTHER))
+    }
+
+    @Test
+    fun `edits in one checkout skip replanning in the session's other checkouts`() {
+        sync()
+        val there = linkedTo(synced.main).root.resolve(SOURCE)
+        there.writeText(AFTER)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$there","old_string":"a","new_string":"b"}""" + BY_A)
+        settle()
+        marked.plans.clear()
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+        settle()
+
+        assertThat(marked.plans.map { it.first }.distinct()).containsExactly(synced.main.resolve(OTHER))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `answers the main agent while a subagent waits for analysis of its file before exiting`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val ended = CompletableFuture.supplyAsync { hook("SubagentStop", BY_A) }
+        marked.waiting.acquire()
+
+        val own = hook("PostToolUse", SEARCH)
+        val answered = ended.isDone
+        gate.countDown()
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(answered).isFalse()
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE))
     }
 
     @Test

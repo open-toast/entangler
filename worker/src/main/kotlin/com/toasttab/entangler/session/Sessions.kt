@@ -36,9 +36,27 @@ internal sealed interface Reading {
 
 internal class Snapshot(
     val content: String,
-    val wiring: Wiring,
-    val analyses: Map<String, CompletableFuture<Analysis>>
+    wiring: Wiring,
+    analyses: Map<String, CompletableFuture<Analysis>>?
 ) {
+    var wiring = wiring
+        private set
+
+    var analyses: Map<String, CompletableFuture<Analysis>> = analyses.orEmpty()
+        private set
+
+    var planned = analyses != null
+        private set
+
+    fun plan(started: Map<String, CompletableFuture<Analysis>>) {
+        analyses = started
+        planned = true
+    }
+
+    fun stands(wired: Wiring) {
+        wiring = wired
+    }
+
     val folded = mutableSetOf<String>()
 
     val untold = mutableListOf<Pair<Finding, String>>()
@@ -103,6 +121,15 @@ internal class FileState(
     var owner: String? = null
 
     val delivered = mutableSetOf<String>()
+
+    var queued = false
+
+    var needed = false
+
+    var upkeep: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
+
+    fun outstanding(): List<CompletableFuture<*>> =
+        if (upkeep.isDone) listOfNotNull(baseline, current).flatMap { it.analyses.values }.filter { !it.isDone } else listOf(upkeep)
 }
 
 internal class Checkout(
@@ -128,7 +155,21 @@ internal class Checkout(
 internal class Session(
     val id: String
 ) {
+    /**
+     * Hold this lock while reading or changing session state, but release it before waiting so other agents in the session
+     * can handle events.
+     */
     val turn = ReentrantLock()
+
+    /** Hold [turn] exactly once before calling. A single unlock would leave a reentrant caller holding the lock during [block]. */
+    inline fun <T> away(block: () -> T): T {
+        turn.unlock()
+        try {
+            return block()
+        } finally {
+            turn.lock()
+        }
+    }
 
     @Volatile
     var heard: Duration = Duration.ZERO
@@ -140,7 +181,7 @@ internal class Session(
     @Volatile
     var lastEvent: Instant = Instant.EPOCH
 
-    val reviewed = mutableSetOf<String>()
+    val reviewed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     val checkouts = mutableMapOf<Path, Checkout>()
 
