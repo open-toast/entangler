@@ -148,4 +148,30 @@ class HookHarnessTest {
         assertThat(PLAIN.setup.tellsEveryCall).isTrue()
         assertThat(Plain("Put").setup.tellsEveryCall).isFalse()
     }
+
+    @Test
+    fun `a harness can name its shell tool and override the working directory from tool input`() {
+        val custom =
+            object : HookHarness() {
+                override val name = "custom"
+                override val title = "Custom"
+                override val setup = Setup("", "", false, emptyList(), null, "")
+                override val shell = "exec"
+
+                override fun workdir(tool: String, input: JsonObject): String? =
+                    if (tool == shell) input.text("workdir") else null
+
+                override fun written(tool: String, input: JsonObject): List<String> =
+                    emptyList()
+            }
+        val payload =
+            Json.parseToJsonElement(
+                """{"event":"PreToolUse","cwd":"/session","tool_name":"exec","tool_input":{"command":"ls","workdir":"/other"}}"""
+            ) as JsonObject
+
+        val event = custom.event(payload)!!
+
+        assertThat(event.command).isEqualTo("ls")
+        assertThat(event.cwd).isEqualTo(Path.of("/other"))
+    }
 }

@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.cli.Install
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
+import com.toasttab.entangler.harness.devin.Devin
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,7 +56,8 @@ private const val URL = "http://127.0.0.1:47912/hook/claude"
 private const val LAUNCHED = "~/.entangler/bin/entangle hook"
 private val CLAUDE = ClaudeCode()
 private val CODEX = Codex()
-private val HARNESSES = listOf(CLAUDE, CODEX)
+private val DEVIN = Devin()
+private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN)
 
 class InstallTest {
     private val base: Path = Files.createTempDirectory("install").toRealPath()
@@ -66,10 +68,11 @@ class InstallTest {
     private val second = user.resolve(".claude-second/settings.json")
     private val codexHooks = user.resolve(".codex/hooks.json")
     private val codexConfig = user.resolve(".codex/config.toml")
+    private val devinConfig = user.resolve(".config/devin/config.json")
     private val link = user.resolve(".entangler")
 
     init {
-        listOf(".claude", ".claude-second", ".claude2", ".codex").forEach { user.resolve(it).createDirectories() }
+        listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin").forEach { user.resolve(it).createDirectories() }
     }
 
     private fun occurrences(file: Path, text: String): Int =
@@ -230,10 +233,25 @@ class InstallTest {
     }
 
     @Test
+    fun `installs Devin command hooks in nested config and preserves other settings on removal`() {
+        devinConfig.writeText(EXISTING)
+
+        assertThat(install.install(DEVIN)).contains("no additional setup")
+        val written = devinConfig.readText()
+        assertThat(written).contains("/other/tool")
+        assertThat(written).contains("$LAUNCHED devin")
+        assertThat(occurrences(devinConfig, "$LAUNCHED devin")).isEqualTo(5)
+
+        install.remove()
+        assertThat(devinConfig.readText()).isEqualTo(EXISTING)
+    }
+
+    @Test
     fun `reports a missing harness when its settings directory is absent`() {
         val bare = Install(homeAt(tool), base.resolve("nobody").createDirectories(), HARNESSES)
 
         assertThat(bare.install(CLAUDE)).contains("found no Claude Code settings directory")
         assertThat(bare.install(CODEX)).contains("found no Codex settings directory")
+        assertThat(bare.install(DEVIN)).contains("found no Devin settings directory")
     }
 }

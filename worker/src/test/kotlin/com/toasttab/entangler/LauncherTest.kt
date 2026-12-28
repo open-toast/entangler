@@ -185,6 +185,17 @@ class LauncherTest {
     }
 
     @Test
+    fun `hooks use the named environment variable or fall back to the working directory`() {
+        listen()
+
+        run(STOP, "hook", "codex", "PROJECT", environment = mapOf("PROJECT" to "/a b/repo"))
+        run(STOP, "hook", "codex", "PROJECT")
+        run(STOP, "hook", "codex", "PROJECT;echo", environment = mapOf("PROJECT" to "/a b/repo"))
+
+        assertThat(events.map { it.cwd }).containsExactly(Path.of("/a b/repo"), elsewhere, elsewhere).inOrder()
+    }
+
+    @Test
     fun `a hook without a harness sends no events`() {
         listen()
 

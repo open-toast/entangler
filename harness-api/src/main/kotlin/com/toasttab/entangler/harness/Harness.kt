@@ -112,8 +112,15 @@ sealed interface Handler {
     val timeout: Int
 }
 
+/**
+ * A hook handler that runs the launcher. The launcher starts the worker if it isn't running.
+ *
+ * @property directory the name of the environment variable that supplies the session's directory when events may omit it,
+ *     or null to use the hook's working directory
+ */
 class Command(
-    override val timeout: Int
+    override val timeout: Int,
+    val directory: String? = null
 ) : Handler
 
 /** A hook handler that posts the event to the worker over HTTP on the loopback interface. */

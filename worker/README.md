@@ -15,7 +15,7 @@
 The socket accepts:
 
 ```text
-HOOK <name>\n<hook JSON>
+HOOK <name>[\t<cwd>]\n<hook JSON>
 CMD <words>\n
 CHECK <content length in bytes> <absolute path>\n<content>
 ```
@@ -24,7 +24,7 @@ CHECK <content length in bytes> <absolute path>\n<content>
 
 A first byte of `{` starts an MCP connection. `CMD` words are separated by spaces before the first tab and by tabs afterwards. `CHECK` analyzes supplied content without changing the file and returns JSON with timings. A socket hook with an unknown or absent harness name gets `{}`. An unrecognized event gets `{}` and no event-log entry; hook exceptions also get `{}`.
 
-The worker holds an installation lock, binds HTTP before the socket, and exits with a message if the port is taken. Harness setup determines which hooks use the launcher and can start a worker; see [Claude Code](../harness-claude/README.md) and [Codex](../harness-codex/README.md).
+The worker holds an installation lock, binds HTTP before the socket, and exits with a message if the port is taken. Harness setup determines which hooks use the launcher and can start a worker; see [Claude Code](../harness-claude/README.md), [Codex](../harness-codex/README.md) and [Devin](../harness-devin/README.md).
 
 ## Guidance: `session`
 

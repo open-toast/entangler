@@ -121,9 +121,14 @@ internal class Install(
         return (listOfNotNull(link()) + installed.map(::install)).joinToString("\n")
     }
 
-    private fun homes(setup: Setup): List<Path> =
-        runCatching { userHome.listDirectoryEntries() }.getOrDefault(emptyList())
-            .filter { it.isDirectory() && (it.name == setup.directory || it.name.startsWith("${setup.directory}-")) }.sorted()
+    private fun homes(setup: Setup): List<Path> {
+        val target = userHome.resolve(setup.directory)
+        if (target.parent != userHome) {
+            return listOf(target).filter { it.isDirectory() }
+        }
+        return runCatching { userHome.listDirectoryEntries() }.getOrDefault(emptyList())
+            .filter { it.isDirectory() && (it.name == target.name || it.name.startsWith("${target.name}-")) }.sorted()
+    }
 
     private fun content(file: Path): String? =
         file.takeIf { it.exists() }?.readText()
@@ -202,7 +207,7 @@ internal class Install(
             when (handler) {
                 is Command -> {
                     put("type", "command")
-                    put("command", "$LAUNCHER hook ${harness.name}")
+                    put("command", listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory).joinToString(" "))
                 }
 
                 is Http -> {

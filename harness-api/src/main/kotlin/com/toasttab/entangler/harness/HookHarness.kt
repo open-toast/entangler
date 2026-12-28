@@ -39,6 +39,11 @@ abstract class HookHarness : Harness {
     protected open fun proposed(tool: String, input: JsonObject, current: String?): String? =
         null
 
+    protected open val shell: String = "Bash"
+
+    protected open fun workdir(tool: String, input: JsonObject): String? =
+        null
+
     protected open val holdsWithContext = false
 
     protected fun JsonObject.text(key: String): String? =
@@ -52,9 +57,9 @@ abstract class HookHarness : Harness {
 
     final override fun event(payload: JsonObject): Event? {
         val moment = MOMENTS[payload.text("hook_event_name") ?: payload.text("event")] ?: return null
-        val cwd = payload.text("cwd")?.let(Path::of)
         val tool = payload.text("tool_name")
         val input = payload["tool_input"] as? JsonObject
+        val cwd = ((if (tool != null && input != null) workdir(tool, input) else null) ?: payload.text("cwd"))?.let(Path::of)
         val resolve = { path: String -> (cwd?.resolve(path) ?: Path.of(path)).toAbsolutePath().normalize() }
         return Event(
             harness = this,
@@ -63,7 +68,7 @@ abstract class HookHarness : Harness {
             agent = payload.text("agent_id"),
             cwd = cwd,
             tool = tool,
-            command = if (tool == SHELL) input?.text("command") else null,
+            command = if (tool == shell) input?.text("command") else null,
             edited = if (tool == null || input == null) emptyList() else written(tool, input).map(resolve),
             read = if (tool == null || input == null) null else read(tool, input)?.let(resolve),
             held = payload.flag("stop_hook_active"),
@@ -103,4 +108,3 @@ abstract class HookHarness : Harness {
 }
 
 private val MOMENTS = Moment.entries.associateBy { it.label }
-private const val SHELL = "Bash"

@@ -55,6 +55,7 @@ dependencies {
     runtimeOnly(project(":analyzer-spotless"))
     runtimeOnly(project(":harness-claude"))
     runtimeOnly(project(":harness-codex"))
+    runtimeOnly(project(":harness-devin"))
 
     testImplementation(project(":analyzer-buf"))
     testImplementation(project(":analyzer-detekt"))
@@ -62,6 +63,7 @@ dependencies {
     testImplementation(project(":analyzer-spotless"))
     testImplementation(project(":harness-claude"))
     testImplementation(project(":harness-codex"))
+    testImplementation(project(":harness-devin"))
     testImplementation(gradleTestKit())
 
     "benchmarksImplementation"(project(":analyzer-detekt"))
