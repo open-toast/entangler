@@ -92,7 +92,8 @@ class DetektTest {
         assertThat(typed["checked"]).isEqualTo(true)
         assertThat(
             reported.at("tasks")
-        ).containsExactly("detekt", listOf("detekt"), "detektMain", listOf("detekt-tr"), "check", listOf("detekt-tr"))
+        )
+            .containsExactly("detekt", listOf("detekt"), "detektMain", listOf("detekt-tr"), "check", listOf("detekt-tr"))
     }
 
     @Test

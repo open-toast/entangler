@@ -33,12 +33,14 @@ class CompilerErrorsTest {
     fun `reports all compiler errors in source order when code generation inputs are unchanged`() {
         val findings = compilerFindings(ERRORS, generating = false)
 
-        assertThat(findings.map { "${it.line}:${it.column} ${it.analyzer} ${it.rule}" }).containsExactly(
-            "2:8 kotlin MISSING_DEPENDENCY_CLASS",
-            "4:9 kotlin CANNOT_INFER_PARAMETER_TYPE",
-            "4:20 kotlin UNRESOLVED_REFERENCE",
-            "9:5 kotlin NO_VALUE_FOR_PARAMETER",
-        ).inOrder()
+        assertThat(findings.map { "${it.line}:${it.column} ${it.analyzer} ${it.rule}" })
+            .containsExactly(
+                "2:8 kotlin MISSING_DEPENDENCY_CLASS",
+                "4:9 kotlin CANNOT_INFER_PARAMETER_TYPE",
+                "4:20 kotlin UNRESOLVED_REFERENCE",
+                "9:5 kotlin NO_VALUE_FOR_PARAMETER",
+            )
+            .inOrder()
         assertThat(findings[1].message).isEqualTo("Cannot infer type for type parameter 'T'. Specify it explicitly.")
     }
 
@@ -81,6 +83,7 @@ class CompilerErrorsTest {
         assertThat(REBUILDING.findings + REBUILDING.errors).isEmpty()
         assertThat(
             REBUILDING.note
-        ).isEqualTo("a build was rewriting the classes this file compiles against: check again once the build has ended")
+        )
+            .isEqualTo("a build was rewriting the classes this file compiles against: check again once the build has ended")
     }
 }

@@ -58,15 +58,20 @@ internal class InMemoryClasses private constructor(
         findClass(qualifiedName, scope)?.let { arrayOf(it) } ?: PsiClass.EMPTY_ARRAY
 
     override fun getClasses(psiPackage: PsiPackage, scope: GlobalSearchScope): Array<PsiClass> =
-        files.filter { it.packageFqName.asString() == psiPackage.qualifiedName }.flatMap { source ->
-            source.declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.toLightClass() } + listOfNotNull(source.findFacadeClass())
-        }.toTypedArray()
+        files
+            .filter { it.packageFqName.asString() == psiPackage.qualifiedName }
+            .flatMap { source ->
+                source.declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.toLightClass() } +
+                    listOfNotNull(source.findFacadeClass())
+            }
+            .toTypedArray()
 
     override fun getClassNames(psiPackage: PsiPackage, scope: GlobalSearchScope): Set<String> =
         getClasses(psiPackage, scope).mapNotNullTo(mutableSetOf()) { it.name }
 
     private fun synthetic(qualifiedName: String): PsiClass? =
-        declared[qualifiedName.substringBeforeLast('.', "")]?.toLightClass()
+        declared[qualifiedName.substringBeforeLast('.', "")]
+            ?.toLightClass()
             ?.findInnerClassByName(qualifiedName.substringAfterLast('.'), false)
 
     private fun classes(sources: List<KtFile>): Map<String, KtClassOrObject> {

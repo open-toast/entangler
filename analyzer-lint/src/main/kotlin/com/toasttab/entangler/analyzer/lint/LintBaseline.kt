@@ -24,10 +24,13 @@ internal fun lintBaseline(bytes: ByteArray): BaselineIndex {
         baselineSpans(bytes, { issue(bytes, it) }, ISSUE_CLOSE) { at, end ->
             generateSequence(bytes.find(FILE, at)) {
                 bytes.find(FILE, it + FILE.size)
-            }.takeWhile { it in at..<end }.mapNotNull { file ->
-                val close = bytes.find(QUOTE, file + FILE.size)
-                if (close < 0) null else bytes.decodeToString(file + FILE.size, close).substringAfterLast('/')
-            }.toSet()
+            }
+                .takeWhile { it in at..<end }
+                .mapNotNull { file ->
+                    val close = bytes.find(QUOTE, file + FILE.size)
+                    if (close < 0) null else bytes.decodeToString(file + FILE.size, close).substringAfterLast('/')
+                }
+                .toSet()
         }
     val headEnd = issue(bytes, 0).takeIf { it >= 0 } ?: bytes.find(ISSUES_CLOSE, 0).takeIf { it >= 0 } ?: bytes.size
     return BaselineIndex(bytes.copyOf(headEnd), LINT_TAIL, spans)

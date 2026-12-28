@@ -114,9 +114,14 @@ internal class SpotlessAnalyzer(
             otherwise(Plan.Skip("tool", "the Spotless tool half is not built"))
         }
         val lib = spotless.lib.map { fetched(checkout.root, it) ?: otherwise(gone(it)) }
-        val formats = covering.map { format ->
-            Format(format.name, endingOf(format), format.steps.map { step(target, wiring, it.name, it.state) ?: otherwise(missing(it.state)) })
-        }
+        val formats =
+            covering.map { format ->
+                Format(
+                    format.name,
+                    endingOf(format),
+                    format.steps.map { step(target, wiring, it.name, it.state) ?: otherwise(missing(it.state)) }
+                )
+            }
         val steps = formats.flatMap { it.steps }
         steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { otherwise(gone(it)) }
         steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(file) }?.let {

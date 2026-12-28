@@ -80,9 +80,13 @@ private class Lint(
 ) : Section {
     override fun entry(graph: TaskGraph): Entry {
         model["variants"] =
-            graph.tasks.filterValues { it == listOf(LINT) }.keys.associateWith { task ->
-                graph.leaves(task).flatMap { leaf -> if (leaf == LINT) usual else variants.filter { leaf.contains(it) } }.distinct()
-            }.filterValues { it.isNotEmpty() }
+            graph.tasks
+                .filterValues { it == listOf(LINT) }
+                .keys
+                .associateWith { task ->
+                    graph.leaves(task).flatMap { leaf -> if (leaf == LINT) usual else variants.filter { leaf.contains(it) } }.distinct()
+                }
+                .filterValues { it.isNotEmpty() }
         return model
     }
 }
@@ -94,10 +98,15 @@ private fun ProjectReader.tool(lintTypes: Map<String, String>): Set<File> {
 }
 
 private val GROOVY: List<String> =
-    listOf(GroovySystem::class.java, AstBuilder::class.java).mapNotNull { type ->
-        val held = type.getResource("/${type.name.replace('.', '/')}.class")?.toString().orEmpty()
-        held.takeIf { it.startsWith(IN_JAR) }?.substringBefore("!/")?.let { runCatching { File(URI(it.removePrefix("jar:"))).path }.getOrNull() }
-    }.distinct()
+    listOf(GroovySystem::class.java, AstBuilder::class.java)
+        .mapNotNull { type ->
+            val held = type.getResource("/${type.name.replace('.', '/')}.class")?.toString().orEmpty()
+            held
+                .takeIf { it.startsWith(IN_JAR) }
+                ?.substringBefore("!/")
+                ?.let { runCatching { File(URI(it.removePrefix("jar:"))).path }.getOrNull() }
+        }
+        .distinct()
 
 private const val IN_JAR = "jar:file:"
 

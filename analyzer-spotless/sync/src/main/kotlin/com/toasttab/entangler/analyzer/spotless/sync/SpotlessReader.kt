@@ -86,7 +86,8 @@ private fun ProjectReader.spotless(states: MutableMap<String, String>): Entry? {
 }
 
 private fun ProjectReader.libraries(loader: ClassLoader?): List<String> =
-    generateSequence(loader) { it.parent }.flatMap { (it as? URLClassLoader)?.urLs.orEmpty().asSequence() }
+    generateSequence(loader) { it.parent }
+        .flatMap { (it as? URLClassLoader)?.urLs.orEmpty().asSequence() }
         .map { File(it.toURI()) }
         .filter { SPOTLESS_JAR.matches(it.name) }
         .map(::rel)

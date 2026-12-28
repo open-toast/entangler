@@ -69,7 +69,8 @@ class NamedTest {
                 "src/main/kotlin/app/util/Levels.kt",
                 "src/main/kotlin/app/list/Priorities.kt",
                 "src/main/kotlin/app/model/Task.kt",
-            ).inOrder()
+            )
+            .inOrder()
     }
 
     @Test

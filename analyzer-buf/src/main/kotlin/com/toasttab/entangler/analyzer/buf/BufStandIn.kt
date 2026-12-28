@@ -27,13 +27,8 @@ import com.toasttab.entangler.analyzer.api.fetched
 internal object BufStandIn : StandIn {
     override fun unread(reported: Reported): Unread {
         val wired = reported.projects.mapNotNull { it.buf }
-        return Unread(
-            Unread.files(
-                wired.mapNotNull { buf ->
-                    buf.config?.takeIf { !it.startsWith('/') }
-                }
-            ) + wired.map { Tree(it.dir, SETTINGS) }
-        )
+        val configs = Unread.files(wired.mapNotNull { buf -> buf.config?.takeIf { !it.startsWith('/') } })
+        return Unread(configs + wired.map { Tree(it.dir, SETTINGS) })
     }
 }
 

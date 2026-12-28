@@ -39,7 +39,8 @@ private fun named(type: Class<*>): List<Class<*>> =
             type.declaredMethods.filterNot { it.isSynthetic }.flatMap { it.genericParameterTypes.toList() + it.genericReturnType } +
             type.declaredFields.map { it.genericType } +
             type.genericInterfaces + listOfNotNull(type.genericSuperclass)
-        ).flatMap(::classes) + type.declaredClasses + type.permittedSubclasses.orEmpty()
+        )
+        .flatMap(::classes) + type.declaredClasses + type.permittedSubclasses.orEmpty()
 
 fun reachable(roots: List<Class<*>>, shared: Set<String>): Set<Class<*>> {
     val reached = linkedSetOf<Class<*>>()

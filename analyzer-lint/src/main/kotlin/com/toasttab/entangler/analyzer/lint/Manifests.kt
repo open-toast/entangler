@@ -73,7 +73,10 @@ internal fun withFacts(text: String, facts: ManifestFacts): String {
     require(manifest.tagName == "manifest") { "not a manifest" }
     manifest.setAttribute("xmlns:android", ANDROID)
     manifest.setAttribute("package", facts.packageName)
-    generateSequence(manifest.firstChild) { it.nextSibling }.filterIsInstance<Element>().filter { it.tagName == USES_SDK }.toList()
+    generateSequence(manifest.firstChild) { it.nextSibling }
+        .filterIsInstance<Element>()
+        .filter { it.tagName == USES_SDK }
+        .toList()
         .forEach { manifest.removeChild(it) }
     val levels = document.createElement(USES_SDK)
     levels.setAttribute("android:minSdkVersion", facts.minSdk)

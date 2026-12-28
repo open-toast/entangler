@@ -113,15 +113,8 @@ internal class DetektAnalyzer(
                 compiler.pluginsWhole,
             )
         val rest =
-            (
-                listOf(
-                    full,
-                    disk.identity(plugins),
-                    disk.identity(configs),
-                    task.buildUponDefaultConfig,
-                    task.jvmTarget
-                ) + compiled
-                ).joinToString("|")
+            (listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget) + compiled)
+                .joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
         val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
@@ -160,7 +153,10 @@ internal class DetektAnalyzer(
     private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
         val owner = wiring.owner(target.relPath) ?: return emptyList()
         val sources = sourcesOf(target.relPath, usual.module)
-        return owner.compile?.apart?.variants.orEmpty()
+        return owner.compile
+            ?.apart
+            ?.variants
+            .orEmpty()
             .filter { !it.equals(usual.variant, ignoreCase = true) }
             .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
             .filter { (_, classpath) -> names(target.content, usual.entries - classpath.entries.toSet(), host.files::packages) }
@@ -197,12 +193,15 @@ internal class DetektAnalyzer(
         val beside =
             classpath.sources.flatMap { directory ->
                 runCatching {
-                    Files.find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
+                    Files
+                        .find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
                         .use { found -> found.map { it to Files.getLastModifiedTime(it) }.toList() }
-                }.getOrDefault(emptyList())
+                }
+                    .getOrDefault(emptyList())
             }
         val used =
-            host.build.differing(target.checkout)
+            host.build
+                .differing(target.checkout)
                 .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && classpath.uses.any { file.startsWith("$it/") } }
                 .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
         val newest = (beside + used).distinctBy { it.first }.sortedByDescending { it.second }.map { it.first }
@@ -248,7 +247,8 @@ internal class DetektAnalyzer(
                 throw failure
             }
         val failing =
-            elsewhere.filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
+            elsewhere
+                .filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
         val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)
@@ -272,7 +272,10 @@ internal class DetektAnalyzer(
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
         }
         val shown =
-            reply.errors.sortedWith(compareBy({ it.line }, { it.column })).distinctBy { it.message }.take(ERRORS_SHOWN)
+            reply.errors
+                .sortedWith(compareBy({ it.line }, { it.column }))
+                .distinctBy { it.message }
+                .take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
         if (classpath != null && moved(target, classpath, whole)) {
             return REBUILDING
@@ -301,7 +304,8 @@ internal class DetektAnalyzer(
                 friends = classpath?.friends.orEmpty().map { it.toString() },
                 jvmTarget = inputs.jvmTarget,
                 compiler = inputs.compiler,
-                baseline = inputs.baseline?.let {
+                baseline =
+                inputs.baseline?.let {
                     host.baselines.slice(it, target.relPath.substringAfterLast('/'), ::detektBaseline).toString()
                 },
             )

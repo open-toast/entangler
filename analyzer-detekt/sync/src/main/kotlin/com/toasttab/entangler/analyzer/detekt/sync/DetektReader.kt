@@ -65,23 +65,27 @@ class DetektReader : SectionReader {
 }
 
 private fun ProjectReader.detektTasks(jars: PluginJars): List<Entry> =
-    types.filterValues { it == DETEKT_TASK }.keys.map { name ->
-        val detekt = task(name)
-        val typed = detekt.read<ConfigurableFileCollection>("libraries").from.isNotEmpty()
-        val compile = if (typed) compileTask(name) else null
-        entry(
-            "name" to name,
-            "typed" to typed,
-            "configs" to detekt.read<FileCollection>("config").files.map(::rel),
-            "baseline" to detekt.read<Provider<FileSystemLocation>>("baseline").orNull?.asFile?.let(::rel),
-            "buildUponDefaultConfig" to detekt.read<Provider<Boolean>>("buildUponDefaultConfig").getOrElse(false),
-            "jvmTarget" to detekt.read<Provider<String>>("jvmTarget").orNull,
-            "compiler" to if (typed) compiler(detekt, compile, jars) else null,
-            "sources" to trees(detekt.field("sourceFiles")),
-            "includes" to (detekt as PatternFilterable).includes.toList(),
-            "excludes" to detekt.excludes.toList()
-        )
-    }.filter { (it["sources"] as List<*>).isNotEmpty() }
+    types
+        .filterValues { it == DETEKT_TASK }
+        .keys
+        .map { name ->
+            val detekt = task(name)
+            val typed = detekt.read<ConfigurableFileCollection>("libraries").from.isNotEmpty()
+            val compile = if (typed) compileTask(name) else null
+            entry(
+                "name" to name,
+                "typed" to typed,
+                "configs" to detekt.read<FileCollection>("config").files.map(::rel),
+                "baseline" to detekt.read<Provider<FileSystemLocation>>("baseline").orNull?.asFile?.let(::rel),
+                "buildUponDefaultConfig" to detekt.read<Provider<Boolean>>("buildUponDefaultConfig").getOrElse(false),
+                "jvmTarget" to detekt.read<Provider<String>>("jvmTarget").orNull,
+                "compiler" to if (typed) compiler(detekt, compile, jars) else null,
+                "sources" to trees(detekt.field("sourceFiles")),
+                "includes" to (detekt as PatternFilterable).includes.toList(),
+                "excludes" to detekt.excludes.toList()
+            )
+        }
+        .filter { (it["sources"] as List<*>).isNotEmpty() }
 
 private fun ProjectReader.compiler(detekt: Task, compile: Task?, jars: PluginJars): Entry {
     val compiler =
@@ -114,7 +118,9 @@ private fun ProjectReader.compiler(detekt: Task, compile: Task?, jars: PluginJar
 private fun ProjectReader.pluginJars(classpath: ConfigurableFileCollection, jars: PluginJars): List<String> {
     val declared =
         classpath.from.map { held ->
-            (held as? Configuration)?.allDependencies?.takeIf { all -> all.none { it is FileCollectionDependency } }
+            (held as? Configuration)
+                ?.allDependencies
+                ?.takeIf { all -> all.none { it is FileCollectionDependency } }
                 ?.map { "${it.group}:${it.name}:${it.version}" }
         }
     if (declared.any { it == null }) {
@@ -129,10 +135,12 @@ private fun ProjectReader.pluginJars(classpath: ConfigurableFileCollection, jars
 
 private fun ProjectReader.compileTask(name: String): Task? {
     val compilation = name.removePrefix("detekt").lowercase()
-    return classes.entries.firstOrNull { (task, type) ->
-        val named = COMPILE_NAME.matchEntire(task)?.let { (it.groupValues[1] + it.groupValues[2]).lowercase() }
-        named != null && (named == compilation || "main$named" == compilation) && implements(type, KOTLIN_COMPILE)
-    }?.let { task(it.key) }
+    return classes.entries
+        .firstOrNull { (task, type) ->
+            val named = COMPILE_NAME.matchEntire(task)?.let { (it.groupValues[1] + it.groupValues[2]).lowercase() }
+            named != null && (named == compilation || "main$named" == compilation) && implements(type, KOTLIN_COMPILE)
+        }
+        ?.let { task(it.key) }
 }
 
 private fun ProjectReader.detekt(tasks: List<Entry>): Entry {

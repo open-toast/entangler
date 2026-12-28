@@ -176,11 +176,14 @@ class DetektTool :
         }
         try {
             return analyze(target) {
-                target.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter {
-                    it.severity == KaSeverity.ERROR &&
-                        it.factoryName !in ONE_FILE_ERRORS &&
-                        !setup.excuses(it.factoryName)
-                }.forEach { errors += error(it.psi, it.defaultMessage, it.factoryName) }
+                target
+                    .collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)
+                    .filter {
+                        it.severity == KaSeverity.ERROR &&
+                            it.factoryName !in ONE_FILE_ERRORS &&
+                            !setup.excuses(it.factoryName)
+                    }
+                    .forEach { errors += error(it.psi, it.defaultMessage, it.factoryName) }
                 if (errors.isEmpty() && !errorsOnly) setup.run(target) else emptyList()
             }
         } finally {
@@ -214,13 +217,16 @@ class DetektTool :
                 loader ?: PluginLoader(
                     name,
                     URLClassLoader(
-                        jars.map {
-                            Path.of(it).toUri().toURL()
-                        }.toTypedArray(),
+                        jars
+                            .map {
+                                Path.of(it).toUri().toURL()
+                            }
+                            .toTypedArray(),
                         javaClass.classLoader
                     )
                 )
-                ).also { it.users.incrementAndGet() }
+                )
+                .also { it.users.incrementAndGet() }
         }
     }
 
@@ -381,7 +387,8 @@ private class Setup(
 }
 
 private val WORKAROUND_CONFIGURATION =
-    Class.forName("dev.detekt.core.tooling.ProcessingSpecSettingsBridgeKt")
+    Class
+        .forName("dev.detekt.core.tooling.ProcessingSpecSettingsBridgeKt")
         .getDeclaredMethod("workaroundConfiguration", ProcessingSpec::class.java, Config::class.java)
         .apply { isAccessible = true }
 

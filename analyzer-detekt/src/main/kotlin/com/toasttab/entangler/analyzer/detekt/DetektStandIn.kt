@@ -36,10 +36,12 @@ internal class DetektStandIn(
         Unread(
             Unread.files(
                 reported.projects.flatMap { project ->
-                    project.detekt?.let { detekt ->
-                        (if (typed) detekt.typed else detekt.plain).flatMap { it.configs + listOfNotNull(it.baseline) } +
-                            detekt.plugins.mapNotNull(::builtFrom)
-                    }.orEmpty()
+                    project.detekt
+                        ?.let { detekt ->
+                            (if (typed) detekt.typed else detekt.plain).flatMap { it.configs + listOfNotNull(it.baseline) } +
+                                detekt.plugins.mapNotNull(::builtFrom)
+                        }
+                        .orEmpty()
                 }
             )
         )
@@ -50,12 +52,14 @@ internal class DetektStandIn(
 
 internal object DetektTooling : Tooling {
     override fun tools(project: ProjectWiring): List<ResolvedTool> =
-        project.detekt?.let { detekt ->
-            listOfNotNull(
-                ResolvedTool(DETEKT, detekt.version, detekt.classpath, detekt.unable),
-                detekt.pluginClasspath.takeIf { it.isNotEmpty() }?.let { ResolvedTool(RULES, null, it, null) },
-            )
-        }.orEmpty()
+        project.detekt
+            ?.let { detekt ->
+                listOfNotNull(
+                    ResolvedTool(DETEKT, detekt.version, detekt.classpath, detekt.unable),
+                    detekt.pluginClasspath.takeIf { it.isNotEmpty() }?.let { ResolvedTool(RULES, null, it, null) },
+                )
+            }
+            .orEmpty()
 
     override fun artifacts(reported: Reported): List<String> =
         reported.projects.flatMap { it.detekt?.plugins.orEmpty() }

@@ -257,7 +257,8 @@ class PooledMain(
             }
             val kept =
                 seat.resources?.takeIf { it.first == surroundings.resourcesStamp }?.second
-                    ?: LintResourceRepository.createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
+                    ?: LintResourceRepository
+                        .createFromFolder(this, surroundings.resources.asSequence(), null, null, ResourceNamespace.TODO())
                         .also { seat.resources = surroundings.resourcesStamp to it }
             return unanswered.noting(kept)
         }

@@ -79,7 +79,9 @@ private fun ProjectReader.buf(): Entry? {
 
 private fun ProjectReader.modules(lintTask: Task): List<Entry> {
     val mangle =
-        lintTask.javaClass.classLoader.loadClass("build.buf.gradle.ProtobufGradlePluginSupportKt").methods
+        lintTask.javaClass.classLoader
+            .loadClass("build.buf.gradle.ProtobufGradlePluginSupportKt")
+            .methods
             .first { it.name == "makeMangledRelativizedPathStr" }
     val linted = lintTask.read<FileCollection>("candidateProtoDirs").files
     return task("writeWorkspaceYaml").read<FileCollection>("candidateProtoDirs").files.map {

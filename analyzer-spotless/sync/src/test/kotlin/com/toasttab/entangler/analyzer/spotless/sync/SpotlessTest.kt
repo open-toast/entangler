@@ -68,7 +68,9 @@ class SpotlessTest {
             formats.map { format ->
                 format.all("steps").map { it["name"] }
             }
-        ).containsExactly(listOf("ktlint"), listOf("trim", "end")).inOrder()
+        )
+            .containsExactly(listOf("ktlint"), listOf("trim", "end"))
+            .inOrder()
         assertThat(formats.map { it["ending"] to it["encoding"] }).containsExactly("UNIX" to "UTF-8", "WINDOWS" to "ISO-8859-1").inOrder()
         assertThat(formats[0]["targets"]).isEqualTo(listOf(mapOf("path" to "src", "includes" to listOf("**/*.kt"))))
         assertThat(formats[0]["excluded"]).isEqualTo(listOf(mapOf("path" to "src/generated")))
@@ -94,9 +96,10 @@ class SpotlessTest {
         )
 
         val model = checkout.reader().read()
-        val ids = parsed(model.project).at("sections").at("spotless").all("formats").map { format ->
-            format.all("steps").map { it["state"] as String }
-        }
+        val ids =
+            parsed(model.project).at("sections").at("spotless").all("formats").map { format ->
+                format.all("steps").map { it["state"] as String }
+            }
         val state = parsed(model.shared.getValue("spotless").getValue(ids[0].single()))
         val written = ObjectInputStream(ByteArrayInputStream(Base64.getDecoder().decode(state["bytes"] as String))).use { it.readObject() }
 
@@ -117,7 +120,9 @@ class SpotlessTest {
         val classes = listOf(Step::class.java, Unit::class.java).map { it.protectionDomain.codeSource.location }
         val loader = URLClassLoader((classes + jars.map { it.toURI().toURL() }).toTypedArray(), ClassLoader.getPlatformClassLoader())
         val step =
-            loader.loadClass(Step::class.java.name).getConstructor(String::class.java, List::class.java, List::class.java)
+            loader
+                .loadClass(Step::class.java.name)
+                .getConstructor(String::class.java, List::class.java, List::class.java)
                 .newInstance("ktlint", emptyList<File>(), emptyList<String>())
         spotless(format("kotlin", listOf(step), FormatExtension(null, null, null, null)))
 

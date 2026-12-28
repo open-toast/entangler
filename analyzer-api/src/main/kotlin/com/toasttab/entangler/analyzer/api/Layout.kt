@@ -40,7 +40,8 @@ fun configurations(root: Path, relPath: String, exists: (Path) -> Boolean): List
     val resources = directory.substringBeforeLast('/')
     val type = directory.substringAfterLast('/').substringBefore('-')
     val name = relPath.substringAfterLast('/')
-    return runCatching { root.resolve(resources).listDirectoryEntries("{$type,$type-*}") }.getOrDefault(emptyList())
+    return runCatching { root.resolve(resources).listDirectoryEntries("{$type,$type-*}") }
+        .getOrDefault(emptyList())
         .map { "$resources/${it.fileName}/$name" }
         .filter { it != relPath && exists(root.resolve(it)) }
         .sorted()

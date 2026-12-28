@@ -139,22 +139,24 @@ class PlacesTest {
             }
         val threads = Executors.newFixedThreadPool(8)
 
-        threads.invokeAll(
-            List(8) { thread ->
-                Callable {
-                    repeat(5_000) { round ->
-                        val key = "key-${(thread + round) % 6}"
-                        val place = counted.enter(key) { Counted(key).also { made += it } }
-                        place.holders.incrementAndGet()
-                        if (place.disposals.get() != 0) {
-                            faults.incrementAndGet()
+        threads
+            .invokeAll(
+                List(8) { thread ->
+                    Callable {
+                        repeat(5_000) { round ->
+                            val key = "key-${(thread + round) % 6}"
+                            val place = counted.enter(key) { Counted(key).also { made += it } }
+                            place.holders.incrementAndGet()
+                            if (place.disposals.get() != 0) {
+                                faults.incrementAndGet()
+                            }
+                            place.holders.decrementAndGet()
+                            counted.leave(place, 3)
                         }
-                        place.holders.decrementAndGet()
-                        counted.leave(place, 3)
                     }
                 }
-            }
-        ).forEach { it.get() }
+            )
+            .forEach { it.get() }
         threads.shutdown()
 
         assertThat(faults.get()).isEqualTo(0)

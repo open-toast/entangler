@@ -192,9 +192,11 @@ internal class LintAnalyzer(
     private fun held(directories: List<Path>): String =
         heldResources.get(directories) { roots ->
             val files =
-                roots.flatMapIndexed { index, root ->
-                    entries(root).flatMap { type -> entries(type).map { "$index/${type.name}/${it.name}" to it } }
-                }.sortedBy { it.first }
+                roots
+                    .flatMapIndexed { index, root ->
+                        entries(root).flatMap { type -> entries(type).map { "$index/${type.name}/${it.name}" to it } }
+                    }
+                    .sortedBy { it.first }
             val contents = host.files.identity(files.map { (_, file) -> file.takeIf { it.name.endsWith(XML) } })
             sha256(files.joinToString("|") { it.first } + "#" + contents)
         }
@@ -239,7 +241,10 @@ internal class LintAnalyzer(
     private fun directoryConfigs(target: Target): List<String> =
         generateSequence(target.relPath.substringBeforeLast('/', "")) {
             it.substringBeforeLast('/', "")
-        }.takeWhile { it.isNotEmpty() }.map { "$it/lint.xml" }.toList()
+        }
+            .takeWhile { it.isNotEmpty() }
+            .map { "$it/lint.xml" }
+            .toList()
 
     private fun analyze(inputs: Inputs): Verdict {
         val (reply, prefix) = run(inputs)
@@ -254,10 +259,14 @@ internal class LintAnalyzer(
             return Verdict(Outcome.DEGRADED, emptyList(), reply.note, cold)
         }
         val findings =
-            reply.findings.filter {
-                it.rule !in ABOUT_THE_RUN && (it.severity == "Error" || it.severity == "Fatal") &&
-                    it.file.removePrefix(prefix).endsWith(inputs.target.relPath) && it.line > 0 && !beyond(inputs, it)
-            }
+            reply.findings
+                .filter {
+                    it.rule !in ABOUT_THE_RUN &&
+                        (it.severity == "Error" || it.severity == "Fatal") &&
+                        it.file.removePrefix(prefix).endsWith(inputs.target.relPath) &&
+                        it.line > 0 &&
+                        !beyond(inputs, it)
+                }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
         return Verdict(Outcome.OK, findings, reply.note, cold)
     }
@@ -342,9 +351,14 @@ internal class LintAnalyzer(
             val resolved = inputs.kind != Kind.SCRIPT
             append("<project incomplete=\"true\">\n")
             append("<root dir=\"${escape(shadow.root.toString())}\"/>\n")
-            classpath.boot.firstOrNull {
-                it.fileName.toString() == "android.jar"
-            }?.parent?.parent?.parent?.let { append("<sdk dir=\"${escape(it.toString())}\"/>\n") }
+            classpath.boot
+                .firstOrNull {
+                    it.fileName.toString() == "android.jar"
+                }
+                ?.parent
+                ?.parent
+                ?.parent
+                ?.let { append("<sdk dir=\"${escape(it.toString())}\"/>\n") }
             append(
                 "<module name=\"${escape(classpath.module)}\" android=\"${classpath.android}\" library=\"${classpath.library}\"" +
                     " compute_source_roots=\"false\""
@@ -386,10 +400,12 @@ internal fun existing(folders: TestFolders, exists: (Path) -> Boolean): TestFold
 
 internal fun lintFolders(folders: TestFolders, checkout: Path, tree: Path, file: Path): LintFolders {
     fun answered(directories: List<Path>): List<String> =
-        directories.flatMap { directory ->
-            val kept = tree.resolve(checkout.relativize(directory))
-            listOfNotNull(directory, kept.takeIf(file::startsWith))
-        }.map { it.toString() }
+        directories
+            .flatMap { directory ->
+                val kept = tree.resolve(checkout.relativize(directory))
+                listOfNotNull(directory, kept.takeIf(file::startsWith))
+            }
+            .map { it.toString() }
     return LintFolders(answered(folders.unit), answered(folders.instrumented), answered(folders.fixtures))
 }
 
@@ -399,11 +415,14 @@ internal fun resourceRoots(relPath: String): List<String> {
 }
 
 internal fun resourcesBeside(root: Path, relPath: String): List<String> =
-    resourceRoots(relPath).flatMap { resources ->
-        entries(root.resolve(resources)).flatMap { type ->
-            entries(type).filter { it.name.endsWith(XML) }.map { "$resources/${type.name}/${it.name}" }
+    resourceRoots(relPath)
+        .flatMap { resources ->
+            entries(root.resolve(resources)).flatMap { type ->
+                entries(type).filter { it.name.endsWith(XML) }.map { "$resources/${type.name}/${it.name}" }
+            }
         }
-    }.filter { it != relPath }.sorted()
+        .filter { it != relPath }
+        .sorted()
 
 private fun entries(directory: Path): List<Path> =
     runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList())

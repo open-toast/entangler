@@ -23,12 +23,16 @@ import com.intellij.util.ui.EDT
  */
 internal object EventThread {
     fun retire() {
-        Thread.ofVirtual().name("retired-event-thread").start {
-            try {
-                EDT.updateEdt()
-            } catch (failure: LinkageError) {
-                System.err.println("entangler: analyses running at the same time will queue on AWT locks: $failure")
+        Thread
+            .ofVirtual()
+            .name("retired-event-thread")
+            .start {
+                try {
+                    EDT.updateEdt()
+                } catch (failure: LinkageError) {
+                    System.err.println("entangler: analyses running at the same time will queue on AWT locks: $failure")
+                }
             }
-        }.join()
+            .join()
     }
 }

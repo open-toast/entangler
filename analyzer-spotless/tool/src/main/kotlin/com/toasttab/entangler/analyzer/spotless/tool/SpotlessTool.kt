@@ -139,9 +139,10 @@ class SpotlessTool :
                     failure?.let(::lintsOf)
                 }
             when {
-                told != null -> told.forEach {
-                    lints += ToolFinding(it.shortCode, it.detail.replace('\n', ' '), file.path, it.lineStart, 0, UNCORRECTED)
-                }
+                told != null ->
+                    told.forEach {
+                        lints += ToolFinding(it.shortCode, it.detail.replace('\n', ' '), file.path, it.lineStart, 0, UNCORRECTED)
+                    }
 
                 failure != null -> failed += ToolFinding(one.name, failure.toString().lineSequence().first(), file.path, 0, 0, FAILED)
             }

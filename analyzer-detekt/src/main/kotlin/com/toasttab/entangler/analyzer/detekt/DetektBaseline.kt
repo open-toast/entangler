@@ -24,9 +24,7 @@ internal fun detektBaseline(bytes: ByteArray): BaselineIndex {
         baselineSpans(bytes, { bytes.find(ID_OPEN, it) }, ID_CLOSE) { at, end ->
             val firstColon = bytes.find(COLON, at)
             val secondColon = bytes.find(COLON, firstColon + 1)
-            if (firstColon in at..<end &&
-                secondColon in firstColon..<end
-            ) {
+            if (firstColon in at..<end && secondColon in firstColon..<end) {
                 listOf(bytes.decodeToString(firstColon + 1, secondColon))
             } else {
                 emptyList()

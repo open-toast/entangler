@@ -98,9 +98,15 @@ internal class BufAnalyzer(
             return Verdict(Outcome.FAILED, emptyList(), "buf lint could not run: ${said(ran)}")
         }
         val reported =
-            ran.output.toString(Charsets.UTF_8).lineSequence().mapNotNull(::violation).filter { it.path == setup.name }.map {
-                Finding(id, it.type, it.message, it.startLine, it.startColumn)
-            }.toList()
+            ran.output
+                .toString(Charsets.UTF_8)
+                .lineSequence()
+                .mapNotNull(::violation)
+                .filter { it.path == setup.name }
+                .map {
+                    Finding(id, it.type, it.message, it.startLine, it.startColumn)
+                }
+                .toList()
         val uncompiled = reported.any { it.rule == COMPILE }
         if (uncompiled && setup.unbuilt.isNotEmpty()) {
             return Verdict(
@@ -137,9 +143,7 @@ internal class BufAnalyzer(
         val config = buf.config?.let(root::resolve)
         val inside = target.relPath.removePrefix("$holder/")
         val workspace = buf.workspace
-        if (workspace != null && config != null && !buf.config.startsWith('/') &&
-            host.files.identity(listOf(config)) != buf.configHash
-        ) {
+        if (workspace != null && config != null && !buf.config.startsWith('/') && host.files.identity(listOf(config)) != buf.configHash) {
             otherwise(
                 Plan.Skip(
                     "config",
@@ -190,7 +194,8 @@ internal class BufAnalyzer(
                 unbuilt.joinToString(","),
                 sha256(others.joinToString("\n") { it.name }),
                 host.files.identity(others.map { it.file }),
-            ).joinToString("#")
+            )
+                .joinToString("#")
         return Setup(exe, workspace, others, name, arguments, buf.formats, unbuilt, fingerprint)
     }
 
@@ -204,8 +209,15 @@ internal class BufAnalyzer(
         listings.get(directory to tracked) {
             if (tracked) {
                 val wanted = listOf("*.$PROTO") + BUF_SETTINGS.flatMap { listOf(it, "*/$it") }
-                host.processes.git(directory, listOf("ls-files", "--cached", "--others", "--exclude-standard", "--") + wanted).orEmpty()
-                    .lineSequence().filter(String::isNotEmpty).map(directory::resolve).filter(Files::isRegularFile).sorted().toList()
+                host.processes
+                    .git(directory, listOf("ls-files", "--cached", "--others", "--exclude-standard", "--") + wanted)
+                    .orEmpty()
+                    .lineSequence()
+                    .filter(String::isNotEmpty)
+                    .map(directory::resolve)
+                    .filter(Files::isRegularFile)
+                    .sorted()
+                    .toList()
             } else {
                 Files.walk(directory).use { walk -> walk.filter { it.extension == PROTO && Files.isRegularFile(it) }.sorted().toList() }
             }
@@ -213,7 +225,8 @@ internal class BufAnalyzer(
 
     private fun archive(setup: Setup, content: String): ByteArray =
         zip(
-            listOfNotNull(setup.workspace?.let { WORKSPACE to it.toByteArray() }) + setup.entries.map { it.name to it.file.readBytes() } +
+            listOfNotNull(setup.workspace?.let { WORKSPACE to it.toByteArray() }) +
+                setup.entries.map { it.name to it.file.readBytes() } +
                 (setup.name to content.toByteArray())
         )
 

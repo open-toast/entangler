@@ -38,13 +38,15 @@ fun named(own: Path, content: String, sources: List<Path>, declared: (Path) -> S
     val listed = mutableMapOf<Path, List<Path>>()
 
     fun within(directory: Path, names: Set<String>): List<Path> =
-        listed.getOrPut(directory) {
-            if (directory.isDirectory()) {
-                runCatching { directory.listDirectoryEntries("*$KOTLIN") }.getOrDefault(emptyList()).sorted()
-            } else {
-                emptyList()
+        listed
+            .getOrPut(directory) {
+                if (directory.isDirectory()) {
+                    runCatching { directory.listDirectoryEntries("*$KOTLIN") }.getOrDefault(emptyList()).sorted()
+                } else {
+                    emptyList()
+                }
             }
-        }.filter { file -> file != own && declared(file).any(names::contains) }
+            .filter { file -> file != own && declared(file).any(names::contains) }
 
     val words = WORD.findAll(content).mapTo(mutableSetOf()) { it.value }
     val imports = IMPORT.findAll(content).map { it.groupValues[1].split('.') to it.groupValues[2].isNotEmpty() }.toList()
