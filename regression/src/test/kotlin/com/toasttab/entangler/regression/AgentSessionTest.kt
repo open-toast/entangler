@@ -49,12 +49,13 @@ private class Judged(
     val checked = mutableListOf<Path>()
     val path: Path = directory.resolve("Scratch.kt").also { it.writeText(Scratch.CLEAN) }
 
-    fun judge(harness: String, ran: Ran) =
+    fun judge(harness: String, ran: Ran, scripted: Boolean = false) =
         judge(
             Checks(printed::add),
             harness,
             ran,
             path,
+            scripted,
             { session -> events.map { LoggedEvent.read(it)!! }.also { sessions += session } },
             { file -> report.also { checked += listOf(file) } },
         )
@@ -133,14 +134,14 @@ class AgentSessionTest {
     }
 
     @Test
-    fun `help describes the command and its four options without running it`() {
+    fun `help describes the command and its options without running it`() {
         val result = AgentSession().test("--help")
 
         assertThat(result.statusCode).isEqualTo(0)
         assertThat(result.stdout).contains("Usage: agent-session")
         assertThat(result.stdout).contains("A real agent")
         assertThat(result.stdout).contains("--harness=(claude|codex)")
-        listOf("--command", "--model", "--transcript").forEach { assertThat(result.stdout).contains(it) }
+        listOf("--command", "--model", "--transcript", "--scripted").forEach { assertThat(result.stdout).contains(it) }
     }
 
     @Test
@@ -160,6 +161,19 @@ class AgentSessionTest {
             .inOrder()
         assertThat(judged.sessions).containsExactly("session-1")
         assertThat(judged.checked).containsExactly(judged.path)
+    }
+
+    @Test
+    fun `a scripted session passes only if it receives a finding`() {
+        val untold = judged(PASSING, HEARD)
+        val told = judged(PASSING, HEARD, """{"event": "Stop", "blocked": true, "told": [{"rule": "NewApi"}]}""")
+
+        untold.judge("claude", Ran(0, STARTED, ""), scripted = true)
+        told.judge("claude", Ran(0, STARTED, ""), scripted = true)
+
+        assertThat(untold.failed()).containsExactly("FAIL  the session was told what the analyzers found in the file it first wrote")
+        assertThat(told.failed()).isEmpty()
+        assertThat(told.printed).contains("ok    the session was told what the analyzers found in the file it first wrote")
     }
 
     @Test

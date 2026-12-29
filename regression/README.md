@@ -23,10 +23,26 @@ Fixture setup:
 |---|---|---|
 | `shell-session` | Replays the hook events of a session that runs in the main checkout and edits the other worktree through the shell. No model is called | An Android SDK |
 | `agent-session` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness. For Codex the hooks must already be trusted |
+| `agent-session --scripted <llmposter>` | Runs the same session of Claude Code with [llmposter](https://github.com/SkillDoAI/llmposter) answering in a model's place, from a script. No model is called | An Android SDK, Claude Code, hooks installed for it and llmposter's executable. No sign-in |
 | `extension` | Copies the sample extension in `regression/extension` into the installation's [`extensions/`](../extensions/README.md): an analyzer, its reader in the sync and its tool half. Checks that `check` prints findings that rest on what the reader reported and on what the tool half said from its own class loader, that `status` lists the jars, and that a session's start names the task the reader noted only while the extension is there. Stops the worker before and after, and removes the jars | An Android SDK |
 | `against-gradle` | Runs the app module's own Gradle tasks and compares what they report with what entangler reports. No model is called | An Android SDK, and the time those tasks take |
 
-`agent-session` costs model usage. Save what the harness printed with `--transcript` and read it before treating a failure as a regression.
+`agent-session` costs model usage unless it is scripted. Save what the harness printed with `--transcript` and read it before treating a failure as a regression.
+
+## A scripted agent session
+
+With `--scripted`, what the agent does is fixed, so a failure is a regression:
+
+1. The script writes the scratch file with a class detekt and lint object to, through the shell.
+2. It says it is done. entangler holds the stop and names the file.
+3. The script answers the next request only when it carries that line, and writes the class the analyzers pass. Without the line no fixture answers, and the session fails.
+4. It says it is done again.
+
+The session holds when the checks of an unscripted one do and it was told at least one finding.
+
+- The session runs in a Claude Code home of its own under `var/regression-scripted`, made anew each time. Its settings are entangler's hooks alone, read from the home they are installed for (`CLAUDE_CONFIG_DIR`, else `~/.claude`) and sent to this installation's launcher and port. The home they are read from is not written to.
+- The fixtures and llmposter's log of each request are kept beside it, as `fixtures.yaml` and `llmposter.log`.
+- llmposter is a separate program under AGPL-3.0. The command starts its executable and talks to it over HTTP. It is not part of entangler and is not distributed with it.
 
 ## Checking the answers against Gradle
 
