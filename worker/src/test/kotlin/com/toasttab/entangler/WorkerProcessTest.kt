@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.log.LoggedEvent
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -98,8 +99,14 @@ class WorkerProcessTest {
             Channels.newInputStream(channel).readAllBytes().decodeToString()
         }
 
+    private fun hook(payload: String): String =
+        SocketChannel.open(UnixDomainSocketAddress.of(installation.resolve("run/worker.sock"))).use { channel ->
+            channel.write(ByteBuffer.wrap("HOOK claude\t$installation\n$payload".toByteArray()))
+            Channels.newInputStream(channel).readAllBytes().decodeToString()
+        }
+
     @Test
-    fun `worker removes missing checkouts' models at startup, returns its pid and stops on request`() {
+    fun `worker prunes stale checkout models at startup, handles a hook, reports status and stops on request`() {
         val port = ServerSocket(0).use { it.localPort }
         val gone = installation.resolve("cache/sync/gone").createDirectories()
         val kept = installation.resolve("cache/sync/kept").createDirectories()
@@ -109,10 +116,22 @@ class WorkerProcessTest {
         val process = start(named(port), "serve", "$installation")
         awaitLogged("deleted $gone, whose checkout is gone or unused for 14 days")
         val pinged = ask("ping")
+        val hooked = hook("""{"hook_event_name":"SessionStart","session_id":"s"}""")
+        val status = ask("status")
         val stopping = ask("stop")
         val exit = process.waitFor()
 
         assertThat(pinged).isEqualTo("${process.pid()}\n")
+        assertThat(hooked).isEqualTo("{}")
+        assertThat(status).startsWith("pid ${process.pid()}, ")
+        assertThat(status).contains(" port $port, mode ON, ")
+        assertThat(status).contains("\nsessions 1, MCP connections 0, ")
+        assertThat(
+            installation.resolve("logs/events.jsonl").readLines().map { line ->
+                LoggedEvent.read(line)?.let { "${it.session} ${it.harness} ${it.event}" }
+            }
+        )
+            .containsExactly("s claude SessionStart")
         assertThat(stopping).isEqualTo("stopping\n")
         assertThat(exit).isEqualTo(0)
         assertThat(logged().first()).isEqualTo("ready pid=${process.pid()} port=$port")
