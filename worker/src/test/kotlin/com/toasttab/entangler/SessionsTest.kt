@@ -145,6 +145,22 @@ class SessionsTest {
     }
 
     @Test
+    fun `an event in progress delays session rest by one idle interval`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, clock, deadlines) { 0 }
+        val session = sessions.get("s")
+
+        session.turn.lock()
+        deadlines.pass(IDLE)
+        val during = session.resting
+        session.turn.unlock()
+        deadlines.pass(IDLE)
+
+        assertThat(during).isFalse()
+        assertThat(session.resting).isTrue()
+        assertThat(deadlines.size).isEqualTo(0)
+    }
+
+    @Test
     fun `each session event resets the idle timeout`() {
         val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, clock, deadlines) { 0 }
         val session = sessions.get("s")
