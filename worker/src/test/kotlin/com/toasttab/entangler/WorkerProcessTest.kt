@@ -23,12 +23,19 @@ import java.io.File
 import java.lang.management.ManagementFactory
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.Channels
+import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private const val MAIN = "com.toasttab.entangler.MainKt"
 private const val USAGE = "usage: serve <installation>, started by bin/entangle, which names the port and the directories\n"
@@ -56,16 +63,61 @@ class WorkerProcessTest {
         mapOf("PORT" to "$port", "LOGS" to "$installation/logs", "CACHE" to "$installation/cache", "RUNTIME" to "$installation/run") +
             ("CONFIG" to "$installation/config")
 
-    private fun worker(settings: Map<String, String>, vararg arguments: String): Ended {
+    private fun start(settings: Map<String, String>, vararg arguments: String): Process {
         val java = ProcessHandle.current().info().command().orElse("java")
         val options = ManagementFactory.getRuntimeMXBean().inputArguments + "-Duser.home=$installation"
         val command = listOf(java) + options + listOf("-classpath", System.getProperty("java.class.path"), MAIN) + arguments
         val builder = ProcessBuilder(command).redirectInput(File("/dev/null")).redirectOutput(ProcessBuilder.Redirect.DISCARD)
         builder.environment().keys.removeIf { it.startsWith(SETTINGS) }
         builder.environment() += settings.mapKeys { SETTINGS + it.key } + ("HOME" to "$installation")
-        val process = builder.start()
+        return builder.start()
+    }
+
+    private fun worker(settings: Map<String, String>, vararg arguments: String): Ended {
+        val process = start(settings, *arguments)
         val errors = process.errorStream.readAllBytes().decodeToString()
         return Ended(process.pid(), process.waitFor(), errors)
+    }
+
+    private fun logged(): List<String> =
+        installation.resolve("logs/worker.log").takeIf { it.exists() }?.readLines().orEmpty().map { it.substringAfter(' ') }
+
+    private fun awaitLogged(line: String) {
+        val logs = installation.resolve("logs").createDirectories()
+        logs.fileSystem.newWatchService().use { watching ->
+            logs.register(watching, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY)
+            while (line !in logged()) {
+                watching.take().reset()
+            }
+        }
+    }
+
+    private fun ask(words: String): String =
+        SocketChannel.open(UnixDomainSocketAddress.of(installation.resolve("run/worker.sock"))).use { channel ->
+            channel.write(ByteBuffer.wrap("CMD $words\n".toByteArray()))
+            Channels.newInputStream(channel).readAllBytes().decodeToString()
+        }
+
+    @Test
+    fun `worker removes missing checkouts' models at startup, returns its pid and stops on request`() {
+        val port = ServerSocket(0).use { it.localPort }
+        val gone = installation.resolve("cache/sync/gone").createDirectories()
+        val kept = installation.resolve("cache/sync/kept").createDirectories()
+        gone.resolve(".checkout").writeText("$installation/checkout-that-is-gone")
+        kept.resolve(".checkout").writeText("$installation")
+
+        val process = start(named(port), "serve", "$installation")
+        awaitLogged("deleted $gone, whose checkout is gone or unused for 14 days")
+        val pinged = ask("ping")
+        val stopping = ask("stop")
+        val exit = process.waitFor()
+
+        assertThat(pinged).isEqualTo("${process.pid()}\n")
+        assertThat(stopping).isEqualTo("stopping\n")
+        assertThat(exit).isEqualTo(0)
+        assertThat(logged().first()).isEqualTo("ready pid=${process.pid()} port=$port")
+        assertThat(gone.exists()).isFalse()
+        assertThat(kept.exists()).isTrue()
     }
 
     @Test
