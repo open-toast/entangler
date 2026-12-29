@@ -84,6 +84,8 @@ class CommandsTest {
             Toolchain(Duration.ZERO),
             emptyList(),
         ) { 0 }
+    private val deadlines = FakeDeadlines()
+    private val exits = mutableListOf<Int>()
     private val commands =
         Commands(
             home,
@@ -97,6 +99,8 @@ class CommandsTest {
             Check(worktrees, wirings, scheduler),
             Format(worktrees, wirings, emptyList()),
             listOf(ClaudeCode()),
+            deadlines,
+            exits::add,
         )
 
     private fun run(vararg words: String): String =
@@ -108,6 +112,17 @@ class CommandsTest {
 
         assertThat(run("dance")).isEqualTo(listed)
         assertThat(run()).isEqualTo(listed)
+    }
+
+    @Test
+    fun `stop replies with stopping and the worker exits with 0 after allowing time to send the reply`() {
+        val answered = run("stop")
+        val before = exits.toList()
+        deadlines.pass(Duration.ofMillis(100))
+
+        assertThat(answered).isEqualTo("stopping\n")
+        assertThat(before).isEmpty()
+        assertThat(exits).containsExactly(0)
     }
 
     @Test

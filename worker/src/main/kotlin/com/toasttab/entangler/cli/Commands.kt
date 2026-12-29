@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.cli
 
+import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
@@ -25,7 +26,6 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.nio.file.Path
 import java.time.Duration
-import kotlin.system.exitProcess
 
 internal class Commands(
     private val home: Home,
@@ -39,6 +39,8 @@ internal class Commands(
     private val check: Check,
     private val format: Format,
     private val harnesses: List<Harness>,
+    private val deadlines: Deadlines,
+    private val exit: (Int) -> Unit,
 ) {
     fun run(words: List<String>): String =
         when (words.firstOrNull()) {
@@ -68,10 +70,7 @@ internal class Commands(
             "uninstall" -> said(listOf(installer().remove()))
 
             "stop" -> {
-                Thread.ofVirtual().start {
-                    Thread.sleep(STOP_DELAY)
-                    exitProcess(0)
-                }
+                deadlines.after(STOP_DELAY) { exit(0) }
                 "stopping\n"
             }
 

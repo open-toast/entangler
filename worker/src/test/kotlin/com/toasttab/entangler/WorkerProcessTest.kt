@@ -31,6 +31,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
+import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -137,6 +138,26 @@ class WorkerProcessTest {
         assertThat(logged().first()).isEqualTo("ready pid=${process.pid()} port=$port")
         assertThat(gone.exists()).isFalse()
         assertThat(kept.exists()).isTrue()
+    }
+
+    @Test
+    fun `a second worker for the same installation exits with 0 and leaves the first serving`() {
+        val port = ServerSocket(0).use { it.localPort }
+        val process = start(named(port), "serve", "$installation")
+        awaitLogged("ready pid=${process.pid()} port=$port")
+        val home = homeOf(installation, named(port).mapKeys { SETTINGS + it.key })!!
+        val exits = mutableListOf<Int>()
+
+        Worker(home, emptyMap(), WorkerLog(home.logs.resolve("worker.log"), InstantSource.system()), Never, ::monotonic, exits::add).serve()
+        val pinged = ask("ping")
+        val stopping = ask("stop")
+        val exit = process.waitFor()
+
+        assertThat(exits).containsExactly(0)
+        assertThat(pinged).isEqualTo("${process.pid()}\n")
+        assertThat(logged()).containsExactly("ready pid=${process.pid()} port=$port")
+        assertThat(stopping).isEqualTo("stopping\n")
+        assertThat(exit).isEqualTo(0)
     }
 
     @Test

@@ -62,27 +62,33 @@ import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
 /** Serves the installation specified in [args] after `serve`. For any other [args], prints usage and exits with 2. */
 fun main(args: Array<String>) {
-    val home = args.takeIf { it.size == 2 && it[0] == "serve" }?.let { homeOf(Path.of(it[1]).toAbsolutePath().normalize(), System.getenv()) }
+    val environment = System.getenv()
+    val home = args.takeIf { it.size == 2 && it[0] == "serve" }?.let { homeOf(Path.of(it[1]).toAbsolutePath().normalize(), environment) }
     if (home == null) {
         System.err.println("usage: serve <installation>, started by bin/entangle, which names the port and the directories")
         exitProcess(2)
     }
-    Worker(home).serve()
+    val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
+    Worker(home, environment, log, Timers(log::failure), ::monotonic, ::exitProcess).serve()
+    CountDownLatch(1).await()
 }
 
 internal class Worker(
-    private val home: Home
+    private val home: Home,
+    environment: Map<String, String>,
+    private val log: WorkerLog,
+    deadlines: Deadlines,
+    private val now: () -> Duration,
+    private val exit: (Int) -> Unit
 ) {
-    private val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
-    private val deadlines = Timers(log::failure)
     private val watching = FileSystems.getDefault().newWatchService()
     private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
     private val worktrees = Worktrees(watcher)
-    private val settings = Settings(home, System.getenv())
+    private val settings = Settings(home, environment)
     private val toolchain = Toolchain(FRESH)
-    private val disk = Disk(FRESH, UNUSED, ::monotonic)
+    private val disk = Disk(FRESH, UNUSED, now)
     private val baselines = BaselineSlices(home.scratch, disk)
-    private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
+    private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, now)
     private val extensions = home.extensionJars.map { it.name }
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
@@ -105,7 +111,7 @@ internal class Worker(
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
-    private val trims: Trailing = Trailing(deadlines, settings.sessionIdle, TRIM_STEP, ::monotonic, ::trim)
+    private val trims: Trailing = Trailing(deadlines, settings.sessionIdle, TRIM_STEP, now, ::trim)
     private val scheduler =
         Scheduler(
             analyzers = analyzers,
@@ -114,16 +120,16 @@ internal class Worker(
             stats = stats,
             history = SessionHistory(settings.sessionIdle, InstantSource.system()),
             holders = Holders(settings.agentLimit),
-            now = ::monotonic,
+            now = now,
             deadlines = deadlines,
             runLimit = RUN_LIMIT,
             stalled = ::stalled,
             ended = { trims.note() },
             onError = log::failure,
         )
-    private val idle: Quiet = Quiet(deadlines, settings.idleLimit, ::monotonic, ::idled)
+    private val idle: Quiet = Quiet(deadlines, settings.idleLimit, now, ::idled)
     private val events = Journal(home.logs, "events")
-    private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, InstantSource.system(), deadlines, scheduler::released)
+    private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, now, InstantSource.system(), deadlines, scheduler::released)
     private val guidance =
         Guidance(
             worktrees,
@@ -157,9 +163,11 @@ internal class Worker(
             check,
             Format(worktrees, wirings, analyzers.sortedBy { it.cost }.map { it::format }),
             HARNESSES,
+            deadlines,
+            exit,
         )
     private var collected = Duration.ZERO
-    private var measured = monotonic()
+    private var measured = now()
     private var statsWritten = measured
     private var swept: Duration? = null
 
@@ -171,7 +179,8 @@ internal class Worker(
         listOf(home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
         lock = FileChannel.open(home.lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE).tryLock()
         if (lock == null) {
-            exitProcess(0)
+            exit(0)
+            return
         }
         shadows.clear()
         baselines.clear()
@@ -186,7 +195,8 @@ internal class Worker(
         } catch (failure: IOException) {
             log.failure("http listener", failure)
             System.err.println("entangler: port ${home.port} is taken, perhaps by another installation's worker. $PORT_ADVICE")
-            exitProcess(1)
+            exit(1)
+            return
         }
         home.given.writeText(given(HARNESSES))
         fronts.listenUnix(home.socket)
@@ -194,18 +204,17 @@ internal class Worker(
         Thread.ofVirtual().name("updates").start(updates::refresh)
         Thread.ofVirtual().name("sweep").start(::tidy)
         idle.touch()
-        CountDownLatch(1).await()
     }
 
     private fun stalled(run: String) {
         log.line("$run has run for more than ${RUN_LIMIT.toMinutes()} minutes, so this worker ends and the next event starts another")
-        exitProcess(1)
+        exit(1)
     }
 
     private fun idled() {
         if (fronts.mcpConnections.get() == 0) {
             log.line("idle exit")
-            exitProcess(0)
+            exit(0)
         }
     }
 
@@ -216,7 +225,7 @@ internal class Worker(
 
     @Synchronized
     private fun tidy() {
-        val time = monotonic()
+        val time = now()
         if (swept?.let { time - it < SWEEP_EVERY } == true) {
             return
         }
@@ -229,7 +238,7 @@ internal class Worker(
 
     @Synchronized
     private fun measure() {
-        val time = monotonic()
+        val time = now()
         val since = time - measured
         if (since < MEASURE_EVERY) {
             return
@@ -249,7 +258,7 @@ internal class Worker(
     }
 
     private fun hook(event: Event): Answer {
-        val started = monotonic()
+        val started = now()
         idle.touch()
         trims.note()
         try {
@@ -262,7 +271,7 @@ internal class Worker(
             return if (difference == null) answer else answer.copy(notice = difference)
         } finally {
             measure()
-            stats.record("hook µs|${event.harness.name}|${event.moment.label}", monotonic() - started)
+            stats.record("hook µs|${event.harness.name}|${event.moment.label}", now() - started)
             stats.record("sessions active within a minute", sessions.active(ACTIVE).toLong())
         }
     }
