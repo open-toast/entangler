@@ -73,6 +73,12 @@ val regressionInstallation =
         from(tasks.installDist) {
             into("programs")
         }
+        val ignored = layout.projectDirectory.file("todo/.gitignore")
+        val copied = layout.buildDirectory.file("installation/regression/todo/.gitignore")
+        inputs.file(ignored)
+        doLast {
+            ignored.asFile.copyTo(copied.get().asFile, overwrite = true)
+        }
         into(layout.buildDirectory.dir("installation"))
         preserve {
             include("var/**")

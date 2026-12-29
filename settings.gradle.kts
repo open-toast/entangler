@@ -34,8 +34,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "entangler"
 
-org.apache.tools.ant.DirectoryScanner.removeDefaultExclude("**/.gitignore")
-
 include("analyzer-api")
 include("analyzer-buf")
 include("analyzer-buf:sync")
