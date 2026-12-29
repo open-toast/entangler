@@ -349,6 +349,23 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `finds local test fixtures using the module output path from another worktree's main model`() {
+        val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """)
+        val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
+        checkout.model("debug", """$main<artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""")
+        val model = checkout.root.resolve("app/build/model/debug")
+        val elsewhere = checkout.other().resolve("app/build/model/debug").createDirectories()
+        model.listDirectoryEntries().forEach { Files.move(it, elsewhere.resolve(it.fileName.toString())) }
+        checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/Main.class", COMPILED)
+        val classes = checkout.file("app/build/kotlinc/debugTestFixtures/compileDebugTestFixturesKotlin/classes/Fixture.class", COMPILED).parent
+
+        val found = checkout.find("src/behaviorTest")!!
+
+        assertThat(found.entries).contains(classes)
+        assertThat(found.unbuilt).isEmpty()
+    }
+
+    @Test
     fun `fixtures compile against a dependency sync found only for them`() {
         val checkout = Checkout(""""libraries": {"testFixtures": ["project::extra"]}, """)
         checkout.tested()
