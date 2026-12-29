@@ -30,7 +30,32 @@ private object Bare : AnalyzerProvider {
         emptyList()
 }
 
+private object Quiet : Analyzer {
+    override val id = "quiet"
+
+    override fun plan(target: Target): Plan =
+        Plan.NotApplicable
+}
+
 class DefaultsTest {
+    @Test
+    fun `by default an analyzer costs zero, depends only on source and fully replaces its tasks`() {
+        assertThat(Quiet.cost).isEqualTo(0)
+        assertThat(Quiet.rank).isEqualTo(0)
+        assertThat(Quiet.establishes).isEmpty()
+        assertThat(Quiet.restsOn).containsExactly(Ground.SOURCE)
+        assertThat(Quiet.standIn).isSameInstanceAs(StandIn.Whole)
+        assertThat(Quiet.tooling).isSameInstanceAs(Tooling.None)
+        assertThat(Quiet.release(listOf("kept"))).isEqualTo(0)
+        assertThat(Quiet.kept()).isNull()
+    }
+
+    @Test
+    fun `source holds unless analysis fails and compilation holds only for OK`() {
+        assertThat(Outcome.entries.filter(Ground.SOURCE::holds)).containsExactly(Outcome.OK, Outcome.SKIPPED, Outcome.DEGRADED).inOrder()
+        assertThat(Outcome.entries.filter(Ground.COMPILES::holds)).containsExactly(Outcome.OK)
+    }
+
     @Test
     fun `providers read no sections by default`() {
         assertThat(Bare.sections).isEmpty()
