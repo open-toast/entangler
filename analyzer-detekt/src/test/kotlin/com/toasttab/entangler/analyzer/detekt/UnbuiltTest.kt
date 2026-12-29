@@ -89,6 +89,19 @@ class UnbuiltTest {
     }
 
     @Test
+    fun `suggests the task that may generate a missing name or Gradle if sync found no task`() {
+        val told =
+            "No source file here declares DaggerApp. The build generates sources for the debug unit tests of app: " +
+                "if DaggerApp is one it generates, "
+        val checked = ", and the file is checked again here once that has run."
+
+        assertThat(ungenerated("DaggerApp", Unbuilt("app", "debug unit tests", emptyList(), ":app:compileDebugUnitTestKotlin", "", true)))
+            .isEqualTo("$told:app:compileDebugUnitTestKotlin makes it$checked")
+        assertThat(ungenerated("DaggerApp", Unbuilt("app", "debug unit tests", emptyList(), null, "", true)))
+            .isEqualTo("${told}compiling them with Gradle makes it$checked")
+    }
+
+    @Test
     fun `finds imported and neighboring sources when the build has no classes for them`() {
         file(tests, "app/Helpers.kt")
         file(main, "app/other/Elsewhere.kt")

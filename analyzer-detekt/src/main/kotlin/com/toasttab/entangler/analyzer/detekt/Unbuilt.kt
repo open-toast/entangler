@@ -50,6 +50,11 @@ internal fun filed(content: String, sources: List<Path>, names: Set<String>): Bo
 internal fun generated(set: Unbuilt, own: Path, content: String, visible: List<Path>, names: Set<String>): Boolean =
     set.generated && set.sources.any(own::startsWith) && names.any { !filed(content, visible, setOf(it)) }
 
+internal fun ungenerated(name: String, set: Unbuilt): String =
+    "No source file here declares $name. The build generates sources for ${set.named}: if $name is one it generates, " +
+        (set.builder?.let { "$it makes it" } ?: "compiling them with Gradle makes it") +
+        ", and the file is checked again here once that has run."
+
 private fun built(name: String, outputs: List<Path>): Boolean =
     outputs.any { it.resolve("$name.class").exists() || it.resolve("${name}Kt.class").exists() }
 

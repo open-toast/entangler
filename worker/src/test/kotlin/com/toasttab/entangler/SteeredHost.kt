@@ -173,6 +173,7 @@ internal fun compiledAgainst(root: Path, module: String, entries: List<Path>, st
         facts = sourcesOfKind(SourceKind.MAIN),
         unbuilt = emptyList(),
         stale = emptyList(),
+        generates = null,
     )
 
 internal fun sourcesOfKind(kind: SourceKind): SourceFacts =

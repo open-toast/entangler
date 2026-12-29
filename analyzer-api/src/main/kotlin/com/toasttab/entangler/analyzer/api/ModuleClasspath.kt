@@ -143,6 +143,8 @@ data class Unbuilt(
  * @property unbuilt source sets these sources compile against whose classes are missing from [entries]
  * @property stale Kotlin test fixture files newer than the classes in [entries] that replace a missing jar. For classes built in
  *     another worktree, only files that differ from that worktree's copy qualify
+ * @property generates the source set containing these sources, built or unbuilt, if annotation processing generates sources for
+ *     it, or null otherwise. Applies to unit tests, test fixtures and source sets without a lint model
  */
 data class ModuleClasspath(
     val module: String,
@@ -166,6 +168,7 @@ data class ModuleClasspath(
     val facts: SourceFacts,
     val unbuilt: List<Unbuilt>,
     val stale: List<Path>,
+    val generates: Unbuilt?,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

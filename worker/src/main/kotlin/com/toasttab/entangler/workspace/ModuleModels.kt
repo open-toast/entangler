@@ -501,22 +501,29 @@ internal class ModuleModels(
         val tests = if (place.test) place.coverage.test + place.coverage.fixtures + shared else emptyList()
         val visible = (main.orEmpty() + place.coverage.main + tests + listOfNotNull(beyond?.directory)).distinct()
         val kind = if (beyond == null) place.kind else SourceKind.UNIT_TESTS
-        val untested = kind == SourceKind.UNIT_TESTS && beyond == null && testClasses.isEmpty()
+        val held =
+            when {
+                suite != null -> uncompiled(worktree, module, suite, beyond.directory)
+                kind == SourceKind.UNIT_TESTS -> unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit)
+                kind == SourceKind.TEST_FIXTURES -> unbuilt(worktree, module, variant, Classes.FIXTURES, place.coverage.fixtures)
+                else -> null
+            }
+        val generates = held?.takeIf { it.generated }
         val unbuilt =
             listOfNotNull(
                 if (mainClasses.isEmpty()) unbuilt(worktree, module, variant, Classes.MAIN, main.orEmpty() + place.coverage.main) else null,
-                if (untested) unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit) else null,
-                if (suite != null && testClasses.isEmpty()) uncompiled(worktree, module, suite, beyond.directory) else null
+                held?.takeIf { kind != SourceKind.TEST_FIXTURES && testClasses.isEmpty() }
             ) +
                 (stood.values + lending + joined).mapNotNull { it.unbuilt }
         val stale = (stood.values + lending + joined).flatMap { it.stale }.distinct()
         val standing =
-            (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt
+            (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt +
+                listOfNotNull(generates)
         val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}|${standing.hashCode()}"
-        val held = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
+        val modelled = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
         val resources =
-            held?.resources.orEmpty().map(worktree.root.resolve(module)::resolve) +
-                held?.generated.orEmpty().map(ownRoot.resolve(module)::resolve)
+            modelled?.resources.orEmpty().map(worktree.root.resolve(module)::resolve) +
+                modelled?.generated.orEmpty().map(ownRoot.resolve(module)::resolve)
         if (last?.stamp == stamp) {
             return last
         }
@@ -564,6 +571,7 @@ internal class ModuleModels(
             SourceFacts(kind, resources, model.annotations, model.desugaring, model.backported, folders, withheld),
             unbuilt,
             stale,
+            generates,
         )
     }
 

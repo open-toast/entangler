@@ -94,6 +94,7 @@ private class Manifests(
                 facts = SourceFacts(SourceKind.MAIN, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE, emptyList()),
                 unbuilt = emptyList(),
                 stale = emptyList(),
+                generates = null,
             )
         return lintManifest(root, classpath, disk, seen)
     }
