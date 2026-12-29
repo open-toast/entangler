@@ -140,6 +140,8 @@ internal class FileState(
 
     var unanalyzed: Snapshot? = null
 
+    var spared: Snapshot? = null
+
     var lacking: List<Unbuilt> = emptyList()
 
     var owner: String? = null
@@ -170,6 +172,8 @@ internal class Checkout(
     var looked = false
 
     var lookStarted: Duration = Duration.ZERO
+
+    var rewritten = false
 
     var commander: String? = null
 
@@ -271,6 +275,7 @@ internal class Session(
             state.baseline = null
             state.baselineKnown = false
             state.current = null
+            state.spared = null
         }
         for (checkout in checkouts.values) {
             checkout.survey = null

@@ -38,6 +38,7 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.readSurvey
+import com.toasttab.entangler.workspace.rewriting
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
@@ -93,6 +94,7 @@ internal class Guidance(
             val roots = (concerned.map { it.worktree } + named).map { it.root }
             val near = { mine(session, actor).filter { it.worktree.root in roots } }
             recheck(session, concerned.map { it.worktree }) { session.files.values.filter { it.worktree.root in roots } }
+            revisit(session)
             if (actor != null && event.moment != Moment.SUBAGENT_STOP) {
                 session.running += actor
             }
@@ -354,6 +356,9 @@ internal class Guidance(
         recheck(session, emptyList(), mine)
         fresh += gather(session, actor, deadline, record, mine)
         val edited = mine()
+        val gone = edited.filter { it.current != null && it.worktree.root.resolve(it.relPath).notExists() }
+        gone.forEach { it.current = null }
+        fresh.removeAll { told -> gone.any { it.worktree.root.resolve(it.relPath) == told.file } }
         val alone = alone(session)
         val byState = edited.associateWith { unresolved(it, alone) }
         val unresolved = byState.flatMap { (state, findings) -> findings.values.flatten().map { told(state, it) } }
@@ -371,9 +376,24 @@ internal class Guidance(
 
             waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
 
-            untold.isNotEmpty() -> unanalyzed(untold, event)
+            else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
+        }
+    }
 
-            else -> null
+    private fun settled(session: Session, untold: List<Pair<FileState, Unanalyzed>>): List<Pair<FileState, Unanalyzed>> {
+        val candidates = untold.filter { (state, _) -> state.spared !== state.current }
+        val rewritten = candidates.map { it.first.worktree.root }.distinct().filter(::rewriting)
+        val spared = candidates.filter { it.first.worktree.root in rewritten }
+        spared.forEach { (state, _) -> state.spared = state.current }
+        rewritten.forEach { session.checkouts[it]?.rewritten = true }
+        return untold - spared.toSet()
+    }
+
+    private fun revisit(session: Session) {
+        for (checkout in session.checkouts.values.filter { it.rewritten && !rewriting(it.worktree.root) }) {
+            checkout.rewritten = false
+            checkout.looked = false
+            session.files.values.filter { it.edited && it.worktree.root == checkout.worktree.root }.forEach { refreshLater(session, it) }
         }
     }
 

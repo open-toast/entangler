@@ -120,6 +120,9 @@ internal fun gitDirectory(root: Path): Path? {
 internal fun operationUnderWay(root: Path): Boolean =
     gitDirectory(root)?.let { directory -> UNFINISHED.any { Files.exists(directory.resolve(it)) } } == true
 
+internal fun rewriting(root: Path): Boolean =
+    gitDirectory(root)?.let { Files.exists(it.resolve(INDEX_LOCK)) } == true
+
 internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>): Survey? {
     val survey =
         runCatching {
@@ -290,6 +293,7 @@ private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml",
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "
 private const val GIT_DIRECTORY = "gitdir: "
+private const val INDEX_LOCK = "index.lock"
 private val UNFINISHED = listOf("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 private const val REFLOG_LIMIT = 40
 private val COMMIT_ID = Regex("[a-f0-9]{40,64}")

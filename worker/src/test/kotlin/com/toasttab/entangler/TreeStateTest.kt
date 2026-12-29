@@ -24,6 +24,7 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSurvey
 import com.toasttab.entangler.workspace.readTreeState
+import com.toasttab.entangler.workspace.rewriting
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
@@ -203,6 +204,24 @@ class TreeStateTest {
         assertThat(operationUnderWay(main)).isFalse()
         git(root, "merge", "--abort")
         assertThat(operationUnderWay(root)).isFalse()
+    }
+
+    @Test
+    fun `detects git rewrites by the index lock even in linked worktrees`() {
+        val main = repository()
+        val root = Files.createTempDirectory("linked").resolve("worktree")
+        git(main, "worktree", "add", "--quiet", "-b", "here", root.toString())
+        val lock = main.resolve(".git/worktrees/worktree/index.lock")
+        assertThat(rewriting(root)).isFalse()
+
+        lock.writeText("")
+
+        assertThat(rewriting(root)).isTrue()
+        assertThat(rewriting(main)).isFalse()
+        lock.deleteExisting()
+        assertThat(rewriting(root)).isFalse()
+        main.resolve(".git/index.lock").writeText("")
+        assertThat(rewriting(main)).isTrue()
     }
 
     @Test

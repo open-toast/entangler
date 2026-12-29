@@ -1039,6 +1039,124 @@ class GuidanceTest {
     }
 
     @Test
+    @Timeout(60)
+    fun `findings do not block the end of a turn if the file is deleted during analysis`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val told = hook("UserPromptSubmit")
+        synced.main.resolve(SOURCE).writeText("$AFTER\n")
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.waiting.acquire()
+
+        synced.main.resolve(SOURCE).deleteExisting()
+        gate.countDown()
+
+        assertThat(told).contains("3:1 detekt Marked")
+        assertThat(ended.join()).isEqualTo(NOTHING)
+        assertThat(parseObject(events.file.readLines().last())!!.int("unresolved")).isEqualTo(0)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `an inconclusive result does not block the end of a turn if the file is deleted during analysis`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        synced.main.resolve(SOURCE).writeText(BROKEN)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.waiting.acquire()
+
+        synced.main.resolve(SOURCE).deleteExisting()
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(NOTHING)
+        assertThat(parseObject(events.file.readLines().last())!!.int("unanalyzed")).isEqualTo(0)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `deleting a file during analysis lets the subagent stop`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+        synced.main.resolve(SOURCE).writeText(BROKEN)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val ended = CompletableFuture.supplyAsync { hook("SubagentStop", BY_A) }
+        marked.waiting.acquire()
+
+        synced.main.resolve(SOURCE).deleteExisting()
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `an inconclusive result lets the turn end during a git rewrite but blocks it after git finishes`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        val lock = synced.main.resolve(".git/index.lock")
+        lock.writeText("")
+
+        val during = hook("Stop")
+        val recorded = parseObject(events.file.readLines().last())!!.int("unanalyzed")
+        lock.deleteExisting()
+        val after = holding(hook("Stop"))
+
+        assertThat(during).isEqualTo(NOTHING)
+        assertThat(recorded).isEqualTo(1)
+        assertThat(after).startsWith("entangler: static analysis could not be completed here for ")
+        assertThat(after).contains(SOURCE)
+    }
+
+    @Test
+    fun `rereads a file skipped at turn end on the first event after git finishes rewriting the checkout`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        val lock = synced.main.resolve(".git/index.lock")
+        lock.writeText("")
+        hook("Stop")
+        settle()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        marked.plans.clear()
+
+        hook("UserPromptSubmit")
+        settle()
+        val during = marked.plans.map { it.first }
+        lock.deleteExisting()
+        hook("UserPromptSubmit")
+        settle()
+
+        assertThat(during).isEmpty()
+        assertThat(marked.plans.map { it.first }).contains(synced.main.resolve(SOURCE))
+        assertThat(hook("UserPromptSubmit")).contains("3:1 detekt Marked")
+    }
+
+    @Test
+    fun `an inconclusive result blocks the next turn from ending even if git still holds the lock`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        synced.main.resolve(".git/index.lock").writeText("")
+        hook("Stop")
+
+        assertThat(holding(hook("Stop"))).contains("could not be completed")
+    }
+
+    @Test
     fun `stays silent on the second stop attempt and reports pending findings at the next prompt`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
