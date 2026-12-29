@@ -120,8 +120,6 @@ internal class DirectoryWatcher(
                     service.take()
                 } catch (_: ClosedWatchServiceException) {
                     return
-                } catch (_: InterruptedException) {
-                    return
                 }
             val directory = key.watchable() as Path
             val events = key.pollEvents()
