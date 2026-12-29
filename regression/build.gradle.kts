@@ -49,3 +49,101 @@ distributions.main {
         }
     }
 }
+
+val suitePorts = 48000
+val suitePortCount = 1000
+
+val measured = "com.toasttab.entangler.*:com.android.tools.lint.PooledMain*"
+
+val installationArchive = installationArchive("installationArchive")
+val llmposterArchive = llmposterArchive("llmposterArchive")
+
+val regressionInstallation =
+    tasks.register<Sync>("regressionInstallation") {
+        description =
+            "Lays out the installation the regression suite runs: the worker's distribution, the to-do app and the regression programs."
+        from(zipTree(installationArchive.elements.map { it.single() })) {
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        from(layout.projectDirectory.dir("todo")) {
+            into("regression/todo")
+            exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "local.properties")
+        }
+        from(tasks.installDist) {
+            into("programs")
+        }
+        into(layout.buildDirectory.dir("installation"))
+        preserve {
+            include("var/**")
+            include("extensions/*.jar")
+        }
+    }
+
+val llmposter =
+    tasks.register<Sync>("llmposter") {
+        description = "Unpacks llmposter, which answers a harness in a model's place in the regression suite."
+        if (llmposterArchive.dependencies.isNotEmpty()) {
+            from(tarTree(llmposterArchive.elements.map { it.single() }))
+        }
+        into(layout.buildDirectory.dir("llmposter"))
+    }
+
+val workerCoverage = layout.buildDirectory.file("jacoco/$WORKER_COVERAGE")
+val suitePort =
+    providers
+        .gradleProperty("regressionPort")
+        .orElse((suitePorts + Math.floorMod(layout.settingsDirectory.asFile.path.hashCode(), suitePortCount)).toString())
+
+testing {
+    suites {
+        register<JvmTestSuite>(REGRESSION_SUITE) {
+            useJUnitJupiter(libs.versions.junit)
+            dependencies {
+                compileOnly(project())
+                implementation(libs.truth)
+                runtimeOnly(files(regressionInstallation.map { fileTree(it.destinationDir.resolve("programs/lib")) }))
+            }
+            targets.all {
+                testTask.configure {
+                    description = "Runs the regression programs against an installation built for them, on a port of its own."
+                    val agent = zipTree(configurations.jacocoAgent.map { it.singleFile }).matching { include("jacocoagent.jar") }
+                    val installation = regressionInstallation.map { it.destinationDir }
+                    val state = layout.buildDirectory.dir("regression-worker")
+                    val coverage = workerCoverage
+                    val classes = measured
+                    dependsOn(llmposter)
+                    inputs.files(regressionInstallation.map { fileTree(it.destinationDir) { exclude("var/**", "extensions/*.jar") } })
+                    inputs.files(llmposter)
+                    inputs.property("port", suitePort)
+                    listOf("CI", "ANDROID_HOME", "ANDROID_SDK_ROOT").forEach {
+                        inputs.property(it, providers.environmentVariable(it).orElse(""))
+                    }
+                    outputs.file(coverage)
+                    environment("ENTANGLER_PORT", suitePort.get())
+                    listOf("LOGS", "CACHE", "CONFIG").forEach { environment("ENTANGLER_$it", state.get().dir(it.lowercase()).asFile.path) }
+                    systemProperty("entangler.llmposter", llmposter.get().destinationDir.resolve("llmposter").path)
+                    doFirst {
+                        coverage.get().asFile.delete()
+                        environment(
+                            "ENTANGLER_OPTS",
+                            "-javaagent:${agent.singleFile}=destfile=${coverage.get().asFile},append=true,includes=$classes"
+                        )
+                        systemProperty("entangler.installation", installation.get().path)
+                    }
+                }
+            }
+        }
+    }
+}
+
+configurations.named("coverageDataElementsForRegressionTest") {
+    outgoing.artifact(workerCoverage) {
+        builtBy(tasks.named(REGRESSION_SUITE))
+        type = ArtifactTypeDefinition.BINARY_DATA_TYPE
+    }
+}
+
+tasks.check {
+    dependsOn(testing.suites.named(REGRESSION_SUITE))
+}

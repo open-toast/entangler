@@ -83,4 +83,21 @@ class ChecksTest {
         assertThat(checks.finish()).isEqualTo(1)
         assertThat(printed.last()).isEqualTo("2 did not hold")
     }
+
+    @Test
+    fun `parses check results and failure details from command output`() {
+        checks.expect(true, "the worker answers")
+        checks.expect(false, "the file passes", "detekt FINDINGS\n  3:1 MagicNumber")
+        checks.print("      findings told: 2")
+        checks.expect(true, "the worker stopped")
+        checks.finish()
+
+        assertThat(outcomes(printed.joinToString("\n")))
+            .containsExactly(
+                Outcome("the worker answers", true, ""),
+                Outcome("the file passes", false, "detekt FINDINGS\n  3:1 MagicNumber"),
+                Outcome("the worker stopped", true, ""),
+            )
+            .inOrder()
+    }
 }

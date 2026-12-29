@@ -16,13 +16,31 @@
 package com.toasttab.entangler.regression
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
+import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
 
 /** Runs the regression command specified by [arguments] and exits with 0 if all checks pass. */
 fun main(arguments: Array<String>) =
     regression().main(arguments)
+
+/**
+ * Runs the regression command specified by [arguments], prints the same output as the CLI, and returns its exit status. A
+ * status of 0 means all checks passed.
+ */
+fun status(arguments: List<String>): Int =
+    try {
+        regression().parse(arguments)
+        0
+    } catch (result: ProgramResult) {
+        result.statusCode
+    } catch (error: CliktError) {
+        error.message?.let(System.err::println)
+        error.statusCode
+    }
 
 internal fun regression(): CliktCommand =
     Regression().subcommands(AgainstGradle(), ShellSession(), AgentSession(), Extension())

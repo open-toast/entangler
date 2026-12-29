@@ -190,6 +190,11 @@ distributions.main {
     }
 }
 
+configurations.consumable("installation") {
+    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(INSTALLATION)) }
+    outgoing.artifact(tasks.distZip)
+}
+
 tasks.installDist {
     description =
         "Installs the launchers, the worker, the analyzers' tool halves and the sync under the root build/install/worker, or the directory -Pdist names."
