@@ -189,6 +189,10 @@ internal class ModuleModels(
     private fun find(worktree: Worktree, module: String, sources: String, variant: String?): ModuleClasspath? =
         seen(Sources(worktree, module, sources, variant)).classpath
 
+    fun reread(worktree: Worktree, module: String, sources: String) {
+        (listOf(null) + preferred(worktree)).forEach { resolved.again(Sources(worktree, module, sources, it)) }
+    }
+
     private fun seen(sources: Sources): Resolved =
         resolved.get(sources).takeIf { it.classpath != null && it.wiring === wiring(sources.worktree) } ?: resolved.again(sources)
 

@@ -34,6 +34,7 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.named
+import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.steady
@@ -315,8 +316,10 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean =
-        changedUnder(classpath.stamp, host.classpath(target) { return true }.stamp, whole, classpath.entries.all(host.files::exists))
+    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean {
+        host.reread(target, classpath)
+        return changedUnder(classpath.stamp, host.classpath(target) { return true }.stamp, whole, classpath.entries.all(host.files::exists))
+    }
 
     private fun ask(inputs: Inputs, errorsOnly: Boolean): ToolReply {
         val target = inputs.target

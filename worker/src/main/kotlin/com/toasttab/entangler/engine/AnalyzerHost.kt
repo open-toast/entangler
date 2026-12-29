@@ -101,6 +101,9 @@ internal class AnalyzerHost(
     override fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath? =
         models.of(worktree(checkout), module, sources, variant)
 
+    override fun reread(checkout: Checkout, module: String, sources: String) =
+        models.reread(worktree(checkout), module, sources)
+
     override fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath> =
         models.asked(worktree(checkout), module, sources)
 

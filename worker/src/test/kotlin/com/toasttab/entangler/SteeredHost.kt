@@ -97,6 +97,9 @@ internal class SteeredBuild(
     override fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath? =
         variants[variant]
 
+    override fun reread(checkout: Checkout, module: String, sources: String) =
+        real.reread(checkout, module, sources)
+
     override fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath> =
         asked
 

@@ -99,6 +99,12 @@ interface Build {
      */
     fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath?
 
+    /**
+     * Refreshes the compile classpath for [sources] in [module] so the next lookup reflects what's on disk. Otherwise, the
+     * cache may still hold the classpath from before a build started rewriting it.
+     */
+    fun reread(checkout: Checkout, module: String, sources: String)
+
     /** Returns the compile classpaths for [sources] in [module] for the variants requested by commands in this checkout. */
     fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath>
 

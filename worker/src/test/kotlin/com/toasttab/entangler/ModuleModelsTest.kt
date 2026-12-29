@@ -16,9 +16,14 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
@@ -32,6 +37,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.Executor
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -965,5 +971,43 @@ class ModuleModelsTest {
         checkout.file("plain/build/classes/META-INF/plain.kotlin_module", COMPILED + 9_000)
 
         assertThat(checkout.entries()).contains("plain/build/classes")
+    }
+
+    @Test
+    fun `a tool failure after a jar rebuild triggers a recheck regardless of when the classpath was read`() {
+        val notes =
+            listOf<(MutableList<Runnable>) -> Executor>({ Executor { it.run() } }, { queued -> Executor { queued.add(it) } }).map { refresher ->
+                val built = Checkout()
+                val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), { emptyList() }) { built.wiring }
+                val cli = Files.createTempFile("detekt-cli", ".jar")
+                val app =
+                    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},
+                        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
+                        {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
+                val engine = SyncedEngine("""{"path": ":", "dir": "", "script": "build.gradle"}""", app)
+                val steered =
+                    object : Build by engine.host.build {
+                        override fun classpath(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
+                            models.find(built.worktree, module, sources)
+
+                        override fun reread(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
+                            models.reread(built.worktree, module, sources)
+                    }
+                val host =
+                    object : Host by engine.host {
+                        override val build = steered
+                    }
+                val tools = ScriptedTools<DetektSettings>(kept = 0)
+                tools.reply = {
+                    built.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
+                    error("a class changed while it was read")
+                }
+                val plan = DetektAnalyzer(true, host, tools).plan(engine.target("app/src/main/kotlin/app/A.kt", "package app\n\nclass A\n"))
+                runCatching { (plan as Plan.Run).body().note }.getOrElse { "thrown: ${it.message}" }
+            }
+
+        assertThat(
+            notes.distinct()
+        ).containsExactly("a build was rewriting the classes this file compiles against: check again once the build has ended")
     }
 }
