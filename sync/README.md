@@ -114,7 +114,7 @@ When the build enforces formatting, the buf analyzer also runs `buf format` on t
 
 Build logic includes tracked and untracked files, leaving ignored files out. Settings scripts count without lines that include projects. Included builds and pinned catalog keys come from the newest stored model; a build included from outside the checkout does not count. A model holds the analyzers' jars as Gradle resolved them, so a worktree whose catalog pins another version needs a model of its own.
 
-Use the matching model, falling back to the newest. Each model keeps up to three project entries keyed by build-script content. Storing a model removes other models for that build that have received no sync for 14 days.
+Use the matching model, falling back to the newest. Each model keeps up to three project entries keyed by build-script content. Storing a model removes other models for that build that have received no sync for 14 days. A repository's models are all removed when its main checkout is gone, or when no worker has synced or read them for 14 days.
 
 ## When a sync runs
 

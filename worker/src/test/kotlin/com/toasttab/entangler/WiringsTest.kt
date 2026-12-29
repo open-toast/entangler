@@ -18,13 +18,16 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
+import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -54,6 +57,29 @@ class WiringsTest {
         assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
         assertThat(synced.models().size).isEqualTo(1)
         assertThat(synced.runs(synced.main)).isEqualTo(1)
+    }
+
+    @Test
+    fun `records which checkout reads the stored models and refreshes the record after a day`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+        val marker = synced.models().single().parent.parent.resolve(CHECKOUT)
+        var now = Instant.parse("2026-12-27T12:00:00Z")
+        val wirings = synced.wirings(GradleProcess, { now }) {}
+        Files.deleteIfExists(marker)
+
+        wirings.sync(synced.worktree)
+        val first = marker.readText()
+        Files.delete(marker)
+        now += Duration.ofHours(23)
+        wirings.sync(synced.worktree)
+        val within = marker.exists()
+        now += Duration.ofHours(2)
+        wirings.sync(synced.worktree)
+
+        assertThat(first).isEqualTo(synced.main.toString())
+        assertThat(within).isFalse()
+        assertThat(marker.readText()).isEqualTo(synced.main.toString())
     }
 
     @Test

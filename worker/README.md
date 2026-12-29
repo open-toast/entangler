@@ -216,7 +216,7 @@ Done when something happens, with no deadline:
 |---|---|
 | Record heap and collection time | At a hook event, when the last record is half a minute old |
 | Write stats | At a hook event, when the last writing is ten minutes old, and at shutdown |
-| Sweep the scratch directory | At start, and after compiler sessions and kept trees are closed when the last sweep is an hour old |
+| Sweep the scratch directory and the [stored models](../bin/README.md#state-on-disk) of repositories that are gone or unused | At start, and after compiler sessions and kept trees are closed when the last sweep is an hour old |
 | Look for a newer version | At start, and at a session start or prompt when the last look is an hour old |
 
 Still measured in time, each because it bounds a wait or a rate that no event ends:

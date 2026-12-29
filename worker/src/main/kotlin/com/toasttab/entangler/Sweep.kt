@@ -22,8 +22,10 @@ import java.time.Instant
 import java.time.InstantSource
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.readText
 
 @OptIn(ExperimentalPathApi::class)
 internal fun sweep(scratch: Path, owned: Set<String>, age: Duration, clock: InstantSource): List<Path> {
@@ -33,6 +35,23 @@ internal fun sweep(scratch: Path, owned: Set<String>, age: Duration, clock: Inst
             .getOrDefault(emptyList())
             .filter { it.name !in owned && newest(it)?.isBefore(before) == true }
     return stale.filter { entry -> runCatching { entry.deleteRecursively() }.isSuccess }
+}
+
+internal const val CHECKOUT = ".checkout"
+
+@OptIn(ExperimentalPathApi::class)
+internal fun sweepModels(models: Path, age: Duration, clock: InstantSource): List<Path> {
+    val before = clock.instant() - age
+    val unused =
+        runCatching { models.listDirectoryEntries() }
+            .getOrDefault(emptyList())
+            .filter { gone(it) || newest(it)?.isBefore(before) == true }
+    return unused.filter { entry -> runCatching { entry.deleteRecursively() }.isSuccess }
+}
+
+private fun gone(entry: Path): Boolean {
+    val named = runCatching { entry.resolve(CHECKOUT).readText().trim() }.getOrNull()
+    return !named.isNullOrEmpty() && !Path.of(named).exists()
 }
 
 private fun newest(entry: Path): Instant? =

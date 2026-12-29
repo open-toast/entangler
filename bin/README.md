@@ -113,7 +113,7 @@ In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is se
 
 ## State on disk
 
-Default directories are scoped by port. Directory overrides use the supplied path unchanged.
+Default directories are scoped by port. Directory overrides use the supplied path unchanged. A worker cleans only its own port's directories. Those of a port no worker runs on any more stay until they are removed by hand: they are the `<port>` directories beside the ones in use.
 
 | What | macOS | Linux and others |
 |---|---|---|
@@ -131,7 +131,7 @@ The runtime directory is created for the person alone. A Unix socket's path is l
 | Logs | `worker.log` | Starts, errors and syncs |
 | Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. When a worker is started and it is over 8 MB, it is moved aside in place of the one before it |
 | Logs | `sync.log` | Appended Gradle output from syncs |
-| Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses) |
+| Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses), in a directory for each repository. A worker writes the path of the repository's main checkout to `.checkout` there when it reads the models, at most once a day. A directory whose checkout is gone, or that nothing has written to for 14 days, is deleted when `tmp/` is swept |
 | Cache | `lint/` | Lint's own cache |
 | Cache | `update.json` | The last answer about a newer version |
 | Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and when the worker closes idle compiler sessions, at most once an hour |
