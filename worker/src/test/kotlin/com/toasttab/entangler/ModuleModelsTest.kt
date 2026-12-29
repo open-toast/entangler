@@ -208,6 +208,20 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `a plain JVM library in the lint model is non-Android and has no manifest`() {
+        val plain = Checkout()
+        plain.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>""",
+            type = "JAVA_LIBRARY",
+        )
+
+        assertThat(plain.find().android).isFalse()
+        assertThat(plain.find().manifest).isNull()
+    }
+
+    @Test
     fun `puts synced libraries first on the classpath for a build script newer than the model`() {
         val checkout = Checkout(""""libraries": {"main": ["project::plain", "project::extra", "ADDED", "/gone/missing.jar"], "test": []}, """)
 
