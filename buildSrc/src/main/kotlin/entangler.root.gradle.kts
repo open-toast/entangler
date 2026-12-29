@@ -26,4 +26,4 @@ licenseHeaders(
         "regression/todo/config/*.yml"
     )
 )
-buildCoverage(tests = "0.88", all = "0.95")
+buildCoverage(tests = "0.93", all = "0.97")
