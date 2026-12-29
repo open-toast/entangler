@@ -16,6 +16,9 @@
 package com.toasttab.entangler.analyzer.lint.tool
 
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
+import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import java.io.File
 import java.net.URLClassLoader
@@ -26,9 +29,11 @@ import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
+import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
+import kotlin.io.path.writeText
 
 private val SHARED = listOf(ToolHalf::class.java.packageName, LintSettings::class.java.packageName)
 
@@ -74,3 +79,51 @@ internal fun <T> withLint(block: (ToolHalf<LintSettings>) -> T): T {
         }
     }
 }
+
+internal fun ToolHalf<LintSettings>.lintMain(
+    root: Path,
+    checks: Path,
+    file: Path,
+    content: String,
+    arguments: List<String> = emptyList(),
+    backported: List<Path> = emptyList(),
+    others: List<Path> = emptyList(),
+): ToolReply {
+    val report = root.resolve("report.xml")
+    val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
+    val descriptor =
+        """
+        <project incomplete="true">
+        <root dir="$root"/>
+        <module name="app" android="false" library="false" compute_source_roots="false" desugar="full">
+        $sources
+        <lint-checks jar="$checks"/>
+        </module>
+        </project>
+        """.trimIndent()
+    val project = root.resolve("project.xml").also { it.writeText(descriptor) }
+    file.parent.createDirectories()
+    file.writeText(content)
+    val cache = root.resolve("cache").createDirectories()
+    val own = listOf("--project", "$project", "--xml", "$report", "--quiet", "--offline", "--fullpath", "--cache-dir", "$cache")
+    val settings =
+        LintSettings(
+            args = own + arguments,
+            report = report.toString(),
+            empty = root.resolve("empty").createDirectories().toString(),
+            beside = emptyList(),
+            checkTestSources = true,
+            everyResource = false,
+            manifestUnsure = null,
+            sourceSet = "MAIN",
+            resources = emptyList(),
+            resourcesStamp = "",
+            partial = null,
+            backported = backported.map { it.toString() },
+            folders = LintFolders(emptyList(), emptyList(), emptyList()),
+        )
+    return analyze(ToolRequest(file.toString(), content, root.toString(), "app", 2, settings))
+}
+
+internal fun told(reply: ToolReply, rule: String): List<String> =
+    reply.findings.filter { it.rule == rule }.map { "${it.line} ${it.message}" }

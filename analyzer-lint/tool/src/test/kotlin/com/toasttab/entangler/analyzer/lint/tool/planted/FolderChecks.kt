@@ -31,7 +31,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import org.jetbrains.uast.UClass
 import org.jetbrains.uast.UElement
 
-class InUnitTestFolder :
+class InTestFolder :
     Detector(),
     SourceCodeScanner {
     override fun getApplicableUastTypes(): List<Class<out UElement>> =
@@ -45,8 +45,15 @@ class InUnitTestFolder :
     ) : UElementHandler() {
         override fun visitClass(node: UClass) {
             val file = node.sourcePsi?.containingFile?.virtualFile?.let(VfsUtilCore::virtualToIoFile) ?: return
-            if (file.parentFile in context.project.unitTestSourceFolders) {
-                context.report(IN_UNIT_TEST_FOLDER, node, context.getNameLocation(node), "in a unit-test folder")
+            val project = context.project
+            val folders =
+                listOf(
+                    IN_UNIT_TEST_FOLDER to project.unitTestSourceFolders,
+                    IN_INSTRUMENTED_TEST_FOLDER to project.instrumentationTestSourceFolders,
+                    IN_TEST_FIXTURES_FOLDER to project.testFixturesSourceFolders,
+                )
+            folders.filter { (_, named) -> file.parentFile in named }.forEach { (issue, _) ->
+                context.report(issue, node, context.getNameLocation(node), "in a folder the project names")
             }
         }
     }
@@ -55,16 +62,20 @@ class InUnitTestFolder :
 class FolderChecks : IssueRegistry() {
     override val api = CURRENT_API
     override val vendor = Vendor("entangler")
-    override val issues = listOf(IN_UNIT_TEST_FOLDER)
+    override val issues = listOf(IN_UNIT_TEST_FOLDER, IN_INSTRUMENTED_TEST_FOLDER, IN_TEST_FIXTURES_FOLDER)
 }
 
-private val IN_UNIT_TEST_FOLDER =
+private val IN_UNIT_TEST_FOLDER = planted("InUnitTestFolder")
+private val IN_INSTRUMENTED_TEST_FOLDER = planted("InInstrumentedTestFolder")
+private val IN_TEST_FIXTURES_FOLDER = planted("InTestFixturesFolder")
+
+private fun planted(id: String): Issue =
     Issue.create(
-        "InUnitTestFolder",
-        "In a unit-test folder",
-        "Planted to tell whether the project names its unit-test source folders.",
+        id,
+        id,
+        "Planted to tell whether the project names its test and test-fixture source folders.",
         Category.CORRECTNESS,
         5,
         Severity.ERROR,
-        Implementation(InUnitTestFolder::class.java, Scope.JAVA_FILE_SCOPE),
+        Implementation(InTestFolder::class.java, Scope.JAVA_FILE_SCOPE),
     )
