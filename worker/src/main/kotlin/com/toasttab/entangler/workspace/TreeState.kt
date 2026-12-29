@@ -205,7 +205,8 @@ internal fun readCommitted(root: Path, revision: String, paths: List<String>): M
     val contents = run(root, listOf("cat-file", "--batch"), emptyMap(), requests)?.let { committed(it, paths) } ?: return null
     val unread = paths - contents.keys
     val listed = if (unread.isEmpty()) null else git(root, listOf("--literal-pathspecs", "ls-tree", "-z", revision, "--") + unread)
-    return contents.takeIf { listed.orEmpty().split(NUL).none { " blob " in it.substringBefore('\t') && it.substringAfter('\t') in unread } }
+    val blobs = listed.orEmpty().split(NUL).filter { " blob " in it.substringBefore('\t') }.map { it.substringAfter('\t') }
+    return contents.takeIf { blobs.none(unread::contains) }
 }
 
 private fun committed(output: ByteArray, paths: List<String>): Map<String, String> {

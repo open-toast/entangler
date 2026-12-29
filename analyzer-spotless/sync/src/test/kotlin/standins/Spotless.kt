@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("InvalidPackageDeclaration", "UnusedPrivateProperty", "AbstractClassCanBeConcreteClass", "SerialVersionUIDInSerializableClass")
+
 package com.toasttab.entangler.analyzer.spotless.sync
 
 import org.gradle.api.DefaultTask

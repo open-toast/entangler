@@ -184,8 +184,8 @@ class WiringTest {
         val jar = "/gradle/cache/a-library-with-a-long-name-1.0.0.jar"
         val odd = listOf(jar, "~odd", "~~odder", "~7")
         val projects =
-            (1..50).map {
-                parseObject("""{"path": ":p$it", "classes": [${odd.joinToString { "\"$it\"" }}], "offers": [["$jar"]]}""")!!
+            (1..50).map { number ->
+                parseObject("""{"path": ":p$number", "classes": [${odd.joinToString { "\"$it\"" }}], "offers": [["$jar"]]}""")!!
             }
         val stored = StoredModel(3, emptyList(), emptyMap(), projects)
         val plain = projects.sumOf { it.toString().length }

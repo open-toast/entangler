@@ -51,12 +51,14 @@ class Places<P : Place>(
 
     /** Returns the place for [key], calling [create] if it doesn't exist. Call [leave] when finished with it. */
     fun enter(key: String, create: () -> P): P =
-        places.compute(key) { _, place ->
-            (place ?: create()).also {
-                it.users.incrementAndGet()
-                it.usedAt = clock.instant()
+        checkNotNull(
+            places.compute(key) { _, place ->
+                (place ?: create()).also {
+                    it.users.incrementAndGet()
+                    it.usedAt = clock.instant()
+                }
             }
-        }!!
+        )
 
     /** Ends one use of [place]. If the cache exceeds [limit], disposes of idle places in order of least recent use. */
     fun leave(place: P, limit: Int) {

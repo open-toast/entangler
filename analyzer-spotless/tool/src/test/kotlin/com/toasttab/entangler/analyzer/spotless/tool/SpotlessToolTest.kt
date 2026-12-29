@@ -54,8 +54,8 @@ private class Flagging : FormatterStep {
         return null
     }
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Throwing : FormatterStep {
@@ -65,8 +65,8 @@ private class Throwing : FormatterStep {
     override fun format(rawUnix: String, file: File): String =
         error("not source yet")
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Unreporting : FormatterStep {
@@ -79,8 +79,8 @@ private class Unreporting : FormatterStep {
     override fun lint(content: String, file: File): List<Lint> =
         error("cannot check")
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Heading(
@@ -92,8 +92,8 @@ private class Heading(
     override fun format(rawUnix: String, file: File): String =
         read.readText() + rawUnix
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Reading : FormatterStep {
@@ -103,8 +103,8 @@ private class Reading : FormatterStep {
     override fun format(rawUnix: String, file: File): String =
         file.readText()
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Naming : FormatterStep {
@@ -114,8 +114,8 @@ private class Naming : FormatterStep {
     override fun format(rawUnix: String, file: File): String =
         "${file.path}\n$rawUnix"
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Remembering(
@@ -129,8 +129,8 @@ private class Remembering(
     override fun format(rawUnix: String, file: File): String =
         (held ?: read.readText().also { held = it }) + rawUnix
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private val closed = ConcurrentHashMap.newKeySet<String>()
@@ -163,8 +163,8 @@ private class Outdated : FormatterStep {
     override fun lint(content: String, file: File): List<Lint> =
         throw NoSuchMethodError("FormatterStep.lint")
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private class Exhausting : FormatterStep {
@@ -174,8 +174,8 @@ private class Exhausting : FormatterStep {
     override fun format(rawUnix: String, file: File): String =
         throw OutOfMemoryError("no memory left")
 
-    override fun close() {
-    }
+    override fun close() =
+        Unit
 }
 
 private const val FILE = "/checkout/src/A.kt"

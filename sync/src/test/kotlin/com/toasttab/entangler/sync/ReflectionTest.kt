@@ -19,10 +19,12 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
+@Suppress("UnusedPrivateProperty")
 private open class Base {
     private val hidden = "from the base"
 }
 
+@Suppress("UnusedPrivateProperty", "RedundantVisibilityModifier", "FunctionOnlyReturningConstant")
 private class Held : Base() {
     private val own = "from the class"
     internal val mangled = "internal"

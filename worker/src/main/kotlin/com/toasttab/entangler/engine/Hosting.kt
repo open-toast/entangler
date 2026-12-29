@@ -75,13 +75,15 @@ internal class Loaders<S : Any>(
 
     private fun borrow(name: String, classpath: List<Path>): Hosted<S> {
         val request = requests.incrementAndGet()
-        return loaders.compute(name) { _, kept ->
-            (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), parent)))
-                .also {
-                    it.users.incrementAndGet()
-                    it.usedAt = request
-                }
-        }!!
+        return checkNotNull(
+            loaders.compute(name) { _, kept ->
+                (kept ?: Hosted(URLClassLoader(classpath.map { it.toUri().toURL() }.toTypedArray(), parent)))
+                    .also {
+                        it.users.incrementAndGet()
+                        it.usedAt = request
+                    }
+            }
+        )
     }
 
     private fun release(hosted: Hosted<S>) {

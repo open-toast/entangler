@@ -175,10 +175,10 @@ internal class StoredModel(
                 val written = STORED.decodeFromString<JsonObject>(text)
                 val repeated = (written[STRINGS] as? JsonArray).orEmpty().map { JsonPrimitive(it.jsonPrimitive.content) }
                 val plain =
-                    JsonObject(written - STRINGS).replaced { text ->
+                    JsonObject(written - STRINGS).replaced { string ->
                         when {
-                            text.startsWith(REFERENCE + REFERENCE) -> JsonPrimitive(text.drop(REFERENCE.length))
-                            text.startsWith(REFERENCE) -> repeated[text.drop(REFERENCE.length).toInt()]
+                            string.startsWith(REFERENCE + REFERENCE) -> JsonPrimitive(string.drop(REFERENCE.length))
+                            string.startsWith(REFERENCE) -> repeated[string.drop(REFERENCE.length).toInt()]
                             else -> null
                         }
                     }

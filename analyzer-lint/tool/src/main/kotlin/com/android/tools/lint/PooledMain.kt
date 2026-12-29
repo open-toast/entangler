@@ -140,20 +140,20 @@ class PooledMain(
         try {
             val state = ArgumentState()
             val flags = FLAGS.get(this) as LintCliFlags
-            val client = PooledClient(flags, state, CLIENT_ID.call(null, args) as String)
-            var exit = PARSE_ARGUMENTS.call(this, args, client, state) as Int
+            val client = PooledClient(flags, state, checkNotNull(CLIENT_ID.call(null, args)) as String)
+            var exit = checkNotNull(PARSE_ARGUMENTS.call(this, args, client, state)) as Int
             flags.isCheckTestSources = checkTestSources
             if (exit != LintCliFlags.ERRNO_INTERNAL_CONTINUE) {
                 return exit
             }
             INITIALIZE_PATH_VARIABLES.call(this, state, client)
             INITIALIZE_CONFIGURATIONS.call(this, client, state)
-            exit = INITIALIZE_REPORTERS.call(this, client, state) as Int
+            exit = checkNotNull(INITIALIZE_REPORTERS.call(this, client, state)) as Int
             if (exit != LintCliFlags.ERRNO_INTERNAL_CONTINUE) {
                 return exit
             }
-            val request = CREATE_LINT_REQUEST.call(null, client, state) as LintRequest
-            return RUN.call(this, client, request, state) as Int
+            val request = checkNotNull(CREATE_LINT_REQUEST.call(null, client, state)) as LintRequest
+            return checkNotNull(RUN.call(this, client, request, state)) as Int
         } catch (failure: Throwable) {
             seat.dispose()
             throw failure
@@ -336,7 +336,7 @@ class PooledMain(
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
                 val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside)
                 pin = analyze(source) { this }
-                classes = InMemoryClasses.of(ideaProject).also { it.files = (source.explicitModule as KaDanglingFileModule).files }
+                classes = InMemoryClasses.of(ideaProject).also { it.files = (checkNotNull(source.explicitModule) as KaDanglingFileModule).files }
                 return source
             }
         }

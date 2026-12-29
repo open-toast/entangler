@@ -20,7 +20,6 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import com.toasttab.entangler.client.fixed
-import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.refusal
 import java.time.Duration
 import kotlin.io.path.createDirectories
@@ -84,7 +83,7 @@ internal class Steps(
         machine.pause(SETTLING)
         val sampling =
             machine.every(SAMPLED) { note(project.variable.resolve("load.log"), "${machine.now().epochSecond} ${machine.load().fixed(2)}") }
-        sampling.use {
+        sampling.use { _ ->
             for (step in steps(project).filter { it.number in first..last }) {
                 val note = { edge: String ->
                     val at = machine.now().epochSecond

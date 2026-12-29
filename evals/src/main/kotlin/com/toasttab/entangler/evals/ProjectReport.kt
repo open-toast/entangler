@@ -22,7 +22,6 @@ import com.toasttab.entangler.client.refusal
 import com.toasttab.entangler.client.table
 import java.nio.file.Path
 import kotlin.io.path.exists
-import kotlin.io.path.readLines
 
 internal class ProjectReport(
     machine: Machine
@@ -68,7 +67,7 @@ internal fun projectReport(rows: List<ResultRow>, grades: List<Grade>, variable:
                     pair.joinToString(" / ") { clean(it) },
                     pair.joinToString(" / ") { group -> group.count { it.baselined }.toString() },
                 )
-            row.takeIf { pair.any { it.isNotEmpty() } }
+            row.takeIf { pair.any { cell -> cell.isNotEmpty() } }
         }
     val names = listOf("shape") + sessions.flatMap { it.checks.keys }.toSortedSet()
     val failed =

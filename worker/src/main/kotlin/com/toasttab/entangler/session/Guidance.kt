@@ -123,7 +123,8 @@ internal class Guidance(
                     fold(session, concerned, monotonic())
                     val edited = after(session, event)
                     if (heard) {
-                        fresh += gather(session, actor, monotonic() + (if (edited) settings.editWait else Duration.ZERO), record, near)
+                        val wait = if (edited) settings.editWait else Duration.ZERO
+                        fresh += gather(session, actor, monotonic() + wait, record, near)
                     }
                     if (edited && record.analyzed) {
                         stats.record(

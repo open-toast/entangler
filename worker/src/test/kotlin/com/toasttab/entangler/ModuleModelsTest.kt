@@ -1022,7 +1022,7 @@ class ModuleModelsTest {
     @Test
     fun `a tool failure after a jar rebuild triggers a recheck regardless of when the classpath was read`() {
         val notes =
-            listOf<(MutableList<Runnable>) -> Executor>({ Executor { it.run() } }, { queued -> Executor { queued.add(it) } }).map { refresher ->
+            listOf<(MutableList<Runnable>) -> Executor>({ _ -> Executor(Runnable::run) }, { queued -> Executor(queued::add) }).map { refresher ->
                 val built = Checkout()
                 val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), InstantSource.system(), { emptyList() }) { built.wiring }
                 val cli = Files.createTempFile("detekt-cli", ".jar")

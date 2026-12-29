@@ -264,7 +264,7 @@ private class Permitted(
     }
 
     private fun launch(words: List<String>): String {
-        asked += "check with ${manifest.readText().lines().size - 1} manifest lines"
+        asked += "${words.first()} with ${manifest.readText().lines().size - 1} manifest lines"
         val (outcome, findings) = said.removeFirst()
         return "${Scratch.MANIFEST_RELATIVE}\n  lint $outcome 1.0 ms \n" +
             findings.joinToString("") { "    ${it.line}:${it.column} ${it.rule}: Text.\n" }

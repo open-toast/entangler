@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("InvalidPackageDeclaration")
+
 package com.android
 
 object Version {

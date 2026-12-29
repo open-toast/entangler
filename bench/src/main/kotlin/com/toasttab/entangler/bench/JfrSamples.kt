@@ -24,15 +24,15 @@ internal data class JfrEvent(
 internal fun events(lines: Sequence<String>, kinds: Collection<String>): Sequence<JfrEvent> =
     sequence {
         var kind: String? = null
-        var fields = mutableMapOf<String, String>()
-        var frames = mutableListOf<String>()
+        var fields = emptyMap<String, String>()
+        var frames = emptyList<String>()
         for (line in lines) {
             val name = line.substringBefore(" ")
             val current = kind
             if (name in kinds) {
                 kind = name
-                fields = mutableMapOf()
-                frames = mutableListOf()
+                fields = emptyMap()
+                frames = emptyList()
             } else if (current != null && line.startsWith("}")) {
                 yield(JfrEvent(current, fields, frames))
                 kind = null
@@ -40,9 +40,9 @@ internal fun events(lines: Sequence<String>, kinds: Collection<String>): Sequenc
                 val frame = FRAME.matchAt(line, 0)
                 val field = FIELD.matchAt(line, 0)
                 if (frame != null) {
-                    frames += frame.groupValues[1]
+                    frames = frames + frame.groupValues[1]
                 } else if (field != null) {
-                    fields[field.groupValues[1]] = field.groupValues[2]
+                    fields = fields + (field.groupValues[1] to field.groupValues[2])
                 }
             }
         }

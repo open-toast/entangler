@@ -66,7 +66,11 @@ class StatisticsTest {
     fun `returns the block's result and elapsed time from the clock`() {
         val time = FakeTime()
 
-        val (millis, result) = time.timed { time.pass(Duration.ofNanos(5_250_000)).let { "done" } }
+        val (millis, result) =
+            time.timed {
+                time.pass(Duration.ofNanos(5_250_000))
+                "done"
+            }
 
         assertThat(result).isEqualTo("done")
         assertThat(millis).isEqualTo(5.25)

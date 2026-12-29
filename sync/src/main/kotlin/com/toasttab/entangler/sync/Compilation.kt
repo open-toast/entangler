@@ -130,7 +130,8 @@ private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>,
                                 view.componentFilter { it is ModuleComponentIdentifier }
                                 view.attributes { it.attribute(ARTIFACT_TYPE, type) }
                             }
-                            .files.files
+                            .files
+                            .files
 
                     val projects =
                         configuration.incoming.resolutionResult.allComponents
@@ -239,7 +240,8 @@ private fun only(configuration: Configuration, components: Set<String>): List<St
                 view.componentFilter { it is ModuleComponentIdentifier && "$LIBRARY${it.group}:${it.module}" in components }
                 view.attributes { it.attribute(ARTIFACT_TYPE, ANDROID_CLASSES) }
             }
-            .files.files
+            .files
+            .files
     return components.sorted() + jars.map { it.path }
 }
 

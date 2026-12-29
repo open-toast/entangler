@@ -135,7 +135,7 @@ private inline fun <reified T> decoded(file: Path): T =
     try {
         PROJECT.decodeFromString<T>(file.readText())
     } catch (wrong: SerializationException) {
-        throw refusal("$file: ${wrong.message}")
+        throw refusal("$file: ${wrong.message}").apply { initCause(wrong) }
     }
 
 private fun module(form: String, module: String): String =

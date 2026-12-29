@@ -19,6 +19,7 @@ import com.toasttab.entangler.MICROS_PER_MILLI
 import com.toasttab.entangler.log.LoggedEvent
 import java.nio.file.Path
 import java.time.Instant
+import java.util.Locale
 import kotlin.io.path.exists
 import kotlin.io.path.useLines
 
@@ -40,6 +41,7 @@ internal object Report {
                 val millis = group.map { it.micros / MICROS_PER_MILLI }.sorted()
                 append(
                     "  %-28s n=%-5d p50=%-8.1f p90=%-8.1f max=%.1f\n".format(
+                        Locale.ROOT,
                         name,
                         group.size,
                         percentile(millis, 0.5),
@@ -54,6 +56,7 @@ internal object Report {
                 val outcomes = group.groupingBy { it.outcome }.eachCount().toSortedMap()
                 append(
                     "  %-11s n=%-5d cached=%-5d p50=%-7.1f p90=%-7.1f %s\n".format(
+                        Locale.ROOT,
                         name,
                         group.size,
                         group.size - fresh.size,
@@ -73,7 +76,7 @@ internal object Report {
                 .forEach { (what, group) ->
                     val (event, analysis) = group.last()
                     val time = Instant.ofEpochMilli(event.at).toString().take(16)
-                    append("  %4d %s, last %s in %s\n".format(group.size, what, time, analysis.file))
+                    append("  %4d %s, last %s in %s\n".format(Locale.ROOT, group.size, what, time, analysis.file))
                 }
             append("\nfindings told to the agent: ${told.size}, withheld as unreliable: ${events.sumOf { it.withheld }}\n")
             told
@@ -82,7 +85,7 @@ internal object Report {
                 .entries
                 .sortedByDescending { it.value }
                 .take(20)
-                .forEach { append("  %4d %s\n".format(it.value, it.key)) }
+                .forEach { append("  %4d %s\n".format(Locale.ROOT, it.value, it.key)) }
             append(
                 "\nGradle asked for tasks the analyzers repeat: ${asking.size} times, in ${asking.map { it.session }.distinct().size} " +
                     "of $sessions sessions\n"
@@ -94,7 +97,7 @@ internal object Report {
                 .entries
                 .sortedByDescending { it.value }
                 .take(20)
-                .forEach { append("  %4d %s\n".format(it.value, it.key)) }
+                .forEach { append("  %4d %s\n".format(Locale.ROOT, it.value, it.key)) }
             append("\nturn ends ${stops.size}, blocked ${stops.count { it.blocked }}, ")
             append(
                 "findings fixed before the turn ended ${stops.sumOf { it.resolved ?: 0 }}, still present ${stops.sumOf { it.unresolved ?: 0 }}\n"

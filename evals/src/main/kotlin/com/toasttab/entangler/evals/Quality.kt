@@ -102,13 +102,11 @@ internal fun applied(machine: Machine, checkout: Path, change: Change, judged: (
     val git = listOf("git", "-C", checkout.toString(), "apply")
     val apply = git + listOf("--whitespace=nowarn", change.diff.toString())
     machine.run(apply, null).orFail(apply)
-    try {
-        return judged()
-    } finally {
-        if (machine.run(git + listOf("-R", "--whitespace=nowarn", change.diff.toString()), null).status != 0) {
-            throw refusal("stopped: could not take the change of ${change.run} out of $checkout again")
-        }
+    val grade = runCatching(judged)
+    if (machine.run(git + listOf("-R", "--whitespace=nowarn", change.diff.toString()), null).status != 0) {
+        throw refusal("stopped: could not take the change of ${change.run} out of $checkout again")
     }
+    return grade.getOrThrow()
 }
 
 internal fun judge(machine: Machine, judging: Judging, grades: Path, changes: List<Change>, seats: List<Path>, print: (String) -> Unit) {

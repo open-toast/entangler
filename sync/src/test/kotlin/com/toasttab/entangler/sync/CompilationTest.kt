@@ -22,6 +22,7 @@ import com.google.common.truth.Truth.assertThat
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.Usage
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class CompilationTest {
     private val checkout = Checkout()
@@ -85,7 +86,7 @@ class CompilationTest {
         project.dependencies.add("compileClasspath", beside)
         val model = checkout.file("build/intermediates/lint_model/Release/module.xml")
         val script = checkout.file("build.gradle")
-        val jar = java.io.File(repository, "added-1.jar").path
+        val jar = File(repository, "added-1.jar").path
 
         script.setLastModified(model.lastModified() + 2_000)
         val after = checkout.reported().at("compile")["libraries"]

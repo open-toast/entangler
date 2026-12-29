@@ -21,7 +21,6 @@ import com.toasttab.entangler.sync.all
 import com.toasttab.entangler.sync.at
 import com.toasttab.entangler.sync.field
 import com.toasttab.entangler.sync.parsed
-import com.toasttab.entangler.sync.read
 import com.toasttab.entangler.sync.sha256
 import org.gradle.api.Task
 import org.junit.jupiter.api.Test

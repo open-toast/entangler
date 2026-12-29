@@ -29,6 +29,7 @@ import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
@@ -58,7 +59,7 @@ internal class Check(
             for ((analyzer, future) in analyses) {
                 val analysis = future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
                 val verdict = analysis.verdict
-                val source = if (analysis.cached) "cached" else "%.1f ms".format(analysis.took.toMicros() / MICROS_PER_MILLI)
+                val source = if (analysis.cached) "cached" else "%.1f ms".format(Locale.ROOT, analysis.took.toMicros() / MICROS_PER_MILLI)
                 append("  %-10s %-9s %-9s %s\n".format(analyzer, verdict.outcome, source, verdict.note.orEmpty()))
                 verdict.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }

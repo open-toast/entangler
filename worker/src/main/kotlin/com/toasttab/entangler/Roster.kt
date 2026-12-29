@@ -26,6 +26,7 @@ internal class Roster(
     val analyzers: List<Analyzer> by lazy { load().sortedByDescending { it.cost } }
     private val byId by lazy { analyzers.associateBy { it.id } }
     private val under by lazy { analyzers.associate { it.id to under(it) } }
+    private val sources by lazy { establishing(setOf(Ground.SOURCE), null) }
 
     fun of(id: String): Analyzer? =
         byId[id]
@@ -47,8 +48,6 @@ internal class Roster(
         }
         return all
     }
-
-    private val sources by lazy { establishing(setOf(Ground.SOURCE), null) }
 
     private fun under(analyzer: Analyzer): List<Pair<Ground, String>> =
         establishing(analyzer.restsOn, analyzer.id)

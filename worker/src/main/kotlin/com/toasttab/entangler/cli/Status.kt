@@ -114,7 +114,10 @@ internal class Status(
         }
 
     private fun buildJava(root: Path): Int? =
-        root.resolve("gradle/gradle-daemon-jvm.properties").takeIf { it.exists() }?.let { file ->
-            file.readText().lineSequence().firstNotNullOfOrNull { line -> line.substringAfter("toolchainVersion=", "").trim().toIntOrNull() }
-        }
+        root
+            .resolve("gradle/gradle-daemon-jvm.properties")
+            .takeIf { it.exists() }
+            ?.readText()
+            ?.lineSequence()
+            ?.firstNotNullOfOrNull { line -> line.substringAfter("toolchainVersion=", "").trim().toIntOrNull() }
 }

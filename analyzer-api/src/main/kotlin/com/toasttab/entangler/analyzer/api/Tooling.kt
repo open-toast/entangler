@@ -46,11 +46,11 @@ class Unread(
         /** An empty set of unread inputs. The analyzer reads every file the tasks read. */
         val NOTHING = Unread()
 
+        private val EVERYTHING = Patterns(emptyList(), emptyList())
+
         /** Returns a tree for each distinct path in [paths], with no file filters. */
         fun files(paths: Collection<String>): List<Tree> =
             paths.distinct().map { Tree(it, EVERYTHING) }
-
-        private val EVERYTHING = Patterns(emptyList(), emptyList())
     }
 }
 

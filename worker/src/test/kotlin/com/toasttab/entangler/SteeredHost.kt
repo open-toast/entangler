@@ -113,7 +113,7 @@ internal class SteeredBuild(
 internal class SteeredHost(
     private val real: Host,
     override val build: SteeredBuild,
-    private val pool: ScriptedTools<*>
+    pool: ScriptedTools<*>
 ) : Host by real {
     val released = mutableListOf<String>()
 

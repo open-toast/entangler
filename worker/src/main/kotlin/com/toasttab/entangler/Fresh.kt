@@ -54,7 +54,7 @@ internal class Kept<K : Any, V : Any>(
     now: () -> Duration,
     expiry: Scheduler,
     private val read: (K, V?) -> V,
-    private val dropped: (K) -> Unit
+    dropped: (K) -> Unit
 ) {
     private class Answer<V>(
         val value: V,
@@ -84,7 +84,7 @@ internal class Kept<K : Any, V : Any>(
         if (!known.stale) {
             return known.value
         }
-        return answers.asMap().compute(key) { _, last -> if (last != null && !last.stale) last else again(key, last) }!!.value
+        return checkNotNull(answers.asMap().compute(key) { _, last -> if (last != null && !last.stale) last else again(key, last) }).value
     }
 
     fun changed(key: K) {

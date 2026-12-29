@@ -249,7 +249,7 @@ class SpotlessAnalyzerTest {
         val there = Files.createTempFile("spotless-lib", ".jar").toString()
         val steps = """"steps": [{"name": "endWithNewline", "state": "held"}]"""
         val endings =
-            listOf("MAC_CLASSIC" to "\r", "WINDOWS" to "\r\n", "UNIX" to "\n").map { (named, ending) ->
+            listOf("MAC_CLASSIC" to "\r", "WINDOWS" to "\r\n", "UNIX" to "\n").map { (named, _) ->
                 val engine = synced(there, format(steps).replace("UNIX", named), NO_FILES)
                 val tools = ScriptedTools<SpotlessSettings>(kept = 0)
                 tools.reply = { request ->

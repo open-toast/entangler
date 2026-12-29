@@ -206,7 +206,7 @@ internal class BufAnalyzer(
         relPath.split('/').contains(BUILD)
 
     private fun files(directory: Path, tracked: Boolean): List<Path> =
-        listings.get(directory to tracked) {
+        listings.get(directory to tracked) { _ ->
             if (tracked) {
                 val wanted = listOf("*.$PROTO") + BUF_SETTINGS.flatMap { listOf(it, "*/$it") }
                 host.processes

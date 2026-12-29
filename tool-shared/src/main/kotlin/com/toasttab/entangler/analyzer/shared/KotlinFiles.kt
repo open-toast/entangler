@@ -36,7 +36,7 @@ internal fun kotlinFile(module: KaSourceModule, path: Path, content: String, bes
     val sources =
         (listOf(path to content) + beside.toList()).map { (where, text) ->
             val file = PathedFile(where, StringUtilRt.convertLineSeparators(text.removePrefix("\uFEFF")))
-            factory.trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false) as KtFile
+            checkNotNull(factory.trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false)) as KtFile
         }
     val together = KaDanglingFileModuleImpl(sources, module, KaDanglingFileResolutionMode.PREFER_SELF)
     sources.forEach { it.explicitModule = together }

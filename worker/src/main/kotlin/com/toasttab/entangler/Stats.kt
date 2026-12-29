@@ -27,6 +27,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.useLines
 
@@ -82,8 +83,8 @@ internal class Stats(
                 val cells =
                     when {
                         histogram.maxValue <= 1 -> shown.map { "" }
-                        MICROS in name -> shown.map { "%.1f".format(it / MICROS_PER_MILLI) }
-                        else -> shown.map { "%.0f".format(it) }
+                        MICROS in name -> shown.map { "%.1f".format(Locale.ROOT, it / MICROS_PER_MILLI) }
+                        else -> shown.map { "%.0f".format(Locale.ROOT, it) }
                     }
                 append("| ${name.replace(MICROS, MILLIS).replace("|", ", ")} | ${histogram.totalCount} | ${cells.joinToString(" | ")} |\n")
             }

@@ -259,7 +259,6 @@ internal fun hookTable(title: String, harness: String, runs: List<Played>, spent
     ) + ""
 }
 
-private const val HOOK_EVENT_NAME = "hook_event_name"
 private const val ANALYZER_TASKS = "./gradlew spotlessCheck detekt"
 private const val LOOK = "git status --short"
 private const val SESSION_SHOWN = 8

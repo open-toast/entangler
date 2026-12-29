@@ -250,14 +250,16 @@ internal class DetektAnalyzer(
             try {
                 others.map { other -> other to ask(other.inputs, errorsOnly = true) }
             } catch (failure: Exception) {
-                if (others.any { !host.steady(inputs.target, it.inputs.classpath!!, it.name) }) {
+                if (others.any { !host.steady(inputs.target, checkNotNull(it.inputs.classpath), it.name) }) {
                     return REBUILDING
                 }
                 throw failure
             }
         val failing =
             elsewhere
-                .filter { (other, reply) -> reply.errors.isNotEmpty() && host.steady(inputs.target, other.inputs.classpath!!, other.name) }
+                .filter { (other, reply) ->
+                    reply.errors.isNotEmpty() && host.steady(inputs.target, checkNotNull(other.inputs.classpath), other.name)
+                }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
         val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)

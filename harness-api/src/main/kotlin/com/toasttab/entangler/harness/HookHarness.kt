@@ -108,14 +108,14 @@ abstract class HookHarness : Harness {
             is ToolCall.Write -> listOf(call.path)
             is ToolCall.Edit -> listOf(call.path)
             is ToolCall.Change -> call.paths
-            else -> emptyList()
+            is ToolCall.Shell, is ToolCall.Read, ToolCall.Other -> emptyList()
         }
 
     private fun proposed(call: ToolCall, current: String?): String? =
         when (call) {
             is ToolCall.Write -> call.content
             is ToolCall.Edit -> call.replacements.fold(current) { text, replacement -> text?.let(replacement::apply) }
-            else -> null
+            is ToolCall.Change, is ToolCall.Shell, is ToolCall.Read, ToolCall.Other -> null
         }
 
     final override fun reply(event: Event, answer: Answer): String {

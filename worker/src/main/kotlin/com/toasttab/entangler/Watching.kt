@@ -54,8 +54,8 @@ internal object Unwatched : Watching {
             override fun cover(directories: Collection<Path>, trees: Collection<Path>): Boolean =
                 false
 
-            override fun close() {
-            }
+            override fun close() =
+                Unit
         }
 }
 

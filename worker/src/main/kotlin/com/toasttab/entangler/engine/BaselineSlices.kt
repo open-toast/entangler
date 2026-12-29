@@ -27,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.outputStream
@@ -44,7 +45,7 @@ internal class BaselineSlices(
 
     private val indexes = ConcurrentHashMap<Path, Index>()
 
-    @OptIn(kotlin.io.path.ExperimentalPathApi::class)
+    @OptIn(ExperimentalPathApi::class)
     fun clear() {
         scratch.resolve("baseline").deleteRecursively()
     }
@@ -53,10 +54,12 @@ internal class BaselineSlices(
         val stamp = disk.stamp(baseline)
         val read =
             indexes[baseline]?.takeIf { it.stamp == stamp }
-                ?: indexes.compute(baseline) { _, known ->
-                    known?.takeIf { it.stamp == stamp }
-                        ?: Index(stamp, index(Files.readAllBytes(baseline)))
-                }!!
+                ?: checkNotNull(
+                    indexes.compute(baseline) { _, known ->
+                        known?.takeIf { it.stamp == stamp }
+                            ?: Index(stamp, index(Files.readAllBytes(baseline)))
+                    }
+                )
         val name = if (key in read.entries.spans) key else NO_ENTRIES
         return read.slices[name] ?: read.slices.computeIfAbsent(name) { write(baseline, read, name) }
     }

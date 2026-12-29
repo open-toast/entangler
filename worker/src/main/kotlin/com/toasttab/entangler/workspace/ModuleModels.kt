@@ -374,7 +374,7 @@ internal class ModuleModels(
             compiled.mapNotNull { library ->
                 val jars = library.getAttribute("jars")
                 val named = library.getAttribute("name")
-                val project = library.getAttribute("project")
+                val depended = library.getAttribute("project")
                 when {
                     jars.isNotEmpty() -> {
                         val listed = library.files("jars").map(Path::of)
@@ -382,7 +382,7 @@ internal class ModuleModels(
                         Jars(there, keyOf(named), localOf(named), there.size < listed.size)
                     }
 
-                    project.isNotEmpty() -> Dependency(project.trim(':').replace(':', '/'))
+                    depended.isNotEmpty() -> Dependency(depended.trim(':').replace(':', '/'))
 
                     else -> null
                 }
@@ -454,8 +454,10 @@ internal class ModuleModels(
         val stood =
             model.libraries
                 .filterIsInstance<Jars>()
-                .filter { library -> library.gone?.let { it.fixtures || it.module != module } == true }
-                .associateWith { stand(worktree, place.root, it.gone!!, variant) }
+                .mapNotNull { library ->
+                    library.gone?.takeIf { it.fixtures || it.module != module }?.let { library to stand(worktree, place.root, it, variant) }
+                }
+                .toMap()
         val here = classOutputs(worktree, worktree.root, module)
         val ownRoot = if (here.isNotEmpty()) worktree.root else place.root
         val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
@@ -538,7 +540,7 @@ internal class ModuleModels(
             )
         val entries = newer.toMutableSet()
         model.libraries.zip(offered).forEach { (library, offer) ->
-            entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: offer!!.entries
+            entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: checkNotNull(offer).entries
         }
         entries += own
         val listed = if (place.coverage.main.isEmpty()) outputs else emptyList()
@@ -547,7 +549,7 @@ internal class ModuleModels(
             model.libraries
                 .zip(offered)
                 .filter { (library, _) -> (library as? Dependency)?.module == module && mainClasses.any { it.name != RESOURCE_CLASSES } }
-                .flatMap { (_, offer) -> offer!!.entries }
+                .flatMap { (_, offer) -> checkNotNull(offer).entries }
         val unseen = { entry: Path -> if (entry in own) entry.name == RESOURCE_CLASSES && entry !in listed else entry in itself }
         val given = kind == SourceKind.MAIN || (listed + named).any { it.name == RESOURCE_CLASSES }
         val withheld = if (given) emptyList() else entries.filter(unseen)
@@ -816,7 +818,7 @@ internal class ModuleModels(
         val project = wiring(worktree).at(module)
         val main =
             mainCoverage(root, project)
-                ?: return (project?.classes?.ifEmpty { project.offers.firstOrNull().orEmpty() }).orEmpty().map(root::resolve)
+                ?: return project?.classes?.ifEmpty { project.offers.firstOrNull().orEmpty() }.orEmpty().map(root::resolve)
         val base = root.resolve(module)
         return main.outputs.map { base.resolve(it) }
     }

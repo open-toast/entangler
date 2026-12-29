@@ -38,18 +38,21 @@ internal data class Analysis(
 
 internal fun checked(output: String): Map<String, Map<String, Analysis>> {
     val files = mutableMapOf<String, MutableMap<String, Analysis>>()
-    var analyzers = mutableMapOf<String, Analysis>()
+    var file = ""
     var analyzer = ""
     for (line in output.lines()) {
         val words = line.trim().split(WHITESPACE)
         if (line.startsWith("    ")) {
             val finding = finding(words) ?: continue
-            analyzers.computeIfPresent(analyzer) { _, analysis -> analysis.copy(findings = analysis.findings + finding) }
+            files[file]?.computeIfPresent(analyzer) { _, analysis -> analysis.copy(findings = analysis.findings + finding) }
         } else if (line.startsWith("  ")) {
             analyzer = words.first()
-            analyzers[analyzer] = Analysis(line, words.getOrElse(1) { "" }, emptySet())
+            files[file]?.set(analyzer, Analysis(line, words.getOrElse(1) { "" }, emptySet()))
         } else if (line.isNotEmpty()) {
-            analyzers = files.getOrPut(line) { mutableMapOf() }
+            file = line
+            if (line !in files) {
+                files[line] = mutableMapOf()
+            }
         }
     }
     return files

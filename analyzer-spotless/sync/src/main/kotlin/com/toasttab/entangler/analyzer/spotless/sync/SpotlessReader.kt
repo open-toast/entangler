@@ -61,7 +61,7 @@ private fun ProjectReader.spotless(states: MutableMap<String, String>): Entry? {
     val lib = sortedSetOf<String>()
     val formats =
         (spotless.field("formats") as Map<*, *>?).orEmpty().map { (name, format) ->
-            val base = "spotless${(name as String).replaceFirstChar(Char::uppercaseChar)}"
+            val base = "spotless${(checkNotNull(name) as String).replaceFirstChar(Char::uppercaseChar)}"
             val entry = entry("name" to name)
             try {
                 val steps = task(base).read<Any>("stepsInternalRoundtrip").read<List<Any>>("steps")
@@ -71,7 +71,7 @@ private fun ProjectReader.spotless(states: MutableMap<String, String>): Entry? {
             } catch (failure: Exception) {
                 entry["unable"] = unable(failure)
             }
-            entry["ending"] = (format!!.field("lineEndings") ?: spotless.read<Any>("lineEndings")).toString()
+            entry["ending"] = (checkNotNull(format).field("lineEndings") ?: spotless.read<Any>("lineEndings")).toString()
             entry["encoding"] = (format.field("encoding") ?: spotless.read<Any>("encoding")).toString()
             val targets = trees(format.field("target"))
             val excluded = trees(format.field("targetExclude"))
@@ -114,6 +114,7 @@ internal class Freezer(
     private val roots: List<String>
 ) : ObjectOutputStream(out) {
     val local: SortedSet<String> = sortedSetOf()
+
     val fetched: SortedSet<String> = sortedSetOf()
 
     init {

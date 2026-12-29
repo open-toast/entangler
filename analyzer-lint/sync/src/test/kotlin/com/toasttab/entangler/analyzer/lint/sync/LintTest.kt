@@ -25,6 +25,7 @@ import com.toasttab.entangler.sync.LintSettings
 import com.toasttab.entangler.sync.androidLint
 import com.toasttab.entangler.sync.at
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.nio.file.Files
 
 private val FOLLOWED =
@@ -53,7 +54,7 @@ class LintTest {
         val reported = checkout.reported().at("sections").at("lint")
 
         assertThat(reported.getValue("groovy") as List<*>).isNotEmpty()
-        assertThat((reported.getValue("groovy") as List<*>).all { java.io.File(it.toString()).isFile }).isTrue()
+        assertThat((reported.getValue("groovy") as List<*>).all { File(it.toString()).isFile }).isTrue()
         assertThat(reported - "groovy").isEqualTo(
             mapOf(
                 "agp" to "9.5.1",
