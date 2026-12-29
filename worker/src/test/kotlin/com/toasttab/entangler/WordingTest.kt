@@ -104,13 +104,13 @@ class WordingTest {
         assertThat(wording.unbuilt(files, listOf(fixtures, tests), Path.of("/work"))).isEqualTo(
             "entangler: app/A.kt app/B.kt use classes that no worktree of this repository has built: the debug test fixtures of lib, " +
                 "the unit tests of tools. The analyzers that resolve types cannot check them until those are built, and the unresolved " +
-                "references are not errors in your change. These Gradle tasks build them: :lib:compileDebugTestFixturesKotlin, " +
-                ":compileTestKotlin in the build at tools\n"
+                "references may not be errors in your change. These Gradle tasks build them: :lib:compileDebugTestFixturesKotlin, " +
+                ":compileTestKotlin in the build at tools. The files are checked again here once they are built.\n"
         )
         assertThat(wording.unbuilt(files.take(1), listOf(unnamed), null)).isEqualTo(
             "entangler: /work/app/A.kt uses classes that no worktree of this repository has built: the classes of the root project. " +
-                "The analyzers that resolve types cannot check it until those are built, and the unresolved references are not errors " +
-                "in your change. Compile them with Gradle first.\n"
+                "The analyzers that resolve types cannot check it until those are built, and the unresolved references may not be " +
+                "errors in your change. Compile them with Gradle first. The file is checked again here once they are built.\n"
         )
     }
 
@@ -163,7 +163,8 @@ class WordingTest {
         val said = wording.introduced(findings, 0)
 
         assertThat(said).endsWith(
-            "To format: '/opt/my tools/bin/entangle' format '/work/app/Two Words.kt' '/work/app/It'\\''s.kt' /work/app/Plain.kt\n"
+            "A formatter changes more than the line shown. Run this command and do not format by hand.\n" +
+                "To format: '/opt/my tools/bin/entangle' format '/work/app/Two Words.kt' '/work/app/It'\\''s.kt' /work/app/Plain.kt\n"
         )
     }
 

@@ -998,8 +998,9 @@ class GuidanceTest {
         assertThat(told).contains(SOURCE)
         assertThat(told).contains(
             " uses classes that no worktree of this repository has built: the debug test fixtures of lib. The analyzers that " +
-                "resolve types cannot check it until those are built, and the unresolved references are not errors in your " +
-                "change. This Gradle task builds them: :lib:compileDebugTestFixturesKotlin"
+                "resolve types cannot check it until those are built, and the unresolved references may not be errors in your " +
+                "change. This Gradle task builds them: :lib:compileDebugTestFixturesKotlin. The file is checked again here once " +
+                "they are built."
         )
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
         assertThat(hook("Stop")).isEqualTo(NOTHING)

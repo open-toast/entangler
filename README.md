@@ -62,6 +62,7 @@ The agent rewrites a file with a shell script, then formats it with the command 
             worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt
               61:0 spotless format: Spotless's ktlint would rewrite this file, starting at this line, which would read:
                    private val ourUrl =
+            A formatter changes more than the line shown. Run this command and do not format by hand.
             To format: entangle format worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt
 20:39:05  entangle format Install.kt
 ```
