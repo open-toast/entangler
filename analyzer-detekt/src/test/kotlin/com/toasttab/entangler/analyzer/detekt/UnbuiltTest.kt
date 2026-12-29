@@ -89,6 +89,29 @@ class UnbuiltTest {
     }
 
     @Test
+    fun `treats bare names in the file's package and imports from source packages as local to the module`() {
+        file(main, "app/di/Graph.kt")
+        val content =
+            """
+            package app
+
+            import app.di.DaggerGraph
+            import flags.FLAG
+
+            fun made() = DaggerApp.create() to DaggerGraph.create() to FLAG to Keys.OTHER
+            """.trimIndent()
+        val visible = listOf(main, tests)
+
+        assertThat(ownName(content, visible, "DaggerApp", 6, 14)).isTrue()
+        assertThat(ownName(content, visible, "DaggerGraph", 6, 36)).isTrue()
+        assertThat(ownName(content, visible, "DaggerGraph", 3, 1)).isTrue()
+        assertThat(ownName(content, visible, "FLAG", 6, 60)).isFalse()
+        assertThat(ownName(content, visible, "FLAG", 4, 1)).isFalse()
+        assertThat(ownName(content, visible, "OTHER", 6, 73)).isFalse()
+        assertThat(ownName(content, visible, "create", 6, 24)).isFalse()
+    }
+
+    @Test
     fun `suggests the task that may generate a missing name or Gradle if sync found no task`() {
         val told =
             "No source file here declares DaggerApp. The build generates sources for the debug unit tests of app: " +

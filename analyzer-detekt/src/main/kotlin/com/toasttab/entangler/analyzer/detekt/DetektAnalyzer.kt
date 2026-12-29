@@ -38,6 +38,7 @@ import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.steady
+import com.toasttab.entangler.analyzer.api.tool.CompileError
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
@@ -298,23 +299,26 @@ internal class DetektAnalyzer(
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         val absent =
-            ungenerated(inputs, reply.errors.sortedWith(compareBy({ it.line }, { it.column })).map { it.message })
+            ungenerated(inputs, reply.errors.sortedWith(compareBy({ it.line }, { it.column })))
                 ?: return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told, against = against)
         val first = told.firstOrNull { UNRESOLVED.find(it.message)?.groupValues?.get(1) == absent.first }
         val noted = told.map { if (it === first) it.copy(message = "${it.message} ${absent.second}") else it }
         return Verdict(Outcome.DEGRADED, findings, "$said ${absent.second}", !reply.reused, noted, against = against)
     }
 
-    private fun ungenerated(inputs: Inputs, errors: List<String>): Pair<String, String>? {
+    private fun ungenerated(inputs: Inputs, errors: List<CompileError>): Pair<String, String>? {
         val classpath = inputs.classpath
         val set = classpath?.generates ?: return null
         val target = inputs.target
         if (set.sources.none(target.checkout.root.resolve(target.relPath)::startsWith)) {
             return null
         }
+        val content = target.content
+        val own = { error: CompileError, name: String ->
+            !filed(content, classpath.sources, setOf(name)) && ownName(content, classpath.sources, name, error.line, error.column)
+        }
         return errors
-            .mapNotNull { UNRESOLVED.find(it)?.groupValues?.get(1) }
-            .firstOrNull { !filed(target.content, classpath.sources, setOf(it)) }
+            .firstNotNullOfOrNull { error -> UNRESOLVED.find(error.message)?.groupValues?.get(1)?.takeIf { own(error, it) } }
             ?.let { it to ungenerated(it, set) }
     }
 
