@@ -19,8 +19,10 @@ import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.writeText
 
 class MainTest {
     @TempDir
@@ -64,5 +66,20 @@ class MainTest {
         val result = bench(fake().client) { LISTING.lineSequence() }.test(listOf("jfr-owners", "main", "Main", "example"))
 
         assertThat(result.stdout).isEqualTo("samples under Main: 1\n100.0%  (none)\n")
+    }
+
+    @Test
+    fun `the program reads lines from stdin`() {
+        val java = ProcessHandle.current().info().command().orElse("java")
+        val program = listOf("-classpath", System.getProperty("java.class.path"), "com.toasttab.entangler.bench.MainKt")
+        val command =
+            listOf(java) + ManagementFactory.getRuntimeMXBean().inputArguments + program + listOf("jfr-owners", "main", "Main", "example")
+        val listing = temporary.resolve("listing").also { it.writeText(LISTING) }
+
+        val process = ProcessBuilder(command).redirectInput(listing.toFile()).redirectErrorStream(true).start()
+        val printed = process.inputStream.readAllBytes().decodeToString()
+
+        assertThat(printed).isEqualTo("samples under Main: 1\n100.0%  (none)\n")
+        assertThat(process.waitFor()).isEqualTo(0)
     }
 }
