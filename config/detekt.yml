@@ -206,6 +206,7 @@ entangler:
     active: true
   NoRawJson:
     active: true
+    excludes: *tests
   NoByteArrayInDataClass:
     active: true
   NoCompanionInTest:
