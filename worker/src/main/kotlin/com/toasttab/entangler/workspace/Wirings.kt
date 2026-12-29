@@ -582,7 +582,7 @@ internal class Wirings(
         val command =
             listOf(root.resolve(WRAPPER).toString(), "-p", root.resolve(build).toString()) +
                 syncArguments(home.syncScript, home.syncJars(), out, root) +
-                listOf("--no-scan", "--console=plain", "-q") +
+                listOf("--no-scan", "--no-build-cache", "--console=plain", "-q") +
                 listOfNotNull("--offline".takeIf { offline })
         val exit = runner.run(command, root, output, SYNC_LIMIT, stop)
         val printed = runCatching { output.readText() }.getOrDefault("")

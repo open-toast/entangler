@@ -16,8 +16,10 @@ The wrapper is invoked as:
   -Dentangler.classpath=<jars of <distribution>/sync and of extensions/> \
   -Dentangler.out=<scratch> -Dentangler.root=<checkout> \
   -Dentangler.stamp=<hash of the init script and jars> \
-  --no-scan --console=plain -q --offline
+  --no-scan --no-build-cache --console=plain -q --offline
 ```
+
+It runs without Gradle's build cache, whose lock another build on the machine can hold for as long as it runs.
 
 `<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve analyzer jars, rule jars, Spotless dependencies and buf inputs without compiling project sources. The online attempt can download dependencies. Configuration can compile included build logic. Each attempt has a 20-minute limit.
 
