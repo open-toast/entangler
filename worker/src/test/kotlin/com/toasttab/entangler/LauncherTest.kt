@@ -376,6 +376,20 @@ class LauncherTest {
     }
 
     @Test
+    fun `format takes its exit code from the last line of the worker reply`() {
+        listen()
+        val endings = listOf("passed", "found problems", "incomplete", "failed")
+
+        val ran =
+            endings.map { ending ->
+                said = "A.kt: formatted\nentangler: format $ending: 1 file, 1 rewritten, 0 with problems left, 0 not formatted\n"
+                run("", "format", "A.kt").also { assertThat(it.output).isEqualTo(said) }
+            }
+
+        assertThat(ran.map { it.exit }).containsExactly(0, 3, 4, 1).inOrder()
+    }
+
+    @Test
     fun `check exits with 0 if the worker reply lacks a valid check summary on the last line`() {
         listen()
         Files.writeString(elsewhere.resolve("A.kt"), "")

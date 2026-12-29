@@ -30,26 +30,39 @@ import kotlin.io.path.writeText
 
 private const val UNTIDY = "class A  \n"
 private const val TIDY = "class A\n"
+private const val UNABLE = "entangler: format incomplete: 1 file, 0 rewritten, 0 with problems left, 1 not formatted\n"
+
+private fun passed(rewritten: Int): String =
+    "entangler: format passed: 1 file, $rewritten rewritten, 0 with problems left, 0 not formatted\n"
 
 class FormatTest {
     private val synced = SyncedRepository()
     private val file = synced.main.resolve("app/src/A.kt").also { it.parent.createDirectories() }
     private val seen = mutableListOf<Target>()
 
-    private fun rewrite(formatter: (Target) -> Formatting): String =
+    private fun format(formatter: (Target) -> Formatting): Format =
         Format(
             Worktrees(Unwatched),
             synced.wirings(),
-            listOf({
-                Formatting.NotCovered
-            }, { target -> formatter(target.also(seen::add)) })
-        ).rewrite(file)
+            listOf({ Formatting.NotCovered }, { target -> formatter(target.also(seen::add)) })
+        )
+
+    private fun rewrite(formatter: (Target) -> Formatting): String =
+        format(formatter).rewrite(listOf(file))
+
+    private fun tidying(target: Target): Formatting =
+        if (target.relPath.endsWith(".kt")) Formatting.Done(target.content.replace("  \n", "\n"), emptyList()) else Formatting.NotCovered
+
+    private fun branchFromHere() {
+        synced.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    }
 
     @Test
     fun `writes the first matching formatter's output when it differs from the file`() {
         file.writeText(UNTIDY)
 
-        assertThat(rewrite { Formatting.Done(TIDY, emptyList()) }).isEqualTo("app/src/A.kt: formatted\n")
+        assertThat(rewrite { Formatting.Done(TIDY, emptyList()) }).isEqualTo("app/src/A.kt: formatted\n${passed(1)}")
 
         assertThat(file.readText()).isEqualTo(TIDY)
         assertThat(seen.single().relPath).isEqualTo("app/src/A.kt")
@@ -61,7 +74,7 @@ class FormatTest {
         file.writeText(TIDY)
         val written = Files.getLastModifiedTime(file)
 
-        assertThat(rewrite { Formatting.Done(TIDY, emptyList()) }).isEqualTo("app/src/A.kt: already formatted\n")
+        assertThat(rewrite { Formatting.Done(TIDY, emptyList()) }).isEqualTo("app/src/A.kt: already formatted\n${passed(0)}")
 
         assertThat(Files.getLastModifiedTime(file)).isEqualTo(written)
     }
@@ -76,7 +89,9 @@ class FormatTest {
                 Formatting.Done(TIDY, emptyList())
             }
 
-        assertThat(said).isEqualTo("app/src/A.kt: changed while it was being formatted, so it was left as it is. Run the command again.\n")
+        assertThat(said).isEqualTo(
+            "app/src/A.kt: changed while it was being formatted, so it was left as it is. Run the command again.\n$UNABLE"
+        )
         assertThat(file.readText()).isEqualTo("class Other\n")
     }
 
@@ -86,7 +101,10 @@ class FormatTest {
         val wildcard = Finding("spotless", UNFORMATTED, "no wildcard imports", 1, 1)
 
         assertThat(rewrite { Formatting.Done(TIDY, listOf(wildcard)) })
-            .isEqualTo("app/src/A.kt: formatted, but formatting cannot correct:\n  format: no wildcard imports\n    class A\n")
+            .isEqualTo(
+                "app/src/A.kt: formatted, but formatting cannot correct:\n  format: no wildcard imports\n    class A\n" +
+                    "entangler: format found problems: 1 file, 1 rewritten, 1 with problems left, 0 not formatted\n"
+            )
     }
 
     @Test
@@ -94,11 +112,57 @@ class FormatTest {
         file.writeText(UNTIDY)
         val outside = synced.base.resolve("loose/B.kt")
 
-        assertThat(rewrite { Formatting.NotCovered }).isEqualTo("app/src/A.kt: no formatter of the build covers this file\n")
-        assertThat(rewrite { Formatting.Unable("the step is not fetched") }).isEqualTo("app/src/A.kt: the step is not fetched\n")
+        assertThat(rewrite { Formatting.NotCovered }).isEqualTo("app/src/A.kt: no formatter of the build covers this file\n${passed(0)}")
+        assertThat(rewrite { Formatting.Unable("the step is not fetched") }).isEqualTo("app/src/A.kt: the step is not fetched\n$UNABLE")
         assertThat(rewrite { error("broke") }).startsWith("app/src/A.kt: java.lang.IllegalStateException: broke")
-        assertThat(Format(Worktrees(Unwatched), synced.wirings(), emptyList()).rewrite(outside))
-            .isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
+        assertThat(rewrite { error("broke") }).endsWith("\n$UNABLE")
+        assertThat(Format(Worktrees(Unwatched), synced.wirings(), emptyList()).rewrite(listOf(outside))).isEqualTo(
+            "$outside: not in a git checkout with a Gradle wrapper\n" +
+                "entangler: format failed: 0 files, 0 rewritten, 0 with problems left, 0 not formatted, 1 path not reached\n"
+        )
         assertThat(file.readText()).isEqualTo(UNTIDY)
+    }
+
+    @Test
+    fun `formats each source file the branch changed in the directory once even if also named`() {
+        branchFromHere()
+        file.writeText(UNTIDY)
+        val other = synced.main.resolve("app/src/B.kt").also { it.writeText(UNTIDY) }
+        val notes = synced.main.resolve("app/notes.txt").also { it.writeText(UNTIDY) }
+        synced.git("add", "app/src/A.kt")
+        synced.git("commit", "--quiet", "-m", "one")
+
+        val said = format(::tidying).rewrite(listOf(synced.main.resolve("app"), other))
+
+        assertThat(said.lines()).containsExactly(
+            "app/src/A.kt: formatted",
+            "app/src/B.kt: formatted",
+            "entangler: format passed: 2 files, 2 rewritten, 0 with problems left, 0 not formatted",
+            "",
+        )
+        assertThat(listOf(file, other, notes).map { it.readText() }).containsExactly(TIDY, TIDY, UNTIDY).inOrder()
+    }
+
+    @Test
+    fun `nothing to format if the branch changed no source in the directory`() {
+        branchFromHere()
+
+        assertThat(format(::tidying).rewrite(listOf(synced.main))).isEqualTo(
+            "${synced.main}: the branch changes no source file here\n" +
+                "entangler: format passed: 0 files, 0 rewritten, 0 with problems left, 0 not formatted\n"
+        )
+    }
+
+    @Test
+    fun `without a base branch format processes uncommitted changes in the directory and fails`() {
+        file.writeText(UNTIDY)
+        val said = "${synced.main}: git names no default branch of origin to compare with, so only uncommitted changes were read\n"
+        val ending = "entangler: format failed: 1 file, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached\n"
+        val outside = synced.base
+
+        assertThat(format(::tidying).rewrite(listOf(synced.main))).isEqualTo("${said}app/src/A.kt: formatted\n$ending")
+        assertThat(format(::tidying).rewrite(listOf(synced.main.resolve("gradle")))).startsWith("${synced.main.resolve("gradle")}: git names")
+        assertThat(format(::tidying).rewrite(listOf(outside))).startsWith("$outside: not in a git checkout with a Gradle wrapper\n")
+        assertThat(file.readText()).isEqualTo(TIDY)
     }
 }

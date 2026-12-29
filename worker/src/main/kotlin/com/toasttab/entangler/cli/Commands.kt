@@ -57,7 +57,7 @@ internal class Commands(
 
             "check" -> check.print(words.drop(1).map(Path::of))
 
-            "format" -> words.drop(1).joinToString("") { format.rewrite(Path.of(it)) }
+            "format" -> format.rewrite(words.drop(1).map(Path::of))
 
             "mode" -> mode(words.getOrNull(1))
 

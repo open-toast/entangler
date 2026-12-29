@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -28,32 +29,94 @@ internal class Format(
     private val wirings: Wirings,
     private val formatters: List<(Target) -> Formatting>,
 ) {
-    fun rewrite(file: Path): String {
-        val (worktree, relPath) = worktrees.find(file) ?: return outside(file)
-        val content = runCatching { file.readText() }.getOrElse { return "$file: unreadable\n" }
+    fun rewrite(paths: List<Path>): String {
+        val tally = Formatted()
+        val printed = paths.joinToString("") { rewrite(it, tally) }
+        return printed + tally.line()
+    }
+
+    private fun rewrite(path: Path, tally: Formatted): String {
+        if (!path.isDirectory()) {
+            return format(path, tally)
+        }
+        val changed = worktrees.changedUnder(path) ?: return tally.unreached(outside(path))
+        val gap = changed.gap?.let { tally.unreached("$path: $it\n") }.orEmpty()
+        if (changed.files.isEmpty()) {
+            return gap.ifEmpty { "$path: the branch changes no source file here\n" }
+        }
+        return gap + changed.files.joinToString("") { format(it, tally) }
+    }
+
+    private fun format(file: Path, tally: Formatted): String {
+        if (!tally.seen.add(file)) {
+            return ""
+        }
+        val (worktree, relPath) = worktrees.find(file) ?: return tally.unreached(outside(file))
+        val content = runCatching { file.readText() }.getOrElse { return tally.unreached("$file: unreadable\n") }
+        tally.files++
         wirings.need(worktree, relPath)
         val target = Target(worktree, relPath, content)
         val done =
             when (
                 val result =
                     runCatching { formatters.firstNotNullOfOrNull { format -> format(target).takeIf { it != Formatting.NotCovered } } }
-                        .getOrElse { return "$relPath: ${it.toString().take(240)}\n" }
+                        .getOrElse { return tally.unable("$relPath: ${it.toString().take(240)}\n") }
             ) {
                 null, Formatting.NotCovered -> return "$relPath: no formatter of the build covers this file\n"
-                is Formatting.Unable -> return "$relPath: ${result.reason}\n"
+                is Formatting.Unable -> return tally.unable("$relPath: ${result.reason}\n")
                 is Formatting.Done -> result
             }
         val changed = done.content != content
         if (changed) {
             if (runCatching { file.readText() }.getOrNull() != content) {
-                return "$relPath: changed while it was being formatted, so it was left as it is. Run the command again.\n"
+                return tally.unable("$relPath: changed while it was being formatted, so it was left as it is. Run the command again.\n")
             }
             file.writeText(done.content)
+            tally.rewritten++
         }
         if (done.uncorrected.isNotEmpty()) {
+            tally.uncorrected++
             val did = if (changed) "formatted, but" else "left as it is, because"
             return "$relPath: $did formatting cannot correct:\n" + done.uncorrectedLines().joinToString("") { "  $it\n" }
         }
         return if (changed) "$relPath: formatted\n" else "$relPath: already formatted\n"
+    }
+}
+
+private class Formatted {
+    val seen = mutableSetOf<Path>()
+    var files = 0
+    var rewritten = 0
+    var uncorrected = 0
+    private var unable = 0
+    private var unreached = 0
+
+    fun unable(said: String): String {
+        unable++
+        return said
+    }
+
+    fun unreached(said: String): String {
+        unreached++
+        return said
+    }
+
+    fun line(): String {
+        val ending =
+            when {
+                unreached > 0 -> Ending.FAILED
+                uncorrected > 0 -> Ending.FOUND
+                unable > 0 -> Ending.INCOMPLETE
+                else -> Ending.PASSED
+            }
+        val counts =
+            listOfNotNull(
+                counted(files, "file"),
+                "$rewritten rewritten",
+                "$uncorrected with problems left",
+                "$unable not formatted",
+                "${counted(unreached, "path")} not reached".takeIf { unreached > 0 },
+            )
+        return ending("format", ending, counts)
     }
 }

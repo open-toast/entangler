@@ -18,14 +18,14 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `ping` | Prints the worker's pid |
 | `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
-| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes, so `check .` at a checkout's root checks everything the branch changes. The last line says how the check ended, and [the exit value](#what-check-says-and-how-it-exits) says the same |
-| `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
+| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes, so `check .` at a checkout's root checks everything the branch changes. The last line says how the check ended, and [the exit value](#what-check-and-format-say-and-how-they-exit) says the same |
+| `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. A directory stands for the same files as it does for `check`, so `format .` at a checkout's root formats everything the branch changes. The last line says how it ended, and [the exit value](#what-check-and-format-say-and-how-they-exit) says the same |
 | `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
-## What check says and how it exits
+## What check and format say and how they exit
 
 `check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file named twice, or named and under a directory that is named, is checked once.
 
@@ -44,7 +44,14 @@ A directory's files are the ones the branch changes since it left `origin`'s def
 
 The launcher reads the exit value from the last line. A launcher from before this, or a worker from before it, exits with 0 unless a path does not exist, as both did.
 
-`format` keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again.
+`format` prints one line per file: `formatted`, `already formatted`, what formatting cannot correct, why a formatter could not work on it, or that no formatter of the build covers it. It keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again. Its last line and exit value follow the same order:
+
+| Exit | Last line | When |
+|---|---|---|
+| 1 | `entangler: format failed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached` | A path could not be formatted: it is in no git checkout with a Gradle wrapper or cannot be read, which a path that does not exist cannot be, or it is a directory whose changes git cannot list in full. Also when the worker goes away |
+| 3 | `entangler: format found problems: 2 files, 2 rewritten, 1 with problems left, 0 not formatted` | A file holds something formatting cannot correct |
+| 4 | `entangler: format incomplete: 2 files, 1 rewritten, 0 with problems left, 1 not formatted` | A formatter that covers a file could not work on it, or the file changed while it was being formatted |
+| 0 | `entangler: format passed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted` | Every file a formatter covers is now as the formatter leaves it. A file no formatter covers has nothing to fail |
 
 ## Mode and report
 
