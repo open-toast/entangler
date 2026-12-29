@@ -59,6 +59,7 @@ dependencies {
     runtimeOnly(project(":harness-claude"))
     runtimeOnly(project(":harness-codex"))
     runtimeOnly(project(":harness-devin"))
+    runtimeOnly(project(":harness-pi"))
 
     testImplementation(project(":analyzer-buf"))
     testImplementation(project(":analyzer-detekt"))
@@ -68,6 +69,7 @@ dependencies {
     testImplementation(project(":harness-claude"))
     testImplementation(project(":harness-codex"))
     testImplementation(project(":harness-devin"))
+    testImplementation(project(":harness-pi"))
     testImplementation(testFixtures(project(":harness-api")))
     testImplementation(gradleTestKit())
 
