@@ -147,6 +147,20 @@ class TreeStateTest {
     }
 
     @Test
+    fun `times out a command that keeps running after closing stdout`() {
+        val printed = output(listOf("sh", "-c", "echo printed; exec >&-; exec sleep 60"), emptyMap(), null, Duration.ofMillis(500))
+
+        assertThat(printed).isNull()
+    }
+
+    @Test
+    fun `keeps stdout even if the command exits without reading stdin`() {
+        val printed = output(listOf("sh", "-c", "echo printed"), emptyMap(), ByteArray(4 * 1024 * 1024), Duration.ofMinutes(2))
+
+        assertThat(printed?.decodeToString()).isEqualTo("printed\n")
+    }
+
+    @Test
     fun `stops waiting at the timeout if output stays open after the command exits`() {
         val printed = output(listOf("sh", "-c", "(sleep 30 &); echo printed"), emptyMap(), null, Duration.ofMillis(500))
 

@@ -49,6 +49,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val EVENT = """{"hook_event_name":"Stop","session_id":"s"}"""
@@ -160,6 +161,23 @@ class FrontsTest {
             socket.getOutputStream().write("$head\r\n\r\n$EVENT".toByteArray())
             socket.getInputStream().readAllBytes().toString(Charsets.UTF_8)
         }
+
+    @Test
+    fun `logs a failed command, sends an empty reply and handles the next command`() {
+        val failures = LinkedBlockingQueue<String>()
+        val asked = AtomicInteger()
+        val admin = { _: List<String> -> if (asked.getAndIncrement() == 0) error("broken") else DONE }
+        val reported = { what: String, failure: Throwable -> failures.put("$what: ${failure.message}") }
+
+        Fronts(HARNESSES, { Answer() }, admin, { _, _ -> TIMINGS }, {}, reported).use { failing ->
+            val listening = socketPath().also(failing::listenUnix)
+
+            assertThat(ask(listening, "CMD status\n")).isEmpty()
+            assertThat(failures.take()).isEqualTo("unix connection: broken")
+            assertThat(ask(listening, "CMD status\n")).isEqualTo(DONE)
+        }
+        assertThat(failures).isEmpty()
+    }
 
     @Test
     fun `exposes the port only after binding succeeds`() {

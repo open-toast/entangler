@@ -1332,6 +1332,17 @@ class GuidanceTest {
     }
 
     @Test
+    fun `skips Gradle task advice if its analyzer missed a file changed on the branch and logs the path`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(BROKEN)
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
+        assertThat(parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict"))
+            .isEqualTo("not checked, detekt could not check $SOURCE")
+    }
+
+    @Test
     fun `skips Gradle task advice during a merge and logs why`() {
         sync()
         branchFromHere()
