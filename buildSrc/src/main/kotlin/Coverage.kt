@@ -14,15 +14,19 @@
  */
 
 import org.gradle.api.Project
+import org.gradle.api.reporting.ReportingExtension
+import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
+import org.gradle.kotlin.dsl.register
+import org.gradle.testing.jacoco.plugins.JacocoCoverageReport
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
 /**
- * Configures JaCoCo to report line coverage for the project's main sources in `build/reports/jacoco` after each test
- * run. Fails `check` if the project's tests cover less than the fraction specified by [minimum], such as `0.9`.
+ * Configures JaCoCo to report line coverage of the project's main sources under `build/reports/jacoco` after each test
+ * run.
  */
-fun Project.coverage(minimum: String) {
+fun Project.measured() {
     pluginManager.apply("jacoco")
 
     tasks.named("test") {
@@ -32,6 +36,11 @@ fun Project.coverage(minimum: String) {
     tasks.named<JacocoReport>("jacocoTestReport") {
         dependsOn("test")
     }
+}
+
+/** Fails `check` if the project's own tests cover less than the fraction of lines specified by [minimum], such as `0.9`. */
+fun Project.coverage(minimum: String) {
+    measured()
 
     tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
         dependsOn("test")
@@ -49,3 +58,40 @@ fun Project.coverage(minimum: String) {
         dependsOn("jacocoTestCoverageVerification")
     }
 }
+
+/**
+ * Reports line coverage across all measured projects' main sources. Tests in one module count toward coverage of another.
+ *
+ * Writes the report to `build/reports/jacoco/testCodeCoverageReport` and fails `check` if the fraction of lines covered is
+ * below [minimum], for example `0.9`.
+ */
+fun Project.buildCoverage(minimum: String) {
+    pluginManager.apply("jacoco-report-aggregation")
+    subprojects.forEach { dependencies.add("jacocoAggregation", dependencies.project(mapOf("path" to it.path))) }
+    extensions.getByType<ReportingExtension>().reports.register<JacocoCoverageReport>("testCodeCoverageReport") { testSuiteName.set("test") }
+    val report = tasks.named<JacocoReport>("testCodeCoverageReport")
+    report.configure {
+        val compiled = files(classDirectories.from.toList())
+        classDirectories.setFrom(compiled.asFileTree.matching { exclude(COMPILED_TWICE) })
+    }
+    val verification =
+        tasks.register<JacocoCoverageVerification>("testCodeCoverageVerification") {
+            executionData.from(report.map { it.executionData })
+            classDirectories.from(report.map { it.classDirectories })
+            sourceDirectories.from(report.map { it.sourceDirectories })
+            violationRules {
+                rule {
+                    limit {
+                        counter = "LINE"
+                        this.minimum = minimum.toBigDecimal()
+                    }
+                }
+            }
+        }
+    tasks.named("check") {
+        dependsOn(report, verification)
+    }
+}
+
+/** Each tool half compiles the shared sources separately. JaCoCo cannot tell the resulting classes apart by name. */
+private const val COMPILED_TWICE = "com/toasttab/entangler/analyzer/shared/**"

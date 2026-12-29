@@ -18,3 +18,4 @@ plugins {
 }
 
 kotlinModule()
+measured()

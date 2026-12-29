@@ -4,7 +4,7 @@ Convention plugins configure the modules. The root build enables configuration c
 
 | Plugin | Configuration |
 |---|---|
-| `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth and `entangler.lint` |
+| `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth, `entangler.lint` and a JaCoCo report of the lines the module's tests run |
 | `entangler.serialization` | The Kotlin serialization compiler plugin, for a module with `@Serializable` classes |
 | `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, a 145-character line limit, ktlint rules and the license header |
 | `entangler.program` | `entangler.kotlin`, the `application` plugin with native access enabled, `worker-client` and Clikt; the module names its main class |
@@ -13,7 +13,7 @@ Convention plugins configure the modules. The root build enables configuration c
 | `entangler.sync-half` | `entangler.gradle-logic` for a project nested in an analyzer module: a jar named after both, compiled against `sync` without packaging it, and tested with `sync`'s test fixtures |
 | `entangler.gradle-logic` | `entangler.kotlin`, Gradle API, JVM 17, Kotlin API 2.3 and a 95% JaCoCo line-coverage floor enforced by `check` |
 | `entangler.benchmarks` | A `benchmarks` source set with kotlinx-benchmark, run as `./gradlew :worker:benchmark` |
-| `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, and the license header on the files no module formats |
+| `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, the license header on the files no module formats, and an 88% JaCoCo line-coverage floor for the whole build enforced by `check` |
 
 Spotless enforces the [Apache 2.0](../LICENSE) license header: `spotlessCheck` fails on a covered file without it and `spotlessApply` adds it.
 
