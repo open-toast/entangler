@@ -116,11 +116,17 @@ internal object Host : Machine {
         }
 
     override fun session(words: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Ended =
-        session(words, directory, environment) { end ->
+        session(words, directory, environment, GRACE) { end ->
             CompletableFuture.runAsync({ end() }, CompletableFuture.delayedExecutor(limit.toMillis(), TimeUnit.MILLISECONDS))
         }
 
-    internal fun session(words: List<String>, directory: Path, environment: Map<String, String>, overdue: (() -> Unit) -> Future<*>): Ended {
+    internal fun session(
+        words: List<String>,
+        directory: Path,
+        environment: Map<String, String>,
+        grace: Duration,
+        overdue: (() -> Unit) -> Future<*>
+    ): Ended {
         val started = now()
         val process = builder(words, directory, environment).redirectInput(NOTHING).start()
         val errors = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().decodeToString() }
@@ -143,7 +149,7 @@ internal object Host : Machine {
                     }
                 }
             }
-            if (!killed.get() && !process.waitFor(GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
+            if (!killed.get() && !process.waitFor(grace.toMillis(), TimeUnit.MILLISECONDS)) {
                 end()
             }
         } finally {
