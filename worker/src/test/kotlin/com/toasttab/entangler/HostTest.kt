@@ -18,6 +18,8 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.classpath
 import org.junit.jupiter.api.Test
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
 
 private const val ROOT = """{"path": ":", "dir": ""}"""
 
@@ -40,5 +42,23 @@ class HostTest {
         val app = """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "sections": {"lint": {"agp": "9.5.1"}}}"""
 
         assertThat(missingClasspath(app)).isEqualTo("no worktree has built a lint model that covers app/src/main")
+    }
+
+    @Test
+    fun `suggests syncing when a module has no classpath and its build script changed since sync`() {
+        val app =
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
+                "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val engine = SyncedEngine(ROOT, app)
+        engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
+        val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
+
+        fun reason(): String? {
+            engine.host.classpath(target) { return it.reason }
+            return null
+        }
+
+        assertThat(reason())
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
     }
 }

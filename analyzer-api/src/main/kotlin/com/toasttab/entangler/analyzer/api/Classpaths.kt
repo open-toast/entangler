@@ -24,13 +24,20 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     val owner = build.wiring(checkout).owner(target.relPath)
     val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
     val sources = sourcesOf(target.relPath, module)
-    val missing =
-        if (owner.compile == null) {
-            "$module does not run Android lint, whose model is where a classpath comes from"
-        } else {
-            "no worktree has built a lint model that covers $module/$sources"
-        }
-    return build.classpath(checkout, module, sources) ?: otherwise(Plan.Skip("classpath", missing))
+    return build.classpath(checkout, module, sources) ?: run {
+        val missing =
+            when {
+                owner.compile == null -> "$module does not run Android lint, whose model is where a classpath comes from"
+
+                build.outdated(
+                    checkout,
+                    target.relPath
+                ) -> "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
+
+                else -> "no worktree has built a lint model that covers $module/$sources"
+            }
+        otherwise(Plan.Skip("classpath", missing))
+    }
 }
 
 /**
