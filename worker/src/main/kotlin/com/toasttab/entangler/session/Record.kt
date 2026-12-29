@@ -51,6 +51,7 @@ internal class Record {
                 cached = analysis.cached,
                 findings = analysis.verdict.findings.size,
                 note = analysis.verdict.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT),
+                against = analysis.verdict.against,
             )
     }
 

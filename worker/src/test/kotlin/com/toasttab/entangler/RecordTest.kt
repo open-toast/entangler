@@ -37,4 +37,22 @@ class RecordTest {
 
         assertThat(noted).isEqualTo(said.take(300))
     }
+
+    @Test
+    fun `logs the classpath only for runs where type resolution failed`() {
+        val record = Record()
+        val against = "/checkout/app/build/model/debug debug, 2 of 2 boot and 7 of 9 entries there, stamp 0a1b2c3d"
+        record.note(
+            "app/A.kt",
+            "detekt-tr",
+            Analysis(Verdict(Outcome.DEGRADED, emptyList(), "1 compiler errors", against = against), Duration.ZERO, false)
+        )
+        record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.OK, emptyList()), Duration.ZERO, false))
+
+        val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
+        val logged = record.entry(event, monotonic(), emptyList(), false)
+
+        assertThat(logged.analyses.map { it.against }).containsExactly(against, null).inOrder()
+        assertThat(logged.line()).doesNotContain("\"against\":null")
+    }
 }

@@ -164,9 +164,19 @@ data class ModuleClasspath(
     val unbuilt: List<Unbuilt>,
     val stale: List<Path>,
 ) {
+    /**
+     * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and
+     * regular entries pass `exists`.
+     */
+    fun described(exists: (Path) -> Boolean): String =
+        "$origin $variant, ${boot.count(exists)} of ${boot.size} boot and ${entries.count(exists)} of ${entries.size} entries there, " +
+            "stamp ${sha256(stamp).take(STAMP_SHOWN)}"
+
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
 
     fun of(variant: String, entries: List<Path>): ModuleClasspath =
         copy(variant = variant, entries = entries, stamp = "$stamp|$variant|${entries.hashCode()}")
 }
+
+private const val STAMP_SHOWN = 8

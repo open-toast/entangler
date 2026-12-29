@@ -5,7 +5,7 @@ The format of a line of the worker's event log, `events.jsonl`: what handling on
 | Type | Holds |
 |---|---|
 | `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released |
-| `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count and the start of a failure's note |
+| `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count, the start of a failure's note and, of a run that did not resolve the file's types, where its classpath was read from and how much of it was there |
 | `ToldFinding` | File, analyzer, rule and line of a finding the agent was told |
 | `TasksAsked` | The Gradle tasks a shell command asked for and what the analyzers said in their place |
 | `CheckTimings`, `TimedAnalysis` | The worker's reply to a timed check of one file: each analyzer's outcome, findings and times, or why the file was not checked |

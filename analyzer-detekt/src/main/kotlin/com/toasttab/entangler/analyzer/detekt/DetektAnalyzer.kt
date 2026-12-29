@@ -288,14 +288,15 @@ internal class DetektAnalyzer(
             return REBUILDING
         }
         val said = "${reply.errors.size} compiler errors, first at $shown"
+        val against = classpath?.described(host.files::exists)
         val lacked = lacked(inputs, reply.errors.map { it.message })
         if (lacked.isNotEmpty()) {
             val missing = lacked.joinToString(", ") { set -> set.named + set.builder?.let { " ($it builds them)" }.orEmpty() }
-            return Verdict(Outcome.DEGRADED, findings, "not built here: $missing. $said", !reply.reused, unbuilt = lacked)
+            return Verdict(Outcome.DEGRADED, findings, "not built here: $missing. $said", !reply.reused, unbuilt = lacked, against = against)
         }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
-        return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told)
+        return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told, against = against)
     }
 
     private fun lacked(inputs: Inputs, errors: List<String>): List<Unbuilt> {
