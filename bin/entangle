@@ -227,6 +227,19 @@ ask() {
     printf '%s' "$answer"
 }
 
+# Returns the exit value that the last line of the answer to a check or a format stands for. A worker from before it ended its
+# answer with such a line is taken to have passed, as it was then.
+ended() {
+    last=${answer%"$newline"}
+    last=${last##*"$newline"}
+    case "$last" in
+        "entangler: $1 failed: "*) return 1 ;;
+        "entangler: $1 found problems: "*) return 3 ;;
+        "entangler: $1 incomplete: "*) return 4 ;;
+    esac
+    return 0
+}
+
 # Whether the worker's process has ended, within so many tenths of a second.
 gone() {
     tries=0
@@ -367,6 +380,7 @@ case "${1:-}" in
         done
         ask "CMD $command$files" || exit 1
         [ -z "$missing" ] || exit 1
+        [ "$command" = sync ] || ended "$command"
         ;;
     "")
         ask "CMD help"

@@ -55,7 +55,8 @@ internal class ShellSession(
         - a layout a shell command wrote is told with what lint says of it, a command that asks Gradle for lint is told the same,
           and once the layout is deleted that the task was not needed;
 
-        - the commands the advice names do what it says: check prints what the analyzers find and format rewrites as Spotless would;
+        - the commands the advice names do what it says: check prints what the analyzers find and ends with a line that says
+          whether anything is wrong, and format rewrites as Spotless would;
 
         - no reply refuses or changes a command, and a stop is not blocked once the file is clean.
 
@@ -149,7 +150,12 @@ internal class Replay(
         checks.expect(both, "the check command prints the same of it", lines(analyses))
         val output = launch(listOf("check", path.toString(), neighbor.toString()))
         val names = listOf(Scratch.RELATIVE, worktree.relativize(neighbor).toString())
-        checks.expect(output.lines().containsAll(names), "and takes more than one file", output)
+        val ended = ending(output).startsWith("entangler: check found problems: 2 files, ")
+        checks.expect(
+            output.lines().containsAll(names) && ended,
+            "and takes more than one file, which its last line says it found problems in",
+            output
+        )
     }
 
     fun gradleTasks() {
@@ -169,9 +175,11 @@ internal class Replay(
         val unneeded = "found no problems" in answer.text && "the 1 source file this branch changes" in answer.text
         checks.expect(answer.effect == Effect.TOLD && unneeded, "once the file is clean the agent is told the tasks were not needed", answer)
         checks.expect(named(answer.text, launcher) == listOf("check"), "and how to check a file", answer.text)
-        val analyses = analyses()
+        val output = launch(listOf("check", path.toString()))
+        val analyses = checked(output).values.firstOrNull().orEmpty()
         val passed = analyses.isNotEmpty() && analyses.values.all { " OK " in it.line && it.findings.isEmpty() }
-        checks.expect(passed, "the check command prints no problem in it", lines(analyses))
+        val ended = ending(output) == "entangler: check passed: 1 file, 0 findings, 0 files not analyzed"
+        checks.expect(passed && ended, "the check command prints no problem in it and says in its last line that it passed", lines(analyses))
     }
 
     fun layout() {
@@ -252,6 +260,9 @@ internal class Replay(
 
     private fun analyses(): Map<String, Analysis> =
         checked(launch(listOf("check", path.toString()))).values.firstOrNull().orEmpty()
+
+    private fun ending(output: String): String =
+        output.trimEnd().substringAfterLast('\n')
 
     private fun lines(analyses: Map<String, Analysis>): String =
         analyses.values.joinToString("\n") { it.line }

@@ -173,8 +173,10 @@ class CommandsTest {
         val gone = synced.main.resolve("Gone.kt")
         val outside = synced.base.resolve("Outside.kt").also { it.writeText("class Outside\n") }
 
-        assertThat(run("check", gone.toString(), outside.toString()))
-            .isEqualTo("$gone: no such file\n$outside: not in a git checkout with a Gradle wrapper\n")
+        assertThat(run("check", gone.toString(), outside.toString())).isEqualTo(
+            "$gone: no such file\n$outside: not in a git checkout with a Gradle wrapper\n" +
+                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 2 paths not checked\n"
+        )
         assertThat(run("format", outside.toString(), outside.toString()))
             .isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n".repeat(2))
     }

@@ -58,13 +58,13 @@ private val HELD =
         "ok    a later shell command is told about the file a shell command wrote",
         "ok    with what detekt and lint say of it",
         "ok    the check command prints the same of it",
-        "ok    and takes more than one file",
+        "ok    and takes more than one file, which its last line says it found problems in",
         "ok    a command that asks Gradle for spotlessCheck, detekt is told what their analyzers find",
         "ok    which is detekt's findings and not those of lint, which was not asked for",
         "ok    the same command again is told nothing, the findings having been told",
         "ok    once the file is clean the agent is told the tasks were not needed",
         "ok    and how to check a file",
-        "ok    the check command prints no problem in it",
+        "ok    the check command prints no problem in it and says in its last line that it passed",
         "ok    a later shell command is told what lint says of a layout a shell command wrote",
         "ok    a command that asks Gradle for lintDebug is told what lint finds in the layout",
         "ok    once the layout is deleted the agent is told lintDebug was not needed",
@@ -195,7 +195,15 @@ private class Session(
 
     private fun launch(words: List<String>): String {
         launched += words
-        return printing(words) ?: if (words.first() == "format") formatted() else words.drop(1).joinToString("") { checked(Path.of(it)) }
+        return printing(words)
+            ?: if (words.first() == "format") formatted() else ended(words.drop(1).joinToString("") { checked(Path.of(it)) })
+    }
+
+    private fun ended(printed: String): String {
+        val files = printed.lines().count { it.isNotEmpty() && !it.startsWith(" ") }
+        val findings = printed.lines().count { it.startsWith("    ") }
+        val ending = if (findings > 0) "found problems" else "passed"
+        return "${printed}entangler: check $ending: $files file${if (files == 1) "" else "s"}, $findings findings, 0 files not analyzed\n"
     }
 
     private fun formatted(): String {
@@ -366,7 +374,7 @@ class ShellSessionTest {
                 "FAIL  the check command prints the same of it",
                 "          lint OK 1.0 ms ",
                 "          detekt OK 1.0 ms",
-                "FAIL  and takes more than one file",
+                "FAIL  and takes more than one file, which its last line says it found problems in",
                 "        ${Scratch.RELATIVE}",
                 "          lint OK 1.0 ms ",
                 "          detekt OK 1.0 ms ",
@@ -453,17 +461,20 @@ class ShellSessionTest {
     }
 
     @Test
-    fun `fails on findings, a failed check or no check output for a clean file`() {
+    fun `clean file check fails on findings, skipped analysis, empty output or a missing pass summary`() {
         val printing =
             listOf(
                 "${Scratch.RELATIVE}\n  lint OK 1.0 ms \n  detekt OK 1.0 ms \n    3:7 UndocumentedPublicClass: Missing.\n",
                 "${Scratch.RELATIVE}\n  lint OK 1.0 ms \n  detekt-tr SKIPPED 0.1 ms the module has no classes yet\n",
                 "",
+                "${Scratch.RELATIVE}\n  lint OK 1.0 ms \n",
             )
 
         val sessions = printing.map { printed -> session().also { it.printing = { printed } }.also { it.replay.clean() } }
 
-        sessions.forEach { assertThat(it.failed()).containsExactly("FAIL  the check command prints no problem in it") }
+        sessions.forEach {
+            assertThat(it.failed()).containsExactly("FAIL  the check command prints no problem in it and says in its last line that it passed")
+        }
         assertThat(sessions[1].printed.takeLast(2))
             .containsExactly("          lint OK 1.0 ms ", "          detekt-tr SKIPPED 0.1 ms the module has no classes yet")
             .inOrder()

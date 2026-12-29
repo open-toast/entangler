@@ -18,14 +18,31 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `ping` | Prints the worker's pid |
 | `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
-| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes. A path that does not exist gets the line `<path>: no such file`, and the command then exits with 1 |
+| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the source files under it that the branch changes, so `check .` at a checkout's root checks everything the branch changes. The last line says how the check ended, and [the exit value](#what-check-says-and-how-it-exits) says the same |
 | `format <file>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix |
 | `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. If an analyzer was skipped or failed, an empty list of findings does not mean the file is clean. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line.
+## What check says and how it exits
+
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file named twice, or named and under a directory that is named, is checked once.
+
+The last line counts the files checked, every finding printed and the files not analyzed, and the command exits with the value the line stands for. The first row that applies decides:
+
+| Exit | Last line | When |
+|---|---|---|
+| 1 | `entangler: check failed: 2 files, 0 findings, 0 files not analyzed, 1 path not checked` | A path could not be checked: it does not exist (`<path>: no such file`), is in no git checkout with a Gradle wrapper or cannot be read, or it is a directory whose changes git cannot list in full. Also when the worker goes away before it answers, which prints no such line |
+| 3 | `entangler: check found problems: 2 files, 3 findings, 0 files not analyzed` | An analyzer has a finding for a file |
+| 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed` | A file was not analyzed: an analyzer that covers it answered `SKIPPED`, `DEGRADED` or `FAILED`, as when classes it needs are not built here, or its build is not synced as the checkout is now, which adds a `not synced` line under the file. The analyzer's Gradle task is what settles such a file |
+| 0 | `entangler: check passed: 2 files, 0 findings, 0 files not analyzed` | Every analyzer that covers a file answered `OK` and none has a finding. A file no analyzer covers has nothing to fail, and neither has a directory the branch changes no source file under |
+
+A path with a tab or a line break in it exits with 2 before anything is checked.
+
+A directory's files are the ones the branch changes since it left `origin`'s default branch, with what is uncommitted, of the kinds the worker takes in after a shell command: `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and a source set's XML resources. A changed file of another kind, such as a shell script or a Markdown file that Spotless formats, is checked or formatted only when it is named. Where git names no such branch (`refs/remotes/origin/HEAD` is not set), only the uncommitted changes are checked, a line says so, and the check fails. It also fails where the checkout has more files in new directories than git lists.
+
+The launcher reads the exit value from the last line. A launcher from before this, or a worker from before it, exits with 0 unless a path does not exist, as both did.
 
 `format` keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again.
 

@@ -1,0 +1,199 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.cli.Check
+import com.toasttab.entangler.engine.Holders
+import com.toasttab.entangler.engine.ResultCache
+import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.SessionHistory
+import com.toasttab.entangler.workspace.Worktrees
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import java.time.Duration
+import java.time.InstantSource
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+private const val TIDY = "class A\n"
+private const val ASSERTING = "class B {\n    val b = name!!\n    val c = other!!\n}\n"
+private const val PASSED = "entangler: check passed: 1 file, 0 findings, 0 files not analyzed\n"
+
+private class Reading : Analyzer {
+    override val id = "reading"
+
+    override fun plan(target: Target): Plan =
+        when {
+            !target.relPath.endsWith(".kt") -> Plan.NotApplicable
+
+            "unbuilt" in target.content -> Plan.Skip("classpath", "nothing is built yet")
+
+            else ->
+                Plan.Run("reading", null) {
+                    val found =
+                        target.content.lines().mapIndexedNotNull { index, line ->
+                            if ("!!" in line) Finding("reading", "Asserted", "asserts a value is not null", index + 1, 1) else null
+                        }
+                    when {
+                        "broken" in target.content -> Verdict(Outcome.DEGRADED, emptyList(), "not built here")
+                        "crashes" in target.content -> Verdict(Outcome.FAILED, emptyList(), "the run ended early")
+                        else -> Verdict(Outcome.OK, found)
+                    }
+                }
+        }
+}
+
+class CheckTest {
+    private val synced = SyncedRepository()
+    private val home = synced.home
+    private val scheduler =
+        Scheduler(
+            analyzers = listOf(Reading()),
+            cache = ResultCache(100),
+            warmUpRuns = 0,
+            stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, failure -> throw failure },
+            history = SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+            holders = Holders(8),
+            now = ::monotonic,
+            deadlines = Never,
+            runLimit = Duration.ofMinutes(5),
+            stalled = {},
+            ended = {},
+            onError = { _, failure -> throw failure },
+        )
+    private val check = Check(Worktrees(Unwatched), synced.wirings(), scheduler)
+    private val sources = synced.main.resolve("app/src").createDirectories()
+
+    private fun source(name: String, content: String): Path =
+        sources.resolve(name).also { it.writeText(content) }
+
+    private fun branchFromHere() {
+        synced.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        synced.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    }
+
+    @Test
+    fun `check ends with a pass message when all analyzers finish without findings`() {
+        val printed = check.print(listOf(source("A.kt", TIDY), source("notes.txt", "no analyzer covers this\n")))
+
+        assertThat(printed).startsWith("app/src/A.kt\n  reading    OK ")
+        assertThat(printed).endsWith("app/src/notes.txt\nentangler: check passed: 2 files, 0 findings, 0 files not analyzed\n")
+    }
+
+    @Test
+    fun `check ends with a problem summary and a count of findings`() {
+        val printed = check.print(listOf(source("A.kt", TIDY), source("B.kt", ASSERTING)))
+
+        assertThat(printed).contains("    2:1 Asserted: asserts a value is not null\n")
+        assertThat(printed).endsWith("\nentangler: check found problems: 2 files, 2 findings, 0 files not analyzed\n")
+    }
+
+    @Test
+    fun `counts a file as unanalyzed if a covering analyzer cannot run, compile or finish`() {
+        val files = listOf(source("A.kt", "// unbuilt\n"), source("B.kt", "// broken\n"), source("C.kt", "// crashes\n"), source("D.kt", TIDY))
+
+        val printed = check.print(files)
+
+        assertThat(printed).contains("SKIPPED   0.0 ms    nothing is built yet\n")
+        assertThat(printed).endsWith("\nentangler: check incomplete: 4 files, 0 findings, 3 files not analyzed\n")
+        assertThat(check.print(files + listOf(source("E.kt", ASSERTING))))
+            .endsWith("\nentangler: check found problems: 5 files, 2 findings, 3 files not analyzed\n")
+    }
+
+    @Test
+    fun `counts files as unanalyzed if the current build fails to sync but excludes files no analyzer covers`() {
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+
+        val printed = check.print(listOf(source("A.kt", TIDY), source("notes.txt", "")))
+
+        assertThat(
+            printed
+        ).contains("app/src/A.kt\n  not synced: its build logic has no synced model, so the analyzers read the build as it was\n")
+        assertThat(printed).endsWith("app/src/notes.txt\nentangler: check incomplete: 2 files, 0 findings, 1 file not analyzed\n")
+    }
+
+    @Test
+    fun `a missing path or one outside all checkouts fails the check regardless of other files`() {
+        val gone = sources.resolve("Gone.kt")
+        val outside = synced.base.resolve("Outside.kt").also { it.writeText(TIDY) }
+
+        val printed = check.print(listOf(gone, outside, source("B.kt", ASSERTING)))
+
+        assertThat(printed).startsWith("$gone: no such file\n$outside: not in a git checkout with a Gradle wrapper\napp/src/B.kt\n")
+        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 2 findings, 0 files not analyzed, 2 paths not checked\n")
+    }
+
+    @Test
+    fun `checks a file once even if listed twice or alongside its directory`() {
+        branchFromHere()
+        val file = source("A.kt", TIDY)
+
+        val printed = check.print(listOf(file, synced.main, file))
+
+        assertThat(printed.lines().filter { it == "app/src/A.kt" }).hasSize(1)
+        assertThat(printed).endsWith(PASSED)
+    }
+
+    @Test
+    fun `passes without checking files if the branch changed no source in the directory`() {
+        branchFromHere()
+
+        assertThat(check.print(listOf(synced.main))).isEqualTo(
+            "${synced.main}: the branch changes no source file here\nentangler: check passed: 0 files, 0 findings, 0 files not analyzed\n"
+        )
+    }
+
+    @Test
+    fun `with no base branch check scans uncommitted changes in the directory and fails`() {
+        source("A.kt", TIDY)
+        val said = "${synced.main}: git names no default branch of origin to compare with, so only uncommitted changes were read\n"
+
+        val printed = check.print(listOf(synced.main))
+
+        assertThat(printed).startsWith("${said}app/src/A.kt\n")
+        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 0 findings, 0 files not analyzed, 1 path not checked\n")
+        assertThat(check.print(listOf(synced.main.resolve("gradle")))).startsWith("${synced.main.resolve("gradle")}: git names no default")
+    }
+
+    @Test
+    fun `directory check fails if git truncates the list of new files`() {
+        branchFromHere()
+        val added = synced.main.resolve("added").createDirectories()
+        repeat(5_001) { added.resolve("$it.txt").writeText("") }
+
+        val printed = check.print(listOf(synced.main))
+
+        assertThat(
+            printed
+        ).startsWith("${synced.main}: git lists only some of the new files here, so not every file the branch changes was read\n")
+        assertThat(printed).endsWith("entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked\n")
+    }
+
+    @Test
+    fun `directories outside all checkouts fail`() {
+        assertThat(check.print(listOf(synced.base))).isEqualTo(
+            "${synced.base}: not in a git checkout with a Gradle wrapper\n" +
+                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked\n"
+        )
+    }
+}

@@ -55,7 +55,7 @@ internal class Commands(
                 stats.report(words.getOrNull(1)?.toLongOrNull()?.let(Duration::ofHours) ?: STATS_WINDOW)
             }
 
-            "check" -> words.drop(1).joinToString("") { check.print(Path.of(it)) }
+            "check" -> check.print(words.drop(1).map(Path::of))
 
             "format" -> words.drop(1).joinToString("") { format.rewrite(Path.of(it)) }
 
