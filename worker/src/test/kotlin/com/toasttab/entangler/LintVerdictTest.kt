@@ -1,0 +1,280 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.LintOptions
+import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.tool.ToolFinding
+import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
+import com.toasttab.entangler.analyzer.lint.LintAnalyzer
+import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+private const val SOURCE = "app/src/main/kotlin/app/A.kt"
+private const val CONTENT = "package app\n\nclass A\n"
+private const val CHECKS = "rules/build/libs/checks.jar"
+
+private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
+private val LINT_JAR = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
+private val GROOVY_JAR = fetched.resolve("groovy-4.0.jar").also { it.writeText("") }
+
+private fun project(path: String, dir: String, lint: String = ""): String =
+    """{"path": "$path", "dir": "$dir", "compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
+
+private class Linted(
+    lint: String = ""
+) {
+    val engine = SyncedEngine(project(":", ""), project(":app", "app", lint))
+    val root: Path = engine.synced.main
+    val compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
+    val build = SteeredBuild(engine.host.build)
+    val tools = ScriptedTools<LintSettings>(kept = 1)
+    val host = SteeredHost(engine.host, build, tools)
+    val analyzer = LintAnalyzer(host)
+
+    fun plan(relPath: String): Plan =
+        analyzer.plan(engine.target(relPath, CONTENT))
+
+    fun skipped(relPath: String): String =
+        (plan(relPath) as Plan.Skip).reason
+
+    fun run(): Verdict {
+        build.usual = compiled
+        return (plan(SOURCE) as Plan.Run).body()
+    }
+}
+
+private fun finding(rule: String, line: Int, severity: String, file: String = SOURCE): ToolFinding =
+    ToolFinding(rule, "$rule at $line", file, line, 1, severity)
+
+class LintVerdictTest {
+    @Test
+    fun `lint covers only Kotlin files, project scripts and resources in projects that run lint`() {
+        val lint = Linted()
+        val bare = SyncedEngine("""{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
+
+        assertThat(lint.plan("app/README.md")).isEqualTo(Plan.NotApplicable)
+        assertThat(lint.plan("app/gradle/build.gradle.kts")).isEqualTo(Plan.NotApplicable)
+        assertThat(LintAnalyzer(bare.host).plan(bare.target(SOURCE, CONTENT))).isEqualTo(Plan.NotApplicable)
+    }
+
+    @Test
+    fun `skips lint and identifies custom checks that are not jars or are unbuilt in every worktree`() {
+        val listed = Linted(""", "checks": ["rules/checks.txt"]""")
+        val unbuilt = Linted(""", "checks": ["$CHECKS"]""")
+
+        assertThat(listed.skipped(SOURCE)).isEqualTo("lint check rules/checks.txt is not one this tool fetches")
+        assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS")
+    }
+
+    @Test
+    fun `skips scripts and resources in the root project or modules with no lint model in any worktree`() {
+        val lint = Linted()
+
+        assertThat(lint.skipped("build.gradle.kts")).isEqualTo("the files of the root project are not ones lint is run on here")
+        assertThat(lint.skipped("app/build.gradle.kts")).isEqualTo("no worktree has built a lint model for app")
+        assertThat(lint.skipped("app/src/main/res/values/strings.xml")).isEqualTo("no worktree has built a lint model for app")
+    }
+
+    @Test
+    fun `skips Groovy scripts until sync identifies the build's Groovy runtime, then uses it`() {
+        val unreported = Linted()
+        val reported = Linted(""", "groovy": ["$GROOVY_JAR"]""")
+        reported.build.usual = reported.compiled
+
+        assertThat(unreported.skipped("app/build.gradle"))
+            .isEqualTo("which Groovy the build runs on is not known until the build is synced again")
+        assertThat(reported.plan("app/build.gradle")).isInstanceOf(Plan.Run::class.java)
+    }
+
+    @Test
+    fun `skips Kotlin files in source sets excluded by the build's lint options`() {
+        val lint = Linted()
+        val ignoring =
+            LintOptions(
+                emptyList(),
+                warningsAsErrors = false,
+                checkTestSources = false,
+                severities = emptyMap(),
+                ignoreTestSources = true,
+                ignoreTestFixtures = true,
+            )
+        val tests = lint.compiled.copy(lint = ignoring, facts = sourcesOfKind(SourceKind.UNIT_TESTS))
+        val fixtures = lint.compiled.copy(lint = ignoring, facts = sourcesOfKind(SourceKind.TEST_FIXTURES))
+
+        lint.build.usual = tests
+        val unit = lint.plan(SOURCE)
+        lint.build.usual = fixtures
+        val fixture = lint.plan(SOURCE)
+        lint.build.usual = lint.compiled.copy(lint = ignoring)
+        val main = lint.plan(SOURCE)
+
+        assertThat(unit).isEqualTo(Plan.NotApplicable)
+        assertThat(fixture).isEqualTo(Plan.NotApplicable)
+        assertThat(main).isInstanceOf(Plan.Run::class.java)
+    }
+
+    @Test
+    fun `reports only lint errors on lines in the target file and excludes run errors`() {
+        val lint = Linted()
+        lint.tools.reply = { request ->
+            val file = request.path
+            val found =
+                listOf(
+                    finding("NewApi", 3, "Error", file),
+                    finding("StopShip", 2, "Fatal", file),
+                    finding("UnusedResources", 3, "Warning", file),
+                    finding("LintBaseline", 1, "Error", file),
+                    finding("MissingTranslation", 0, "Error", file),
+                    finding("NewApi", 7, "Error", "${request.checkout}/app/src/main/kotlin/app/B.kt"),
+                )
+            told(found, "2 checks need the whole module")
+        }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.findings.map { "${it.analyzer} ${it.rule} ${it.line}" }).containsExactly("lint NewApi 3", "lint StopShip 2").inOrder()
+        assertThat(verdict.note).isEqualTo("2 checks need the whole module")
+        assertThat(verdict.cold).isTrue()
+    }
+
+    @Test
+    fun `fails with lint's reason when lint cannot run`() {
+        val lint = Linted()
+        lint.tools.reply = { ToolReply(ToolOutcome.UNABLE, "lint could not read its project", emptyList(), emptyList(), null, false) }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note).isEqualTo("lint could not read its project")
+        assertThat(verdict.findings).isEmpty()
+    }
+
+    @Test
+    fun `fails with lint's own error and suppresses findings`() {
+        val lint = Linted()
+        lint.tools.reply = { request ->
+            val own = ToolFinding("LintError", "Unexpected failure during lint analysis", request.path, 0, 0, "Error")
+            told(listOf(finding("NewApi", 3, "Error", request.path), own), reused = true)
+        }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note).isEqualTo("Unexpected failure during lint analysis")
+        assertThat(verdict.findings).isEmpty()
+        assertThat(verdict.cold).isFalse()
+    }
+
+    @Test
+    fun `when lint is unsure, degrades the run with lint's reason and suppresses findings`() {
+        val lint = Linted()
+        lint.tools.reply = { request ->
+            val found = listOf(finding("NewApi", 3, "Error", request.path))
+            ToolReply(ToolOutcome.UNSURE, "the merged manifest may be out of date", found, emptyList(), null, true)
+        }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note).isEqualTo("the merged manifest may be out of date")
+        assertThat(verdict.findings).isEmpty()
+    }
+
+    @Test
+    fun `deduplicates findings across variants and uses the first incomplete run's verdict`() {
+        val lint = Linted()
+        lint.build.asked = listOf(lint.compiled.copy(variant = "debug"), lint.compiled.copy(variant = "release", stamp = "second"))
+        lint.build.usual = lint.compiled
+        val body = (lint.plan(SOURCE) as Plan.Run).body
+        lint.tools.reply = { request -> told(listOf(finding("NewApi", 3, "Error", request.path))) }
+
+        val whole = body()
+        lint.tools.reply = { request ->
+            if (request.environment == lint.tools.requests[1].environment) {
+                ToolReply(ToolOutcome.UNABLE, "lint could not read its project", emptyList(), emptyList(), null, false)
+            } else {
+                told(listOf(finding("NewApi", 3, "Error", request.path)))
+            }
+        }
+        val broken = body()
+
+        assertThat(whole.findings.map { it.rule }).containsExactly("NewApi")
+        assertThat(lint.tools.requests.map { it.environment }.distinct()).hasSize(2)
+        assertThat(broken.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(broken.note).isEqualTo("lint could not read its project")
+    }
+
+    @Test
+    fun `passes the build's lint configuration from its tree and its lint options as arguments`() {
+        val lint = Linted(""", "config": "config/lint.xml"""")
+        lint.root.resolve("config").createDirectories().resolve("lint.xml").writeText("<lint/>\n")
+        val options =
+            LintOptions(
+                listOf("Typos"),
+                warningsAsErrors = true,
+                checkTestSources = false,
+                severities = mapOf("StopShip" to "IGNORE", "NewApi" to "FATAL", "Range" to "WARNING"),
+                ignoreTestSources = false,
+                ignoreTestFixtures = false,
+            )
+        lint.build.usual = lint.compiled.copy(lint = options)
+        var config: String? = null
+        var args = emptyList<String>()
+        lint.tools.reply = { request ->
+            args = request.settings.args
+            config = Path.of(args[args.indexOf("--config") + 1]).takeIf { it.endsWith("config/lint.xml") }?.readText()
+            told()
+        }
+
+        val verdict = (lint.plan(SOURCE) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(config).isEqualTo("<lint/>\n")
+        assertThat(args.joinToString(" ")).contains("--disable Typos,StopShip --fatal NewApi --warning Range -Werror")
+    }
+
+    @Test
+    fun `the analyzer trims and releases compiler sessions and trees cached by lint`() {
+        val lint = Linted()
+
+        val before = lint.analyzer.release(listOf("unused"))
+        lint.run()
+        lint.analyzer.trim(Duration.ofMinutes(5))
+        val closed = lint.analyzer.release(listOf("one", "two"))
+
+        assertThat(before).isEqualTo(0)
+        assertThat(lint.tools.trimmed).containsExactly(Duration.ofMinutes(5))
+        assertThat(lint.host.trims).isEqualTo(1)
+        assertThat(closed).isEqualTo(1)
+        assertThat(lint.tools.released).containsExactly(listOf("one", "two"))
+        assertThat(lint.host.released).containsExactly("unused", "one", "two").inOrder()
+        assertThat(lint.analyzer.kept()).isEqualTo("1 sessions")
+    }
+}

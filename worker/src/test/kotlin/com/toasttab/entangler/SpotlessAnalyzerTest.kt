@@ -21,8 +21,12 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Formatting
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.tool.Rewrite
+import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.analyzer.spotless.editorConfigs
+import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -30,6 +34,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Year
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 private val LONG_LINE = "val text = \"${"a".repeat(60)}\"\n"
@@ -52,11 +57,17 @@ private fun findings(relPath: String, content: String, checkout: Worktree = form
 private fun formatted(relPath: String, content: String): Formatting.Done =
     assertInstanceOf(Formatting.Done::class.java, analyzer.format(formatted.target(formatted.worktree, relPath, content)))
 
-private fun reported(lib: String, format: String, state: String): Plan {
+private fun synced(lib: String, format: String, state: String): SyncedEngine {
     val rootProject = """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["$lib"], "formats": [$format]}}}"""
-    val engine = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
+    return SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""", mapOf("held" to state))
+}
+
+private fun reported(lib: String, format: String, state: String): Plan {
+    val engine = synced(lib, format, state)
     return SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
 }
+
+private const val NO_FILES = """{"bytes": "", "local": [], "fetched": []}"""
 
 private fun skipReason(lib: String, format: String, state: String): String =
     assertInstanceOf(Plan.Skip::class.java, reported(lib, format, state)).reason
@@ -207,5 +218,55 @@ class SpotlessAnalyzerTest {
         val reason = skipReason(LIB, format(""""steps": [], "unable": "$unable""""), """{"bytes": "", "local": [], "fetched": []}""")
 
         assertThat(reason).isEqualTo("the last sync could not read the steps of Spotless's kotlin format: $unable")
+    }
+
+    @Test
+    fun `skips Spotless for a step missing from the synced model or a non-UTF-8 format`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val absent = format(""""steps": [{"name": "ktlint", "state": "absent"}]""")
+        val latin = format(""""steps": []""").replace("UTF-8", "ISO-8859-1")
+
+        assertThat(
+            skipReason(there, absent, NO_FILES)
+        ).isEqualTo("the synced model does not hold the Spotless step absent: run bin/entangle sync")
+        assertThat(skipReason(there, latin, NO_FILES))
+            .isEqualTo("Spotless reads the files of its kotlin format as ISO-8859-1, and files are read as UTF-8 here")
+    }
+
+    @Test
+    fun `skips Spotless if its tool is missing from the installation`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+        engine.synced.home.tools.resolve("analyzer-spotless-tool.jar").deleteExisting()
+
+        val plan = SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
+
+        assertThat(assertInstanceOf(Plan.Skip::class.java, plan).reason).isEqualTo("the Spotless tool half is not built")
+    }
+
+    @Test
+    fun `uses the build's line endings and reports when only line endings would change`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val steps = """"steps": [{"name": "endWithNewline", "state": "held"}]"""
+        val endings =
+            listOf("MAC_CLASSIC" to "\r", "WINDOWS" to "\r\n", "UNIX" to "\n").map { (named, ending) ->
+                val engine = synced(there, format(steps).replace("UNIX", named), NO_FILES)
+                val tools = ScriptedTools<SpotlessSettings>(kept = 0)
+                tools.reply = { request ->
+                    val rewrite = Rewrite(request.content.replace("\n", request.settings.ending), emptyList())
+                    ToolReply(ToolOutcome.TOLD, null, emptyList(), emptyList(), rewrite, false)
+                }
+                val analyzer = SpotlessAnalyzer(SteeredHost(engine.host, SteeredBuild(engine.host.build), tools))
+                val verdict = assertInstanceOf(Plan.Run::class.java, analyzer.plan(engine.target("src/A.kt", "class A\n"))).body()
+                tools.requests.single().settings.ending to verdict.findings.map { it.message }
+            }
+
+        assertThat(endings)
+            .containsExactly(
+                "\r" to listOf("Spotless would change the line endings of this file"),
+                "\r\n" to listOf("Spotless would change the line endings of this file"),
+                "\n" to emptyList<String>(),
+            )
+            .inOrder()
     }
 }
