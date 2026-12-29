@@ -259,7 +259,7 @@ internal class Install(
             is Command ->
                 Installed(
                     type = "command",
-                    command = (listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory) + elsewhere(harness)).joinToString(" "),
+                    command = listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory).joinToString(" "),
                     timeout = handler.timeout,
                 )
 
@@ -277,9 +277,6 @@ internal class Install(
                 tool.filled()
             }
         }
-
-    private fun elsewhere(harness: Harness): List<String> =
-        harnesses.filter { it.name != harness.name }.flatMapTo(sortedSetOf()) { it.setup.given }.map { "$UNLESS$it" }
 
     private fun strip(toml: String): String {
         val begin = toml.indexOf(TOML_BEGIN)
@@ -314,8 +311,6 @@ private val HANDLERS =
         explicitNulls = false
     }
 private const val LAUNCHER = "~/.entangler/bin/entangle"
-
-private const val UNLESS = "not:"
 
 private const val NAMED = "entangler"
 private const val EVERY_TOOL = "*"

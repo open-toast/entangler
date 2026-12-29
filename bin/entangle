@@ -99,6 +99,21 @@ running() {
     printf 'CMD ping\n' | send >/dev/null
 }
 
+# Whether another harness is running this hook as one of its own: a variable is set that the worker lists as given by a harness
+# other than this hook's. The worker writes the list, a variable and its harness to a line, when it starts.
+elsewhere() {
+    [ -f "$runtime/given" ] || return 1
+    while read -r name owner; do
+        [ "$owner" = "$harness" ] && continue
+        case "$name" in
+            '' | *[!A-Za-z0-9_]* | [0-9]*) continue ;;
+        esac
+        eval "present=\${$name:-}"
+        [ -n "$present" ] && return 0
+    done <"$runtime/given"
+    return 1
+}
+
 # Whether nc can reach the worker's socket. Says what is missing when it cannot.
 netcat() {
     if command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -e '-U'; then
@@ -231,37 +246,20 @@ stop_worker() {
 
 case "${1:-}" in
     hook)
-        # After the harness a word names the variable that holds the session's directory, and one that begins with not: names
-        # a variable in whose presence the hook says nothing: another harness set it, and is running this one's hooks as its own.
         harness=${2:-}
         dir=$PWD
-        if [ $# -gt 2 ]; then
-            shift 2
-        else
-            shift $#
-        fi
-        for word in "$@"; do
-            case "$word" in
-                not:*)
-                    case "${word#not:}" in
-                        '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
-                        *)
-                            eval "present=\${${word#not:}:-}"
-                            if [ -n "$present" ]; then
-                                cat >/dev/null
-                                printf '{}\n'
-                                exit 0
-                            fi
-                            ;;
-                    esac
-                    ;;
-                '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
-                *) eval "dir=\${$word:-\$PWD}" ;;
-            esac
-        done
+        case "${3:-}" in
+            '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
+            *) eval "dir=\${$3:-\$PWD}" ;;
+        esac
         case "$dir" in
             *"$tab"* | *"$newline"*) dir= ;;
         esac
+        if elsewhere; then
+            cat >/dev/null
+            printf '{}\n'
+            exit 0
+        fi
         request="HOOK $harness${dir:+$tab$dir}$newline$(cat)"
         whole "$request" || { [ $? -eq 2 ] && start_worker >/dev/null 2>&1 && whole "$request"; } || answer=
         [ -n "$answer" ] || answer='{}'

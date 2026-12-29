@@ -123,9 +123,9 @@ class Setup(
     val layout: Layout = Layout.BY_EVENT,
 ) {
     /**
-     * The environment variables the harness passes to its hooks. A harness may also run command hooks from another
-     * harness's settings. When any of these variables is set, other harnesses' command hooks stay silent so only this
-     * harness reports the session.
+     * The environment variables the harness passes to its hooks. A harness may also run command hooks from another harness's
+     * settings. When any of these variables is set, the launcher skips other harnesses' command hooks so only this harness
+     * reports the session.
      */
     val given: Set<String> = hooks.mapNotNullTo(sortedSetOf()) { (it.handler as? Command)?.directory }
 

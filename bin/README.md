@@ -136,7 +136,7 @@ The runtime directory is created for the person alone. A Unix socket's path is l
 | Cache | `update.json` | The last answer about a newer version |
 | Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and when the worker closes idle compiler sessions, at most once an hour |
 | Settings | `mode` | The mode, once someone sets it |
-| Runtime | `worker.sock`, `worker.lock` | The Unix socket and the lock that allows one worker |
+| Runtime | `worker.sock`, `worker.lock`, `given` | The Unix socket, the lock that allows one worker, and the variables each harness gives the hooks it runs, which the worker writes at start and the launcher reads to say nothing for a hook another harness runs |
 
 To remove an installation, run `uninstall` and `stop`, then delete the four directories that `where` prints and the installation itself.
 

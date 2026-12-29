@@ -57,6 +57,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.name
+import kotlin.io.path.writeText
 import kotlin.system.exitProcess
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
@@ -173,6 +174,7 @@ internal class Worker(
             System.err.println("entangler: port ${home.port} is taken, perhaps by another installation's worker. $PORT_ADVICE")
             exitProcess(1)
         }
+        home.given.writeText(given(HARNESSES))
         fronts.listenUnix(home.socket)
         log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort}")
         Thread.ofVirtual().name("updates").start(updates::refresh)
@@ -273,3 +275,6 @@ private val HEARD_WITHIN = Duration.ofSeconds(4)
 private val SESSION_OPENERS = setOf(Moment.SESSION_START, Moment.PROMPT)
 
 private val HARNESSES = ServiceLoader.load(Harness::class.java).toList()
+
+internal fun given(harnesses: List<Harness>): String =
+    harnesses.flatMap { harness -> harness.setup.given.map { "$it ${harness.name}\n" } }.joinToString("")
