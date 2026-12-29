@@ -52,7 +52,8 @@ private const val COMPILED = 1_700_000_000_000L
 private const val FIXTURES = ":@@:app::debug::testFixtures"
 
 private class Checkout(
-    libraries: String = ""
+    libraries: String = "",
+    compiles: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root, Unwatched))
@@ -61,6 +62,7 @@ private class Checkout(
     val model =
         MODEL
             .replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""")
+            .replace(""""compileDebugUnitTestKotlin"]""", """"compileDebugUnitTestKotlin"$compiles]""")
             .replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
@@ -230,6 +232,32 @@ class ModuleModelsTest {
         assertThat(after.unbuilt).isEmpty()
         assertThat(after.entries.filter { it.startsWith(checkout.root.resolve("app/build/out")) }).containsExactly(classes)
         assertThat(checkout.find().unbuilt).isEmpty()
+    }
+
+    @Test
+    fun `without a lint model, a source set uses its own classes or is reported unbuilt if they are missing`() {
+        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""",
+        )
+        checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/Main.class", COMPILED)
+        val sources = checkout.root.resolve("app/src/behaviorTest").createDirectories()
+
+        val before = checkout.find("src/behaviorTest")!!
+        val classes =
+            checkout.file(
+                "app/build/kotlinc/debugBehaviorTest/compileDebugBehaviorTestKotlin/classes/Generated.class",
+                COMPILED
+            ).parent
+        val after = checkout.find("src/behaviorTest")!!
+
+        val named = Unbuilt("app", "debugBehaviorTest classes", listOf(sources), ":app:compileDebugBehaviorTestJavaWithJavac", "")
+        assertThat(before.unbuilt).containsExactly(named)
+        assertThat(after.unbuilt).isEmpty()
+        assertThat(after.entries).contains(classes)
+        assertThat(Checkout(""""libraries": {"behaviorTest": []}, """).find("src/behaviorTest")!!.unbuilt).isEmpty()
     }
 
     @Test

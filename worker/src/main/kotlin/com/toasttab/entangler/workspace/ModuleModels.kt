@@ -442,7 +442,13 @@ internal class ModuleModels(
         val ownRoot = if (here.isNotEmpty()) worktree.root else place.root
         val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
         val mainClasses = here.ifEmpty { classOutputs(worktree, ownRoot, module) }
-        val testClasses = if (place.test && beyond == null) testOutputs(mainClasses, place.coverage.variant) else emptyList()
+        val suite = beyond?.directory?.removePrefix("src/")?.let { variant + it.replaceFirstChar(Char::uppercase) }
+        val testClasses =
+            when {
+                suite != null -> suiteOutputs(declaredOutputs(worktree, ownRoot, module), variant, suite)
+                place.test -> testOutputs(mainClasses, variant)
+                else -> emptyList()
+            }
         val own = (mainClasses + outputs.filter { it.exists() } + testClasses).distinct()
         val builds =
             listOf(
@@ -483,7 +489,8 @@ internal class ModuleModels(
         val unbuilt =
             listOfNotNull(
                 if (mainClasses.isEmpty()) unbuilt(worktree, module, variant, Classes.MAIN, main.orEmpty() + place.coverage.main) else null,
-                if (untested) unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit) else null
+                if (untested) unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit) else null,
+                if (suite != null && testClasses.isEmpty()) uncompiled(worktree, module, suite, beyond.directory) else null
             ) +
                 (stood.values + lending + joined).mapNotNull { it.unbuilt }
         val stale = (stood.values + lending + joined).flatMap { it.stale }.distinct()
@@ -716,6 +723,27 @@ internal class ModuleModels(
                     .firstOrNull { it.isDirectory() }
             }
             .distinct()
+
+    private fun suiteOutputs(main: List<Path>, variant: String, suite: String): List<Path> =
+        main
+            .mapNotNull { output ->
+                val at = (0 until output.nameCount).lastOrNull { output.getName(it).toString() == variant } ?: return@mapNotNull null
+                val parent = output.root.resolve(output.subpath(0, at)).resolve(suite)
+                val rest = if (at + 1 < output.nameCount) renamed(output.subpath(at + 1, output.nameCount).toString(), variant, suite) else null
+                (rest?.let(parent::resolve) ?: parent).takeIf { it.isDirectory() }
+            }
+            .distinct()
+
+    private fun uncompiled(worktree: Worktree, module: String, suite: String, directory: String): Unbuilt? {
+        val project = wiring(worktree).at(module)
+        val task =
+            COMPILERS.reversed().firstNotNullOfOrNull { compiler ->
+                project?.compiles?.firstOrNull { it.equals("compile$suite$compiler", ignoreCase = true) }
+            }
+                ?: return null
+        val sources = listOf(worktree.root.resolve(module).resolve(directory)).filter { it.isDirectory() }
+        return Unbuilt(module, "$suite classes", sources, "${project?.path.orEmpty().trimEnd(':')}:$task", project?.build.orEmpty())
+    }
 
     private fun fixtureOutputs(main: List<Path>): List<Path> =
         main
