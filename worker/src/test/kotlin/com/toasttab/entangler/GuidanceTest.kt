@@ -1332,6 +1332,18 @@ class GuidanceTest {
     }
 
     @Test
+    fun `skips Gradle task advice during a merge and logs why`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        synced.main.resolve(".git/MERGE_HEAD").writeText("")
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
+        assertThat(parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict"))
+            .isEqualTo("not checked, a merge or rebase is unfinished")
+    }
+
+    @Test
     fun `answers lint requests for branches with edited and deleted XML resources but skips image-only changes`() {
         synced.report(synced.main, ROOT_PROJECT, APP_PROJECT.replace(""""tasks": {""", LINTED), emptyMap())
         listOf(LAYOUT, IMAGE).forEach { synced.main.resolve(it).parent.createDirectories() }

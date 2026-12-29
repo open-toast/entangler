@@ -85,6 +85,20 @@ class StatsTest {
     }
 
     @Test
+    fun `reports flush failures without propagating them`() {
+        stats().use { stats ->
+            stats.record("hooks", 7)
+            directory.toFile().deleteRecursively()
+            Files.writeString(directory, "in the way")
+
+            stats.flush()
+
+            assertThat(errors.single()).startsWith("stats: java.nio.file.")
+            Files.delete(directory)
+        }
+    }
+
+    @Test
     fun `returns empty stats when nothing has been recorded`() {
         stats().use { assertThat(it.report(HOUR)).isEqualTo("no stats recorded yet\n") }
     }

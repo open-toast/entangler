@@ -174,6 +174,15 @@ class TreeStateTest {
     }
 
     @Test
+    fun `returns no commits if the starting commit is missing from the reflog`() {
+        val root = repository()
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "second")
+
+        assertThat(readCommitsSince(root, "0".repeat(40))).isEmpty()
+    }
+
+    @Test
     fun `switching branches does not count as a local commit`() {
         val root = repository()
         val start = readHead(root)!!
