@@ -61,7 +61,6 @@ class OpenCode : HookHarness() {
     override fun mark(payload: HookPayload): String? =
         payload.raw?.let { decode(Told.serializer(), it) }?.call
 
-    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "shell" -> decode(ShellInput.serializer(), input)?.call() ?: ToolCall.Shell(null)
@@ -71,7 +70,6 @@ class OpenCode : HookHarness() {
             else -> ToolCall.Other
         }
 
-    @Suppress("NoRawJson")
     private fun changed(input: JsonObject): ToolCall =
         decode(FileInput.serializer(), input)?.path?.let { ToolCall.Change(listOf(it)) } ?: ToolCall.Other
 }

@@ -59,7 +59,6 @@ class Pi : HookHarness() {
     override fun mark(payload: HookPayload): String? =
         payload.raw?.let { decode(Told.serializer(), it) }?.call
 
-    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "bash" -> shell(input)
