@@ -53,6 +53,27 @@ class AgentsTest {
     }
 
     @Test
+    fun `runs Devin headless with all tools approved and no explicit trust in the directory`() {
+        val devin = Headless("devin", null, null, tools = "Bash", budget = "1.00")
+
+        assertThat(devin.words("Do it."))
+            .containsExactly("devin", "-p", "Do it.", "--permission-mode", "dangerous", "--respect-workspace-trust", "false")
+            .inOrder()
+        assertThat(devin.copy(command = "devin-alt", model = "opus").words("Do it.").takeLast(2)).containsExactly("--model", "opus").inOrder()
+        assertThat(devin.copy(command = "devin-alt").words("Do it.").first()).isEqualTo("devin-alt")
+    }
+
+    @Test
+    fun `runs Antigravity headless in auto mode with event output`() {
+        val agy = Headless("agy", null, null, tools = "Bash", budget = "1.00")
+
+        assertThat(agy.words("Do it.")).containsExactly("agy", "-p", "Do it.", "--mode", "auto", "--output-format", "stream-json").inOrder()
+        assertThat(agy.copy(command = "agy-alt", model = "m").words("Do it."))
+            .containsExactly("agy-alt", "-p", "Do it.", "--mode", "auto", "--output-format", "stream-json", "--model", "m")
+            .inOrder()
+    }
+
+    @Test
     fun `runs Codex headless with its default model, workspace-only writes and the prompt last`() {
         assertThat(CODEX.words("Do it.")).containsExactly("codex", "exec", "--json", "--ephemeral", "-s", "workspace-write", "Do it.").inOrder()
     }

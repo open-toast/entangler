@@ -49,13 +49,14 @@ private class Judged(
     val checked = mutableListOf<Path>()
     val path: Path = directory.resolve("Scratch.kt").also { it.writeText(Scratch.CLEAN) }
 
-    fun judge(harness: String, ran: Ran, scripted: Boolean = false) =
+    fun judge(harness: String, ran: Ran, scripted: Boolean = false, latest: String? = null) =
         judge(
             Checks(printed::add),
             harness,
             ran,
             path,
             scripted,
+            { latest },
             { session -> events.map { LoggedEvent.read(it)!! }.also { sessions += session } },
             { file -> report.also { checked += listOf(file) } },
         )
@@ -140,7 +141,7 @@ class AgentSessionTest {
         assertThat(result.statusCode).isEqualTo(0)
         assertThat(result.stdout).contains("Usage: agent-session")
         assertThat(result.stdout).contains("A real agent")
-        assertThat(result.stdout).contains("--harness=(claude|codex)")
+        assertThat(result.stdout).contains("--harness=(claude|codex|devin|agy)")
         listOf("--command", "--model", "--transcript", "--scripted").forEach { assertThat(result.stdout).contains(it) }
     }
 
@@ -184,6 +185,26 @@ class AgentSessionTest {
 
         assertThat(judged.failed()).containsExactly("FAIL  the codex session ran")
         assertThat(judged.printed.subList(1, 3)).containsExactly("        " + "x".repeat(200), "        not signed in").inOrder()
+    }
+
+    @Test
+    fun `uses the harness's last logged session if it prints no session id`() {
+        val judged = judged(PASSING, HEARD)
+
+        judged.judge("devin", Ran(0, "The file passes static analysis.\n", ""), latest = "logged")
+
+        assertThat(judged.failed()).isEmpty()
+        assertThat(judged.sessions).containsExactly("logged")
+    }
+
+    @Test
+    fun `uses Antigravity's conversation_id as the session id`() {
+        val judged = judged(PASSING, HEARD)
+
+        judged.judge("agy", Ran(0, """{"event":"init","conversation_id":"c1","init":{}}""" + "\n", ""), latest = "other")
+
+        assertThat(judged.failed()).isEmpty()
+        assertThat(judged.sessions).containsExactly("c1")
     }
 
     @Test

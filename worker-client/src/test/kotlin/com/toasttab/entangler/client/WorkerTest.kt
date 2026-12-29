@@ -193,6 +193,26 @@ class WorkerTest {
     }
 
     @Test
+    fun `finds the harness's latest session among events logged since the cutoff`() {
+        val installation = installation()
+        val lines =
+            listOf(
+                """{"at": 100, "session": "old", "harness": "devin", "event": "SessionStart"}""",
+                """{"at": 200, "session": "one", "harness": "devin", "event": "SessionStart"}""",
+                """{"at": 210, "session": "other", "harness": "claude", "event": "SessionStart"}""",
+                """{"at": 220, "session": "two", "harness": "devin", "event": "Stop"}""",
+                """{"at": 230, "session": "devin", "harness": "claude", "event": "Stop"}""",
+            )
+        installation.events.writeText(lines.joinToString("\n", postfix = "\n"))
+        val worker = Worker(installation)
+
+        assertThat(worker.latest("devin", 150)).isEqualTo("two")
+        assertThat(worker.latest("devin", 221)).isNull()
+        assertThat(worker.latest("agy", 0)).isNull()
+        assertThat(Worker(installation(temporary.resolve("bare").createDirectories())).latest("devin", 0)).isNull()
+    }
+
+    @Test
     fun `a worker without a log returns no session events`() {
         assertThat(Worker(installation()).eventsOf("one")).isEmpty()
     }

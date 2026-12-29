@@ -77,6 +77,23 @@ class Worker(
         }
     }
 
+    /**
+     * Returns the session ID for the last event the worker logged for [harness] at or after [since] (milliseconds since
+     * the epoch), or null if none matched. Use this when the harness doesn't print a session ID.
+     */
+    fun latest(harness: String, since: Long): String? {
+        if (!installation.events.exists()) {
+            return null
+        }
+        return installation.events.useLines { lines ->
+            lines
+                .filter { harness in it }
+                .mapNotNull(LoggedEvent::read)
+                .lastOrNull { it.harness == harness && it.at >= since }
+                ?.session
+        }
+    }
+
     /** Returns the worker's events for [session], oldest first, or an empty list if the log is missing. */
     fun eventsOf(session: String): List<LoggedEvent> {
         if (!installation.events.exists()) {
@@ -102,4 +119,4 @@ fun sessionOf(events: List<JsonObject>): String? =
 private const val ASK = "ASK "
 
 private const val SEPARATOR = 0x1E
-private val SESSION_KEYS = listOf("session_id", "thread_id")
+private val SESSION_KEYS = listOf("session_id", "thread_id", "conversation_id")
