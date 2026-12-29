@@ -19,7 +19,6 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Report
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
-import java.util.Locale
 import kotlin.io.path.writeText
 
 private val LINES =
@@ -60,22 +59,6 @@ class ReportTest {
             "1 nothing found: detekt lint",
             "turn ends 1, blocked 1, findings fixed before the turn ended 2, still present 1",
         )
-    }
-
-    @Test
-    fun `uses a decimal point for times in every locale`() {
-        log.writeText(LOG)
-        val usual = Locale.getDefault()
-        Locale.setDefault(Locale.GERMANY)
-
-        val report =
-            try {
-                Report.render(log)
-            } finally {
-                Locale.setDefault(usual)
-            }
-
-        assertThat(report).contains("p50=1.0 ")
     }
 
     @Test

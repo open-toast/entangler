@@ -24,7 +24,7 @@ private open class Base {
     private val hidden = "from the base"
 }
 
-@Suppress("UnusedPrivateProperty", "RedundantVisibilityModifier", "FunctionOnlyReturningConstant")
+@Suppress("UnusedPrivateProperty")
 private class Held : Base() {
     private val own = "from the class"
     internal val mangled = "internal"

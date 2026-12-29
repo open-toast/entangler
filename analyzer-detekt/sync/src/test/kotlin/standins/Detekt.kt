@@ -13,8 +13,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration", "AbstractClassCanBeInterface")
-
 package dev.detekt.gradle
 
 import org.gradle.api.file.ConfigurableFileCollection

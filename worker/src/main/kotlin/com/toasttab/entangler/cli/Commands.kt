@@ -67,19 +67,16 @@ internal class Commands(
 
             "uninstall" -> said(listOf(installer().remove()))
 
-            "stop" -> stop()
+            "stop" -> {
+                Thread.ofVirtual().start {
+                    Thread.sleep(STOP_DELAY)
+                    exitProcess(0)
+                }
+                "stopping\n"
+            }
 
             else -> "commands: status report stats check format sync mode install reinstall uninstall stop\n"
         }
-
-    @Suppress("ExitOutsideMain")
-    private fun stop(): String {
-        Thread.ofVirtual().start {
-            Thread.sleep(STOP_DELAY)
-            exitProcess(0)
-        }
-        return "stopping\n"
-    }
 
     private fun mode(requested: String?): String {
         val mode = if (requested == null) settings.mode() else settings.mode(requested)

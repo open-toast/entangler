@@ -13,8 +13,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration")
-
 package com.google.devtools.ksp.gradle
 
 import org.gradle.api.DefaultTask

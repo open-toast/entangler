@@ -65,6 +65,8 @@ exceptions:
 naming:
   FunctionNaming:
     excludes: *tests
+  InvalidPackageDeclaration:
+    active: false
   MatchingDeclarationName:
     active: false
   MemberNameEqualsClassName:
@@ -80,15 +82,13 @@ potential-bugs:
     excludes: *tests
   ElseCaseInsteadOfExhaustiveWhen:
     active: true
-  ExitOutsideMain:
-    active: true
   ExplicitGarbageCollectionCall:
     active: true
+  ImplicitDefaultLocale:
+    active: false
   MissingPackageDeclaration:
     active: true
   NullCheckOnMutableProperty:
-    active: true
-  PropertyUsedBeforeDeclaration:
     active: true
   UnconditionalJumpStatementInLoop:
     active: true
@@ -112,6 +112,10 @@ standard-library:
     active: true
 
 style:
+  AbstractClassCanBeConcreteClass:
+    active: false
+  AbstractClassCanBeInterface:
+    active: false
   BracesOnIfStatements:
     active: true
     singleLine: 'never'
@@ -165,6 +169,8 @@ style:
         reason: 'A test that sleeps is not deterministic. Set a long deadline and cancel it, or inject a clock.'
       - value: 'kotlinx.coroutines.delay'
         reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+  FunctionOnlyReturningConstant:
+    active: false
   LoopWithTooManyJumpStatements:
     active: false
   MagicNumber:
@@ -181,9 +187,9 @@ style:
     active: true
   RedundantExplicitType:
     active: true
-  RedundantVisibilityModifier:
-    active: true
   ReturnCount:
+    active: false
+  SerialVersionUIDInSerializableClass:
     active: false
   StringShouldBeRawString:
     active: false

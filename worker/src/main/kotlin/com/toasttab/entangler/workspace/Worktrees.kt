@@ -39,8 +39,6 @@ internal class Repo(
     watching: Watching
 ) {
     private val bookkeeping = main.resolve(".git/worktrees")
-
-    @Suppress("PropertyUsedBeforeDeclaration")
     private val watch: Watch =
         watching.watch({ false }) { entry ->
             if (entry == null || entry == bookkeeping || entry.parent == bookkeeping || entry.name == LOCATION) {
@@ -52,7 +50,6 @@ internal class Repo(
     fun checkouts(): List<Path> =
         listed.get(main)
 
-    @Suppress("PropertyUsedBeforeDeclaration")
     private fun list(): List<Path> {
         val entries = bookkeeping.takeIf { it.isDirectory() }?.listDirectoryEntries().orEmpty()
         if (!watch.cover(listOf(main.resolve(".git"), bookkeeping) + entries, emptyList())) {

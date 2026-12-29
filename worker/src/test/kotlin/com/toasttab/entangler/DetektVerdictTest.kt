@@ -32,7 +32,6 @@ import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.util.Locale
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
@@ -60,7 +59,7 @@ private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
 
 private class TypedDetekt {
-    val engine = SyncedEngine(ROOT_PROJECT, TYPED_APP.format(Locale.ROOT, CLI))
+    val engine = SyncedEngine(ROOT_PROJECT, TYPED_APP.format(CLI))
     val root: Path = engine.synced.main
     val classes: Path = root.resolve("app/build/classes").createDirectories()
     val compiled: ModuleClasspath = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE)

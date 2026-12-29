@@ -13,8 +13,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration", "AbstractClassCanBeInterface")
-
 package com.android.build.gradle.internal.lint
 
 import org.gradle.api.DefaultTask

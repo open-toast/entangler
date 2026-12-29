@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration", "UnusedPrivateProperty", "AbstractClassCanBeConcreteClass", "SerialVersionUIDInSerializableClass")
+@file:Suppress("UnusedPrivateProperty")
 
 package com.toasttab.entangler.analyzer.spotless.sync
 

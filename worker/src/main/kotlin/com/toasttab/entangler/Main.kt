@@ -85,8 +85,6 @@ internal class Worker(
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, ::monotonic)
     private val extensions = home.extensionJars.map { it.name }
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
-
-    @Suppress("PropertyUsedBeforeDeclaration")
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
     private val wirings =
         Wirings(
@@ -145,8 +143,6 @@ internal class Worker(
             if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null
         }
     private val check = Check(worktrees, wirings, scheduler)
-
-    @Suppress("PropertyUsedBeforeDeclaration")
     private val fronts: Fronts = Fronts(HARNESSES, ::hook, { commands.run(it) }, check::timings, { idle.resume() }, log::failure)
     private val commands =
         Commands(
@@ -170,7 +166,6 @@ internal class Worker(
     /** Keep a strong reference to the lock while the worker runs. Otherwise garbage collection can close its channel and release the lock. */
     private var lock: FileLock? = null
 
-    @Suppress("ExitOutsideMain")
     fun serve() {
         home.run.createDirectories(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(OWNER_ONLY)))
         listOf(home.logs, home.cache, home.scratch).forEach { it.createDirectories() }
@@ -202,13 +197,11 @@ internal class Worker(
         CountDownLatch(1).await()
     }
 
-    @Suppress("ExitOutsideMain")
     private fun stalled(run: String) {
         log.line("$run has run for more than ${RUN_LIMIT.toMinutes()} minutes, so this worker ends and the next event starts another")
         exitProcess(1)
     }
 
-    @Suppress("ExitOutsideMain")
     private fun idled() {
         if (fronts.mcpConnections.get() == 0) {
             log.line("idle exit")

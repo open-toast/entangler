@@ -13,8 +13,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration")
-
 package build.buf.gradle
 
 import org.gradle.api.Task

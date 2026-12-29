@@ -13,8 +13,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("InvalidPackageDeclaration")
-
 package org.jetbrains.kotlin.gradle.tasks
 
 import org.gradle.api.DefaultTask
