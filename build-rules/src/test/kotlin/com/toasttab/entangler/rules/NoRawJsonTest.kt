@@ -435,6 +435,42 @@ class NoRawJsonTest {
     }
 
     @Test
+    fun `reports indexing an extension property's JSON receiver but allows indexing the class instance`() {
+        val code =
+            """
+            import kotlinx.serialization.json.JsonElement
+            import kotlinx.serialization.json.JsonObject
+
+            val JsonObject.named: JsonElement?
+                get() = this["name"]
+
+            class Holder(private val names: Map<String, String>) {
+                init {
+                    check(this["name"] != null)
+                }
+
+                operator fun get(key: String) =
+                    names[key]
+            }
+            """.trimIndent()
+
+        assertThat(lines(code)).containsExactly(5)
+    }
+
+    @Test
+    fun `allows JsonNull as a function reference receiver but reports it as a value`() {
+        val code =
+            """
+            import kotlinx.serialization.json.JsonNull
+
+            val shape = JsonNull::serializer
+            val absent = listOf(JsonNull)
+            """.trimIndent()
+
+        assertThat(lines(code)).containsExactly(4)
+    }
+
+    @Test
     fun `reports iteration and collection member access on declared trees`() {
         val code =
             """
