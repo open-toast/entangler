@@ -71,3 +71,7 @@ Reports are under each module's `build/reports/detekt`.
 - `./gradlew :<module>:detektBaselineMain` writes a module's baseline for its main sources again, and `detektBaselineTest` for its tests.
 - A baseline entry names a rule, a file and a declaration, not a line. A new finding of the same rule in the same declaration is hidden with it.
 - Delete an entry when its finding is fixed, and the file when it has none left.
+
+### What detekt does not see
+
+detekt at this version analyzes without a module's compiler plugins. In a module that uses the Kotlin serialization plugin, a call to a generated `serializer()` is an unresolved reference to it, and its task prints that compiler errors were found during analysis. The rules above look at syntax, or resolve calls to the JDK and to kotlinx coroutines, so none of them reads those expressions.
