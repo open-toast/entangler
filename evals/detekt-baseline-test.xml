@@ -1,0 +1,13 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ForbiddenMethodCall/sleep:MachineTest.kt:MachineTest$sleep(POLL)</ID>
+    <ID>NoRawJson:Fixtures.kt:import kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoRawJson:Fixtures.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:Fixtures.kt:parseToJsonElement(line(row))</ID>
+    <ID>NoRawJson:Fixtures.kt:parseToJsonElement(text)</ID>
+    <ID>NoRawJson:QualityTest.kt:import kotlinx.serialization.json.buildJsonObject</ID>
+    <ID>NoRawJson:RecordsTest.kt:import kotlinx.serialization.json.JsonPrimitive</ID>
+  </CurrentIssues>
+</SmellBaseline>

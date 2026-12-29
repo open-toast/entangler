@@ -40,7 +40,7 @@ class Reported(
 class Unread(
     val trees: List<Tree> = emptyList(),
     val unseen: List<Tree> = emptyList(),
-    val kind: (String) -> Boolean = { false }
+    @Suppress("NoDefaultOnInjected") val kind: (String) -> Boolean = { false }
 ) {
     companion object {
         /** An empty set of unread inputs. The analyzer reads every file the tasks read. */

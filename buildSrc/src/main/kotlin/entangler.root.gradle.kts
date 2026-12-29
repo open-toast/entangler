@@ -22,6 +22,7 @@ licenseHeaders(
         "bin/entangle*",
         "bench/*.sh",
         "gradle.properties",
+        "config/detekt.yml",
         "regression/todo/gradle.properties",
         "regression/todo/config/*.yml"
     )

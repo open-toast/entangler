@@ -43,6 +43,7 @@ Run this from the repository root:
 ```
 
 - ktlint, run by `spotlessCheck`, enforces code style.
+- detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules, allowlists and baselines](buildSrc/README.md#static-analysis).
 - `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each thing a command checks is a test.
 - A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
 - The regression commands need an Android SDK, and the scripted agent session also needs Claude Code with entangler's hooks installed for it. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.

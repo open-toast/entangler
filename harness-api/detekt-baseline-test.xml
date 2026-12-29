@@ -1,0 +1,7 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>NoRawJson:HookHarnessTest.kt:import kotlinx.serialization.json.JsonObject</ID>
+  </CurrentIssues>
+</SmellBaseline>

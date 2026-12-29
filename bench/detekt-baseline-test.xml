@@ -1,0 +1,11 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>NoRawJson:HooksTest.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:HooksTest.kt:import kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoRawJson:HooksTest.kt:import kotlinx.serialization.json.buildJsonObject</ID>
+    <ID>NoRawJson:HooksTest.kt:parseToJsonElement(text)</ID>
+    <ID>NoRawJson:IdleTest.kt:IdleTest$parseToJsonElement(it)</ID>
+  </CurrentIssues>
+</SmellBaseline>

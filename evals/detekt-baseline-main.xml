@@ -1,0 +1,13 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>NoRawJson:ProjectFile.kt:import kotlinx.serialization.json.JsonElement</ID>
+    <ID>NoRawJson:ProjectFile.kt:import kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoRawJson:Quality.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:Quality.kt:import kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoRawJson:Quality.kt:parseToJsonElement(found)</ID>
+    <ID>NoRawJson:Quality.kt:parseToJsonElement(ran.output)</ID>
+    <ID>NoRawJson:Records.kt:import kotlinx.serialization.json.JsonElement</ID>
+  </CurrentIssues>
+</SmellBaseline>

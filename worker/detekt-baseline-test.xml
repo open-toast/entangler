@@ -1,0 +1,14 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ForbiddenMethodCall/sleep:Await.kt:sleep(Duration.ofMillis(20))</ID>
+    <ID>ForbiddenMethodCall/sleep:LauncherTest.kt:LauncherTest$sleep(10)</ID>
+    <ID>NoRawJson:FormattedBuild.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:FrontsTest.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:ProtobufBuild.kt:import kotlinx.serialization.json.JsonObject</ID>
+    <ID>NoRawJson:WiringTest.kt:import kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoRawJson:WiringTest.kt:import kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoRawJson:WiringTest.kt:import kotlinx.serialization.json.buildJsonObject</ID>
+  </CurrentIssues>
+</SmellBaseline>

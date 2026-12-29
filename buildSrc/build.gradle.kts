@@ -33,6 +33,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     implementation(libs.buildconfig.gradlePlugin)
+    implementation(libs.detekt.gradlePlugin)
     implementation(libs.kotlin.allopen)
     implementation(libs.kotlin.gradlePlugin)
     implementation(libs.kotlin.serialization)

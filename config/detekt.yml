@@ -1,0 +1,135 @@
+# Copyright (c) 2026 Toast, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+config:
+  validation: true
+
+comments:
+  UndocumentedPublicClass:
+    active: true
+    ignoreDefaultCompanionObject: true
+    excludes: &tests
+      - '**/src/test/**'
+      - '**/src/testFixtures/**'
+      - '**/src/regressionTest/**'
+      - '**/src/benchmarks/**'
+  UndocumentedPublicFunction:
+    active: true
+    excludes: *tests
+  UndocumentedPublicProperty:
+    active: true
+    excludes: *tests
+
+potential-bugs:
+  ExplicitGarbageCollectionCall:
+    active: true
+
+style:
+  BracesOnIfStatements:
+    active: true
+    singleLine: 'never'
+    multiLine: 'always'
+  ForbiddenComment:
+    active: true
+    comments:
+      - value: '#\d+'
+        reason: 'A comment says what the code does, not which issue or pull request changed it.'
+      - value: '\b(?!(?:UTF|SHA|ISO|LICENSE)-)[A-Z][A-Z0-9]+-\d+\b'
+        reason: 'A comment says what the code does, not which ticket changed it.'
+      - value: '\bPR\s+\d+'
+        reason: 'A comment says what the code does, not which pull request changed it.'
+    allowedPatterns: 'TODO'
+  ForbiddenImport:
+    active: true
+    forbiddenImports:
+      - value: 'org.junit.Test'
+        reason: 'Tests use JUnit Jupiter: org.junit.jupiter.api.Test.'
+      - value: 'org.junit.Assert*'
+        reason: 'Tests assert with Truth.'
+      - value: 'kotlin.test.*'
+        reason: 'Tests use JUnit Jupiter and Truth.'
+      - value: 'org.assertj.*'
+        reason: 'Tests assert with Truth.'
+      - value: 'org.hamcrest.*'
+        reason: 'Tests assert with Truth.'
+  ForbiddenMethodCall/sleep:
+    active: true
+    includes: *tests
+    methods:
+      - value: 'java.lang.Thread.sleep'
+        reason: 'A test that sleeps is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+      - value: 'kotlinx.coroutines.delay'
+        reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+  ForbiddenMethodCall/clock:
+    active: true
+    excludes:
+      - '**/src/test/**'
+      - '**/src/testFixtures/**'
+      - '**/src/regressionTest/**'
+      - '**/src/benchmarks/**'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/Main.kt'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/Monotonic.kt'
+      - '**/bench/src/main/kotlin/com/toasttab/entangler/bench/Time.kt'
+      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Machine.kt'
+    methods:
+      - value: 'java.time.Instant.now'
+        reason: 'Take the time from the clock the class is given, so that a test can set it.'
+      - value: 'java.lang.System.currentTimeMillis'
+        reason: 'Take the time from the clock the class is given, so that a test can set it.'
+      - value: 'java.lang.System.nanoTime'
+        reason: 'Take the time from the clock the class is given, so that a test can set it.'
+
+entangler:
+  NoBracelessIf:
+    active: true
+  NoRawJson:
+    active: true
+    excludes:
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/Json.kt'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/transport/Mcp.kt'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/workspace/WiringReader.kt'
+      - '**/worker/src/main/kotlin/com/toasttab/entangler/workspace/Wirings.kt'
+      - '**/harness-api/src/main/kotlin/com/toasttab/entangler/harness/HookHarness.kt'
+      - '**/harness-api/src/main/kotlin/com/toasttab/entangler/harness/HookPayload.kt'
+      - '**/harness-antigravity/src/main/kotlin/com/toasttab/entangler/harness/antigravity/Antigravity.kt'
+      - '**/harness-claude/src/main/kotlin/com/toasttab/entangler/harness/claude/ClaudeCode.kt'
+      - '**/harness-codex/src/main/kotlin/com/toasttab/entangler/harness/codex/Codex.kt'
+      - '**/harness-devin/src/main/kotlin/com/toasttab/entangler/harness/devin/Devin.kt'
+      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Json.kt'
+      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Reports.kt'
+      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Sections.kt'
+      - '**/analyzer-buf/src/main/kotlin/com/toasttab/entangler/analyzer/buf/BufWiring.kt'
+      - '**/analyzer-detekt/src/main/kotlin/com/toasttab/entangler/analyzer/detekt/DetektWiring.kt'
+      - '**/analyzer-lint/src/main/kotlin/com/toasttab/entangler/analyzer/lint/LintWiring.kt'
+      - '**/analyzer-spotless/src/main/kotlin/com/toasttab/entangler/analyzer/spotless/SpotlessWiring.kt'
+      - '**/regression/extension/src/main/kotlin/com/toasttab/entangler/regression/extension/SampleProvider.kt'
+      - '**/regression/src/**'
+      - '**/worker-client/src/main/kotlin/com/toasttab/entangler/client/Json.kt'
+      - '**/worker-client/src/main/kotlin/com/toasttab/entangler/client/Worker.kt'
+      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Machine.kt'
+      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Sessions.kt'
+      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Usage.kt'
+  NoByteArrayInDataClass:
+    active: true
+  NoCompanionInTest:
+    active: true
+    includes: *tests
+  NoEmDash:
+    active: true
+  NoDefaultOnInjected:
+    active: true
+    excludes: *tests
+  NoCamelCaseTestName:
+    active: true
+    includes: *tests

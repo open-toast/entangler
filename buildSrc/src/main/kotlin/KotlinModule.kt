@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+import dev.detekt.gradle.Detekt
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.tasks.compile.JavaCompile
@@ -85,7 +86,10 @@ fun Project.sharedSources(directory: String) {
     }
 }
 
-/** Gives the Kotlin compiler access to internal declarations in jars on [classpath] whose names start with [prefix]. */
+/**
+ * Gives the Kotlin compiler and detekt access to internal declarations in jars on [classpath] whose names start with
+ * [prefix]. The detekt tasks receive the jar paths, which are available before the jars are built.
+ */
 fun Project.friendOf(classpath: Configuration, prefix: String) {
     configure<KotlinJvmProjectExtension> {
         compilerOptions {
@@ -95,5 +99,11 @@ fun Project.friendOf(classpath: Configuration, prefix: String) {
                 }
             )
         }
+    }
+
+    tasks.withType<Detekt>().configureEach {
+        freeCompilerArgs.set(
+            provider { listOf("-Xfriend-paths=" + classpath.files.filter { it.name.startsWith(prefix) }.joinToString(",") { it.path }) }
+        )
     }
 }

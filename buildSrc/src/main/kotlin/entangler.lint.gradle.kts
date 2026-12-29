@@ -14,3 +14,4 @@
  */
 
 lintKotlin()
+analyzeKotlin()
