@@ -68,18 +68,23 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Requests sharing a setup can run concurrently without
- * type resolution. With type resolution, they run one at a time per setup.
+ * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles requests
+ * concurrently without type resolution and one at a time with type resolution.
  *
- * The compiler can find the same function twice if it appears in both source and compiled classes. If the file fails to compile with the
- * other source files, the analyzer retries with only the classpath and uses that result if compilation succeeds.
+ * A function can appear twice if another source file in the request defines it and the classpath contains a compiled copy. If the file fails
+ * to compile with the other sources, the analyzer retries it against the classpath alone and uses that result if it compiles.
  *
- * The request's environment identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
- * compiler session. Later requests add only their files. Detekt runs the rules and handles suppression, path filters and baseline matching.
+ * The request environment identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
+ * compiler session. Later requests add only their files. Detekt handles rule execution, suppression, path filters and baseline matching.
+ *
+ * @param clock supplies the timestamp recorded each time a setup is used
  */
-class DetektTool :
-    ToolHalf<DetektSettings>,
+class DetektTool internal constructor(
+    clock: InstantSource
+) : ToolHalf<DetektSettings>,
     AutoCloseable {
+    constructor() : this(InstantSource.system())
+
     private companion object {
         val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
 
@@ -88,8 +93,8 @@ class DetektTool :
         }
     }
 
-    private val lightSlots = Places(InstantSource.system(), ::dispose)
-    private val fullSlots = Places(InstantSource.system(), ::dispose)
+    private val lightSlots = Places(clock, ::dispose)
+    private val fullSlots = Places(clock, ::dispose)
 
     override fun trim(idle: Duration): Int =
         lightSlots.trim(idle) + fullSlots.trim(idle)

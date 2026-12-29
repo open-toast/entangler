@@ -29,11 +29,15 @@ import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import com.toasttab.entangler.analyzer.spotless.settings.UNCORRECTED
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.ObjectOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.writeText
 
 private const val MARK = "/@entangler-checkout@"
@@ -124,6 +128,51 @@ private class Remembering(
 
     override fun format(rawUnix: String, file: File): String =
         (held ?: read.readText().also { held = it }) + rawUnix
+
+    override fun close() {
+    }
+}
+
+private val closed = ConcurrentHashMap.newKeySet<String>()
+
+private class Closing(
+    private val named: String,
+    private val fails: Boolean
+) : FormatterStep {
+    override fun getName(): String =
+        named
+
+    override fun format(rawUnix: String, file: File): String? =
+        null
+
+    override fun close() {
+        closed += named
+        if (fails) {
+            throw IOException("cannot close")
+        }
+    }
+}
+
+private class Outdated : FormatterStep {
+    override fun getName(): String =
+        "outdated"
+
+    override fun format(rawUnix: String, file: File): String =
+        rawUnix.trimEnd() + "\n"
+
+    override fun lint(content: String, file: File): List<Lint> =
+        throw NoSuchMethodError("FormatterStep.lint")
+
+    override fun close() {
+    }
+}
+
+private class Exhausting : FormatterStep {
+    override fun getName(): String =
+        "exhausting"
+
+    override fun format(rawUnix: String, file: File): String =
+        throw OutOfMemoryError("no memory left")
 
     override fun close() {
     }
@@ -269,5 +318,61 @@ class SpotlessToolTest {
 
         assertThat(reply.rewrite!!.content).isEqualTo("/checkout/src/A.kt\nwhat the copy holds\n")
         assertThat(reply.rewrite!!.by).containsExactly("reading", "naming").inOrder()
+    }
+
+    @Test
+    fun `closing the tool tries every cached step even if one fails to close`() {
+        val tool = SpotlessTool()
+        val steps = listOf(step(Closing("closing one", fails = true)), step(Closing("closing two", fails = false)))
+        tool.analyze(request("fine\n", steps, Path.of("/checkout"), "\n"))
+        val before = closed.filter { it.startsWith("closing ") }
+
+        tool.close()
+
+        assertThat(before).isEmpty()
+        assertThat(closed).containsAtLeast("closing one", "closing two")
+    }
+
+    @Test
+    fun `evicts steps for other formats when the cache fills up`() {
+        val tool = SpotlessTool()
+
+        fun ask(index: Int) {
+            tool.analyze(request("fine\n", listOf(step(Closing("kept $index", fails = false))), Path.of("/checkout"), "\n"))
+        }
+        repeat(64, ::ask)
+        val within = closed.count { it.startsWith("kept ") }
+
+        ask(64)
+
+        assertThat(within).isEqualTo(0)
+        assertThat(closed.count { it.startsWith("kept ") }).isEqualTo(64)
+        assertThat(closed).doesNotContain("kept 64")
+    }
+
+    @Test
+    fun `older Spotless steps that lack reporting still rewrite content without reporting findings`() {
+        val reply = ask("fine  \n", listOf(step(Outdated())))
+
+        assertThat(reply.outcome).isEqualTo(ToolOutcome.TOLD)
+        assertThat(reply.rewrite!!.content).isEqualTo("fine\n")
+        assertThat(reply.findings).isEmpty()
+    }
+
+    @Test
+    fun `an out-of-memory error in a step fails the request instead of reporting a step failure`() {
+        val failure = assertThrows<OutOfMemoryError> { ask("fine\n", listOf(step(Exhausting()))) }
+
+        assertThat(failure).hasMessageThat().isEqualTo("no memory left")
+    }
+
+    @Test
+    fun `keeps no named environments to count, trim or release`() {
+        val tool = SpotlessTool()
+        tool.analyze(request("fine\n", listOf(step(EndWithNewlineStep.create())), Path.of("/checkout"), "\n"))
+
+        assertThat(tool.count()).isEqualTo(0)
+        assertThat(tool.trim(Duration.ZERO)).isEqualTo(0)
+        assertThat(tool.release(listOf(""))).isEqualTo(0)
     }
 }
