@@ -22,9 +22,13 @@ import kotlinx.serialization.json.Json
 /**
  * One analyzer's result from a timed check.
  *
+ * @property analyzer the analyzer's ID
+ * @property outcome how the analysis ended
+ * @property cached whether the worker already had the result cached
  * @property runMicros time spent in the analyzer, in microseconds
  * @property totalMicros time in microseconds from the request until the analyzer returned its
  *     result
+ * @property note the analyzer's error message, or null if there was no error
  * @property found the line, column, rule and message for each finding
  */
 @Serializable
@@ -41,6 +45,8 @@ data class TimedAnalysis(
 /**
  * The worker's reply to a timed check of a single file's contents. Includes each analyzer's findings and timings, or
  * the [error] that prevented the check.
+ *
+ * @property analyses each analyzer's result, or null if the file wasn't checked
  */
 @Serializable
 data class CheckTimings(

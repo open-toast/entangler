@@ -26,8 +26,11 @@ import kotlinx.serialization.json.Json
  * file contents.
  *
  * @property at time the worker handled the event, in milliseconds since the epoch
+ * @property session ID of the session that produced the event
+ * @property harness name of the harness that sent the event
  * @property event event name, such as `PostToolUse`
  * @property agent subagent that produced the event, or null for the session's main agent
+ * @property tool harness name for the tool, or null if the event isn't a tool call
  * @property micros time spent handling the event, in microseconds
  * @property pending number of analyses still running or pending when the reply was due
  * @property withheld number of findings omitted because the worker couldn't trust the analyzer's results
@@ -83,6 +86,9 @@ data class LoggedEvent(
 /**
  * One analyzer's result for a single file.
  *
+ * @property file the path to the file
+ * @property analyzer the analyzer's ID
+ * @property outcome how the analysis ended
  * @property micros analysis time in microseconds
  * @property cached whether the worker already had the result cached
  * @property findings the number of findings the analyzer reported
@@ -103,7 +109,7 @@ data class LoggedAnalysis(
     val against: String? = null,
 )
 
-/** A finding reported to the agent, including its location and the rule and analyzer that reported it. */
+/** A finding reported to the agent, with its [file], [line], [rule] and [analyzer]. */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ToldFinding(

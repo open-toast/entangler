@@ -86,6 +86,7 @@ class Places<P : Place>(
     fun release(keys: Collection<String>): Int =
         keys.mapNotNull(places::get).count { it.users.get() == 0 && evict(it) }
 
+    /** Returns all places, including those in use. */
     fun all(): Collection<P> =
         places.values
 

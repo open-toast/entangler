@@ -28,6 +28,10 @@ import kotlinx.serialization.json.decodeFromJsonElement
  * A hook payload in Claude Code's format. All fields are optional. Unknown fields are ignored.
  *
  * @property hookEventName the event name. MCP tool calls use [event] instead
+ * @property sessionId the session ID assigned by the harness
+ * @property agentId the subagent's ID, omitted for the session's main agent
+ * @property cwd the session's working directory
+ * @property toolName the harness's name for the tool being called
  * @property toolInput the arguments passed to the tool. Their format depends on the harness and the tool
  * @property stopHookActive whether a hook has already blocked this turn or subagent from stopping
  * @property backgroundTasks tasks still running in the background, or null if the harness omits them
@@ -69,7 +73,9 @@ data class HookPayload(
     }
 }
 
-/** A background task reported by the harness for this session. A task with no [status] is treated as running. */
+/**
+ * A background task identified by its [id] and harness-defined [type]. A task with no [status] is treated as running.
+ */
 @Serializable
 data class BackgroundTask(
     val id: String? = null,
@@ -81,6 +87,7 @@ data class BackgroundTask(
  * A hook reply in Claude Code's JSON format. A reply with no fields set prints as an empty object.
  *
  * @property decision `block` to prevent the turn from ending for the given [reason]
+ * @property hookSpecificOutput context for the agent, or null if there is none
  * @property systemMessage a line of text for the user
  */
 @Serializable
@@ -105,7 +112,7 @@ data class HookReply(
     }
 }
 
-/** Context the hook gives the agent for the [hookEventName] event. */
+/** The [additionalContext] the hook gives the agent for the [hookEventName] event. */
 @Serializable
 data class HookOutput(
     val hookEventName: String,

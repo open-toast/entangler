@@ -45,17 +45,32 @@ interface Harness {
 enum class Moment(
     val label: String
 ) {
+    /** The start of a session. */
     SESSION_START("SessionStart"),
+
+    /** The moment the user sends the agent a prompt. */
     PROMPT("UserPromptSubmit"),
+
+    /** The moment before the agent calls a tool. */
     BEFORE_TOOL("PreToolUse"),
+
+    /** The moment after a tool call returns. */
     AFTER_TOOL("PostToolUse"),
+
+    /** The agent's request to end its turn. */
     STOP("Stop"),
+
+    /** A subagent's request to stop. */
     SUBAGENT_STOP("SubagentStop"),
 }
 
 /**
  * A harness event in the worker's format.
  *
+ * @property harness the harness that reported the event
+ * @property moment the point in the session when the hook fired
+ * @property session the session ID assigned by the harness
+ * @property cwd the working directory of the session or tool call, or null if the harness omits it
  * @param agent the subagent making the tool call or ending its work, or null for the session's own agent
  * @param tool the harness's name for the tool, used in the event log
  * @param command the shell command the tool runs, or null if it runs none
@@ -159,6 +174,7 @@ class Hook(
 
 /** The way a hook contacts the worker and how many seconds the harness waits for a response. */
 sealed interface Handler {
+    /** The hook timeout in seconds. */
     val timeout: Int
 }
 
@@ -184,6 +200,7 @@ class McpTool(
     vararg val fields: String
 ) : Handler
 
+/** The TOML [entry] that registers the worker as an MCP server in the [file] beside the hooks. */
 class Server(
     val file: String,
     val entry: String

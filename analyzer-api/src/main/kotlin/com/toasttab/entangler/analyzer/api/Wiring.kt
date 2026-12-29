@@ -25,6 +25,7 @@ class Patterns(
     private val included = includes.map(::antRegex)
     private val excluded = excludes.map(::antRegex)
 
+    /** Returns true if the directory-relative [path] matches the includes and none of the excludes. */
     fun allow(path: String): Boolean =
         (included.isEmpty() || included.any { it.matches(path) }) && excluded.none { it.matches(path) }
 }
@@ -68,6 +69,7 @@ class Tree(
         return inside.takeIf(patterns::allow)
     }
 
+    /** Returns true if this tree contains [relPath]. */
     fun covers(relPath: String): Boolean =
         inside(relPath) != null
 }
@@ -112,7 +114,11 @@ class CompileWiring(
  * A Gradle project's static analysis configuration as reported during sync.
  *
  * @property build build directory relative to the checkout, or an empty string for the build at the checkout root
+ * @property path project path within the build, such as `:app`
  * @property dir project directory relative to the checkout, or an empty string for a project at the checkout root
+ * @property synced time the project reported its configuration
+ * @property included directories of builds included by this project's build. Paths inside the checkout are relative to its
+ *     root.
  * @property scriptHash hash of the build script's contents at sync time
  * @property sets source set names from the directories under `src` at sync time, or null if the sync omitted them. Some builds
  *     create tasks for a source set only once it exists.

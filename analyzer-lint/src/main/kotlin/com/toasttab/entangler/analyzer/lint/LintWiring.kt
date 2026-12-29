@@ -26,6 +26,9 @@ import kotlinx.serialization.json.JsonObject
  * Android lint configuration for a project.
  *
  * @property agp the Android Gradle plugin version, which determines the lint version unless [version] overrides it
+ * @property checks the jars containing lint checks the build adds to the built-in checks
+ * @property config the project's lint configuration file, or null if it has none
+ * @property baseline the project's lint baseline, or null if it has none
  * @property variants the variants analyzed by each task that runs only lint, keyed by task name
  * @property groovy the jars from Gradle's Groovy runtime that lint uses to read Groovy build scripts
  * @property classpath the jars Gradle resolved for the Android Gradle plugin to run lint

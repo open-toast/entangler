@@ -27,11 +27,22 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.util.Base64
 
+/** A Spotless formatting step with its [name] and the ID of its [state] in the build model. */
 class SpotlessStep(
     val name: String,
     val state: String
 )
 
+/**
+ * A Spotless format configured for a project.
+ *
+ * @property name the format's name in the build
+ * @property encoding the name of the character set Spotless uses to read and write files
+ * @property steps formatting steps in execution order
+ * @property ending Spotless's name for the line ending it writes
+ * @property unable why the sync couldn't read the steps, or null if it read them
+ * @property targets files the format targets before exclusions
+ */
 class SpotlessFormat(
     val name: String,
     val ending: String,
@@ -41,18 +52,33 @@ class SpotlessFormat(
     val steps: List<SpotlessStep>,
     val unable: String?,
 ) {
+    /** Returns true if the format reads the file at [relPath]. */
     fun covers(relPath: String): Boolean =
         targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
 }
 
+/**
+ * A project's Spotless configuration.
+ *
+ * @property lib Spotless jars the build loaded, as fetched by Gradle
+ * @property formats the project's formats
+ */
 class SpotlessWiring(
     val lib: List<String>,
     val formats: List<SpotlessFormat>
 ) {
+    /** Returns the formats that read the file at [relPath]. */
     fun formats(relPath: String): List<SpotlessFormat> =
         formats.filter { it.covers(relPath) }
 }
 
+/**
+ * A Spotless step's configuration, serialized by the sync for use in any checkout of the repository.
+ *
+ * @property bytes the serialized step
+ * @property local checkout-relative paths to files the step references inside the checkout
+ * @property fetched files the step references outside the checkout that Gradle downloaded
+ */
 class StepState(
     val bytes: ByteArray,
     val local: List<String>,

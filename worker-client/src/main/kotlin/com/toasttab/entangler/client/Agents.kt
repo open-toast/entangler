@@ -21,15 +21,15 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Settings for a headless session with [harness] (`claude`, `codex`, `devin` or `agy`). The executable defaults to the
- * harness name. Claude Code defaults to haiku for [model]. Other harnesses choose their own defaults.
+ * Settings for a headless session with [harness] (`claude`, `codex`, `devin` or `agy`). The executable [command] defaults to
+ * the harness name. Claude Code defaults to haiku for [model]. Other harnesses choose their own defaults.
  *
  * Devin approves all tool calls automatically and can run unattended in an untrusted directory. Antigravity prints events and
  * runs in `auto` mode, which allows shell commands.
  *
  * Claude Code can use [tools] and spend up to [budget] dollars. Codex runs in [sandbox]. If [directory] is set, Codex runs
- * there even outside a Git repository. If [writable] is set, Codex can access the network and write to build caches under
- * that home directory.
+ * there even outside a Git repository. If [writable] is set, Codex can access the network and write to build caches under that
+ * home directory.
  */
 data class Headless(
     val harness: String,

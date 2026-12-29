@@ -32,6 +32,7 @@ class Installation(
     val events: Path,
     val port: Int
 ) {
+    /** The script for starting, stopping and querying this installation's worker. */
     val launcher: Path = home.resolve(LAUNCHER)
 
     companion object {

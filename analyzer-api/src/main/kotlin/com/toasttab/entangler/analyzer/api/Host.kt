@@ -21,12 +21,25 @@ import java.time.Duration
 
 /** Worker services available to an analyzer. */
 interface Host {
+    /** Information about files the worker doesn't own. */
     val files: FileFacts
+
+    /** Build operations for a checkout. */
     val build: Build
+
+    /** The execution environment for analyzers' tool halves. */
     val tools: ToolHalves
+
+    /** Directories and file trees for analyzer output. */
     val scratch: Scratch
+
+    /** Per-file baselines extracted from repository-wide baselines. */
     val baselines: Baselines
+
+    /** A runner for external commands with a timeout per command. */
     val processes: Processes
+
+    /** Limits set at worker startup. */
     val limits: Limits
 
     /** Creates a separate short-lived cache for values other programs can change. The next lookup after a value expires reads it again. */
@@ -35,6 +48,7 @@ interface Host {
 
 /** A cache keyed by request. Concurrent lookups for the same key wait for the first read to finish. */
 interface Memo<K : Any, V> {
+    /** Returns the cached value for [key], or calls [read] to get it on a cache miss. */
     fun get(key: K, read: (K) -> V): V
 }
 
@@ -43,13 +57,16 @@ interface FileFacts {
     /** Returns a stamp based on each file's path, modification time and size. For directories, it also includes the entry names. */
     fun stamp(files: List<Path?>): String
 
+    /** Returns a stamp based on the path, modification time and size of [file]. For directories, it also includes the entry names. */
     fun stamp(file: Path?): String
 
+    /** Returns true if [file] exists. */
     fun exists(file: Path): Boolean
 
     /** Returns a content identifier that's the same for identical files across checkouts. */
     fun identity(files: List<Path?>): String
 
+    /** Returns the text of [file], or null if it can't be read. */
     fun text(file: Path): String?
 
     /** Returns the contents of [file], or null if it isn't a regular file or exceeds the analyzer's size limit. */
@@ -71,6 +88,14 @@ interface FileFacts {
     fun jars(directory: Path): List<Path>
 }
 
+/**
+ * The current state of the jars the sync reported for an analyzer.
+ *
+ * @property files paths to the jars
+ * @property stamp an identifier for the current state of the files
+ * @property missing the first missing jar's path as reported by the sync, or null if all jars are
+ *     present
+ */
 class Jars(
     val files: List<Path>,
     val stamp: String,
@@ -212,6 +237,7 @@ interface Scratch {
  * they do in the checkout. The tree also holds files the run writes or copies into it.
  */
 interface KeptTree {
+    /** The tree's root directory. */
     val root: Path
 
     /** The file under analysis. */
@@ -236,6 +262,13 @@ interface KeptTree {
     fun keep(directory: String, kept: Collection<String>)
 }
 
+/**
+ * A command's exit status and output.
+ *
+ * @property exit the exit code, or [TIMED_OUT] if the command was terminated
+ * @property output the command's standard output
+ * @property errors the command's standard error, if requested
+ */
 class Printed(
     val exit: Int,
     val output: ByteArray,

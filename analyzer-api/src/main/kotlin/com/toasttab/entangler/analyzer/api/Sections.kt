@@ -45,8 +45,10 @@ interface SectionParser {
  * report the same values.
  */
 interface Sharing {
+    /** Returns the same string instance for equal values of [text]. */
     fun text(text: String): String
 
+    /** Returns the same list instance for equal [texts] and shares its strings as [text] does. */
     fun texts(texts: List<String>): List<String>
 
     /** Returns the same list for projects that report the same jars. */

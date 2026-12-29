@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.readText
 
+/** A process's exit [status], standard output [output] and standard error [errors]. */
 data class Ran(
     val status: Int,
     val output: String,

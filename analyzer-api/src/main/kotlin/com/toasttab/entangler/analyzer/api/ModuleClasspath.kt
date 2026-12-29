@@ -17,6 +17,16 @@ package com.toasttab.entangler.analyzer.api
 
 import java.nio.file.Path
 
+/**
+ * Manifest information for lint in an Android module.
+ *
+ * @property packageName the package of the module's code according to the lint model
+ * @property minSdk the lowest supported Android API level in the lint model
+ * @property targetSdk the target Android API level in the lint model
+ * @property merged where the build that wrote the lint model puts the merged manifest, even if it hasn't merged the manifests yet
+ * @property root the checkout where that build ran
+ * @property sources module-relative paths to the manifests the build merges for the main sources, including paths to missing files
+ */
 class ManifestFacts(
     val packageName: String,
     val minSdk: String,
@@ -26,6 +36,16 @@ class ManifestFacts(
     val sources: List<String>,
 )
 
+/**
+ * Lint settings from the module's build-generated lint model.
+ *
+ * @property disabled IDs of disabled checks
+ * @property warningsAsErrors whether lint reports warnings as errors
+ * @property checkTestSources whether lint runs all checks on test sources
+ * @property severities severity overrides by check ID
+ * @property ignoreTestSources whether lint skips test sources
+ * @property ignoreTestFixtures whether lint skips test fixtures
+ */
 class LintOptions(
     val disabled: List<String>,
     val warningsAsErrors: Boolean,
@@ -36,10 +56,19 @@ class LintOptions(
 )
 
 enum class SourceKind {
+    /** The module's main sources. */
     MAIN,
+
+    /** Tests that run on the build machine. */
     UNIT_TESTS,
+
+    /** Tests that run on a device. */
     INSTRUMENTATION_TESTS,
+
+    /** Tests the lint model lists without specifying whether they're unit or instrumentation tests. */
     UNKNOWN_TEST,
+
+    /** Sources shared by this module's tests and tests in other modules. */
     TEST_FIXTURES;
 
     /**
@@ -127,6 +156,15 @@ data class Unbuilt(
 /**
  * The module's compile classpath, read from the lint model the Android Gradle plugin writes during a build.
  *
+ * @property module the module directory relative to the checkout
+ * @property test whether lint should treat these sources as tests
+ * @property android whether the Android Gradle plugin builds the module for Android rather than as a plain JVM library
+ * @property boot the platform jars these sources compile against
+ * @property compileTarget the Android SDK the module compiles against, as named in the lint model, or an empty string if
+ *     unspecified
+ * @property manifest manifest information lint needs, or null if the model provides none
+ * @property lint the lint settings the build wrote to the model
+ * @property origin the directory the lint model was read from
  * @property entries dependency classes and the module's own compiled classes, in classpath order
  * @property friends the module's compiled classes whose internal declarations these sources can access
  * @property stamp a value that changes when the lint model changes or a module from this repository on the classpath is rebuilt

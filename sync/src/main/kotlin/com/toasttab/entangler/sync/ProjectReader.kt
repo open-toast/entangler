@@ -50,6 +50,7 @@ class Model(
  * dependencies for compile classpaths and for the data each analyzer's [SectionReader] reads. It never compiles or runs
  * project sources.
  *
+ * @property project the Gradle project to read
  * @param root the checkout containing the build. Paths within the checkout are reported relative to this directory.
  */
 class ProjectReader(

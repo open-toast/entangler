@@ -63,7 +63,7 @@ class LintFolders(
     val testFixtures: List<String>,
 )
 
-/** The contents of the file at [path]. */
+/** The [content] of the file at [path]. */
 class LintSource(
     val path: String,
     val content: String

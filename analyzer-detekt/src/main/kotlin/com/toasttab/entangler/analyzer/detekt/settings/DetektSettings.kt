@@ -22,8 +22,12 @@ package com.toasttab.entangler.analyzer.detekt.settings
  * @property errorsOnly whether to report only syntax and compiler errors and skip all rules. Requires type resolution.
  * @property beside the current contents of other files in the module. These take precedence over the classpath during
  *     resolution.
+ * @property configs the configuration files in the order detekt reads them
+ * @property buildUponDefaultConfig whether to extend detekt's default configuration
  * @property plugins the rule jars
  * @property pluginsName an identifier for the contents of the rule jars
+ * @property classpath the compile classpath for the file's source set
+ * @property friends entries on [classpath] whose internal declarations the file can access
  * @property jvmTarget the JVM target, or null to use detekt's default
  * @property compiler additional compiler settings for the file's source set. Only requests with type resolution use these
  *     settings.
@@ -68,7 +72,7 @@ class DetektCompiler(
     }
 }
 
-/** Contents of the file at [relPath] relative to the checkout root. */
+/** A file's [content] and its checkout-relative path [relPath]. */
 class DetektSource(
     val relPath: String,
     val content: String

@@ -28,11 +28,14 @@ class SpotlessSettings(
     val configs: Map<String, String>,
 ) {
     /**
-     * A Spotless formatting step and the files it needs.
+     * A configured Spotless step.
      *
-     * @property bytes the step serialized during sync
+     * @property name the step's name in the build
+     * @property id an ID shared by steps with identical configurations
+     * @property bytes the step serialized by the sync
      * @property local a map from each checkout-relative path the step references to the file to read in its place
-     * @property file the path to a file containing the supplied content if the step reads its input from disk, or null otherwise
+     * @property file a file containing the supplied content for steps that read from disk, or null for steps that use the
+     *     content directly
      */
     class Step(
         val name: String,

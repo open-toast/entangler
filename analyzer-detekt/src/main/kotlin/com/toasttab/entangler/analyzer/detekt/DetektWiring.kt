@@ -25,6 +25,19 @@ import com.toasttab.entangler.analyzer.api.reported
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
+/**
+ * A project's detekt task. Paths are relative to the checkout.
+ *
+ * @property name the task's name
+ * @property configs configuration files the task reads
+ * @property baseline the baseline whose findings the task excludes, or null if there's no baseline
+ * @property buildUponDefaultConfig whether the task extends detekt's default configuration
+ * @property jvmTarget the JVM target for type resolution, or null for detekt's default
+ * @property typed whether the task uses type resolution
+ * @property checked whether the project's `check` task runs this task
+ * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't report
+ *     them
+ */
 class DetektTask(
     val name: String,
     val typed: Boolean,
@@ -37,6 +50,7 @@ class DetektTask(
     private val sources: List<Tree>,
     private val patterns: Patterns,
 ) {
+    /** Returns true if the task reads the file at [relPath]. */
     fun covers(relPath: String): Boolean =
         sources.any { tree -> tree.inside(relPath)?.let(patterns::allow) == true }
 
@@ -44,6 +58,17 @@ class DetektTask(
         configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
 }
 
+/**
+ * Compiler settings from a Kotlin compile task, excluding its classpath and JVM target.
+ *
+ * @property languageVersion the Kotlin language version. Both this setting and [apiVersion] use null for the compiler's
+ *     default.
+ * @property arguments compiler arguments, including opt-ins and explicit API mode
+ * @property plugins compiler plugin jars as reported by the sync
+ * @property pluginOptions options in the form `plugin:<plugin id>:<key>=<value>`. Paths inside the checkout start with
+ *     [CHECKOUT].
+ * @property unable why Gradle couldn't resolve the plugins, or null if it resolved them
+ */
 data class CompilerSettings(
     val languageVersion: String?,
     val apiVersion: String?,
@@ -57,6 +82,21 @@ data class CompilerSettings(
     }
 }
 
+/**
+ * The detekt tasks that represent the checks the build enforces. The plugin also registers a task per source set or variant,
+ * but those tasks run only if the build requests them.
+ *
+ * @property version the detekt version the build runs, or null if the sync found none
+ * @property plugins paths for rule jars built in the repository and coordinates for published rules
+ * @property classpath detekt runtime jars resolved by Gradle, with checkout-relative paths for jars built in the repository
+ *     and Gradle cache paths for downloaded jars
+ * @property pluginClasspath additional rule jars resolved the same way
+ * @property unable why Gradle couldn't resolve the jars, or null if it resolved them
+ * @property plain tasks without type resolution that `check` runs, or all tasks without type resolution if it runs none of
+ *     them
+ * @property typed tasks with type resolution that `check` runs, plus those configured differently from every task without type
+ *     resolution. The latter configuration identifies tasks the build runs by name.
+ */
 class DetektWiring(
     val version: String?,
     val plugins: List<String>,
@@ -69,6 +109,10 @@ class DetektWiring(
     val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
     val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
 
+    /**
+     * Returns the first task that reads [relPath] and matches the requested type resolution mode, or null if
+     * none matches. Set [typed] to true for tasks with type resolution and false for tasks without it.
+     */
     fun task(relPath: String, typed: Boolean): DetektTask? =
         tasks(typed).firstOrNull { it.covers(relPath) }
 

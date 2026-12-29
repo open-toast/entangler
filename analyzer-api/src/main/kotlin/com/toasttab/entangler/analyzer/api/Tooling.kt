@@ -43,6 +43,7 @@ class Unread(
     val kind: (String) -> Boolean = { false }
 ) {
     companion object {
+        /** An empty set of unread inputs. The analyzer reads every file the tasks read. */
         val NOTHING = Unread()
 
         /** Returns a tree for each distinct path in [paths], with no file filters. */
@@ -56,6 +57,8 @@ class Unread(
 /**
  * A tool resolved by a project's build.
  *
+ * @property name the tool's name in the model
+ * @property version the resolved version, or null if the sync found none
  * @property jars jars the tool runs from, as reported by the sync
  * @property unable why Gradle couldn't resolve the jars, or null if it succeeded
  */
@@ -71,6 +74,7 @@ data class ResolvedTool(
  * groups or plugin IDs in [groups]. It pins this version if exactly one of those keys has that value.
  *
  * @property name the component's name in the model
+ * @property version the version the build uses
  */
 data class Versioned(
     val name: String,

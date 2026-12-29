@@ -18,6 +18,13 @@ package com.toasttab.entangler.analyzer.api
 import java.nio.file.Path
 import java.time.Duration
 
+/**
+ * A problem reported by an analyzer. [line] and [column] are 1-based, or 0 when unknown.
+ *
+ * @property analyzer ID of the analyzer that reported the problem
+ * @property rule the analyzer's name for the violated rule
+ * @property message the analyzer's description of the problem
+ */
 data class Finding(
     val analyzer: String,
     val rule: String,
@@ -28,11 +35,16 @@ data class Finding(
 
 /** The outcome of an analyzer run. */
 enum class Outcome {
+    /** A completed run whose findings can be trusted. */
     OK,
+
+    /** A skipped run for a file the analyzer covers. The verdict's note explains why. */
     SKIPPED,
 
     /** A run with unreliable findings because the input failed to compile against the supplied classpath. */
     DEGRADED,
+
+    /** A run the analyzer couldn't finish. The verdict's note explains why. */
     FAILED,
 }
 
@@ -55,14 +67,22 @@ enum class Ground {
 
 /** A Git checkout with a Gradle build. The worker only reads from the checkout. */
 interface Checkout {
+    /** The root directory of the checkout. */
     val root: Path
 }
 
+/**
+ * A snapshot of a file. Analyzers read [content], never the file on disk.
+ *
+ * @property checkout the checkout containing the file
+ * @property relPath the file's path relative to the checkout root
+ */
 class Target(
     val checkout: Checkout,
     val relPath: String,
     val content: String
 ) {
+    /** The SHA-256 hash of the UTF-8 bytes of [content], in hexadecimal. */
     val hash: String
 
     /** The size of [content] in bytes when encoded as UTF-8. */
@@ -85,12 +105,27 @@ sealed interface Plan {
         val reason: String
     ) : Plan
 
+    /**
+     * A compiler session kept alive for reuse by later runs.
+     *
+     * @property name the worker's identifier for this session. A replacement gets a new identifier.
+     * @property purpose the session's role, which stays the same when input changes force a replacement.
+     * @property environments the names the analyzer uses for this run's compiler sessions. Pass these to
+     *     [Analyzer.release].
+     */
     class Session(
         val name: String,
         val purpose: String,
         val environments: List<String>
     )
 
+    /**
+     * A plan to run the analyzer on a file it supports.
+     *
+     * @property fingerprint identifies all inputs that affect the result except the file's contents
+     * @property session the compiler session to keep for later runs, or null if none
+     * @property body runs the analyzer and returns its verdict
+     */
     class Run(
         val fingerprint: String,
         val session: Session?,
@@ -100,6 +135,7 @@ sealed interface Plan {
 
 /** One of the repository's static analyzers running in the worker process. */
 interface Analyzer {
+    /** The analyzer name used in findings and the event log. */
     val id: String
 
     /**
@@ -132,6 +168,7 @@ interface Analyzer {
     val tooling: Tooling
         get() = Tooling.None
 
+    /** Plans analysis of [target] without running anything. */
     fun plan(target: Target): Plan
 
     /** Returns the formatted version of [target] if the analyzer can format it. */
@@ -164,6 +201,10 @@ interface AnalyzerProvider {
 /**
  * The result of one analyzer run.
  *
+ * @property outcome how the run ended
+ * @property findings the findings the analyzer reported
+ * @property note what went wrong, or null if nothing went wrong
+ * @property cold whether the run had to start a compiler session because none was available to reuse
  * @property errors compiler errors that prevented a type-resolving analyzer from running its rules, limited to errors a build
  *     would also report
  * @property unsettled whether inputs other than the file content changed during analysis, for example while a build rewrote a

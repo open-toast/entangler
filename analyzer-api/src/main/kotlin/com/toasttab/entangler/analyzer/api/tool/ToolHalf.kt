@@ -89,6 +89,8 @@ class ToolOutcome private constructor(
 /**
  * A tool's analysis result for one file.
  *
+ * @property outcome whether the tool could analyze the file and whether the result is reliable
+ * @property findings the issues the tool reported in the file
  * @property note why the result is unreliable, why analysis failed, or what the tool left unchecked
  * @property errors the file's syntax error or all its compiler errors
  * @property rewrite the formatted file, or null if the tool doesn't format files
@@ -106,6 +108,8 @@ class ToolReply(
 /**
  * An issue reported by a tool.
  *
+ * @property rule the tool's name for the violated rule
+ * @property message the tool's description of the finding
  * @property file the file name reported by the tool
  * @property line the line number, 1-based or 0 if unknown. The same convention applies to [column].
  * @property severity the severity label reported by the tool
@@ -120,9 +124,10 @@ data class ToolFinding(
 )
 
 /**
- * A compiler error and its location in the source file.
+ * A compilation error at [line] and [column].
  *
- * @property kind the compiler's error name, or [SYNTAX] if the file doesn't parse
+ * @property message the compiler's description of the error
+ * @property kind the compiler's name for the error, or [SYNTAX] if the file fails to parse
  */
 data class CompileError(
     val line: Int,
@@ -131,6 +136,7 @@ data class CompileError(
     val kind: String,
 ) {
     companion object {
+        /** The error [kind] for a file that fails to parse. */
         const val SYNTAX = "SYNTAX"
     }
 }
