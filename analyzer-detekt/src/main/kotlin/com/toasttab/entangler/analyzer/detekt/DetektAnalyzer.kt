@@ -310,7 +310,8 @@ internal class DetektAnalyzer(
         val names = { file: Path -> host.files.names(file, ::topLevelNames) }
         return sets.filter { set ->
             filed(target.content, set.sources, unresolved) ||
-                named(own, target.content, set.sources, names).any { names(it).any(unresolved::contains) }
+                named(own, target.content, set.sources, names).any { names(it).any(unresolved::contains) } ||
+                generated(set, own, target.content, inputs.classpath?.sources.orEmpty(), unresolved)
         }
     }
 

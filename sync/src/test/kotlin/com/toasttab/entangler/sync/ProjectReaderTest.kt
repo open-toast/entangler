@@ -16,6 +16,8 @@
 package com.toasttab.entangler.sync
 
 import com.google.common.truth.Truth.assertThat
+import com.google.devtools.ksp.gradle.KspAATask
+import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -38,7 +40,8 @@ class ProjectReaderTest {
             "classes", emptyList<String>(),
             "tasks", emptyMap<String, Any>(),
             "umbrellas", emptyList<String>(),
-            "compiles", emptyList<String>()
+            "compiles", emptyList<String>(),
+            "generates", emptyList<String>()
         )
         assertThat(checkout.reader().read().shared).isEmpty()
     }
@@ -50,6 +53,16 @@ class ProjectReaderTest {
         }
 
         assertThat(checkout.reported()["compiles"]).isEqualTo(listOf("compileDebugUnitTestJavaWithJavac", "compileJava", "compileTestKotlin"))
+    }
+
+    @Test
+    fun `identifies annotation processing tasks that generate sources by task type`() {
+        project.tasks.register("kspTestKotlin", KspAATask::class.java)
+        project.tasks.register("kaptKotlin", KaptWithoutKotlincTask::class.java)
+        project.tasks.register("generateProto", KspAATask::class.java)
+        project.tasks.register("kspKotlin")
+
+        assertThat(checkout.reported()["generates"]).isEqualTo(listOf("generateProto", "kaptKotlin", "kspTestKotlin"))
     }
 
     @Test

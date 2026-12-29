@@ -89,7 +89,8 @@ class ProjectReader(
                 "classes" to classes(),
                 "tasks" to graph.tasks,
                 "umbrellas" to graph.umbrellas,
-                "compiles" to types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted()
+                "compiles" to types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted(),
+                "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted()
             )
         val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
         return Model(JsonOutput.toJson(reported), shared)
@@ -174,3 +175,5 @@ fun sha256(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 private val COMPILERS = listOf("Kotlin", "JavaWithJavac", "Java")
+
+private val GENERATORS = listOf("com.google.devtools.ksp.gradle.KspAATask", "org.jetbrains.kotlin.gradle.internal.KaptTask")

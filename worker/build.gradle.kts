@@ -81,6 +81,7 @@ dependencies {
     syncPlugins(libs.buf.gradlePlugin)
     syncPlugins(libs.detekt.gradlePlugin)
     syncPlugins(libs.kotlin.gradlePlugin)
+    syncPlugins(libs.ksp.gradlePlugin)
     syncPlugins(libs.protobuf.gradlePlugin)
     syncPlugins(libs.spotless.gradlePlugin)
 

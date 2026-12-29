@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.toasttab.entangler.analyzer.api.KOTLIN
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -45,6 +46,9 @@ internal fun filed(content: String, sources: List<Path>, names: Set<String>): Bo
         sources.any { directory -> COMPILED.any { directory.resolve(path.joinToString("/") + it).isRegularFile() } }
     }
 }
+
+internal fun generated(set: Unbuilt, own: Path, content: String, visible: List<Path>, names: Set<String>): Boolean =
+    set.generated && set.sources.any(own::startsWith) && names.any { !filed(content, visible, setOf(it)) }
 
 private fun built(name: String, outputs: List<Path>): Boolean =
     outputs.any { it.resolve("$name.class").exists() || it.resolve("${name}Kt.class").exists() }

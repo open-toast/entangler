@@ -24,12 +24,16 @@ import com.toasttab.entangler.analyzer.buf.buf
 import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.SpotlessFormat
 import com.toasttab.entangler.analyzer.spotless.spotless
+import com.toasttab.entangler.workspace.ProjectReport
+import com.toasttab.entangler.workspace.WiringReader
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private val synced: ProjectWiring by lazy { formatted.build.rootProject() }
 
@@ -116,6 +120,37 @@ class SyncScriptTest {
         assertThat(second.output).doesNotContain(CONFIGURED)
         assertThat(reported.keys).containsAtLeast("%.json", "%other.json")
         assertThat(build.reportedFiles()).isEqualTo(reported)
+    }
+
+    @Test
+    fun `reports KSP and kapt tasks as source generators for their source sets`() {
+        val root = Files.createTempDirectory("generating").toRealPath()
+        val reported = root.resolve("reported")
+        root.resolve("settings.gradle").writeText("rootProject.name = 'generating'\n")
+        root.resolve("build.gradle").writeText(
+            """
+            plugins {
+                id 'org.jetbrains.kotlin.jvm'
+                id 'org.jetbrains.kotlin.kapt'
+                id 'com.google.devtools.ksp'
+                id 'java-test-fixtures'
+            }
+
+            dependencies {
+                ksp files('processor.jar')
+                kspTest files('processor.jar')
+                kspTestFixtures files('processor.jar')
+            }
+            """.trimIndent()
+        )
+
+        syncOf(root, reported).build()
+        val project = WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%.json").readText())!!))
+
+        assertThat(project.generates)
+            .containsExactly("kaptKotlin", "kaptTestFixturesKotlin", "kaptTestKotlin", "kspKotlin", "kspTestFixturesKotlin", "kspTestKotlin")
+            .inOrder()
+        assertThat(project.compiles).containsAtLeast("compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin")
     }
 
     @Test
