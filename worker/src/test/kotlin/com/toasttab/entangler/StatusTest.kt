@@ -30,6 +30,8 @@ import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.InstantSource
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
 
 class StatusTest {
     private val synced = SyncedRepository()
@@ -56,6 +58,8 @@ class StatusTest {
     private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, Never, scheduler::released)
     private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }, {}) { _, failure -> throw failure }
     private val extensions = mutableListOf<String>()
+    private val worktrees = Worktrees(Unwatched)
+    private val wirings = synced.wirings()
     private val status =
         Status(
             home,
@@ -65,8 +69,8 @@ class StatusTest {
             fronts,
             scheduler,
             cache,
-            Worktrees(Unwatched),
-            synced.wirings(),
+            worktrees,
+            wirings,
             Toolchain(Duration.ZERO),
             extensions,
         ) { 7 }
@@ -102,5 +106,35 @@ class StatusTest {
         assertThat(said).contains(
             "released: 2 sessions resting, 2 rests after 20 idle minutes closed 1 compiler sessions, 1 sessions gave theirs up to the limit"
         )
+    }
+
+    @Test
+    fun `status warns when the build and worker use different Java versions`() {
+        worktrees.at(synced.main)
+        val before = status.render().lines()
+        synced.main.resolve("gradle/gradle-daemon-jvm.properties").writeText("#generated\ntoolchainVendor=any\ntoolchainVersion=8\n")
+
+        val said = status.render().lines()
+
+        assertThat(before).contains("repository ${synced.main}, 1 worktrees searched for build outputs")
+        assertThat(before.filter { "WARNING" in it }).isEmpty()
+        assertThat(said.single { "WARNING" in it })
+            .startsWith("  WARNING: this repository builds on Java 8 and the worker runs on ${Runtime.version().feature()};")
+    }
+
+    @Test
+    fun `status reports where and when each analyzer artifact was built or that no worktree built it`() {
+        val checks = "rules/build/libs/checks.jar"
+        val app = """{"path": ":app", "dir": "app", "compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1", "checks": ["$checks"]}}}"""
+        synced.report(synced.main, """{"path": ":", "dir": ""}""", app, emptyMap())
+        wirings.sync(synced.worktree)
+        worktrees.at(synced.main)
+
+        val unbuilt = status.render().lines()
+        val jar = synced.main.resolve(checks).also { it.parent.createDirectories() }.also { it.writeText("") }
+        val built = status.render().lines()
+
+        assertThat(unbuilt).contains("  built $checks: not built in any worktree")
+        assertThat(built.single { it.startsWith("  built $checks: ") }).startsWith("  built $checks: $jar (")
     }
 }

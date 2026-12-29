@@ -29,6 +29,7 @@ import kotlin.system.exitProcess
 
 internal class Commands(
     private val home: Home,
+    private val userHome: Path,
     private val settings: Settings,
     private val stats: Stats,
     private val events: Journal,
@@ -88,7 +89,7 @@ internal class Commands(
     }
 
     private fun installer(): Install =
-        Install(home, USER_HOME, harnesses)
+        Install(home, userHome, harnesses)
 
     private fun install(words: List<String>): String {
         val install = installer()
@@ -107,7 +108,6 @@ internal class Commands(
 internal fun outside(path: Path): String =
     "$path: not in a git checkout with a Gradle wrapper\n"
 
-private val USER_HOME: Path = Path.of(System.getProperty("user.home"))
 private const val STARTS =
     "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
         "checkout, its Gradle builds are synced in the background, which takes a minute or two."

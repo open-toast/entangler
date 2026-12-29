@@ -16,15 +16,19 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -80,6 +84,89 @@ class WiringsTest {
         assertThat(first).isEqualTo(synced.main.toString())
         assertThat(within).isFalse()
         assertThat(marker.readText()).isEqualTo(synced.main.toString())
+    }
+
+    @Test
+    fun `retries sync online when Gradle cannot run offline`() {
+        val synced = SyncedRepository()
+        val offline = CopyOnWriteArrayList<Boolean>()
+        val wirings =
+            synced.wirings(
+                { command, directory, output, limit, stop ->
+                    offline += "--offline" in command
+                    if ("--offline" in command) {
+                        output.writeText("No cached version of com.example:rules:1.0 available for offline mode.\n")
+                        1
+                    } else {
+                        GradleProcess.run(command, directory, output, limit, stop)
+                    }
+                },
+                Instant::now,
+            ) {}
+
+        val result = wirings.sync(synced.worktree)
+
+        assertThat(result).startsWith(".: 2 projects in ")
+        assertThat(offline).containsExactly(true, false).inOrder()
+        assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
+    }
+
+    @Test
+    fun `reports the Gradle output location without retrying sync for failures unrelated to offline mode`() {
+        val synced = SyncedRepository()
+        val runs = CopyOnWriteArrayList<List<String>>()
+        val wirings =
+            synced.wirings(
+                { command, _, output, _, _ ->
+                    runs += command
+                    output.writeText("FAILURE: Build failed with an exception.\n")
+                    1
+                },
+                Instant::now,
+            ) {}
+
+        val result = wirings.sync(synced.worktree)
+
+        assertThat(result).startsWith(".: Gradle exit 1, see ${synced.home.logs.resolve("sync.log")} in ")
+        assertThat(runs).hasSize(1)
+        assertThat(synced.models()).isEmpty()
+    }
+
+    @Test
+    fun `reports Gradle startup failures and saves no sync results`() {
+        val synced = SyncedRepository()
+        val log = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings({ _, _, _, _, _ -> throw IOException("cannot run gradlew") }, Instant::now, log::add)
+
+        val result = wirings.sync(synced.worktree)
+
+        assertThat(result).startsWith(".: failed: java.io.IOException: cannot run gradlew in ")
+        assertThat(log.single { it.startsWith("sync of ") }).contains("failed: java.io.IOException: cannot run gradlew")
+        assertThat(synced.models()).isEmpty()
+        assertThat(synced.agp(wirings)).isNull()
+    }
+
+    @Test
+    fun `stops Gradle and reports a timeout if the time limit expires or sync is cancelled`() {
+        val directory = Files.createTempDirectory("gradle-process")
+        val waits = listOf("/bin/sh", "-c", "read forever < /dev/zero")
+        val stopped = CompletableFuture.completedFuture(Unit)
+
+        val late = GradleProcess.run(waits, directory, directory.resolve("late.log"), Duration.ofMillis(1), CompletableFuture())
+        val ended = GradleProcess.run(waits, directory, directory.resolve("stopped.log"), SYNC_LIMIT, stopped)
+        val done =
+            GradleProcess.run(
+                listOf("/bin/sh", "-c", "echo done; exit 3"),
+                directory,
+                directory.resolve("done.log"),
+                SYNC_LIMIT,
+                CompletableFuture()
+            )
+
+        assertThat(late).isEqualTo(TIMED_OUT)
+        assertThat(ended).isEqualTo(TIMED_OUT)
+        assertThat(done).isEqualTo(3)
+        assertThat(directory.resolve("done.log").readText()).isEqualTo("done\n")
     }
 
     @Test

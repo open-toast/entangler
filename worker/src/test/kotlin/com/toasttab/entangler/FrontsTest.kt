@@ -32,6 +32,7 @@ import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.transport.END
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.transport.MCP_TOOL
+import com.toasttab.entangler.transport.McpRequest
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -297,6 +298,7 @@ class FrontsTest {
             assertThat(called.obj("result")?.list("content")?.map { (it as JsonObject).str("text") }).containsExactly(NOTHING)
         }
         assertThat(ask(socket, "HOOK caller\n" + """{"hook_event_name":"Stop","session_id":7,"cwd":["/a"]}""")).isEqualTo(NOTHING)
+        assertThat(McpRequest.read("""["no", "object"]""")).isNull()
         assertThat(handled()).isEmpty()
     }
 

@@ -25,6 +25,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -87,6 +88,24 @@ class ShadowsTest {
         val copy = shadows.kept("classpath", "app/src/main/res/values/strings.xml", "<resources/>") { it.mirror(source, mirrored)?.exists() }
 
         assertThat(copy).isTrue()
+    }
+
+    @Test
+    fun `removes the shadow copy when the original file is gone`() {
+        val shadows = shadows(Duration.ofMinutes(1))
+        val source = Files.createTempDirectory("sources").resolve("lint.xml").also { it.writeText("<lint/>") }
+        val target = "app/src/main/kotlin/A.kt"
+        val copied = shadows.kept("classpath", target, "class A") { it.mirror(source, "config/lint.xml")?.exists() }
+        source.deleteExisting()
+
+        val gone =
+            shadows.kept("classpath", target, "class A") {
+                it.mirror(source, "config/lint.xml") to
+                    it.root.resolve("config/lint.xml").exists()
+            }
+
+        assertThat(copied).isTrue()
+        assertThat(gone).isEqualTo(null to false)
     }
 
     @Test

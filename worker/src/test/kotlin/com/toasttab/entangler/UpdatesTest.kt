@@ -21,6 +21,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+import com.toasttab.entangler.workspace.git as gitSays
 
 private val INSTALLED = "a".repeat(40)
 private val NEWER = "b".repeat(40)
@@ -159,5 +162,30 @@ class UpdatesTest {
         updates.refresh()
 
         assertThat(updates.tell("one")).isEqualTo(differs("ccccccc"))
+    }
+
+    @Test
+    fun `reports an available update even if caching it for the next worker fails`() {
+        val inTheWay = Files.createTempFile("updates", ".txt")
+        val updates = Updates(INSTALLED, inTheWay.resolve("update.json"), LAUNCHER, { Instant.EPOCH + HOUR }) { NEWER }
+
+        updates.refresh()
+
+        assertThat(updates.difference()).isEqualTo(differs("bbbbbbb"))
+    }
+
+    @Test
+    fun `reads the main commit from origin and reports it as unknown without an origin`() {
+        val base = Files.createTempDirectory("origin").toRealPath()
+        val origin = base.resolve("origin").createDirectories()
+        origin.resolve("README.md").writeText("tool\n")
+        git(origin, listOf("init", "--quiet", "--initial-branch=main"))
+        git(origin, listOf("add", "."))
+        git(origin, listOf("commit", "--quiet", "-m", "first"))
+        val clone = base.resolve("clone")
+        git(base, listOf("clone", "--quiet", origin.toString(), clone.toString()))
+
+        assertThat(mainCommit(clone)).isEqualTo(gitSays(origin, listOf("rev-parse", "HEAD"))!!.trim())
+        assertThat(mainCommit(origin)).isNull()
     }
 }

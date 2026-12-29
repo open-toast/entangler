@@ -207,6 +207,7 @@ class WiringTest {
         assertThat(read.map { it.classes }.distinct()).containsExactly(odd)
         assertThat(read.first().offers.single().single()).isSameInstanceAs(read.last().classes.first())
         assertThat(StoredModel.read("""{"strings": [], "projects": [{"path": "~4"}]}""")).isNull()
+        assertThat(StoredModel.read("""{"strings": [], "projects": [{"path": "~four"}]}""")).isNull()
     }
 
     @Test

@@ -47,6 +47,24 @@ private class Put(
 
 private val PLAIN = Plain(null)
 
+private object Filing : HookHarness() {
+    override val name = "filing"
+    override val title = "Filing"
+    override val setup = Setup("", "", false, emptyList(), null, "")
+
+    override fun call(tool: String, input: JsonObject): ToolCall =
+        when (tool) {
+            "Read" -> read(input)
+            "Write" -> write(input)
+            "Edit" -> edit(input)
+            "MultiEdit" -> multiEdit(input)
+            else -> ToolCall.Other
+        }
+}
+
+private fun filing(tool: String, input: String): Event =
+    Filing.event(HookPayload.read("""{"event":"PreToolUse","cwd":"/repo","tool_name":"$tool","tool_input":$input}""")!!)!!
+
 private fun event(payload: String): Event =
     PLAIN.event(HookPayload.read(payload)!!)!!
 
@@ -87,6 +105,39 @@ class HookHarnessTest {
         assertThat(absolute.edited).containsExactly(Path.of("/else/C.kt"))
         assertThat(relative.read).isNull()
         assertThat(relative.proposed("x")).isNull()
+    }
+
+    @Test
+    fun `a file tool call reports the target file and its proposed contents`() {
+        val written = filing("Write", """{"file_path":"A.kt","content":"class A"}""")
+        val edited = filing("Edit", """{"file_path":"A.kt","old_string":"a","new_string":"b","replace_all":true}""")
+        val twice =
+            filing("MultiEdit", """{"file_path":"A.kt","edits":[{"old_string":"a","new_string":"b"},{"old_string":"b a","new_string":"c"}]}""")
+
+        assertThat(listOf(written, edited, twice).map { it.edited }.distinct()).containsExactly(listOf(Path.of("/repo/A.kt")))
+        assertThat(written.proposed("class B")).isEqualTo("class A")
+        assertThat(edited.proposed("a a")).isEqualTo("b b")
+        assertThat(twice.proposed("a a")).isEqualTo("c")
+        assertThat(edited.proposed(null)).isNull()
+    }
+
+    @Test
+    fun `a file tool call without content identifies the file but proposes no changes`() {
+        val written = filing("Write", """{"file_path":"A.kt"}""")
+        val edited = filing("Edit", """{"file_path":"A.kt","old_string":"a"}""")
+        val partly = filing("MultiEdit", """{"file_path":"A.kt","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c"}]}""")
+
+        assertThat(listOf(written, edited, partly).map { it.edited }.distinct()).containsExactly(listOf(Path.of("/repo/A.kt")))
+        assertThat(listOf(written, edited, partly).map { it.proposed("a c") }.distinct()).containsExactly(null)
+    }
+
+    @Test
+    fun `a file tool call without a path reads and writes nothing`() {
+        val calls = listOf("Write", "Edit", "MultiEdit", "Read").map { filing(it, """{"content":"class A"}""") }
+
+        assertThat(calls.flatMap { it.edited }).isEmpty()
+        assertThat(calls.mapNotNull { it.read }).isEmpty()
+        assertThat(filing("Read", """{"file_path":"A.kt"}""").read).isEqualTo(Path.of("/repo/A.kt"))
     }
 
     @Test

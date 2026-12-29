@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Formatting
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
@@ -63,6 +64,27 @@ private class Counting : Analyzer {
             check("boom" !in target.content) { "boom" }
             Verdict(Outcome.OK, emptyList())
         }
+}
+
+private class Breaking(
+    override val id: String
+) : Analyzer {
+    val trims = ConcurrentLinkedQueue<Duration>()
+
+    override fun plan(target: Target): Plan {
+        check("plan" !in id) { "no plan for ${target.relPath}" }
+        return Plan.Run("fingerprint", Plan.Session("$id:kept", "kept", listOf("kept"))) { Verdict(Outcome.OK, emptyList()) }
+    }
+
+    override fun trim(idle: Duration) {
+        check("trim" !in id) { "cannot trim" }
+        trims += idle
+    }
+
+    override fun release(environments: Collection<String>): Int {
+        check("release" !in id) { "cannot release" }
+        return environments.size
+    }
 }
 
 class SchedulerTest {
@@ -130,6 +152,76 @@ class SchedulerTest {
         assertThat(counting.runs.get()).isEqualTo(1)
         assertThat(first.cached).isFalse()
         assertThat(second.cached).isTrue()
+    }
+
+    private fun over(analyzers: List<Analyzer>): Scheduler =
+        Scheduler(
+            analyzers,
+            ResultCache(10),
+            0,
+            stats,
+            SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+            Holders(HOLDERS),
+            clock::get,
+            Never,
+            LIMIT,
+            {},
+            {},
+        ) { what, failure -> noted += "$what: ${failure.message}" }
+
+    @Test
+    fun `reports planning failures, skips the failed analyzer and runs the others`() {
+        val scheduler = over(listOf(Breaking("breaks at plan"), Breaking("whole")))
+
+        val analyses = scheduler.submit(target("class A")).mapValues { it.value.join().verdict }
+
+        assertThat(analyses.getValue("breaks at plan").outcome).isEqualTo(Outcome.SKIPPED)
+        assertThat(analyses.getValue("breaks at plan").note).isEqualTo("plan failed: no plan for src/A.kt")
+        assertThat(analyses.getValue("whole").outcome).isEqualTo(Outcome.OK)
+        assertThat(noted).containsExactly("breaks at plan plan: no plan for src/A.kt")
+    }
+
+    @Test
+    fun `asks every analyzer to trim idle resources and reports failures`() {
+        val whole = Breaking("whole")
+        val scheduler = over(listOf(Breaking("breaks at trim"), whole))
+
+        scheduler.trim(Duration.ofMinutes(30))
+
+        assertThat(whole.trims).containsExactly(Duration.ofMinutes(30))
+        assertThat(noted).containsExactly("breaks at trim trim: cannot trim")
+    }
+
+    @Test
+    fun `reports failures releasing an agent's compiler sessions and counts only sessions the others closed`() {
+        val scheduler = over(listOf(Breaking("breaks at release"), Breaking("whole")))
+        scheduler.submit(target("class A"), holder = "one").values.forEach { it.join() }
+
+        val closed = scheduler.released("one")
+
+        assertThat(closed).isEqualTo(1)
+        assertThat(noted).containsExactly("breaks at release release: cannot release")
+    }
+
+    @Test
+    fun `by default an analyzer formats nothing and has nothing to count, trim or release`() {
+        val plain =
+            object : Analyzer {
+                override val id = "plain"
+
+                override fun plan(target: Target): Plan =
+                    Plan.Run("fingerprint", Plan.Session("plain:kept", "kept", listOf("kept"))) { Verdict(Outcome.OK, emptyList()) }
+            }
+        val scheduler = over(listOf(plain))
+        scheduler.submit(target("class A"), holder = "one").getValue("plain").join()
+
+        scheduler.trim(Duration.ofMinutes(30))
+        val closed = scheduler.released("one")
+
+        assertThat(plain.format(target("class A"))).isEqualTo(Formatting.NotCovered)
+        assertThat(closed).isEqualTo(0)
+        assertThat(scheduler.kept()).isEmpty()
+        assertThat(noted).isEmpty()
     }
 
     @Test

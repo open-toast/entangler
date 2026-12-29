@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -163,5 +164,38 @@ class DeadlinesTest {
         assertThat(waiting).isEqualTo(0)
         assertThat(ran.get()).isEqualTo(0)
         assertThat(failures).isEmpty()
+    }
+
+    @Test
+    @Timeout(60)
+    fun `worker timers run delayed tasks and report exceptions`() {
+        val reported = CopyOnWriteArrayList<String>()
+        val failed = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val timers =
+            Timers { where, failure ->
+                reported += "$where: ${failure.message}"
+                failed.countDown()
+            }
+
+        timers.after(Duration.ZERO) { error("task broke") }
+        timers.after(Duration.ZERO, done::countDown)
+        failed.await()
+        done.await()
+
+        assertThat(reported).containsExactly("deadline: task broke")
+    }
+
+    @Test
+    fun `cancelling a deadline removes the task without running it`() {
+        val timers = Timers { _, failure -> throw failure }
+        val waiting = timers.after(Duration.ofHours(1)) { ran.incrementAndGet() }
+        val before = timers.size
+
+        waiting.cancel()
+
+        assertThat(before).isEqualTo(1)
+        assertThat(timers.size).isEqualTo(0)
+        assertThat(ran.get()).isEqualTo(0)
     }
 }
