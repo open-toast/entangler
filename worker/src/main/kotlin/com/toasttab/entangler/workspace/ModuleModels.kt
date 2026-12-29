@@ -237,9 +237,21 @@ internal class ModuleModels(
         val project = wired.at(sources.module)
         val covering = locate(sources, project, sources.directory)
         val beyond = if (covering == null) beyond(sources, project) else null
-        val place = covering ?: beyond?.let { locate(sources, project, MAIN_SOURCES) }
+        val place = covering ?: beyond?.let { locate(sources.copy(variant = suited(sources, project)), project, MAIN_SOURCES) }
         val model = place?.let { known?.model?.takeIf { last -> last.place.stamp == it.stamp } ?: parse(it, sources.module, project) }
         return Resolved(model, model?.let { assemble(sources.worktree, project, sources.module, it, known?.classpath, beyond) }, wired)
+    }
+
+    private fun suited(sources: Sources, project: ProjectWiring?): String? {
+        val named = sources.directory.removePrefix("src/").replaceFirstChar(Char::uppercase)
+        val compiled =
+            project?.compiles.orEmpty().mapNotNull { task ->
+                COMPILERS.firstNotNullOfOrNull { compiler ->
+                    task.removePrefix("compile").takeIf { it.endsWith(named + compiler) }?.removeSuffix(named + compiler)
+                }
+            }
+        val variants = compiled.filter { it.isNotEmpty() }.map { it.replaceFirstChar(Char::lowercase) }
+        return sources.variant?.takeIf { it in variants } ?: variants.firstOrNull() ?: sources.variant
     }
 
     private fun beyond(sources: Sources, project: ProjectWiring?): Beyond? {
@@ -445,7 +457,7 @@ internal class ModuleModels(
         val suite = beyond?.directory?.removePrefix("src/")?.let { variant + it.replaceFirstChar(Char::uppercase) }
         val testClasses =
             when {
-                suite != null -> suiteOutputs(declaredOutputs(worktree, ownRoot, module), variant, suite)
+                suite != null -> suiteOutputs(outputs, variant, suite)
                 place.test -> testOutputs(mainClasses, variant)
                 else -> emptyList()
             }

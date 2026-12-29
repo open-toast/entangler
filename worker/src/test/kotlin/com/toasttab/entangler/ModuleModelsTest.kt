@@ -261,6 +261,33 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `without lint coverage, prefers the compile tasks' variant main model over the local one`() {
+        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
+        val main = """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>"""
+        checkout.model("debug", """$main<artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""")
+        val model = checkout.root.resolve("app/build/model/debug")
+        val elsewhere = checkout.other().resolve("app/build/model/debug").createDirectories()
+        model.listDirectoryEntries().forEach { Files.move(it, elsewhere.resolve(it.fileName.toString())) }
+        checkout.model(
+            "release",
+            """$main<artifact classOutputs="build/kotlinc/release/compileReleaseKotlin/classes" type="MAIN"/>""",
+            of = "release"
+        )
+        checkout.file("app/build/kotlinc/release/compileReleaseKotlin/classes/Main.class", COMPILED)
+        checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/Main.class", COMPILED)
+        val classes =
+            checkout.file(
+                "app/build/kotlinc/debugBehaviorTest/compileDebugBehaviorTestKotlin/classes/Generated.class",
+                COMPILED
+            ).parent
+
+        val found = checkout.find("src/behaviorTest")!!
+
+        assertThat(found.entries).contains(classes)
+        assertThat(found.unbuilt).isEmpty()
+    }
+
+    @Test
     fun `fixtures compile against a dependency sync found only for them`() {
         val checkout = Checkout(""""libraries": {"testFixtures": ["project::extra"]}, """)
         checkout.tested()
