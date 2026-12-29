@@ -45,6 +45,13 @@ class LoggedEventTest {
     }
 
     @Test
+    fun `omitted fields in a reported finding read back as empty`() {
+        val read = LoggedEvent.read("""{"session":"s","event":"Stop","told":[{"file":"A.kt","line":3},{}]}""")!!
+
+        assertThat(read.told).containsExactly(ToldFinding(file = "A.kt", line = 3), ToldFinding()).inOrder()
+    }
+
+    @Test
     fun `returns null for invalid events or fields of the wrong type`() {
         assertThat(LoggedEvent.read("not json")).isNull()
         assertThat(LoggedEvent.read("""[1]""")).isNull()

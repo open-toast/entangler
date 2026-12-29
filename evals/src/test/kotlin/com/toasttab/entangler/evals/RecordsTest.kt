@@ -106,6 +106,14 @@ class RecordsTest {
     }
 
     @Test
+    fun `uses defaults for missing fields in InHooks, Check, QualityGrade and Timed records`() {
+        assertThat(row<InHooks>("""{"hooks": 3}""")).isEqualTo(InHooks(hooks = 3))
+        assertThat(row<Check>("""{"passes": true}""")).isEqualTo(Check(passes = true))
+        assertThat(row<QualityGrade>("""{"run": "r", "overall": 4}""")).isEqualTo(QualityGrade(run = "r", overall = 4))
+        assertThat(row<Timed>("""{"at": 1.5}""")).isEqualTo(Timed(at = 1.5))
+    }
+
+    @Test
     fun `writes run last in a grade and includes git's error when a change fails to apply`() {
         val grade = Grade(true, NOTE, 1, 2, 3, mapOf("lint" to CHECK), false, "r")
 

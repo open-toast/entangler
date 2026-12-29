@@ -182,6 +182,17 @@ class HookHarnessTest {
     }
 
     @Test
+    fun `reads each background task with just the fields the harness supplied`() {
+        val tasks = """[{"id":"a","type":"subagent","status":"running","started":3},{"id":"b","type":"shell"},{}]"""
+
+        val read = HookPayload.read("""{"event":"Stop","background_tasks":$tasks}""")
+
+        assertThat(read?.backgroundTasks)
+            .containsExactly(BackgroundTask("a", "subagent", "running"), BackgroundTask(id = "b", type = "shell"), BackgroundTask())
+            .inOrder()
+    }
+
+    @Test
     fun `stop identifies running subagents when the harness lists background tasks`() {
         val tasks =
             """[{"id":"a","type":"subagent","status":"running"},{"id":"b","type":"subagent","status":"completed"},
