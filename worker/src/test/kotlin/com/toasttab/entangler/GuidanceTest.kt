@@ -356,6 +356,9 @@ class GuidanceTest {
     private fun naming(file: String): String =
         "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints. $GATE"
 
+    private fun shell(command: String): String =
+        ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""
+
     private fun said(reply: String): String =
         parseObject(reply)!!.obj("hookSpecificOutput")!!.str("additionalContext")!!
 
@@ -1366,6 +1369,62 @@ class GuidanceTest {
         val advised = said(hook("PreToolUse", GRADLE))
 
         assertThat(advised).contains("detekt in that command repeats analyzers that had already checked the 1 source file this branch changes")
+    }
+
+    @Test
+    fun `flags unnecessary Gradle tasks in variables, loops, scripts and background commands`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve("app/src/C.kt").writeText(CLEAN)
+        val scratch = synced.base.resolve("scratch").createDirectories()
+        val gate = "G=\"./gradlew --offline\"\nP=:app\n\$G \$P:detekt --continue\n"
+        synced.main.resolve("build").createDirectories().resolve("final.sh").writeText(gate)
+        synced.main.resolve("x.sh").writeText("#!/bin/sh\n./gradlew detekt\n")
+        scratch.resolve("final.sh").writeText("cd ${synced.main}/app\n../gradlew detekt\n")
+        val commands =
+            listOf(
+                "G=\"./gradlew --offline\"; \$G :app:detekt",
+                "P=:app; ./gradlew \$P:detekt",
+                "G=./gradlew; P=:app; for t in detekt; do \$G \$P:\$t; done",
+                "cat > final.sh <<'EOF'\n${gate}EOF\nbash final.sh",
+                "./gradlew :app:detekt --continue > gate.log 2>&1 &",
+                "bash build/final.sh",
+                "sh ./x.sh 2>&1 | tail -40",
+                "./x.sh",
+                "bash $scratch/final.sh > $scratch/gate.log 2>&1",
+            )
+
+        val advised = commands.map { said(hook("PreToolUse", shell(it))) }
+
+        advised.forEach { assertThat(it).contains("detekt in that command repeats analyzers that had already checked the 1 source file") }
+    }
+
+    @Test
+    fun `skips advice for apparent Gradle calls that request no tasks and for scripts it cannot read`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve("app/src/C.kt").writeText(CLEAN)
+        val scratch = synced.base.resolve("scratch").createDirectories()
+        synced.main.resolve("long.sh").writeText("./gradlew detekt\n" + "# filler\n".repeat(8_000))
+        synced.main.resolve("moving.sh").writeText("cd \"\$(dirname \"\$0\")\"\n./gradlew detekt\n")
+        scratch.resolve("away.sh").writeText("cd $scratch\n./gradlew detekt\n")
+        scratch.resolve("gate").createDirectories()
+        val commands =
+            listOf(
+                "G=git; \$G detekt",
+                "\$G :app:detekt",
+                "./gradlew test -x detekt -x :detekt-rules:test",
+                "git commit -m \"run ./gradlew detekt before pushing\"",
+                "grep -rn detekt . | head",
+                "bash long.sh",
+                "bash moving.sh",
+                "bash $scratch/away.sh",
+                "bash $scratch/gate",
+                "bash missing.sh",
+                "./gradlew detekt; echo 'unfinished",
+            )
+
+        commands.forEach { assertThat(hook("PreToolUse", shell(it))).isEqualTo(NOTHING) }
     }
 
     @Test

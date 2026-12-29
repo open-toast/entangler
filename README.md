@@ -97,7 +97,7 @@ This repository's static analysis reports problems your changes introduced. Fix 
 ```
 
 - Baseline findings are subtracted where analysis is reliable; [multi-file and compiler limits](worker/README.md#findings) affect attribution.
-- A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also gets what the analyzers found in the files the branch changes.
+- A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also gets what the analyzers found in the files the branch changes. That holds when the tasks are [behind a variable, in a loop or in a script the command runs](worker/README.md#which-tasks-a-command-asks-for).
 - If findings remain when the agent stops, the stop hook keeps the agent from finishing once, and tells it how many files have findings and the command that prints them.
 - Where the harness tells subagents apart, a subagent's findings go to that subagent, then to its parent after it stops. Otherwise they go to the session.
 

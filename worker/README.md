@@ -121,14 +121,48 @@ The standing advice gives `format` with the launcher's path. The exit values are
 
 ### Gradle tasks
 
-Standing advice names the analyzer tasks to skip, says not to run them as a last check of the work either, says that compiler errors in changed Kotlin files are reported too when typed detekt stands in for its tasks, and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command asks for analyzer tasks and every part of the command runs in one checkout.
+Standing advice names the analyzer tasks to skip, says not to run them as a last check of the work either, says that compiler errors in changed Kotlin files are reported too when typed detekt stands in for its tasks, and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command [asks for analyzer tasks](#which-tasks-a-command-asks-for) and every part of the command runs in one checkout.
 
 | Scope | Reasons to withhold advice |
 |---|---|
 | Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced with the checkout's current inputs |
 | Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; a lint task of a project with `checkDependencies` that the command runs, when the branch changes a source file outside that project; an analyzer unable to check a file or finish in time |
 
-When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of the same name that remain in the other directories of the same resource type, such as a wide-screen layout whose default was deleted. Every finding there counts as the branch's. Task recognition and detekt task selection are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
+#### Which tasks a command asks for
+
+`gradleAsked` follows the command as the shell would run it, as far as that is certain, and a Gradle invocation is a command whose first word is `gradle`, `gradlew` or a path that ends in one. What it takes for certain:
+
+| Form | Example | Taken as |
+|---|---|---|
+| Gradle written plainly, after `time`, `nohup`, `exec`, `command`, `caffeinate`, `timeout <time>` or variables set for the one command | `GRADLE_OPTS=-Xmx2g timeout 600 ./gradlew detekt` | `detekt` |
+| A redirection, a pipe, the background, a subshell, a group, a line continued with `\`, and the keywords `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `!` before the command | `(./gradlew lint > lint.log 2>&1 &)` | `lint` |
+| A variable the command sets to a plain value, with `export` or without, added to with `+=`, written `$G` or `${G}`. Unquoted, its value is split at spaces | `G="./gradlew --offline"; $G :app:detekt` | `detekt` |
+| A variable in a task's name | `P=:orders:party-size; ./gradlew $P:detekt` | `:orders:party-size:detekt` |
+| A `for` loop over plain words or over such a variable, at most 64 of them, that a `done` ends | `for t in spotlessCheck detekt; do $G $P:$t; done` | Both tasks |
+| A script the command writes with `cat > file <<'EOF'` and then runs with `bash`, `sh`, `zsh`, `dash` or `ksh` and the file, or by its path | `cat > final.sh <<'EOF'` ... `EOF`, then `bash final.sh` | The script's tasks |
+| A here-document given to such a shell as its script | `bash <<'EOF'` ... `EOF` | The script's tasks |
+| A script file that exists when the command is about to run, in the checkout or anywhere else, of at most 65,536 bytes. Run by its path, its name ends in `.sh`, `.bash` or `.zsh` or its first line names one of those shells | `bash build/final.sh`, `sh ./x.sh`, `./x.sh` | The script's tasks |
+| A command whose output the shell substitutes or reads as a file | `out=$(./gradlew detekt 2>&1)`, `diff <(./gradlew detekt) expected.txt` | `detekt` |
+
+A script is followed the same way, with no variables from the command that runs it, and of a script only the Gradle that runs whatever its conditions come to is taken: not one after `then`, `else` or a loop's `do`, in a `case` or after `||`. In the command itself such a Gradle is taken, as it was before scripts were read. A relative path is resolved from the directory the command is in then: the session's, or the one a `cd` to a plain path led to. Every script that asks for a task has to run in the command's checkout, by the same reading of its `cd`s as [the command's](#guidance-session).
+
+What it does not take, so that the advice says nothing of those tasks:
+
+| Not taken | Example |
+|---|---|
+| A variable the command does not set, or sets from a command's output, in an `if`, a `case` or a loop that is not followed, after a pipe or `||`, in a subshell or in the background | `$G detekt`, `P=$(cat module.txt)`, `[ -x gradlew ] \|\| G=gradle` |
+| A positional parameter, a default such as `${TASK:-detekt}`, an array, a pattern or a brace expansion | `./gradlew "$@"`, `./gradlew :app:{detekt,lint}` |
+| The variable of a loop over anything else, of a loop inside an `if`, `case`, `while` or `until`, and of a loop with no `done`. A task such a loop names plainly is taken | `for t in $(cat tasks.txt); do ./gradlew $t; done` |
+| Tasks after `-x` or `--exclude-task`, the value of another option, and a Gradle given `-p`, `-b` or `-c` | `./gradlew test -x :detekt-rules:test` |
+| Gradle named in a quoted string, a comment or a here-document that is not run | `git commit -m "run ./gradlew detekt"` |
+| A command given to a shell as a string, `eval`, `source`, an alias, `xargs` and the call of a function. A function's body is read where it is written, as if it ran there | `bash -c './gradlew detekt'` |
+| A script the command writes any other way, adds to, writes under a condition or writes with an unquoted here-document that holds `$`, a backtick or a backslash. Once the command writes a file it names with a word that is not certain, no script is read from disk | `echo './gradlew lint' > final.sh; bash final.sh` |
+| A script after a `cd` only the shell can resolve, a script that is not there or is larger, a script that a script runs, and the ninth script of one command | `cd "$ROOT" && bash final.sh` |
+| `~` and `$HOME` in a script's path | `bash ~/final.sh` |
+
+A command that does not end a quote, a substitution or a here-document it begins asks for nothing, and so does one that runs more than 5,000 commands once its loops are followed. The file a script is read from is read once per event and nothing of it is kept or logged.
+
+When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of the same name that remain in the other directories of the same resource type, such as a wide-screen layout whose default was deleted. Every finding there counts as the branch's. Which of a build's tasks repeat an analyzer, and which detekt task answers for a file, are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
 
 ## Engine: `engine`
 

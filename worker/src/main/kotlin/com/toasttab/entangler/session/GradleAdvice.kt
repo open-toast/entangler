@@ -36,7 +36,9 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readDeleted
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.readTreeState
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 
 internal class Advice(
     val note: String?,
@@ -64,11 +66,14 @@ internal class GradleAdvice(
 
     fun advise(session: Session, event: Event): Advice? {
         val command = event.command.orEmpty()
-        val asked = gradleTasks(command).ifEmpty { return null }
+        val asked = runCatching { gradleAsked(command, event.cwd, ::script) }.getOrNull()?.takeIf { it.tasks.isNotEmpty() } ?: return null
         val worktree = event.cwd?.let { worktrees.ranIn(command, it) } ?: return null
+        if (asked.scripts.any { worktrees.ranIn(it.text, it.directory) != worktree }) {
+            return null
+        }
         val table = wirings.of(worktree).tasks
-        val covered = asked.distinct().filter { it in table.covered }.associateWith(table.covered::getValue).ifEmpty { return null }
-        val review = review(session, worktree, table, covered, gradleTaskPaths(command))
+        val covered = asked.tasks.distinct().filter { it in table.covered }.associateWith(table.covered::getValue).ifEmpty { return null }
+        val review = review(session, worktree, table, covered, asked.paths)
         val findings = review.findings
         val verdict =
             when {
@@ -94,6 +99,9 @@ internal class GradleAdvice(
         session.reviewed += shown.map { "${it.relPath}|${it.finding}" }
         return Advice(wording.found(review.answered, shown, untold.size - shown.size).takeIf { shown.isNotEmpty() }, shown, record)
     }
+
+    private fun script(file: Path): String? =
+        runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_SCRIPT_BYTES }?.readText() }.getOrNull()
 
     private fun review(session: Session, worktree: Worktree, table: TaskTable, covered: Map<String, Set<String>>, paths: List<String>,): Review {
         val root = worktree.root
@@ -212,5 +220,6 @@ internal class GradleAdvice(
 }
 
 private const val NOT_SYNCED = "a build is not synced as the checkout is now"
+private const val MAX_SCRIPT_BYTES = 65_536
 private const val MAX_REVIEWED = 400
 private const val MAX_REVIEWED_COMPILING = 40
