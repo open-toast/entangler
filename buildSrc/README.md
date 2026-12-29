@@ -5,7 +5,7 @@ Convention plugins configure the modules. The root build enables configuration c
 | Plugin | Configuration |
 |---|---|
 | `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth, `entangler.lint` and a JaCoCo report of the lines the module's tests run |
-| `entangler.serialization` | The Kotlin serialization compiler plugin, for a module with `@Serializable` classes |
+| `entangler.serialization` | The Kotlin serialization compiler plugin, for a module with `@Serializable` classes, and [`serialization-marks`](../serialization-marks) to compile against |
 | `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, a 145-character line limit, ktlint rules and the license header, and [detekt](#static-analysis) with its default rules for every source set, run by `check` |
 | `entangler.program` | `entangler.kotlin`, the `application` plugin with native access enabled, `worker-client` and Clikt; the module names its main class |
 | `entangler.analyzer` | `entangler.kotlin`, `entangler.serialization`, `analyzer-api` and its signature checks for tests |
@@ -23,6 +23,24 @@ Spotless enforces the [Apache 2.0](../LICENSE) license header: `spotlessCheck` f
 | `bin/entangle*`, `bench/*.sh`, the version catalog, `gradle.properties`, `config/detekt.yml`, `regression/todo`'s `gradle.properties` and detekt configuration | [`gradle/license-header-hash-style`](../gradle/license-header-hash-style) | The first line that is not blank, after any `#!` line |
 
 A file keeps the year its header has. The todo app's own Spotless does not ask for the header, so the outer build puts it on that app's files.
+
+## Serializable classes and coverage
+
+The serializer generated for a class makes an instance with a constructor of its own, so the class's declared constructor runs only where code calls it. For a class that is only decoded, JaCoCo would count that constructor's lines as never run.
+
+- A serializable class that nothing constructs with arguments declares its properties in its body, each with its default, so the generated constructor runs their lines. A property only the class reads is `private`.
+- Its argument-free constructor carries `@SkippedByGeneratedSerializer`, which JaCoCo leaves out of its reports as it does any annotation whose name holds `Generated`. The annotation goes nowhere else.
+- A class that code or a test constructs with arguments, a `data` class, and a class with a property that has no default keep their constructor properties.
+
+```kotlin
+@Serializable
+private class FileInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("file_path")
+    val path: String? = null
+}
+```
+
+The annotation is kept in class files and is not needed at run time, so modules compile against `serialization-marks` without packaging it.
 
 Run test tasks by name, for example `./gradlew :worker:test :sync:test`. Test JVM options and worker fixture arguments also reach mutation-test JVMs.
 

@@ -30,6 +30,7 @@ import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.tableLines
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -302,7 +303,7 @@ private class Request<T>(
 )
 
 @Serializable
-private class Reply
+private class Reply @SkippedByGeneratedSerializer constructor()
 
 @Serializable
 private class Initialize(

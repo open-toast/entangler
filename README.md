@@ -164,6 +164,7 @@ Hooks talk to one background process per installation, the worker. Each harness 
 - [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.
 - [event-log](event-log/README.md): the format of the worker's event log.
+- [serialization-marks](buildSrc/README.md#serializable-classes-and-coverage): the annotation on a constructor that a generated serializer does not call.
 - [worker-client](worker-client/README.md): worker connections, process execution and file helpers for command modules.
 - [buildSrc](buildSrc/README.md): how the build is set up.
 

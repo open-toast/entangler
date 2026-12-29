@@ -23,6 +23,7 @@ import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Server
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -61,10 +62,10 @@ class Codex : HookHarness() {
 }
 
 @Serializable
-private class PatchInput(
-    val command: String? = null,
+private class PatchInput @SkippedByGeneratedSerializer constructor() {
+    val command: String? = null
     val patch: String? = null
-)
+}
 
 private const val PATCH = "apply_patch"
 private const val TOOLS = "Bash|$PATCH"

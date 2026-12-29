@@ -19,6 +19,7 @@ import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.reported
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -82,21 +83,21 @@ internal object BufSections : SectionParser {
 }
 
 @Serializable
-private class BufReport(
-    val dir: String = "",
-    val exe: String? = null,
-    val config: String? = null,
-    val configHash: String? = null,
-    val format: Boolean = false,
-    val workspaceFile: Boolean = false,
-    val modules: List<BufModuleReport> = emptyList(),
-    val workspace: String? = null,
-    val unable: String? = null,
-)
+private class BufReport @SkippedByGeneratedSerializer constructor() {
+    val dir: String = ""
+    val exe: String? = null
+    val config: String? = null
+    val configHash: String? = null
+    val format: Boolean = false
+    val workspaceFile: Boolean = false
+    val modules: List<BufModuleReport> = emptyList()
+    val workspace: String? = null
+    val unable: String? = null
+}
 
 @Serializable
-private class BufModuleReport(
-    val dir: String = "",
-    val name: String = "",
+private class BufModuleReport @SkippedByGeneratedSerializer constructor() {
+    val dir: String = ""
+    val name: String = ""
     val linted: Boolean = false
-)
+}

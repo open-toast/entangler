@@ -19,6 +19,7 @@ import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.reported
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -72,15 +73,15 @@ internal object LintSections : SectionParser {
 }
 
 @Serializable
-private class LintReport(
-    val agp: String? = null,
-    val version: String? = null,
-    val checks: List<String> = emptyList(),
-    val config: String? = null,
-    val baseline: String? = null,
-    val variants: Map<String, List<String>> = emptyMap(),
-    val groovy: List<String> = emptyList(),
-    val classpath: List<String> = emptyList(),
-    val unable: String? = null,
-    val dependencies: Boolean = false,
-)
+private class LintReport @SkippedByGeneratedSerializer constructor() {
+    val agp: String? = null
+    val version: String? = null
+    val checks: List<String> = emptyList()
+    val config: String? = null
+    val baseline: String? = null
+    val variants: Map<String, List<String>> = emptyMap()
+    val groovy: List<String> = emptyList()
+    val classpath: List<String> = emptyList()
+    val unable: String? = null
+    val dependencies: Boolean = false
+}

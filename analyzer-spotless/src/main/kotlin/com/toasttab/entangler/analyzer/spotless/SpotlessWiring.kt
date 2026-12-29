@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Tree
 import com.toasttab.entangler.analyzer.api.TreeReport
 import com.toasttab.entangler.analyzer.api.reported
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.util.Base64
@@ -126,31 +127,31 @@ internal object SpotlessSections : SectionParser {
 }
 
 @Serializable
-private class SpotlessReport(
-    val lib: List<String> = emptyList(),
+private class SpotlessReport @SkippedByGeneratedSerializer constructor() {
+    val lib: List<String> = emptyList()
     val formats: List<FormatReport> = emptyList()
-)
+}
 
 @Serializable
-private class FormatReport(
-    val name: String = "",
-    val ending: String = "",
-    val encoding: String = "",
-    val targets: List<TreeReport> = emptyList(),
-    val excluded: List<TreeReport> = emptyList(),
-    val steps: List<StepReport> = emptyList(),
-    val unable: String? = null,
-)
+private class FormatReport @SkippedByGeneratedSerializer constructor() {
+    val name: String = ""
+    val ending: String = ""
+    val encoding: String = ""
+    val targets: List<TreeReport> = emptyList()
+    val excluded: List<TreeReport> = emptyList()
+    val steps: List<StepReport> = emptyList()
+    val unable: String? = null
+}
 
 @Serializable
-private class StepReport(
-    val name: String = "",
+private class StepReport @SkippedByGeneratedSerializer constructor() {
+    val name: String = ""
     val state: String? = null
-)
+}
 
 @Serializable
-private class StepStateReport(
-    val bytes: String = "",
-    val local: List<String> = emptyList(),
+private class StepStateReport @SkippedByGeneratedSerializer constructor() {
+    val bytes: String = ""
+    val local: List<String> = emptyList()
     val fetched: List<String> = emptyList()
-)
+}

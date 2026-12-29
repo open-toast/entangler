@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.evals
 
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -136,64 +137,86 @@ private class Codex : Reading() {
 }
 
 @Serializable
-private class ClaudeEvent(
-    val type: String? = null,
-    val subtype: String? = null,
-    @SerialName("tool_use_id") val toolUse: String? = null,
-    val message: ClaudeMessage? = null,
-    val modelUsage: Map<String, ModelUsage> = emptyMap(),
-    @SerialName("total_cost_usd") val cost: Double? = null,
-    @SerialName("num_turns") val turns: Double? = null,
-)
+private class ClaudeEvent @SkippedByGeneratedSerializer constructor() {
+    val type: String? = null
+    val subtype: String? = null
+
+    @SerialName("tool_use_id")
+    val toolUse: String? = null
+    val message: ClaudeMessage? = null
+    val modelUsage: Map<String, ModelUsage> = emptyMap()
+
+    @SerialName("total_cost_usd")
+    val cost: Double? = null
+
+    @SerialName("num_turns")
+    val turns: Double? = null
+}
 
 @Serializable
-private class ClaudeMessage(
+private class ClaudeMessage @SkippedByGeneratedSerializer constructor() {
     val content: List<Block> = emptyList()
-)
+}
 
 @Serializable
-private class Block(
-    val type: String? = null,
-    val name: String? = null,
-    val id: String? = null,
-    @SerialName("tool_use_id") val toolUse: String? = null,
-    val input: JsonObject? = null,
-)
+private class Block @SkippedByGeneratedSerializer constructor() {
+    val type: String? = null
+    val name: String? = null
+    val id: String? = null
+
+    @SerialName("tool_use_id")
+    val toolUse: String? = null
+    val input: JsonObject? = null
+}
 
 @Serializable
-private class BashInput(
-    val command: String? = null,
-    @SerialName("run_in_background") val behind: Boolean = false
-)
+private class BashInput @SkippedByGeneratedSerializer constructor() {
+    val command: String? = null
+
+    @SerialName("run_in_background")
+    val behind: Boolean = false
+}
 
 @Serializable
-private class ModelUsage(
-    @SerialName("inputTokens") val input: Double = 0.0,
-    @SerialName("cacheReadInputTokens") val cacheRead: Double = 0.0,
-    @SerialName("cacheCreationInputTokens") val cacheCreation: Double = 0.0,
-    @SerialName("outputTokens") val output: Double = 0.0,
-)
+private class ModelUsage @SkippedByGeneratedSerializer constructor() {
+    @SerialName("inputTokens")
+    val input: Double = 0.0
+
+    @SerialName("cacheReadInputTokens")
+    val cacheRead: Double = 0.0
+
+    @SerialName("cacheCreationInputTokens")
+    val cacheCreation: Double = 0.0
+
+    @SerialName("outputTokens")
+    val output: Double = 0.0
+}
 
 @Serializable
-private class CodexEvent(
-    val type: String? = null,
-    val item: CodexItem? = null,
-    val usage: CodexUsage? = null,
-)
+private class CodexEvent @SkippedByGeneratedSerializer constructor() {
+    val type: String? = null
+    val item: CodexItem? = null
+    val usage: CodexUsage? = null
+}
 
 @Serializable
-private class CodexItem(
-    val id: String? = null,
-    val type: String? = null,
-    val command: String? = null,
-)
+private class CodexItem @SkippedByGeneratedSerializer constructor() {
+    val id: String? = null
+    val type: String? = null
+    val command: String? = null
+}
 
 @Serializable
-private class CodexUsage(
-    @SerialName("input_tokens") val input: Double? = null,
-    @SerialName("cached_input_tokens") val cached: Double? = null,
-    @SerialName("output_tokens") val output: Double? = null,
-)
+private class CodexUsage @SkippedByGeneratedSerializer constructor() {
+    @SerialName("input_tokens")
+    val input: Double? = null
+
+    @SerialName("cached_input_tokens")
+    val cached: Double? = null
+
+    @SerialName("output_tokens")
+    val output: Double? = null
+}
 
 private inline fun <reified T> printed(event: JsonObject): T? =
     try {

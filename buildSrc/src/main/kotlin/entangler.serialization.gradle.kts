@@ -16,3 +16,7 @@
 plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+dependencies {
+    "compileOnly"(project(":serialization-marks"))
+}

@@ -27,6 +27,7 @@ import com.toasttab.entangler.analyzer.api.VariantsApart
 import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.analyzer.api.strings
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -200,23 +201,25 @@ internal class StoredFollow(
 )
 
 @Serializable
-internal class ProjectReport(
-    val path: String = "",
-    val dir: String = "",
-    val script: String? = null,
-    val scriptHash: String? = null,
-    val sets: List<String>? = null,
-    val synced: Long = 0,
-    val included: List<String> = emptyList(),
-    val compile: CompileReport? = null,
-    val sections: Map<String, JsonObject> = emptyMap(),
-    val offers: List<List<String>> = emptyList(),
-    val classes: List<String> = emptyList(),
-    val tasks: Map<String, List<String>> = emptyMap(),
-    val umbrellas: List<String> = emptyList(),
-    val compiles: List<String> = emptyList(),
-    val generates: List<String> = emptyList(),
-) {
+internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
+    val path: String = ""
+    val dir: String = ""
+    val script: String? = null
+    val scriptHash: String? = null
+
+    val sets: List<String>? = null
+
+    val synced: Long = 0
+    val included: List<String> = emptyList()
+    val compile: CompileReport? = null
+    val sections: Map<String, JsonObject> = emptyMap()
+    val offers: List<List<String>> = emptyList()
+    val classes: List<String> = emptyList()
+    val tasks: Map<String, List<String>> = emptyMap()
+    val umbrellas: List<String> = emptyList()
+    val compiles: List<String> = emptyList()
+    val generates: List<String> = emptyList()
+
     companion object {
         fun of(project: JsonObject): ProjectReport =
             STORED.decodeFromJsonElement<ProjectReport>(project)
@@ -224,11 +227,12 @@ internal class ProjectReport(
 }
 
 @Serializable
-internal class CompileReport(
-    val models: List<String> = emptyList(),
-    val libraries: Map<String, List<String>> = emptyMap(),
-    val apart: JsonObject? = null,
-)
+internal class CompileReport @SkippedByGeneratedSerializer constructor() {
+    val models: List<String> = emptyList()
+    val libraries: Map<String, List<String>> = emptyMap()
+
+    val apart: JsonObject? = null
+}
 
 @Suppress("NoRawJson")
 private fun JsonElement.eachString(each: (String) -> Unit) {

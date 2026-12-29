@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.Tree
 import com.toasttab.entangler.analyzer.api.TreeReport
 import com.toasttab.entangler.analyzer.api.reported
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -179,38 +180,38 @@ internal object DetektSections : SectionParser {
 }
 
 @Serializable
-private class DetektReport(
-    val version: String? = null,
-    val plugins: List<String> = emptyList(),
-    val classpath: List<String> = emptyList(),
-    val pluginClasspath: List<String> = emptyList(),
-    val unable: String? = null,
-    val tasks: List<DetektTaskReport> = emptyList(),
-)
+private class DetektReport @SkippedByGeneratedSerializer constructor() {
+    val version: String? = null
+    val plugins: List<String> = emptyList()
+    val classpath: List<String> = emptyList()
+    val pluginClasspath: List<String> = emptyList()
+    val unable: String? = null
+    val tasks: List<DetektTaskReport> = emptyList()
+}
 
 @Serializable
-private class DetektTaskReport(
-    val name: String = "",
-    val typed: Boolean = false,
-    val checked: Boolean = false,
-    val configs: List<String> = emptyList(),
-    val baseline: String? = null,
-    val buildUponDefaultConfig: Boolean = false,
-    val jvmTarget: String? = null,
-    val compiler: CompilerReport? = null,
-    val sources: List<TreeReport> = emptyList(),
-    val includes: List<String> = emptyList(),
-    val excludes: List<String> = emptyList(),
-)
+private class DetektTaskReport @SkippedByGeneratedSerializer constructor() {
+    val name: String = ""
+    val typed: Boolean = false
+    val checked: Boolean = false
+    val configs: List<String> = emptyList()
+    val baseline: String? = null
+    val buildUponDefaultConfig: Boolean = false
+    val jvmTarget: String? = null
+    val compiler: CompilerReport? = null
+    val sources: List<TreeReport> = emptyList()
+    val includes: List<String> = emptyList()
+    val excludes: List<String> = emptyList()
+}
 
 @Serializable
-private class CompilerReport(
-    val languageVersion: String? = null,
-    val apiVersion: String? = null,
-    val arguments: List<String> = emptyList(),
-    val plugins: List<String> = emptyList(),
-    val pluginOptions: List<String> = emptyList(),
-    val unable: String? = null,
-    val optIn: List<String> = emptyList(),
-    val explicitApi: String? = null,
-)
+private class CompilerReport @SkippedByGeneratedSerializer constructor() {
+    val languageVersion: String? = null
+    val apiVersion: String? = null
+    val arguments: List<String> = emptyList()
+    val plugins: List<String> = emptyList()
+    val pluginOptions: List<String> = emptyList()
+    val unable: String? = null
+    val optIn: List<String> = emptyList()
+    val explicitApi: String? = null
+}

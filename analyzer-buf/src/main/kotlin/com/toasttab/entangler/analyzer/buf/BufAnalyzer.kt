@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -279,13 +280,17 @@ internal fun Synced.buf(relPath: String): Pair<BufWiring, String>? =
     nearest(relPath) { project -> project.buf?.let { buf -> buf.holder(relPath)?.let { buf to it } } }
 
 @Serializable
-private class Violation(
-    val path: String? = null,
-    val type: String = "",
-    val message: String = "",
-    @SerialName("start_line") val startLine: Int = 0,
-    @SerialName("start_column") val startColumn: Int = 0,
-)
+private class Violation @SkippedByGeneratedSerializer constructor() {
+    val path: String? = null
+    val type: String = ""
+    val message: String = ""
+
+    @SerialName("start_line")
+    val startLine: Int = 0
+
+    @SerialName("start_column")
+    val startColumn: Int = 0
+}
 
 private fun violation(line: String): Violation? =
     try {

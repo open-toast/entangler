@@ -27,6 +27,7 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.Replacement
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -146,41 +147,64 @@ class Antigravity : Harness {
 }
 
 @Serializable
-private class Sent(
-    @SerialName("hookEventName") val event: String? = null,
-    @SerialName("conversationId") val conversation: String? = null,
-    @SerialName("rootConversationId") val root: String? = null,
-    val cwd: String? = null,
-    @SerialName("workspacePaths") val workspaces: List<String> = emptyList(),
-    @SerialName("toolCall") val call: Called? = null,
-    val result: String? = null,
-    @SerialName("invocationNum") val invocation: Int? = null,
-    @SerialName("terminationReason") val ended: String? = null,
-    @SerialName("continuationActive") val continued: Boolean = false,
-)
+private class Sent @SkippedByGeneratedSerializer constructor() {
+    @SerialName("hookEventName")
+    val event: String? = null
+
+    @SerialName("conversationId")
+    val conversation: String? = null
+
+    @SerialName("rootConversationId")
+    val root: String? = null
+
+    val cwd: String? = null
+
+    @SerialName("workspacePaths")
+    val workspaces: List<String> = emptyList()
+
+    @SerialName("toolCall")
+    val call: Called? = null
+    val result: String? = null
+
+    @SerialName("invocationNum")
+    val invocation: Int? = null
+
+    @SerialName("terminationReason")
+    val ended: String? = null
+
+    @SerialName("continuationActive")
+    val continued: Boolean = false
+}
 
 @Serializable
-private class Called(
-    val name: String? = null,
+private class Called @SkippedByGeneratedSerializer constructor() {
+    val name: String? = null
     val args: JsonObject? = null
-)
+}
 
 @Serializable
-private class CommandInput(
-    @SerialName("CommandLine") val command: String? = null
-)
+private class CommandInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("CommandLine")
+    val command: String? = null
+}
 
 @Serializable
-private class FileInput(
-    @SerialName("Path") val path: String? = null
-)
+private class FileInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("Path")
+    val path: String? = null
+}
 
 @Serializable
-private class WriteInput(
-    @SerialName("Path") val path: String? = null,
-    @SerialName("Content") val content: String? = null,
-    @SerialName("Append") val append: Boolean = false,
-) {
+private class WriteInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("Path")
+    private val path: String? = null
+
+    @SerialName("Content")
+    private val content: String? = null
+
+    @SerialName("Append")
+    private val append: Boolean = false
+
     fun call(): ToolCall? =
         when {
             path == null -> null
@@ -190,11 +214,16 @@ private class WriteInput(
 }
 
 @Serializable
-private class EditInput(
-    @SerialName("Path") val path: String? = null,
-    @SerialName("Target") val target: String? = null,
-    @SerialName("Replacement") val replacement: String? = null,
-) {
+private class EditInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("Path")
+    private val path: String? = null
+
+    @SerialName("Target")
+    private val target: String? = null
+
+    @SerialName("Replacement")
+    private val replacement: String? = null
+
     fun call(): ToolCall? =
         when {
             path == null -> null

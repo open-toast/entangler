@@ -22,6 +22,7 @@ import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -75,17 +76,20 @@ class Devin : HookHarness() {
 }
 
 @Serializable
-private class Told(
-    @SerialName("tool_use_id") val call: String? = null,
-    @SerialName("prompt_id") val prompt: String? = null,
-    val source: String? = null,
-)
+private class Told @SkippedByGeneratedSerializer constructor() {
+    @SerialName("tool_use_id")
+    val call: String? = null
+
+    @SerialName("prompt_id")
+    val prompt: String? = null
+    val source: String? = null
+}
 
 @Serializable
-private class ExecInput(
-    val command: String? = null,
+private class ExecInput @SkippedByGeneratedSerializer constructor() {
+    val command: String? = null
     val workdir: String? = null
-)
+}
 
 private const val PROJECT_DIRECTORY = "DEVIN_PROJECT_DIR"
 private const val BEFORE_TOOLS = "^(edit|write|MultiEdit|exec)$"

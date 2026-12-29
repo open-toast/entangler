@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.harness
 
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -131,36 +132,46 @@ abstract class HookHarness : Harness {
 }
 
 @Serializable
-private class ShellInput(
+private class ShellInput @SkippedByGeneratedSerializer constructor() {
     val command: String? = null
-)
+}
 
 @Serializable
-private class FileInput(
-    @SerialName("file_path") val path: String? = null
-)
+private class FileInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("file_path")
+    val path: String? = null
+}
 
 @Serializable
-private class WriteInput(
-    @SerialName("file_path") val path: String? = null,
+private class WriteInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("file_path")
+    val path: String? = null
     val content: String? = null
-)
+}
 
 @Serializable
-private class EditInput(
-    @SerialName("file_path") val path: String? = null,
-    @SerialName("old_string") val old: String? = null,
-    @SerialName("new_string") val new: String? = null,
-    @SerialName("replace_all") val all: Boolean = false,
-) {
+private class EditInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("file_path")
+    val path: String? = null
+
+    @SerialName("old_string")
+    private val old: String? = null
+
+    @SerialName("new_string")
+    private val new: String? = null
+
+    @SerialName("replace_all")
+    private val all: Boolean = false
+
     fun replacement(): Replacement? =
         if (old != null && new != null) Replacement(old, new, all) else null
 }
 
 @Serializable
-private class MultiEditInput(
-    @SerialName("file_path") val path: String? = null,
+private class MultiEditInput @SkippedByGeneratedSerializer constructor() {
+    @SerialName("file_path")
+    val path: String? = null
     val edits: List<EditInput> = emptyList()
-)
+}
 
 private val MOMENTS = Moment.entries.associateBy { it.label }

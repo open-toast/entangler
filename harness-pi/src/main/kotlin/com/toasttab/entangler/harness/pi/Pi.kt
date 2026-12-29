@@ -24,6 +24,7 @@ import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Replacement
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -70,18 +71,18 @@ class Pi : HookHarness() {
 }
 
 @Serializable
-private class Told {
+private class Told @SkippedByGeneratedSerializer constructor() {
     @SerialName("tool_use_id")
     val call: String? = null
 }
 
 @Serializable
-private class FileInput {
+private class FileInput @SkippedByGeneratedSerializer constructor() {
     val path: String? = null
 }
 
 @Serializable
-private class WriteInput {
+private class WriteInput @SkippedByGeneratedSerializer constructor() {
     private val path: String? = null
     private val content: String? = null
 
@@ -94,7 +95,7 @@ private class WriteInput {
 }
 
 @Serializable
-private class EditInput {
+private class EditInput @SkippedByGeneratedSerializer constructor() {
     private val path: String? = null
     private val edits: List<Replaced>? = null
 
@@ -109,7 +110,7 @@ private class EditInput {
 }
 
 @Serializable
-private class Replaced {
+private class Replaced @SkippedByGeneratedSerializer constructor() {
     private val oldText: String? = null
     private val newText: String? = null
 
