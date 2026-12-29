@@ -258,17 +258,22 @@ case "${1:-}" in
         # The harness keeps one connection for its whole session. A connection that ends with the same worker still there was
         # closed by the harness. Otherwise the worker was replaced, and what the harness sends next goes to the next one.
         running || start_worker >/dev/null 2>&1
+        # OpenBSD netcat on Linux keeps its connection once the harness closes its end, unless told to end it then.
+        ending=
+        if nc -h 2>&1 | grep -q 'Shutdown the network socket after EOF'; then
+            ending=-N
+        fi
         trap 'kill "$bridge" 2>/dev/null; exit 0' TERM INT HUP
         exec 3<&0
         while :; do
             served=$(printf 'CMD ping\n' | send) || served=
             if [ -n "$served" ]; then
-                nc -U "$socket" <&3 2>/dev/null &
+                nc $ending -U "$socket" <&3 2>/dev/null &
             else
                 IFS= read -r request <&3 || exit 0
                 start_worker >/dev/null 2>&1
                 served=$(printf 'CMD ping\n' | send) || served=
-                { printf '%s\n' "$request"; cat <&3; } | nc -U "$socket" 2>/dev/null &
+                { printf '%s\n' "$request"; cat <&3; } | nc $ending -U "$socket" 2>/dev/null &
             fi
             bridge=$!
             wait "$bridge"

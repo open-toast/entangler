@@ -12,6 +12,8 @@
 
 Other events, later model calls of a run, and a stop for another reason (a cancelled or failed run) are no event.
 
+A subagent runs in a conversation of its own, whose hooks fire as the parent's do. Its tool calls and its end are the subagent's, so what it is told goes to it and a held end continues it. The parent's run ends while a subagent is still at work (`Stop` with `fullyIdle` false) and begins again when the subagent reports back.
+
 | Payload field | Use |
 |---|---|
 | `conversationId`, `rootConversationId` | The session. When they differ the conversation is a subagent of the root one |

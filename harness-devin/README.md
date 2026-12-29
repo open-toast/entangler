@@ -11,4 +11,6 @@
 
 Reads `read` paths and `write`, `edit` and `MultiEdit` destinations. Proposed writes and replacements can be analyzed before the edit. `exec` calls use `tool_input.workdir` as their working directory when present, and when a payload omits `cwd` the launcher supplies `DEVIN_PROJECT_DIR`, which the hook command names, or else its working directory.
 
+Devin's hooks carry no subagent id and none fires when a subagent ends, so every file is the session's. What the worker tells after a subagent's tool call still goes to the subagent.
+
 A held stop uses `decision: block` with a reason. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
