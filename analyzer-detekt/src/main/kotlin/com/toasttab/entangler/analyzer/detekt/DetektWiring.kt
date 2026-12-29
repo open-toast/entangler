@@ -29,12 +29,12 @@ import kotlinx.serialization.json.JsonObject
  * A project's detekt task. Paths are relative to the checkout.
  *
  * @property name the task's name
+ * @property typed whether the task uses type resolution
+ * @property checked whether the project's `check` task runs this task
  * @property configs configuration files the task reads
  * @property baseline the baseline whose findings the task excludes, or null if there's no baseline
  * @property buildUponDefaultConfig whether the task extends detekt's default configuration
  * @property jvmTarget the JVM target for type resolution, or null for detekt's default
- * @property typed whether the task uses type resolution
- * @property checked whether the project's `check` task runs this task
  * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't report
  *     them
  */
@@ -92,10 +92,6 @@ data class CompilerSettings(
  *     and Gradle cache paths for downloaded jars
  * @property pluginClasspath additional rule jars resolved the same way
  * @property unable why Gradle couldn't resolve the jars, or null if it resolved them
- * @property plain tasks without type resolution that `check` runs, or all tasks without type resolution if it runs none of
- *     them
- * @property typed tasks with type resolution that `check` runs, plus those configured differently from every task without type
- *     resolution. The latter configuration identifies tasks the build runs by name.
  */
 class DetektWiring(
     val version: String?,
@@ -106,7 +102,14 @@ class DetektWiring(
     tasks: List<DetektTask>
 ) {
     private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
+
+    /** Tasks without type resolution that `check` runs, or all tasks without type resolution if it runs none of them. */
     val plain: List<DetektTask> = untyped.filter { it.checked }.ifEmpty { untyped }
+
+    /**
+     * Tasks with type resolution that `check` runs or whose configuration differs from every task without type resolution.
+     * Builds use a distinct configuration for tasks they run by name.
+     */
     val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
 
     /**

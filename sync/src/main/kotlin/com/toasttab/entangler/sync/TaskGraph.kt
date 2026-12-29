@@ -65,14 +65,23 @@ private fun ProjectReader.local(reference: String): String? {
     return reference.substringAfterLast(':').takeIf { reference.substringBeforeLast(':') == owner }
 }
 
+/**
+ * The paths from lifecycle tasks to analyzers through declared task dependencies. The graph skips the plugins' build tasks to
+ * avoid creating them.
+ */
 class TaskGraph(
     reader: ProjectReader
 ) {
     private val analysis = reader.analysis
     private val edges = linkedMapOf<String, Needs>()
 
+    /** A map from task names to the analyzers they run. Only tasks that do nothing else are included. */
     val tasks: Map<String, List<String>>
+
+    /** Tasks that run analyzers alongside other work. */
     val umbrellas: List<String>
+
+    /** The direct and transitive dependencies of `check`. */
     val checked: Set<String>
 
     init {

@@ -90,8 +90,8 @@ class ToolOutcome private constructor(
  * A tool's analysis result for one file.
  *
  * @property outcome whether the tool could analyze the file and whether the result is reliable
- * @property findings the issues the tool reported in the file
  * @property note why the result is unreliable, why analysis failed, or what the tool left unchecked
+ * @property findings the issues the tool reported in the file
  * @property errors the file's syntax error or all its compiler errors
  * @property rewrite the formatted file, or null if the tool doesn't format files
  * @property reused whether an earlier request built the analysis environment

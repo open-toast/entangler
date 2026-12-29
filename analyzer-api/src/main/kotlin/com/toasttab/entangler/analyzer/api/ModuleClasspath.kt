@@ -160,21 +160,21 @@ data class Unbuilt(
  * @property test whether lint should treat these sources as tests
  * @property android whether the Android Gradle plugin builds the module for Android rather than as a plain JVM library
  * @property boot the platform jars these sources compile against
+ * @property entries dependency classes and the module's own compiled classes, in classpath order
+ * @property friends the module's compiled classes whose internal declarations these sources can access
  * @property compileTarget the Android SDK the module compiles against, as named in the lint model, or an empty string if
  *     unspecified
  * @property manifest manifest information lint needs, or null if the model provides none
  * @property lint the lint settings the build wrote to the model
  * @property origin the directory the lint model was read from
- * @property entries dependency classes and the module's own compiled classes, in classpath order
- * @property friends the module's compiled classes whose internal declarations these sources can access
  * @property stamp a value that changes when the lint model changes or a module from this repository on the classpath is rebuilt
  * @property sources the module's source directories whose declarations these sources can access
  * @property compiled the last compilation time of the module's own classes in epoch milliseconds, or 0 if they've never been
  *     compiled
  * @property uses the directories of other modules in the same build on the classpath
- * @property checks lint checks bundled with libraries on the classpath, which lint runs alongside the build's own checks
  * @property modeled whether a lint model covers these sources. Otherwise, the classpath combines the main sources' classpath
  *     with the entries sync found for this source set
+ * @property checks lint checks bundled with libraries on the classpath, which lint runs alongside the build's own checks
  * @property variant the build's name for the variant these sources compile for
  * @property library whether the build treats the module as a library rather than an application or a module built into one
  * @property facts other inputs the Gradle lint task passes to lint for these sources, as recorded in the lint model

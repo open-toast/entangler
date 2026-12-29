@@ -37,11 +37,11 @@ class SpotlessStep(
  * A Spotless format configured for a project.
  *
  * @property name the format's name in the build
- * @property encoding the name of the character set Spotless uses to read and write files
- * @property steps formatting steps in execution order
  * @property ending Spotless's name for the line ending it writes
- * @property unable why the sync couldn't read the steps, or null if it read them
+ * @property encoding the name of the character set Spotless uses to read and write files
  * @property targets files the format targets before exclusions
+ * @property steps formatting steps in execution order
+ * @property unable why the sync couldn't read the steps, or null if it read them
  */
 class SpotlessFormat(
     val name: String,

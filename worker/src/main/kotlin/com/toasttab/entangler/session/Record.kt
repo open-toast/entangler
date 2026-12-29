@@ -28,14 +28,23 @@ import java.time.Instant
 
 internal class Record {
     private val analyses = mutableListOf<LoggedAnalysis>()
+
     val late = sortedSetOf<String>()
+
     var pending = 0
+
     var withheld = 0
+
     var later = 0
+
     var unresolved = -1
+
     var resolved = -1
+
     var unanalyzed = 0
+
     val released = mutableListOf<String>()
+
     var tasks: TasksAsked? = null
 
     val analyzed: Boolean

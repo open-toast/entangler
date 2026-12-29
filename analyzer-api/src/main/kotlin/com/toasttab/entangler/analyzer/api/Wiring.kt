@@ -116,12 +116,12 @@ class CompileWiring(
  * @property build build directory relative to the checkout, or an empty string for the build at the checkout root
  * @property path project path within the build, such as `:app`
  * @property dir project directory relative to the checkout, or an empty string for a project at the checkout root
- * @property synced time the project reported its configuration
- * @property included directories of builds included by this project's build. Paths inside the checkout are relative to its
- *     root.
  * @property scriptHash hash of the build script's contents at sync time
  * @property sets source set names from the directories under `src` at sync time, or null if the sync omitted them. Some builds
  *     create tasks for a source set only once it exists.
+ * @property synced time the project reported its configuration
+ * @property included directories of builds included by this project's build. Paths inside the checkout are relative to its
+ *     root.
  * @property compile compile classpath information, or null if the Android Gradle plugin writes no lint model for this project
  * @property offers jars other projects compile against, grouped by variant with the default variant first
  * @property classes directories where a JVM project writes its compiled main classes
