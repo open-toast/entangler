@@ -1045,9 +1045,9 @@ class GuidanceTest {
     fun `findings do not block the end of a turn if the file is deleted during analysis`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
-        hook("PostToolUse", EDIT)
+        val edited = hook("PostToolUse", EDIT)
         settle()
-        val told = hook("UserPromptSubmit")
+        val told = edited + hook("UserPromptSubmit")
         synced.main.resolve(SOURCE).writeText("$AFTER\n")
         val gate = CountDownLatch(1)
         marked.gate = gate
