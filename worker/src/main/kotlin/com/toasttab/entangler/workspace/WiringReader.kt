@@ -30,8 +30,14 @@ import com.toasttab.entangler.analyzer.api.strings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 
 /**
@@ -148,14 +154,35 @@ internal class StoredModel(
     val shared: Map<String, Map<String, JsonObject>> = emptyMap(),
     val projects: List<JsonObject> = emptyList(),
 ) {
-    fun text(): String =
-        STORED.encodeToString(this)
+    fun text(): String {
+        val plain = STORED.encodeToJsonElement(this).jsonObject
+        val counts = LinkedHashMap<String, Int>()
+        plain.eachString { counts.merge(it, 1, Int::plus) }
+        val repeated = counts.filter { (text, count) -> count > 1 && text.length > REFERENCE_LENGTH }.keys.toList()
+        val places = repeated.withIndex().associate { (place, text) -> text to JsonPrimitive("$REFERENCE$place") }
+        val written = plain.replaced { text -> places[text] ?: JsonPrimitive(if (text.startsWith(REFERENCE)) REFERENCE + text else text) }
+        return STORED.encodeToString(JsonObject(mapOf(STRINGS to JsonArray(repeated.map(::JsonPrimitive))) + written.jsonObject))
+    }
 
     companion object {
         fun read(text: String): StoredModel? =
             try {
-                STORED.decodeFromString<StoredModel>(text)
+                val written = STORED.decodeFromString<JsonObject>(text)
+                val repeated = (written[STRINGS] as? JsonArray).orEmpty().map { JsonPrimitive(it.jsonPrimitive.content) }
+                val plain =
+                    JsonObject(written - STRINGS).replaced { text ->
+                        when {
+                            text.startsWith(REFERENCE + REFERENCE) -> JsonPrimitive(text.drop(REFERENCE.length))
+                            text.startsWith(REFERENCE) -> repeated[text.drop(REFERENCE.length).toInt()]
+                            else -> null
+                        }
+                    }
+                STORED.decodeFromJsonElement<StoredModel>(plain)
             } catch (_: SerializationException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: IndexOutOfBoundsException) {
                 null
             }
     }
@@ -198,6 +225,33 @@ internal class CompileReport(
     val libraries: Map<String, List<String>> = emptyMap(),
     val apart: JsonObject? = null,
 )
+
+private fun JsonElement.eachString(each: (String) -> Unit) {
+    when (this) {
+        is JsonObject -> values.forEach { it.eachString(each) }
+
+        is JsonArray -> forEach { it.eachString(each) }
+
+        is JsonPrimitive -> {
+            if (isString) {
+                each(content)
+            }
+        }
+    }
+}
+
+private fun JsonElement.replaced(other: (String) -> JsonPrimitive?): JsonElement =
+    when (this) {
+        is JsonObject -> JsonObject(mapValues { (_, value) -> value.replaced(other) })
+        is JsonArray -> JsonArray(map { it.replaced(other) })
+        is JsonPrimitive -> if (isString) other(content) ?: this else this
+    }
+
+private const val STRINGS = "strings"
+
+private const val REFERENCE = "~"
+
+private const val REFERENCE_LENGTH = 6
 
 private val STORED =
     Json {

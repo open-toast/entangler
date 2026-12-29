@@ -208,8 +208,8 @@ class WiringsTest {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)
         val stored = synced.models().single()
-        assertThat(stored.readText()).contains("\"format\":2")
-        stored.writeText(stored.readText().replace("\"format\":2", "\"format\":1"))
+        assertThat(stored.readText()).contains("\"format\":3")
+        stored.writeText(stored.readText().replace("\"format\":3", "\"format\":2"))
 
         val wirings = synced.wirings()
 
@@ -224,7 +224,7 @@ class WiringsTest {
         val stored = synced.models().single()
         val current = stored.readText()
         val written = stored.toFile().lastModified()
-        stored.writeText(current.replace("\"format\":2", "\"format\":1"))
+        stored.writeText(current.replace("\"format\":3", "\"format\":2"))
         stored.toFile().setLastModified(written)
         val wirings = synced.wirings()
         val earlier = wirings.describe(synced.worktree)

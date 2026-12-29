@@ -26,10 +26,15 @@ import com.toasttab.entangler.analyzer.lint.lintVersion
 import com.toasttab.entangler.analyzer.lint.runs
 import com.toasttab.entangler.analyzer.spotless.spotless
 import com.toasttab.entangler.analyzer.spotless.state
+import com.toasttab.entangler.workspace.ProjectReport
 import com.toasttab.entangler.workspace.StoredModel
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.isSource
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
@@ -176,6 +181,32 @@ class WiringTest {
         assertThat(root.section("detekt")).isNotNull()
         assertThat(StoredModel.read(BUILD.replace("\"projects\": [", "\"projects\": 3, \"other\": ["))).isNull()
         assertThat(StoredModel.read("not json")).isNull()
+    }
+
+    @Test
+    fun `stores repeated project strings once and shares one instance after reading the model`() {
+        val jar = "/gradle/cache/a-library-with-a-long-name-1.0.0.jar"
+        val odd = listOf(jar, "~odd", "~~odder", "~7")
+        val projects =
+            (1..50).map {
+                buildJsonObject {
+                    put("path", ":p$it")
+                    put("classes", JsonArray(odd.map(::JsonPrimitive)))
+                    put("offers", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(jar))))))
+                }
+            }
+        val stored = StoredModel(3, emptyList(), emptyMap(), projects)
+        val plain = projects.sumOf { it.toString().length }
+
+        val text = stored.text()
+        val read = StoredModel.read(text)!!.projects.map(ProjectReport::of)
+
+        assertThat(text.split(jar)).hasSize(2)
+        assertThat(text.length).isLessThan(plain / 2)
+        assertThat(read.map { it.path }).containsExactlyElementsIn((1..50).map { ":p$it" }).inOrder()
+        assertThat(read.map { it.classes }.distinct()).containsExactly(odd)
+        assertThat(read.first().offers.single().single()).isSameInstanceAs(read.last().classes.first())
+        assertThat(StoredModel.read("""{"strings": [], "projects": [{"path": "~4"}]}""")).isNull()
     }
 
     @Test
