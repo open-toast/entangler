@@ -33,6 +33,8 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val MODEL =
@@ -136,10 +138,10 @@ private class Checkout(
         )
     }
 
-    fun other(): Path {
-        val other = Files.createTempDirectory("module-models-other").toRealPath()
+    fun other(name: String = "other"): Path {
+        val other = Files.createTempDirectory("module-models-$name").toRealPath()
         other.resolve(".git").createDirectories()
-        root.resolve(".git/worktrees/other").createDirectories().resolve("gitdir").writeText("$other/.git\n")
+        root.resolve(".git/worktrees/$name").createDirectories().resolve("gitdir").writeText("$other/.git\n")
         return other
     }
 
@@ -231,6 +233,16 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `fixtures compile against a dependency sync found only for them`() {
+        val checkout = Checkout(""""libraries": {"testFixtures": ["project::extra"]}, """)
+        checkout.tested()
+        val extra = checkout.root.resolve("extra/build/libs/extra.jar")
+
+        assertThat(checkout.find("src/testFixtures")!!.entries).contains(extra)
+        assertThat(checkout.find().entries).doesNotContain(extra)
+    }
+
+    @Test
     fun `finds synced fixtures beside main classes in the directory named for their compile task`() {
         val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """)
         checkout.model(
@@ -261,6 +273,25 @@ class ModuleModelsTest {
         assertThat(test.entries).contains(classes)
         assertThat(test.stale).containsExactly(written)
         assertThat(test.unbuilt.map { it.classes }).containsExactly("debug unit tests")
+    }
+
+    @Test
+    fun `prefers another worktree's model with all jars present over a newer one missing a jar`() {
+        val checkout = Checkout()
+        val model = checkout.root.resolve("app/build/model/debug")
+        val whole = checkout.other("whole").resolve("app/build/model/debug")
+        val broken = checkout.other("broken").resolve("app/build/model/debug")
+        listOf(whole, broken).forEach { copy ->
+            copy.createDirectories()
+            model.listDirectoryEntries().forEach { Files.copy(it, copy.resolve(it.fileName.toString())) }
+        }
+        val libraries = broken.resolve("debug-artifact-libraries.xml")
+        libraries.writeText(libraries.readText().replace(checkout.external.toString(), "/gone/external.jar"))
+        Files.setLastModifiedTime(whole.resolve("module.xml"), FileTime.fromMillis(COMPILED))
+        Files.setLastModifiedTime(broken.resolve("module.xml"), FileTime.fromMillis(COMPILED + 5_000))
+        model.listDirectoryEntries().forEach(Files::delete)
+
+        assertThat(checkout.find().entries).contains(checkout.external)
     }
 
     @Test

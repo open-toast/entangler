@@ -264,10 +264,34 @@ internal class ModuleModels(
                 coverage(place)?.let { covered -> covered.kind(directory)?.let { Located(root, place, covered, it) } }
             }
         val elsewhere = worktree.buildRoots().drop(1)
-        return under(worktree.root, asked).firstOrNull()
-            ?: elsewhere.flatMap { under(it, asked) }.maxByOrNull { it.coverage.stamp }
-            ?: under(worktree.root, others).firstOrNull()
-            ?: elsewhere.flatMap { under(it, others) }.maxByOrNull { it.coverage.stamp }
+        val found =
+            sequence {
+                yieldAll(under(worktree.root, asked).take(1))
+                yieldAll(elsewhere.flatMap { under(it, asked) }.sortedByDescending { it.coverage.stamp })
+                yieldAll(under(worktree.root, others).take(1))
+                yieldAll(elsewhere.flatMap { under(it, others) }.sortedByDescending { it.coverage.stamp })
+            }
+        return found.firstOrNull(::whole) ?: found.firstOrNull()
+    }
+
+    private fun whole(place: Located): Boolean =
+        runCatching {
+            val variant = place.coverage.variant
+            val described = parseXml(place.directory.resolve("$variant-artifact-libraries.xml")).children("library")
+            val compiled = compileNames(place.directory, variant)
+            described
+                .filter { it.getAttribute("name") in compiled && !it.getAttribute("name").startsWith(LOCAL) }
+                .all { library -> library.files("jars").all { Path.of(it).exists() } }
+        }
+            .getOrDefault(false)
+
+    private fun compileNames(directory: Path, variant: String): Set<String> {
+        val names = mutableSetOf<String>()
+        parseXml(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
+            names += compile.getAttribute("roots").split(',').filter { it.isNotEmpty() }
+            compile.descendants("dependency").forEach { names += it.getAttribute("name") }
+        }
+        return names
     }
 
     private fun coverage(directory: Path): Coverage? {
@@ -312,11 +336,7 @@ internal class ModuleModels(
         val directory = place.directory
         val variant = place.coverage.variant
         val moduleElement = parseXml(directory.resolve(MODEL_MARKER))
-        val compileNames = mutableSetOf<String>()
-        parseXml(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
-            compileNames += compile.getAttribute("roots").split(',').filter { it.isNotEmpty() }
-            compile.descendants("dependency").forEach { compileNames += it.getAttribute("name") }
-        }
+        val compileNames = compileNames(directory, variant)
         val options = moduleElement.children("lintOptions").firstOrNull()
         val variantElement = parseXml(directory.resolve("$variant.xml"))
         val type = moduleElement.getAttribute("type")
@@ -433,7 +453,8 @@ internal class ModuleModels(
         val compiled = if (testClasses.isEmpty()) builds.max() else builds.filter { it > 0 }.minOrNull() ?: 0
         val written = offered.fold(compiled) { sum, offer -> 31 * sum + (offer?.written ?: 0) }
         val libraries = project?.compile?.libraries.orEmpty()
-        val synced = beyond?.libraries.orEmpty() + libraries["main"].orEmpty() + if (place.test) libraries["test"].orEmpty() else emptyList()
+        val kinds = listOfNotNull("main", "test".takeIf { place.test }, JVM_FIXTURES.takeIf { place.kind == SourceKind.TEST_FIXTURES })
+        val synced = beyond?.libraries.orEmpty() + kinds.flatMap { libraries[it].orEmpty() }
         val (fixtures, others) = synced.partition { it.startsWith(FIXTURES) }
         val (projects, files) = others.partition { it.startsWith(PROJECT) }
         val (shipped, jars) = files.partition { it.startsWith(LINT_CHECKS) }
@@ -449,7 +470,8 @@ internal class ModuleModels(
                 .distinct()
                 .map { stand(worktree, place.root, Local(it, variant.takeIf { _ -> varies(worktree, it) }, true), variant) }
         val lent = lending.flatMap { it.entries }
-        val newer = added.flatMap { offer(worktree, worktree.root, it).entries } + lent + jars.map(Path::of).filter { it.exists() }
+        val joined = added.map { stand(worktree, worktree.root, Local(it, null, false), variant) }
+        val newer = joined.flatMap { it.entries } + lent + jars.map(Path::of).filter { it.exists() }
         val borrowed = lent.maxOfOrNull { it.toFile().lastModified() } ?: 0
         val covered = mainCoverage(place.root, project)
         val main = covered?.main
@@ -463,9 +485,10 @@ internal class ModuleModels(
                 if (mainClasses.isEmpty()) unbuilt(worktree, module, variant, Classes.MAIN, main.orEmpty() + place.coverage.main) else null,
                 if (untested) unbuilt(worktree, module, variant, Classes.TESTS, place.coverage.unit) else null
             ) +
-                (stood.values + lending).mapNotNull { it.unbuilt }
-        val stale = (stood.values + lending).flatMap { it.stale }.distinct()
-        val standing = (stood.values + lending).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt
+                (stood.values + lending + joined).mapNotNull { it.unbuilt }
+        val stale = (stood.values + lending + joined).flatMap { it.stale }.distinct()
+        val standing =
+            (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt
         val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}|${standing.hashCode()}"
         val held = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
         val resources =
