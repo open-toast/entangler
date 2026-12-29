@@ -52,3 +52,29 @@ jobs:
             regression/build/installation/var/agent-session.jsonl
             regression/build/installation/var/regression-scripted/llmposter.log
           if-no-files-found: ignore
+
+  harnesses-macos:
+    name: Harnesses, launcher and installer on macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "27"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Test what depends on the platform
+        run: >
+          ./gradlew
+          :harness-api:test :harness-antigravity:test :harness-claude:test :harness-codex:test :harness-devin:test
+          :worker:test --tests '*LauncherTest*' --tests '*FrontsTest*' --tests '*InstallTest*'
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: harnesses-macos
+          path: |
+            worker/build/reports/tests
+            harness-*/build/reports/tests
+          if-no-files-found: ignore
+
