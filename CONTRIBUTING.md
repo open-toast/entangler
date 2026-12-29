@@ -43,7 +43,7 @@ Run this from the repository root:
 ```
 
 - ktlint, run by `spotlessCheck`, enforces code style.
-- detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark the declaration it is in when the use is what the code is for.
+- detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark the declaration it is in when the use is what the code is for. A rule whose findings are only ever marked is turned off instead. A JSON tree may be carried and decoded into a `@Serializable` class without a mark; [reading into one or building one by hand](buildSrc/README.md#json-trees) is what `NoRawJson` reports.
 - `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each thing a command checks is a test.
 - A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
 - The regression commands need an Android SDK, and the scripted agent sessions also need Claude Code with entangler's hooks installed for it, pi with a Node it runs on, and OpenCode. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.

@@ -10,7 +10,7 @@
 | `Answer` | Agent advice, stop hold and a notice for the person using the harness |
 | `Setup`, `Hook`, `Layout`, `Server` | Settings location and layout, event handlers with the harness's name for each event, timeouts, optional MCP registration, and the content of a file that is installed whole |
 
-`HookHarness` turns a `HookPayload` into an `Event`. A subclass implements `call(tool, input)`, which decodes the tool's input with `decode` and a `@Serializable` class of its own, or with `shell`, `read`, `write`, `edit` and `multiEdit` for inputs shaped like Claude Code's. A payload with a field of the wrong type is no event, and a tool input of the wrong shape is a call that changes nothing. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
+`HookHarness` turns a `HookPayload` into an `Event`. A subclass implements `call(tool, input)`, which decodes the tool's input with `decode` and a `@Serializable` class of its own, or with `shell`, `read`, `write`, `edit` and `multiEdit` for inputs shaped like Claude Code's. The input is a `JsonObject` that the harness passes along and decodes, which needs no `@Suppress`: [`NoRawJson`](../buildSrc/README.md#json-trees) reports reading into the tree, not carrying it. A payload with a field of the wrong type is no event, and a tool input of the wrong shape is a call that changes nothing. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
 
 To add a harness:
 
