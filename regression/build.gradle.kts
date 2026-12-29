@@ -35,6 +35,9 @@ val sampleTool =
     }
 
 dependencies {
+    implementation(project(":harness-opencode"))
+    implementation(project(":harness-pi"))
+
     sampleExtension(project(":regression:extension"))
     sampleExtension(project(":regression:extension:sync"))
     sampleTool(project(":regression:extension:tool"))

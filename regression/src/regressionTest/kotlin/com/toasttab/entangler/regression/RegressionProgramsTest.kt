@@ -116,6 +116,36 @@ class RegressionProgramsTest {
         )
     }
 
+    @TestFactory
+    @Order(5)
+    fun `scripted pi session gets findings and leaves the file passing`(): List<DynamicTest> {
+        require(listOfNotNull(lackingSdk(environment, home)) + lackingScriptedPi(environment, llmposter))
+        return run(
+            "agent-session",
+            "--harness",
+            "pi",
+            "--scripted",
+            llmposter.toString(),
+            "--transcript",
+            installation.resolve("var/agent-session-pi.jsonl").toString()
+        )
+    }
+
+    @TestFactory
+    @Order(6)
+    fun `scripted OpenCode session gets findings and leaves the file passing`(): List<DynamicTest> {
+        require(listOfNotNull(lackingSdk(environment, home)) + lackingScriptedOpenCode(environment, llmposter))
+        return run(
+            "agent-session",
+            "--harness",
+            "opencode",
+            "--scripted",
+            llmposter.toString(),
+            "--transcript",
+            installation.resolve("var/agent-session-opencode.jsonl").toString()
+        )
+    }
+
     companion object {
         @JvmStatic
         @AfterAll

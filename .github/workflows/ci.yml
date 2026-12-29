@@ -29,6 +29,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Install Claude Code
         run: npm install -g @anthropic-ai/claude-code
+      - name: Install pi
+        run: npm install -g @earendil-works/pi-coding-agent@1.12.0
+      - name: Install OpenCode
+        run: |
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.6.6 --no-modify-path
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - name: Install entangler's hooks for Claude Code
         run: |
           mkdir -p ~/.claude
@@ -52,6 +58,10 @@ jobs:
             regression/build/regression-worker/logs
             regression/build/installation/var/agent-session.jsonl
             regression/build/installation/var/regression-scripted/llmposter.log
+            regression/build/installation/var/agent-session-pi.jsonl
+            regression/build/installation/var/regression-scripted-pi/llmposter.log
+            regression/build/installation/var/agent-session-opencode.jsonl
+            regression/build/installation/var/regression-scripted-opencode/llmposter.log
           if-no-files-found: ignore
 
   harnesses-macos:
@@ -68,7 +78,7 @@ jobs:
       - name: Test what depends on the platform
         run: >
           ./gradlew
-          :harness-api:test :harness-antigravity:test :harness-claude:test :harness-codex:test :harness-devin:test
+          :harness-api:test :harness-antigravity:test :harness-claude:test :harness-codex:test :harness-devin:test :harness-opencode:test :harness-pi:test
           :worker:test --tests '*LauncherTest*' --tests '*FrontsTest*' --tests '*InstallTest*'
       - uses: actions/upload-artifact@v7
         if: failure()

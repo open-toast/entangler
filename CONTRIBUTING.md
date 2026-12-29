@@ -46,7 +46,7 @@ Run this from the repository root:
 - detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark the declaration it is in when the use is what the code is for.
 - `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each thing a command checks is a test.
 - A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
-- The regression commands need an Android SDK, and the scripted agent session also needs Claude Code with entangler's hooks installed for it. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.
+- The regression commands need an Android SDK, and the scripted agent sessions also need Claude Code with entangler's hooks installed for it, pi with a Node it runs on, and OpenCode. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.
 - Never run `bin/entangle install`, `bin/entangle reinstall` or `bin/entangle update` from a development clone against a live installation.
 
 ## Tests

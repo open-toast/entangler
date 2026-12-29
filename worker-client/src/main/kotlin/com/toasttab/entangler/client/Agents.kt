@@ -21,11 +21,13 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
- * Settings for a headless session with [harness] (`claude`, `codex`, `devin` or `agy`). The executable [command] defaults to
- * the harness name. Claude Code defaults to haiku for [model]. Other harnesses choose their own defaults.
+ * Settings for a headless session with [harness] (`claude`, `codex`, `devin`, `agy`, `pi` or `opencode`). The executable
+ * [command] defaults to the harness name. Claude Code defaults to haiku for [model]. Other harnesses choose their own
+ * defaults.
  *
  * Devin approves all tool calls automatically and can run unattended in an untrusted directory. Antigravity prints events and
- * runs in `auto` mode, which allows shell commands.
+ * runs in `auto` mode, which allows shell commands. pi runs tools without approval, prints events and saves no session.
+ * OpenCode starts its own server, approves anything its settings don't deny and prints events.
  *
  * Claude Code can use [tools] and spend up to [budget] dollars. Codex runs in [sandbox]. If [directory] is set, Codex runs
  * there even outside a Git repository. If [writable] is set, Codex can access the network and write to build caches under that
@@ -54,6 +56,10 @@ data class Headless(
                 return listOf(command ?: "devin", "-p", prompt, "--permission-mode", "dangerous", "--respect-workspace-trust", "false") + chosen
 
             "agy" -> return listOf(command ?: "agy", "-p", prompt, "--mode", "auto", "--output-format", "stream-json") + chosen
+
+            "pi" -> return listOf(command ?: "pi", "-p", prompt, "--mode", "json", "--no-session") + chosen
+
+            "opencode" -> return listOf(command ?: "opencode", "run", "--standalone", "--auto", "--format", "json") + chosen + prompt
         }
         val caches =
             writable?.let { home ->

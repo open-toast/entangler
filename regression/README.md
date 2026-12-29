@@ -31,8 +31,10 @@ Fixture setup:
 | Command | What it does | Needs |
 |---|---|---|
 | `shell-session` | Replays the hook events of a session that runs in the main checkout and edits the other worktree through the shell. No model is called | An Android SDK |
-| `agent-session` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness: `--harness claude`, `codex`, `devin` or `agy`. For Codex the hooks must already be trusted. Devin is run with every tool call approved and Antigravity in its `auto` mode |
+| `agent-session` | Runs a real headless agent that is asked to write a file through the shell and leave it passing analysis | The same, plus installed hooks and a signed-in harness: `--harness claude`, `codex`, `devin`, `agy`, `pi` or `opencode`. For Codex the hooks must already be trusted. Devin is run with every tool call approved and Antigravity in its `auto` mode. pi asks nobody before it runs a tool, and OpenCode runs with a server of its own that approves what its settings do not deny |
 | `agent-session --scripted <llmposter>` | Runs the same session of Claude Code with [llmposter](https://github.com/SkillDoAI/llmposter) answering in a model's place, from a script. No model is called | An Android SDK, Claude Code, hooks installed for it and llmposter's executable. No sign-in |
+| `agent-session --harness pi --scripted <llmposter>` | Runs the same scripted session of pi | An Android SDK, `pi` on the PATH with a Node it runs on, and llmposter's executable. No sign-in and no installed extension |
+| `agent-session --harness opencode --scripted <llmposter>` | Runs the same scripted session of OpenCode | An Android SDK, `opencode` on the PATH, and llmposter's executable. No sign-in and no installed plugin |
 | `extension` | Copies the sample extension in `regression/extension` into the installation's [`extensions/`](../extensions/README.md): an analyzer, its reader in the sync and its tool half. Checks that `check` prints findings that rest on what the reader reported and on what the tool half said from its own class loader, that `status` lists the jars, and that a session's start names the task the reader noted only while the extension is there. Stops the worker before and after, and removes the jars | An Android SDK |
 | `against-gradle` | Runs the app module's own Gradle tasks and compares what they report with what entangler reports. No model is called | An Android SDK, and the time those tasks take |
 
@@ -50,7 +52,10 @@ With `--scripted`, what the agent does is fixed, so a failure is a regression:
 The session holds when the checks of an unscripted one do and it was told at least one finding.
 
 - The session runs in a Claude Code home of its own under `var/regression-scripted`, made anew each time. Its settings are entangler's hooks alone, read from the home they are installed for (`CLAUDE_CONFIG_DIR`, else `~/.claude`) and sent to this installation's launcher and port. The home they are read from is not written to.
-- The fixtures and llmposter's log of each request are kept beside it, as `fixtures.yaml` and `llmposter.log`.
+- A pi session runs with a home directory of its own under `var/regression-scripted-pi`, made anew each time. It holds the extension this build installs, where pi finds it, a `~/.entangler/bin/entangle` that runs this installation's launcher, and a `models.json` that sends Anthropic's requests to llmposter. Nothing is read from the person's home, so the session tests the extension in the checkout.
+- An OpenCode session runs with a home directory of its own under `var/regression-scripted-opencode`, made anew each time. It holds the plugin this build installs, where OpenCode finds it, a `~/.entangler/bin/entangle` that runs this installation's launcher, and an `opencode.json` whose one provider sends Anthropic's requests to llmposter. OpenCode's free models, model list and update check are turned off, and nothing is read from the person's home. The request OpenCode makes for a session's title has no tools, is answered by no fixture and is not needed.
+- No turn of the script follows one tool call with another: llmposter 0.5.0 answers a request whose last two user messages are both tool results with 400.
+- The fixtures and llmposter's log of each request are kept beside the home, as `fixtures.yaml` and `llmposter.log`.
 - llmposter is a separate program under AGPL-3.0. The command starts its executable and talks to it over HTTP. It is not part of entangler and is not distributed with it.
 
 ## Checking the answers against Gradle

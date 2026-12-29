@@ -32,16 +32,22 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
 import kotlin.io.path.createDirectories
+import kotlin.io.path.isExecutable
 import kotlin.io.path.writeText
 
-internal fun script(): Script {
+/**
+ * Avoid consecutive tool calls. llmposter 0.5.0 rejects requests when the last two user messages are both tool results.
+ */
+internal fun script(shell: String, described: Boolean): Script {
     val held = "\$..[?search(@.text, 'static-analysis findings from this session') && search(@.text, '${Scratch.NAME}')]"
+    val problems = called(shell, written(Scratch.PROBLEMS), "Write the class".takeIf { described })
+    val clean = called(shell, written(Scratch.CLEAN), "Write the class the analyzers pass".takeIf { described })
     return Script(
         listOf(
-            turn("", "written", null, shell(written(Scratch.PROBLEMS), "Write the class")),
-            turn("written", "stopped", null, Response(content = "The file is written.")),
-            turn("stopped", "fixed", held, shell(written(Scratch.CLEAN), "Write the class the analyzers pass")),
-            turn("fixed", "fixed", null, Response(content = "The file passes static analysis.")),
+            turn(shell, "", "written", null, problems),
+            turn(shell, "written", "stopped", null, Response(content = "The file is written.")),
+            turn(shell, "stopped", "fixed", held, clean),
+            turn(shell, "fixed", "fixed", null, Response(content = "The file passes static analysis.")),
         )
     )
 }
@@ -49,11 +55,11 @@ internal fun script(): Script {
 internal fun written(content: String): String =
     "cat > ${Scratch.RELATIVE} <<'$HEREDOC'\n$content$HEREDOC"
 
-private fun turn(from: String, to: String, carrying: String?, response: Response): Turn =
-    Turn("anthropic", Match(SHELL, carrying), Scenario(SCENARIO, from, to), response)
+private fun turn(shell: String, from: String, to: String, carrying: String?, response: Response): Turn =
+    Turn("anthropic", Match(shell, carrying), Scenario(SCENARIO, from, to), response)
 
-private fun shell(command: String, description: String): Response =
-    Response(toolCalls = listOf(Called(SHELL, Arguments(command, description))))
+private fun called(shell: String, command: String, description: String?): Response =
+    Response(toolCalls = listOf(Called(shell, Arguments(command, description))))
 
 @Serializable
 internal class Script(
@@ -99,7 +105,7 @@ internal class Called(
 @Serializable
 internal class Arguments(
     val command: String,
-    val description: String
+    val description: String? = null
 )
 
 @Suppress("NoRawJson")
@@ -195,11 +201,31 @@ internal fun scriptedHome(directory: Path, settings: JsonObject) {
 internal fun installedSettings(environment: Map<String, String>, userHome: String): Path =
     Path.of(environment["CLAUDE_CONFIG_DIR"] ?: "$userHome/.claude").resolve("settings.json")
 
-private const val SHELL = "Bash"
+/**
+ * When [home] is inside the installation, a symlink from [home] to the installation creates a directory cycle. Use a
+ * wrapper for [launcher] instead.
+ */
+internal fun reach(home: Path, launcher: Path) {
+    val reached = home.resolve(REACHED)
+    reached.parent.createDirectories()
+    reached.writeText("#!/bin/sh\nexec \"$launcher\" \"\$@\"\n")
+    reached.toFile().setExecutable(true)
+}
+
+internal fun onPath(environment: Map<String, String>, name: String): Path? =
+    environment["PATH"]
+        .orEmpty()
+        .split(':')
+        .filter { it.isNotEmpty() }
+        .map { Path.of(it).resolve(name) }
+        .firstOrNull { it.isExecutable() }
+
+internal const val CLAUDE_SHELL = "Bash"
 private const val SCENARIO = "agent-session"
 private const val HEREDOC = "ENTANGLER_REGRESSION"
 private const val HOOK_COMMAND = " hook claude"
 private const val HOOK_URL = "/hook/claude"
+private const val REACHED = ".entangler/bin/entangle"
 private const val LOG = "llmposter.log"
 private const val OK = 200
 private val SIGN_INS = setOf("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_OAUTH_TOKEN")

@@ -24,10 +24,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private val LAUNCHER = Path.of("/opt/entangler/bin/entangle")
@@ -49,14 +53,23 @@ private const val INSTALLED =
 private fun settings(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
 
+private fun claude(): Script =
+    script(CLAUDE_SHELL, described = true)
+
+private fun Turn.command(): String? =
+    response.toolCalls?.single()?.arguments?.command
+
 @Suppress("NoRawJson")
 private fun JsonObject.text(key: String): String? =
     get(key)?.jsonPrimitive?.content
 
 class ScriptedTest {
+    @TempDir
+    lateinit var temporary: Path
+
     @Test
     fun `the script writes a failing file, stops and writes the fixed file in separate steps`() {
-        val turns = script().fixtures
+        val turns = claude().fixtures
 
         assertThat(turns.map { it.scenario.requiredState }).containsExactly("", "written", "stopped", "fixed").inOrder()
         assertThat(turns.map { it.scenario.setState }).containsExactly("written", "stopped", "fixed", "fixed").inOrder()
@@ -69,7 +82,7 @@ class ScriptedTest {
 
     @Test
     fun `writes llmposter fixtures without null fields for turns with no content`() {
-        val written = script().text()
+        val written = claude().text()
 
         assertThat(
             written
@@ -87,23 +100,44 @@ class ScriptedTest {
         silent.toFile().setExecutable(true)
         val times = listOf(Instant.EPOCH, Instant.EPOCH + Duration.ofMinutes(1)).iterator()
 
-        val refused = assertThrows<PrintMessage> { ScriptedModel(silent, directory.resolve("model"), script()) { times.next() } }
+        val refused = assertThrows<PrintMessage> { ScriptedModel(silent, directory.resolve("model"), claude()) { times.next() } }
 
         assertThat(refused).hasMessageThat().startsWith("$silent did not answer on http://127.0.0.1:")
     }
 
     @Test
     fun `each turn answers only Claude Code requests that offer the shell tool`() {
-        val turns = script().fixtures
+        val turns = claude().fixtures
 
         assertThat(turns.map { it.provider }.distinct()).containsExactly("anthropic")
         assertThat(turns.map { it.match.toolSchema }.distinct()).containsExactly("Bash")
-        assertThat(script().text()).doesNotContain("catch_all")
+        assertThat(claude().text()).doesNotContain("catch_all")
+    }
+
+    @Test
+    fun `pi script calls bash with just the command on the same turns as Claude`() {
+        val pi = script(PI_SHELL, described = false)
+        val calls = pi.fixtures.mapNotNull { it.response.toolCalls?.single() }
+
+        assertThat(pi.fixtures.map { it.match.toolSchema }.distinct()).containsExactly("bash")
+        assertThat(calls.map { it.name }).containsExactly("bash", "bash")
+        assertThat(pi.text()).doesNotContain("description")
+        assertThat(pi.fixtures.map { it.command() }).isEqualTo(claude().fixtures.map { it.command() })
+        assertThat(claude().fixtures.mapNotNull { it.response.toolCalls?.single()?.arguments?.description })
+            .containsExactly("Write the class", "Write the class the analyzers pass")
+            .inOrder()
+    }
+
+    @Test
+    fun `each scripted turn has at most one tool call as llmposter requires`() {
+        val calls = claude().fixtures.map { it.command() != null }
+
+        assertThat(calls.zipWithNext().none { (one, next) -> one && next }).isTrue()
     }
 
     @Test
     fun `rewrites the file only when the request includes entangler's stop message for that file`() {
-        val carried = script().fixtures.map { it.match.bodyJsonpath }
+        val carried = claude().fixtures.map { it.match.bodyJsonpath }
 
         assertThat(carried.filterNotNull()).hasSize(1)
         assertThat(carried[2]).contains("static-analysis findings from this session")
@@ -166,5 +200,20 @@ class ScriptedTest {
     fun `reads hooks from the home set in the environment or falls back to the user's home`() {
         assertThat(installedSettings(mapOf("CLAUDE_CONFIG_DIR" to "/elsewhere"), "/home/dev")).isEqualTo(Path.of("/elsewhere/settings.json"))
         assertThat(installedSettings(emptyMap(), "/home/dev")).isEqualTo(Path.of("/home/dev/.claude/settings.json"))
+    }
+
+    @Test
+    fun `rejects a model stub that exits before answering and keeps its fixtures and output`() {
+        val executable = temporary.resolve("llmposter")
+        executable.writeText("#!/bin/sh\necho \"given: $*\"\n")
+        executable.toFile().setExecutable(true)
+        val directory = temporary.resolve("scripted")
+
+        val refused = assertThrows<PrintMessage> { ScriptedModel(executable, directory, claude(), InstantSource.system()) }
+
+        assertThat(refused.message).startsWith("$executable did not answer on http://127.0.0.1:")
+        assertThat(refused.message).endsWith(": see ${directory.resolve("llmposter.log")}")
+        assertThat(directory.resolve("fixtures.yaml").exists()).isTrue()
+        assertThat(directory.resolve("llmposter.log").readText()).startsWith("given: --fixtures ${directory.resolve("fixtures.yaml")} --port ")
     }
 }
