@@ -33,12 +33,17 @@ import com.android.tools.lint.detector.api.LintMap
 import com.android.tools.lint.detector.api.Scope
 import com.android.tools.lint.detector.api.Severity
 import com.android.tools.lint.detector.api.SourceCodeScanner
+import com.android.tools.lint.detector.api.XmlContext
+import com.android.tools.lint.detector.api.XmlScanner
 import org.jetbrains.uast.UElement
 import org.jetbrains.uast.ULiteralExpression
+import org.w3c.dom.Element
+import java.util.EnumSet
 
 private const val LAYOUT = "@layout/"
 private const val STRING = "@string/"
 private const val KEY_LAYOUT = "layout"
+private const val INCLUDE = "include"
 
 private fun Context.has(scope: ResourceRepositoryScope, whole: Boolean, type: ResourceType, name: String): Boolean =
     client.getResources(if (whole) mainProject else project, scope).getResources(ResourceNamespace.TODO(), type, name).isNotEmpty()
@@ -86,16 +91,31 @@ class NamesString :
         }
 }
 
+class IncludesLayout :
+    Detector(),
+    XmlScanner {
+    override fun getApplicableElements(): Collection<String> =
+        listOf(INCLUDE)
+
+    override fun visitElement(context: XmlContext, element: Element) {
+        val layout = element.getAttribute(KEY_LAYOUT).removePrefix(LAYOUT)
+        if (context.has(ResourceRepositoryScope.PROJECT_ONLY, false, ResourceType.LAYOUT, layout)) {
+            context.report(INCLUDES_LAYOUT, element, context.getLocation(element), "includes the layout $layout")
+        }
+    }
+}
+
 class LateChecks : IssueRegistry() {
     override val api = CURRENT_API
     override val vendor = Vendor("entangler")
-    override val issues = listOf(NAMES_LAYOUT, NAMES_STRING)
+    override val issues = listOf(NAMES_LAYOUT, NAMES_STRING, INCLUDES_LAYOUT)
 }
 
 private val NAMES_LAYOUT = planted("NamesLayout", NamesLayout::class.java)
 private val NAMES_STRING = planted("NamesString", NamesString::class.java)
+private val INCLUDES_LAYOUT = planted("IncludesLayout", IncludesLayout::class.java, Scope.RESOURCE_FILE_SCOPE)
 
-private fun planted(id: String, detector: Class<out Detector>): Issue =
+private fun planted(id: String, detector: Class<out Detector>, scope: EnumSet<Scope> = Scope.JAVA_FILE_SCOPE): Issue =
     Issue.create(
         id,
         id,
@@ -103,5 +123,5 @@ private fun planted(id: String, detector: Class<out Detector>): Issue =
         Category.CORRECTNESS,
         5,
         Severity.ERROR,
-        Implementation(detector, Scope.JAVA_FILE_SCOPE),
+        Implementation(detector, scope),
     )

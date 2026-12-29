@@ -27,7 +27,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.PrintStream
+import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -35,6 +37,15 @@ import kotlin.io.path.writeText
 
 private const val SOURCE = "class Probe\n"
 private const val PROJECT = "com.android.tools.lint.detector.api.Project"
+private const val UNREAD = "com/android/tools/lint/detector/api/Project.class"
+
+private class Unreadable(
+    classpath: Array<URL>,
+    private val hidden: String
+) : URLClassLoader(classpath, SharedParent()) {
+    override fun getResourceAsStream(name: String): InputStream? =
+        if (name == hidden) null else super.getResourceAsStream(name)
+}
 
 private fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, sourceSet: String, folders: LintFolders): ToolReply {
     val report = root.resolve("report.xml")
@@ -127,6 +138,29 @@ class AnsweredFoldersTest {
 
         assertThat(said.toString().lines().filter { it.isNotEmpty() }).hasSize(1)
         assertThat(said.toString()).startsWith("entangler: lint's projects name no test or test-fixture source folders: java.lang.LinkageError")
+        assertThat(folders).isEmpty()
+    }
+
+    @Test
+    fun `warns and keeps lint's folder choices if the class loader cannot read lint's Project class`() {
+        val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
+        val said = ByteArrayOutputStream()
+        val errors = System.err
+
+        val folders =
+            Unreadable(classpath.toTypedArray(), UNREAD).use { loader ->
+                val answered = loader.loadClass(AnsweredFolders::class.java.name)
+                System.setErr(PrintStream(said, true))
+                try {
+                    answered.getMethod("install").invoke(answered.getField("INSTANCE").get(null))
+                } finally {
+                    System.setErr(errors)
+                }
+                Class.forName(PROJECT, true, loader).declaredMethods.map { it.name }.filter { it.endsWith("SourceFolders\$stock") }
+            }
+
+        assertThat(said.toString())
+            .isEqualTo("entangler: lint's projects name no test or test-fixture source folders: java.lang.IllegalStateException: no $UNREAD\n")
         assertThat(folders).isEmpty()
     }
 

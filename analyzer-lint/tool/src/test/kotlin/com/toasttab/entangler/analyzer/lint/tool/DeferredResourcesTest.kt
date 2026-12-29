@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val NAMING =
@@ -68,9 +69,63 @@ internal fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, s
     return analyze(ToolRequest(file.toString(), NAMING, root.toString(), "app", 2, settings)).findings.map { "${it.rule} ${it.line}" }
 }
 
+private fun ToolHalf<LintSettings>.lintLayout(root: Path, checks: Path, file: Path, beside: List<Path>): List<String> {
+    val report = root.resolve("report.xml")
+    val listed = (listOf(file) + beside).joinToString("\n") { "<resource file=\"$it\"/>" }
+    val descriptor =
+        """
+        <project incomplete="true">
+        <root dir="$root"/>
+        <module name="app" android="true" library="false" compute_source_roots="false">
+        $listed
+        <lint-checks jar="$checks"/>
+        </module>
+        </project>
+        """.trimIndent()
+    val project = root.resolve("project.xml").also { it.writeText(descriptor) }
+    val cache = root.resolve("cache").createDirectories()
+    val settings =
+        LintSettings(
+            args = listOf("--project", "$project", "--xml", "$report", "--quiet", "--offline", "--fullpath", "--cache-dir", "$cache"),
+            report = report.toString(),
+            empty = root.resolve("empty").createDirectories().toString(),
+            beside = emptyList(),
+            checkTestSources = true,
+            everyResource = true,
+            manifestUnsure = null,
+            sourceSet = "",
+            resources = emptyList(),
+            resourcesStamp = "",
+            partial = null,
+            backported = emptyList(),
+            folders = LintFolders(emptyList(), emptyList(), emptyList()),
+        )
+    return analyze(ToolRequest(file.toString(), file.readText(), root.toString(), "app", 2, settings)).findings.map { "${it.rule} ${it.line}" }
+}
+
 class DeferredResourcesTest {
     @TempDir
     lateinit var temporary: Path
+
+    @Test
+    fun `each layout check uses the project's current list of module resources`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), LateChecks::class.java)
+        val layouts = root.resolve("app/src/main/res/layout").createDirectories()
+        val row = layouts.resolve("row.xml")
+        val screen = layouts.resolve("screen.xml")
+        screen.writeText("<merge>\n    <include layout=\"@layout/row\"/>\n    <include layout=\"@layout/absent\"/>\n</merge>\n")
+
+        val (before, after) =
+            withLint { half ->
+                val before = half.lintLayout(root, checks, screen, emptyList())
+                row.writeText("<merge/>\n")
+                before to half.lintLayout(root, checks, screen, listOf(row))
+            }
+
+        assertThat(before).isEmpty()
+        assertThat(after).containsExactly("IncludesLayout 2")
+    }
 
     @Test
     fun `test checks see module resources only when resolving deferred checks after scanning the code`() {
