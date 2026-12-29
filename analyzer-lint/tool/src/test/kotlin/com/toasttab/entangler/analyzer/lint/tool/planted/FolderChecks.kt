@@ -46,7 +46,7 @@ class InUnitTestFolder :
         override fun visitClass(node: UClass) {
             val file = node.sourcePsi?.containingFile?.virtualFile?.let(VfsUtilCore::virtualToIoFile) ?: return
             if (file.parentFile in context.project.unitTestSourceFolders) {
-                context.report(FolderChecks.IN_UNIT_TEST_FOLDER, node, context.getNameLocation(node), "in a unit-test folder")
+                context.report(IN_UNIT_TEST_FOLDER, node, context.getNameLocation(node), "in a unit-test folder")
             }
         }
     }
@@ -56,17 +56,15 @@ class FolderChecks : IssueRegistry() {
     override val api = CURRENT_API
     override val vendor = Vendor("entangler")
     override val issues = listOf(IN_UNIT_TEST_FOLDER)
-
-    companion object {
-        val IN_UNIT_TEST_FOLDER =
-            Issue.create(
-                "InUnitTestFolder",
-                "In a unit-test folder",
-                "Planted to tell whether the project names its unit-test source folders.",
-                Category.CORRECTNESS,
-                5,
-                Severity.ERROR,
-                Implementation(InUnitTestFolder::class.java, Scope.JAVA_FILE_SCOPE),
-            )
-    }
 }
+
+private val IN_UNIT_TEST_FOLDER =
+    Issue.create(
+        "InUnitTestFolder",
+        "In a unit-test folder",
+        "Planted to tell whether the project names its unit-test source folders.",
+        Category.CORRECTNESS,
+        5,
+        Severity.ERROR,
+        Implementation(InUnitTestFolder::class.java, Scope.JAVA_FILE_SCOPE),
+    )

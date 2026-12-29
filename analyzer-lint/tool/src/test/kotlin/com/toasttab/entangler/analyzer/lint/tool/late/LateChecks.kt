@@ -53,7 +53,7 @@ class NamesLayout :
         object : UElementHandler() {
             override fun visitLiteralExpression(node: ULiteralExpression) {
                 val layout = (node.value as? String)?.takeIf { it.startsWith(LAYOUT) }?.removePrefix(LAYOUT) ?: return
-                val incident = Incident(LateChecks.NAMES_LAYOUT, node, context.getLocation(node), "names the layout $layout")
+                val incident = Incident(NAMES_LAYOUT, node, context.getLocation(node), "names the layout $layout")
                 val whole = context.isGlobalAnalysis()
                 val scope = if (whole) ResourceRepositoryScope.LOCAL_DEPENDENCIES else ResourceRepositoryScope.PROJECT_ONLY
                 when {
@@ -80,7 +80,7 @@ class NamesString :
             override fun visitLiteralExpression(node: ULiteralExpression) {
                 val name = (node.value as? String)?.takeIf { it.startsWith(STRING) }?.removePrefix(STRING) ?: return
                 if (context.has(ResourceRepositoryScope.LOCAL_DEPENDENCIES, context.isGlobalAnalysis(), ResourceType.STRING, name)) {
-                    context.report(LateChecks.NAMES_STRING, node, context.getLocation(node), "names the string $name")
+                    context.report(NAMES_STRING, node, context.getLocation(node), "names the string $name")
                 }
             }
         }
@@ -90,20 +90,18 @@ class LateChecks : IssueRegistry() {
     override val api = CURRENT_API
     override val vendor = Vendor("entangler")
     override val issues = listOf(NAMES_LAYOUT, NAMES_STRING)
-
-    companion object {
-        val NAMES_LAYOUT = planted("NamesLayout", NamesLayout::class.java)
-        val NAMES_STRING = planted("NamesString", NamesString::class.java)
-
-        private fun planted(id: String, detector: Class<out Detector>): Issue =
-            Issue.create(
-                id,
-                id,
-                "Planted to tell which of the module's resources a check is given, and when.",
-                Category.CORRECTNESS,
-                5,
-                Severity.ERROR,
-                Implementation(detector, Scope.JAVA_FILE_SCOPE),
-            )
-    }
 }
+
+private val NAMES_LAYOUT = planted("NamesLayout", NamesLayout::class.java)
+private val NAMES_STRING = planted("NamesString", NamesString::class.java)
+
+private fun planted(id: String, detector: Class<out Detector>): Issue =
+    Issue.create(
+        id,
+        id,
+        "Planted to tell which of the module's resources a check is given, and when.",
+        Category.CORRECTNESS,
+        5,
+        Severity.ERROR,
+        Implementation(detector, Scope.JAVA_FILE_SCOPE),
+    )
