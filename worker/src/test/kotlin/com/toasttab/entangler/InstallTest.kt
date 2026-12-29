@@ -19,6 +19,13 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.cli.Install
+import com.toasttab.entangler.harness.Answer
+import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.Harness
+import com.toasttab.entangler.harness.HookPayload
+import com.toasttab.entangler.harness.Layout
+import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.antigravity.Antigravity
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
@@ -59,7 +66,22 @@ private val CLAUDE = ClaudeCode()
 private val CODEX = Codex()
 private val DEVIN = Devin()
 private val AGY = Antigravity()
-private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY)
+private const val EXTENSION = "// Written by entangler.\nexport default 1;\n"
+
+private object Extended : Harness {
+    override val name = "extended"
+    override val title = "Extended"
+    override val setup =
+        Setup(".extended/agent", "extensions/entangler.ts", true, emptyList(), null, "Extended: reload.", Layout.WHOLE, EXTENSION)
+
+    override fun event(payload: HookPayload): Event? =
+        null
+
+    override fun reply(event: Event, answer: Answer): String =
+        NOTHING
+}
+
+private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY, Extended)
 
 class InstallTest {
     private val base: Path = Files.createTempDirectory("install").toRealPath()
@@ -72,10 +94,13 @@ class InstallTest {
     private val codexConfig = user.resolve(".codex/config.toml")
     private val devinConfig = user.resolve(".config/devin/config.json")
     private val agyHooks = user.resolve(".gemini/config/hooks.json")
+    private val extension = user.resolve(".extended/agent/extensions/entangler.ts")
     private val link = user.resolve(".entangler")
 
     init {
-        listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin", ".gemini/config").forEach {
+        val directories =
+            listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin", ".gemini/config")
+        (directories + ".extended/agent").forEach {
             user.resolve(it).createDirectories()
         }
     }
@@ -303,6 +328,46 @@ class InstallTest {
         agyHooks.writeText("[]\n")
         assertThat(install.install(AGY)).contains("left $agyHooks alone: it is not a JSON object")
         assertThat(agyHooks.readText()).isEqualTo("[]\n")
+    }
+
+    @Test
+    fun `install creates the harness directory and writes the complete standalone file`() {
+        assertThat(install.install(Extended)).isEqualTo("wrote $extension\nExtended: reload.")
+
+        assertThat(extension.readText()).isEqualTo(EXTENSION)
+        assertThat(install.install(Extended)).isEqualTo("wrote $extension")
+    }
+
+    @Test
+    fun `refresh replaces files marked by entangler even if later lines changed`() {
+        install.install(Extended)
+        extension.writeText(EXTENSION.lineSequence().first() + "\nexport default 2;\n")
+
+        install.refresh()
+
+        assertThat(extension.readText()).isEqualTo(EXTENSION)
+    }
+
+    @Test
+    fun `remove deletes files written by entangler`() {
+        install.install(Extended)
+
+        assertThat(install.remove()).isEqualTo("cleaned $extension")
+
+        assertThat(extension.exists()).isFalse()
+    }
+
+    @Test
+    fun `install, refresh and remove leave files written by others at the target path alone`() {
+        val theirs = "// mine\nexport default 3;\n"
+        extension.parent.createDirectories()
+        extension.writeText(theirs)
+
+        assertThat(install.install(Extended)).isEqualTo("left $extension alone: this tool did not write it. Move it away to install")
+        assertThat(install.refresh()).isEqualTo("")
+        assertThat(install.remove()).isEqualTo("")
+
+        assertThat(extension.readText()).isEqualTo(theirs)
     }
 
     @Test

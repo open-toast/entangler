@@ -117,16 +117,20 @@ data class Answer(
 )
 
 /**
- * Hook handlers to add to the harness's JSON settings file so it can contact the worker.
+ * Installation settings for connecting a harness to the worker through JSON hook handlers or a file that entangler owns and the
+ * harness loads.
  *
  * @param directory the name of the settings directory under the user's home directory. An installation may append a suffix to
  *     this name.
- * @param file the JSON file in that directory that contains the hooks
+ * @param file the path to the hooks file relative to the settings directory
  * @param owned whether entangler owns [file] and should delete it when it's empty
- * @param hooks the handlers to install
+ * @param hooks the handlers to install. When [layout] is [Layout.WHOLE], these describe the hooks implemented by [content] and
+ *     aren't written separately.
  * @param server the MCP server entry that registers the worker when the harness's hooks call its MCP tool
  * @param changed the message to display after changing the hooks
  * @param layout how [file] stores hooks
+ * @param content the contents of [file] when [layout] is [Layout.WHOLE]. The first line must be a comment identifying entangler
+ *     as the owner and must stay the same across versions.
  */
 class Setup(
     val directory: String,
@@ -136,6 +140,7 @@ class Setup(
     val server: Server?,
     val changed: String,
     val layout: Layout = Layout.BY_EVENT,
+    val content: String? = null,
 ) {
     /**
      * The environment variables the harness passes to its hooks. A harness may also run command hooks from another harness's
@@ -157,6 +162,12 @@ enum class Layout {
      * groups of handlers, each with a matcher. Other events map directly to handlers.
      */
     BY_NAME,
+
+    /**
+     * Keep the first line of [Setup.content] stable. Changing it makes entangler treat files it installed earlier as
+     * someone else's.
+     */
+    WHOLE,
 }
 
 /**

@@ -48,6 +48,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.io.path.useLines
 import kotlin.io.path.writeText
 
 @Suppress("NoRawJson")
@@ -91,6 +92,8 @@ internal class Install(
                 val hooks =
                     when (setup.layout) {
                         Layout.BY_NAME -> name(directory.resolve(setup.file), harness)
+
+                        Layout.WHOLE -> place(directory.resolve(setup.file), setup.content.orEmpty())
 
                         Layout.BY_EVENT ->
                             rewrite(directory.resolve(setup.file), "wrote") { kept ->
@@ -145,6 +148,9 @@ internal class Install(
         file.takeIf { it.exists() }?.readText()
 
     private fun holdsOurs(file: Path, setup: Setup): Boolean {
+        if (setup.layout == Layout.WHOLE) {
+            return file.exists() && marked(file, setup.content.orEmpty())
+        }
         val settings = content(file)?.let(::parseObject)
         if (setup.layout == Layout.BY_NAME) {
             return settings?.containsKey(NAMED) == true
@@ -157,7 +163,13 @@ internal class Install(
         val result =
             when (setup.layout) {
                 Layout.BY_NAME -> name(file, null)
+
                 Layout.BY_EVENT -> rewrite(file, "cleaned") { hooks -> hooks }
+
+                Layout.WHOLE -> {
+                    file.deleteIfExists()
+                    "cleaned $file"
+                }
             }
         if (setup.owned && content(file)?.let(::parseObject)?.isEmpty() == true) {
             file.deleteIfExists()
@@ -187,6 +199,18 @@ internal class Install(
         file.writeText(pretty.encodeToString(JsonObject.serializer(), JsonObject(result)) + "\n")
         return "${if (ours == null) "cleaned" else "wrote"} $file"
     }
+
+    private fun place(file: Path, content: String): String {
+        if (file.exists() && !marked(file, content)) {
+            return "left $file alone: this tool did not write it. Move it away to install"
+        }
+        file.parent.createDirectories()
+        file.writeText(content)
+        return "wrote $file"
+    }
+
+    private fun marked(file: Path, content: String): Boolean =
+        file.useLines { it.firstOrNull() } == content.lineSequence().first()
 
     private fun register(file: Path, entry: String): String {
         file.writeText("${content(file)?.let(::strip).orEmpty()}$TOML_BEGIN\n$entry\n$TOML_END\n")
