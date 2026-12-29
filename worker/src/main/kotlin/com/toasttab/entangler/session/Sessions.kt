@@ -268,6 +268,8 @@ internal class Session(
 
     var awaiting = false
 
+    var awaited: Set<Instant> = emptySet()
+
     fun rest() {
         resting = true
         files.values.removeIf { !it.edited }

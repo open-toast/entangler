@@ -349,12 +349,16 @@ internal class Guidance(
         mine().forEach { refreshLater(session, it) }
         val deadline = monotonic() + settings.stopWait
         finish(session, deadline, analyses = false, mine)
-        val syncing = mine().filter { syncing(it) != null }.map { it.worktree to it.relPath }
+        val syncing = mine().mapNotNull { state -> syncing(state)?.let { state to it.started } }
+        val waited = syncing.filter { (_, started) -> started in session.awaited }.map { it.first }
+        session.awaited = syncing.map { it.second }.toSet()
         session.away {
-            syncing.forEach { (worktree, relPath) -> wirings.settle(worktree, relPath, (deadline - monotonic()).coerceAtLeast(Duration.ZERO)) }
+            syncing
+                .filter { (state, _) -> state !in waited }
+                .forEach { (state, _) -> wirings.settle(state.worktree, state.relPath, (deadline - monotonic()).coerceAtLeast(Duration.ZERO)) }
         }
         recheck(session, emptyList(), mine)
-        fresh += gather(session, actor, deadline, record, mine)
+        fresh += gather(session, actor, deadline, record) { mine() - waited.toSet() }
         val edited = mine()
         val gone = edited.filter { it.current != null && it.worktree.root.resolve(it.relPath).notExists() }
         gone.forEach { it.current = null }

@@ -26,6 +26,7 @@ import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 
 private fun told(relPath: String, rule: String, line: Int): Told =
     Told(relPath, Path.of("/work/$relPath"), Finding("detekt", rule, "says so", line, 3))
@@ -35,8 +36,8 @@ class WordingTest {
 
     @Test
     fun `lists waiting files, elapsed sync time, previous duration and the command to wait for sync`() {
-        val first = Wirings.Syncing(Duration.ofSeconds(3), null)
-        val later = Wirings.Syncing(Duration.ofSeconds(12), Duration.ofSeconds(40))
+        val first = Wirings.Syncing(Duration.ofSeconds(3), null, Instant.EPOCH)
+        val later = Wirings.Syncing(Duration.ofSeconds(12), Duration.ofSeconds(40), Instant.EPOCH)
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val work = listOf(Path.of("/work"))
         val changed =
