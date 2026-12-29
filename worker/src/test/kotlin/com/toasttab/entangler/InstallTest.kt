@@ -30,6 +30,7 @@ import com.toasttab.entangler.harness.antigravity.Antigravity
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.harness.devin.Devin
+import com.toasttab.entangler.harness.opencode.OpenCode
 import com.toasttab.entangler.harness.pi.Pi
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -67,6 +68,7 @@ private val CLAUDE = ClaudeCode()
 private val CODEX = Codex()
 private val DEVIN = Devin()
 private val AGY = Antigravity()
+private val OPENCODE = OpenCode()
 private val PI = Pi()
 private const val EXTENSION = "// Written by entangler.\nexport default 1;\n"
 
@@ -83,7 +85,7 @@ private object Extended : Harness {
         NOTHING
 }
 
-private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY, PI, Extended)
+private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY, OPENCODE, PI, Extended)
 
 class InstallTest {
     private val base: Path = Files.createTempDirectory("install").toRealPath()
@@ -96,13 +98,14 @@ class InstallTest {
     private val codexConfig = user.resolve(".codex/config.toml")
     private val devinConfig = user.resolve(".config/devin/config.json")
     private val agyHooks = user.resolve(".gemini/config/hooks.json")
+    private val openCodePlugin = user.resolve(".config/opencode/plugins/entangler.ts")
     private val piExtension = user.resolve(".pi/agent/extensions/entangler.ts")
     private val extension = user.resolve(".extended/agent/extensions/entangler.ts")
     private val link = user.resolve(".entangler")
 
     init {
         val directories =
-            listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin", ".gemini/config", ".pi/agent")
+            listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin", ".gemini/config", ".config/opencode", ".pi/agent")
         (directories + ".extended/agent").forEach {
             user.resolve(it).createDirectories()
         }
@@ -384,6 +387,30 @@ class InstallTest {
     }
 
     @Test
+    fun `installs the OpenCode plugin under its config directory without embedding the installation path`() {
+        assertThat(install.install(OPENCODE)).contains("wrote $openCodePlugin")
+
+        assertThat(openCodePlugin.readText()).isEqualTo(OPENCODE.setup.content)
+        assertThat(openCodePlugin.readText()).doesNotContain(base.toString())
+        install.remove()
+        assertThat(openCodePlugin.exists()).isFalse()
+    }
+
+    @Test
+    fun `updates an outdated OpenCode plugin but leaves unrelated plugins alone`() {
+        install.install(OPENCODE)
+        openCodePlugin.writeText(OPENCODE.setup.content!!.lineSequence().first() + "\nexport default 0;\n")
+
+        install.refresh()
+
+        assertThat(openCodePlugin.readText()).isEqualTo(OPENCODE.setup.content)
+        openCodePlugin.writeText("export default 0;\n")
+        assertThat(install.install(OPENCODE)).contains("left $openCodePlugin alone: this tool did not write it")
+        install.remove()
+        assertThat(openCodePlugin.readText()).isEqualTo("export default 0;\n")
+    }
+
+    @Test
     fun `install warns and leaves settings unchanged if it would lose comments or a trailing comma`() {
         val commented = "{\n  // mine\n  \"theme\": \"dark\",\n}\n"
         devinConfig.writeText(commented)
@@ -407,6 +434,7 @@ class InstallTest {
         assertThat(bare.install(CLAUDE)).contains("found no Claude Code settings directory")
         assertThat(bare.install(CODEX)).contains("found no Codex settings directory")
         assertThat(bare.install(DEVIN)).contains("found no Devin settings directory")
+        assertThat(bare.install(OPENCODE)).contains("found no OpenCode settings directory")
         assertThat(bare.install(PI)).contains("found no pi settings directory")
     }
 

@@ -8,7 +8,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 
 | Command | What it does |
 |---|---|
-| `install [claude] [codex] [devin] [agy] [pi]` | Builds entangler on first use and installs user-level hooks for the named harnesses, all by default |
+| `install [claude] [codex] [devin] [agy] [pi] [opencode]` | Builds entangler on first use and installs user-level hooks for the named harnesses, all by default |
 | `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
 | `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) says that it is updated by installing a newer release in its place. Neither removes jars from [`extensions/`](../extensions/README.md) |
 | `reinstall` | Rewrites the installed hooks to match this build |
@@ -151,5 +151,6 @@ To remove an installation, run `uninstall` and `stop`, then delete the four dire
 | `config.json` in `~/.config/devin` | Command hooks for session start, prompt, tool use and stop |
 | `hooks.json` in `~/.gemini/config` | The set of command hooks named `entangler`, for Antigravity's session start, first model call, tool use and stop |
 | `extensions/entangler.ts` in `~/.pi/agent` | The pi extension that runs the launcher at session start, prompt, tool use and the end of a run. A file there that entangler did not write is left alone |
+| `plugins/entangler.ts` in `~/.config/opencode` | The OpenCode plugin that runs the launcher at a prompt, tool use and when a session or subagent goes idle. A file there that entangler did not write is left alone |
 
 Other settings are preserved; JSON settings may be reformatted.
