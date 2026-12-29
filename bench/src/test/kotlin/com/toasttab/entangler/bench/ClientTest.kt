@@ -16,6 +16,7 @@
 package com.toasttab.entangler.bench
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.harness.HookPayload
 import org.junit.jupiter.api.Test
@@ -158,6 +159,20 @@ class ClientTest {
 
         assertThat(fake.posted).containsExactly("{}")
         assertThat(fake.client.hookUrl).isEqualTo(URI("http://127.0.0.1:47915/hook/claude"))
+    }
+
+    @Test
+    fun `client runs local commands with the given directory and input and uses the system clock`() {
+        val home = Files.createTempDirectory(temporary.toRealPath(), "bench")
+        val installation = Installation(home, home.resolve("run/worker.sock"), home.resolve("logs/events.jsonl"), 47915)
+
+        val client = clientOf(installation)
+        val ran = client.run(listOf("/bin/sh", "-c", "cat; pwd; echo no >&2; exit 3"), home, "read\n")
+
+        assertThat(ran).isEqualTo(Ran(3, "read\n$home\n", "no\n"))
+        assertThat(client.installation).isEqualTo(installation)
+        assertThat(client.time).isSameInstanceAs(SystemTime)
+        assertThat(client.eventsOf("no session")).isEmpty()
     }
 
     @Test
