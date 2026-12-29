@@ -142,7 +142,7 @@ private fun ProjectReader.libraries(variants: List<String>, kinds: List<String>,
                             .filterIsInstance<ResolvedDependencyResult>()
                             .filter { dependency -> dependency.resolvedVariant.capabilities.any { it.name.endsWith(TEST_FIXTURES) } }
                             .mapNotNull { it.selected.id as? ProjectComponentIdentifier }
-                            .filter { it.build.buildPath == ":" && it.projectPath != project.path }
+                            .filter { it.build.buildPath == ":" }
                             .map { "$FIXTURES${it.projectPath}" }
                             .distinct()
                     val jars = artifacts(if (android) "android-classes-jar" else "jar").map { it.path }

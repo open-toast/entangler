@@ -154,6 +154,8 @@ A lint model names a project of the build, or its test fixtures, as a library wi
 
 The Kotlin files of the fixtures that were written after the classes taken, and that differ from the copy in the worktree that built them, are compiled beside the file. When nothing is found the source set is listed as unbuilt, with its source directories and its compile task. So are the module's own main classes and unit tests when no worktree has them. The classpath's stamp covers what was taken, the stale files and what is unbuilt.
 
+Test fixtures a sync found the sources to use, which no model names, are taken the same way. A source set no lint model covers may use its own module's.
+
 A test source set also sees the source directories of its module's test fixtures, which the unit-test model does not list.
 
 A lint model identifies source directories and their kind: main sources, unit tests, instrumented tests, other tests or test fixtures. Lint is told the kind, as the build's lint task tells it. Test fixtures compile like main sources and count as test sources for lint's checks. The model also names the module's kind, which lint is told: a library, or an application or another module built into one, and what else that task gives lint:

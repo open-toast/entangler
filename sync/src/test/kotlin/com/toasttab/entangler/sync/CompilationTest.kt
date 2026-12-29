@@ -59,6 +59,19 @@ class CompilationTest {
     }
 
     @Test
+    fun `reports the project itself as the provider when it uses its own test fixtures`() {
+        androidLint(project)
+        project.pluginManager.apply("java-library")
+        project.pluginManager.apply("java-test-fixtures")
+        val model = checkout.file("build/intermediates/lint_model/Release/module.xml")
+        checkout.file("build.gradle").setLastModified(model.lastModified() + 2_000)
+
+        val libraries = checkout.reported().at("compile")["libraries"]
+
+        assertThat(libraries).isEqualTo(mapOf("main" to emptyList<String>(), "test" to listOf("fixtures:${project.path}")))
+    }
+
+    @Test
     fun `reports current compile libraries only for build scripts newer than the lint model`() {
         androidLint(project)
         val repository = checkout.file("repository/lib/added/1/added-1.jar").parentFile
