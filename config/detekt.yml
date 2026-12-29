@@ -15,6 +15,14 @@ config:
   validation: true
 
 comments:
+  DeprecatedBlockTag:
+    active: true
+  KDocReferencesNonPublicProperty:
+    active: true
+  OutdatedDocumentation:
+    active: true
+    allowParamOnConstructorProperties: true
+    exhaustive: false
   UndocumentedPublicClass:
     active: true
     ignoreDefaultCompanionObject: true
@@ -30,8 +38,77 @@ comments:
     active: true
     excludes: *tests
 
+complexity:
+  ComplexCondition:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  LargeClass:
+    active: false
+  LongMethod:
+    active: false
+  LongParameterList:
+    active: false
+  NestedBlockDepth:
+    active: false
+  TooManyFunctions:
+    active: false
+
+exceptions:
+  InstanceOfCheckForException:
+    excludes: *tests
+  ThrowingExceptionsWithoutMessageOrCause:
+    excludes: *tests
+  TooGenericExceptionCaught:
+    active: false
+
+naming:
+  FunctionNaming:
+    excludes: *tests
+  MatchingDeclarationName:
+    active: false
+  MemberNameEqualsClassName:
+    active: false
+
+performance:
+  SpreadOperator:
+    active: false
+
 potential-bugs:
+  CastNullableToNonNullableType:
+    active: true
+    excludes: *tests
+  ElseCaseInsteadOfExhaustiveWhen:
+    active: true
+  ExitOutsideMain:
+    active: true
   ExplicitGarbageCollectionCall:
+    active: true
+  MissingPackageDeclaration:
+    active: true
+  NullCheckOnMutableProperty:
+    active: true
+  PropertyUsedBeforeDeclaration:
+    active: true
+  UnconditionalJumpStatementInLoop:
+    active: true
+  UnnecessaryNotNullCheck:
+    active: true
+  UnreachableCode:
+    active: false
+  UnsafeCallOnNullableType:
+    excludes: *tests
+
+standard-library:
+  DontDowncastCollectionTypes:
+    active: true
+  ForEachOnRange:
+    excludes: *tests
+  UnnecessaryAny:
+    active: true
+  UnnecessaryLet:
+    active: true
+  UseIfEmptyOrIfBlank:
     active: true
 
 style:
@@ -39,6 +116,14 @@ style:
     active: true
     singleLine: 'never'
     multiLine: 'always'
+  CascadingCallWrapping:
+    active: true
+  CollapsibleIfStatements:
+    active: true
+  EqualsOnSignatureLine:
+    active: true
+  ExpressionBodySyntax:
+    active: true
   ForbiddenComment:
     active: true
     comments:
@@ -62,14 +147,6 @@ style:
         reason: 'Tests assert with Truth.'
       - value: 'org.hamcrest.*'
         reason: 'Tests assert with Truth.'
-  ForbiddenMethodCall/sleep:
-    active: true
-    includes: *tests
-    methods:
-      - value: 'java.lang.Thread.sleep'
-        reason: 'A test that sleeps is not deterministic. Set a long deadline and cancel it, or inject a clock.'
-      - value: 'kotlinx.coroutines.delay'
-        reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
   ForbiddenMethodCall/clock:
     active: true
     excludes: *tests
@@ -80,6 +157,49 @@ style:
         reason: 'Take the time from the clock the class is given, so that a test can set it.'
       - value: 'java.lang.System.nanoTime'
         reason: 'Take the time from the clock the class is given, so that a test can set it.'
+  ForbiddenMethodCall/sleep:
+    active: true
+    includes: *tests
+    methods:
+      - value: 'java.lang.Thread.sleep'
+        reason: 'A test that sleeps is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+      - value: 'kotlinx.coroutines.delay'
+        reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
+  LoopWithTooManyJumpStatements:
+    active: false
+  MagicNumber:
+    active: false
+  MandatoryBracesLoops:
+    active: true
+  MaxLineLength:
+    active: false
+  ModifierOrder:
+    active: false
+  NewLineAtEndOfFile:
+    active: false
+  OptionalUnit:
+    active: true
+  RedundantExplicitType:
+    active: true
+  RedundantVisibilityModifier:
+    active: true
+  ReturnCount:
+    active: false
+  StringShouldBeRawString:
+    active: false
+  ThrowsCount:
+    active: false
+  UnnecessaryBackticks:
+    active: true
+  UnnecessaryFullyQualifiedName:
+    active: true
+  UnnecessaryInnerClass:
+    active: true
+  UnnecessaryParentheses:
+    active: true
+    allowForUnclearPrecedence: true
+  WildcardImport:
+    active: false
 
 entangler:
   NoBracelessIf:

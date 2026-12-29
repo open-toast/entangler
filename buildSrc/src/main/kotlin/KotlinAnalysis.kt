@@ -22,8 +22,8 @@ import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.withType
 
 /**
- * Adds detekt to `check` using the version from the catalog. Analyzes each source set with its compile classpath. Uses only
- * the rules from `config/detekt.yml` and the `build-rules` project.
+ * Adds detekt to `check` using the version from the catalog. Analyzes each source set with its compile classpath. Uses
+ * detekt's default rules as modified by `config/detekt.yml` and the rules from the `build-rules` project.
  *
  * No baseline is read. Fix each finding or mark the declaration with `@Suppress`.
  *
@@ -35,6 +35,7 @@ fun Project.analyzeKotlin() {
     configure<DetektExtension> {
         toolVersion.set(catalog.version("detekt"))
         config.setFrom(layout.settingsDirectory.file("config/detekt.yml"))
+        buildUponDefaultConfig.set(true)
         parallel.set(true)
         baseline.unsetConvention()
     }

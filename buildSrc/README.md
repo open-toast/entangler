@@ -6,7 +6,7 @@ Convention plugins configure the modules. The root build enables configuration c
 |---|---|
 | `entangler.kotlin` | JDK 27, JVM 21, warnings as errors, JUnit Jupiter, Truth, `entangler.lint` and a JaCoCo report of the lines the module's tests run |
 | `entangler.serialization` | The Kotlin serialization compiler plugin, for a module with `@Serializable` classes |
-| `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, a 145-character line limit, ktlint rules and the license header, and [detekt](#static-analysis) for every source set, run by `check` |
+| `entangler.lint` | Spotless with ktlint for sources under `src` and Kotlin scripts, a 145-character line limit, ktlint rules and the license header, and [detekt](#static-analysis) with its default rules for every source set, run by `check` |
 | `entangler.program` | `entangler.kotlin`, the `application` plugin with native access enabled, `worker-client` and Clikt; the module names its main class |
 | `entangler.analyzer` | `entangler.kotlin`, `entangler.serialization`, `analyzer-api` and its signature checks for tests |
 | `entangler.tool-half` | `entangler.kotlin` for a project nested in an analyzer module: a jar named after both, compiled against that module without packaging it |
@@ -30,7 +30,7 @@ Kotlin modules expose an independent `mutate` task: `./gradlew :<module>:mutate`
 
 ## Static analysis
 
-detekt analyzes each source set of every Kotlin module with the classpath it compiles against. It runs the rules [`config/detekt.yml`](../config/detekt.yml) turns on and no others: detekt's defaults are off. `buildSrc` is not analyzed.
+detekt analyzes each source set of every Kotlin module with the classpath it compiles against. It runs the rules detekt has on by default at the catalog's version, with the changes [`config/detekt.yml`](../config/detekt.yml) makes to them, and the `entangler` rule set in [`build-rules`](../build-rules). `buildSrc` is not analyzed.
 
 | Command | Runs |
 |---|---|
@@ -40,16 +40,24 @@ detekt analyzes each source set of every Kotlin module with the classpath it com
 
 Reports are under each module's `build/reports/detekt`.
 
+### Rules turned on or set up here
+
 | Rule | Enforces |
 |---|---|
 | `BracesOnIfStatements` | An `if` with an `else` has braces on every branch when it spans lines, and none when it is on one line |
-| `NoBracelessIf` | An `if` without an `else` has its body in braces |
-| `UndocumentedPublicClass`, `UndocumentedPublicFunction`, `UndocumentedPublicProperty` | KDoc on public classes, functions and properties in main sources. A property named in its class's KDoc as `[name]` or `@property name` is documented. A companion object without a name needs none |
+| `UndocumentedPublicClass`, `UndocumentedPublicFunction`, `UndocumentedPublicProperty` | KDoc on public classes, functions and properties in main sources. A constructor property named in its class's KDoc as `[name]` or `@property name` is documented. A companion object without a name needs none |
+| `OutdatedDocumentation` | A `@param` or `@property` names a parameter or a constructor property the declaration has, in the declaration's order. Not every parameter needs one. A property declared in the class's body has its KDoc on itself |
+| `KDocReferencesNonPublicProperty`, `DeprecatedBlockTag` | KDoc of a public class names no private property, and has no `@deprecated` tag where the annotation belongs |
 | `ForbiddenImport` | Tests use JUnit Jupiter and Truth: no `org.junit.Test`, `org.junit.Assert`, `kotlin.test`, AssertJ or Hamcrest |
 | `ForbiddenMethodCall/sleep` | No `Thread.sleep` and no kotlinx `delay` in test sources |
 | `ForbiddenMethodCall/clock` | No `Instant.now()`, `System.currentTimeMillis()` or `System.nanoTime()` in main sources: the time comes from a clock the class is given |
-| `ExplicitGarbageCollectionCall` | No `System.gc()` and no `Runtime.getRuntime().gc()` |
 | `ForbiddenComment` | No issue, ticket or pull request reference in a comment, such as `#1234`, `JIRA-123` or `PR 12`. A comment with `TODO` may have one |
+| `ExpressionBodySyntax`, `EqualsOnSignatureLine`, `OptionalUnit` | A function that only returns an expression has an expression body, with `=` on the line of its signature and no `Unit` return type written out |
+| `CascadingCallWrapping`, `MandatoryBracesLoops`, `CollapsibleIfStatements` | A chain that wraps wraps at every call, a loop has braces, and an `if` that holds only another `if` is one `if` |
+| `RedundantVisibilityModifier`, `RedundantExplicitType`, `UnnecessaryParentheses`, `UnnecessaryBackticks`, `UnnecessaryFullyQualifiedName`, `UnnecessaryInnerClass` | Nothing is written that changes nothing. Parentheses that make precedence plain may stay |
+| `ElseCaseInsteadOfExhaustiveWhen`, `UnnecessaryNotNullCheck`, `NullCheckOnMutableProperty`, `CastNullableToNonNullableType`, `PropertyUsedBeforeDeclaration`, `UnconditionalJumpStatementInLoop`, `MissingPackageDeclaration`, `ExitOutsideMain` | Potential bugs detekt leaves off by default. `CastNullableToNonNullableType` is for main sources |
+| `DontDowncastCollectionTypes`, `UnnecessaryLet`, `UnnecessaryAny`, `UseIfEmptyOrIfBlank` | Uses of the standard library detekt leaves off by default |
+| `NoBracelessIf` | An `if` without an `else` has its body in braces |
 | `NoCamelCaseTestName` | A JUnit test's name is a sentence in backticks |
 | `NoRawJson` | No use of `JsonObject`, `JsonElement`, `JsonArray`, `JsonPrimitive`, `buildJsonObject`, `buildJsonArray` or `parseToJsonElement`: JSON is read and written as `@Serializable` classes |
 | `NoByteArrayInDataClass` | No `ByteArray` parameter in a data class's constructor |
@@ -57,7 +65,22 @@ Reports are under each module's `build/reports/detekt`.
 | `NoEmDash` | No em dash, U+2014, in a comment, KDoc or string literal |
 | `NoDefaultOnInjected` | No default value on a function-typed parameter of a constructor in main sources |
 
-`NoBracelessIf`, `NoCamelCaseTestName` and the five rules after it are the `entangler` rule set in `build-rules`. The others are detekt's own.
+`NoBracelessIf` and the six rules after it are the `entangler` rule set. The others are detekt's own. A rule detekt leaves tests out of by default leaves out all four test source sets here.
+
+### Rules turned off here
+
+| Rule | Why |
+|---|---|
+| `LongMethod`, `LargeClass`, `CyclomaticComplexMethod`, `TooManyFunctions`, `LongParameterList`, `NestedBlockDepth`, `ComplexCondition`, `ReturnCount`, `ThrowsCount`, `LoopWithTooManyJumpStatements`, `MagicNumber` | Thresholds of size and complexity, which no rule here sets |
+| `MaxLineLength`, `ModifierOrder`, `NewLineAtEndOfFile`, `WildcardImport` | Spotless enforces them with ktlint |
+| `MatchingDeclarationName` | ktlint's `filename` rule names a file, and allows one named for what its declarations share |
+| `StringShouldBeRawString` | Expected output in tests is written with `\n` and `\"`, a line of the output to a line of the test |
+| `TooGenericExceptionCaught` | The worker and the tool halves run other tools' code and have to survive whatever it throws |
+| `MemberNameEqualsClassName` | A class is named for what it holds, as `Sessions` holds `sessions` |
+| `SpreadOperator` | A list passed to a `vararg` has to be spread |
+| `UnreachableCode` | The compiler reports it, and warnings are errors. detekt's own report is wrong after a call it cannot resolve, as [below](#what-detekt-does-not-see) |
+
+Of the rules detekt has off by default that were tried, two stay off. `MaxChainedCallsOnSameLine` wraps a chain of six short calls that fits the line, and a call that fits the line stays on it. `MissingUseCall` reports a closeable that a pool or a field keeps open on purpose, and a reader of a string.
 
 ### Permitted uses
 
@@ -75,4 +98,4 @@ A rule has no allowlist of files and no module has a baseline: the build reads n
 
 ### What detekt does not see
 
-detekt at this version analyzes without a module's compiler plugins. In a module that uses the Kotlin serialization plugin, a call to a generated `serializer()` is an unresolved reference to it, and its task prints that compiler errors were found during analysis. The rules above look at syntax, or resolve calls to the JDK and to kotlinx coroutines, so none of them reads those expressions.
+detekt at this version analyzes without a module's compiler plugins. In a module that uses the Kotlin serialization plugin, a call to a generated `serializer()` is an unresolved reference to it, and its task prints that compiler errors were found during analysis. A rule that asks the compiler about such an expression gets no answer, or a wrong one: detekt takes the code after `decode(Told.serializer(), it) ?: return null` to be unreachable. `UnreachableCode` is off for that reason. No other rule reported anything false in those modules when the rules were turned on. When one does, fix nothing and mark nothing: turn the rule off here and say so in the table above.
