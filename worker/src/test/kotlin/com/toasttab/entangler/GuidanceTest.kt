@@ -37,6 +37,7 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.harness.antigravity.Antigravity
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.log.CheckTimings
@@ -89,6 +90,8 @@ private const val SPACED = "app/src/Two Words.kt"
 private val TWENTY = "class A {\n" + "    val a = name!!\n".repeat(20) + "}\n"
 private val CLAUDE = ClaudeCode()
 private val CODEX = Codex()
+private val AGY = Antigravity()
+private const val AGY_SHELL = ""","toolCall":{"name":"run_command","args":{"CommandLine":"python3 rewrite.py"}}"""
 private val SYNC_LIMIT = Duration.ofMinutes(2)
 private val IDLE = Duration.ofMinutes(20)
 private const val IGNORING = "class A {\n    fun use() {\n        ignored()\n    }\n}\n"
@@ -942,6 +945,26 @@ class GuidanceTest {
         assertThat(afterAnEdit).contains("3:1 detekt Marked")
         assertThat(afterAnEdit).doesNotContain(LATER)
         assertThat(afterASearch).contains(LATER)
+    }
+
+    @Test
+    fun `defers findings until after a shell command if the agent cannot receive pre-call feedback`() {
+        fun agy(event: String, more: String = ""): String {
+            val read = AGY.event(HookPayload.read("""{"hookEventName":"$event","conversationId":"s","cwd":"${synced.main}"$more}""")!!)!!
+            return AGY.reply(read, guidance.handle(read))
+        }
+        sync()
+        agy("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        agy("PostToolUse", AGY_SHELL)
+        looked()
+
+        val before = agy("PreToolUse", AGY_SHELL)
+        val after = agy("PostToolUse", """$AGY_SHELL,"result":"done"""")
+
+        assertThat(before).isEqualTo("{}")
+        assertThat(parseObject(after)!!.str("overwriteResult")).startsWith("done\n\n")
+        assertThat(after).contains(OTHER)
     }
 
     @Test

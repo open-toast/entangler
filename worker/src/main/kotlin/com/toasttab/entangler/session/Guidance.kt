@@ -80,7 +80,7 @@ internal class Guidance(
         val at = Instant.now()
         session.turn.withLock {
             val started = monotonic()
-            val heard = started - arrived < heardWithin
+            val heard = started - arrived < heardWithin && (event.moment != Moment.BEFORE_TOOL || event.harness.hearsBeforeTools)
             val record = Record()
             val fresh = mutableListOf<Told>()
             var blocked: String? = null

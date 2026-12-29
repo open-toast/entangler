@@ -2,13 +2,13 @@
 
 | Type | Contract |
 |---|---|
-| `Harness` | Name, title, installation setup, payload reading and reply rendering |
-| `HookPayload`, `BackgroundTask` | What a hook sends: event, session, subagent, directory, tool name and input, stop state and background tasks |
+| `Harness` | Name, title, installation setup, payload reading, reply rendering, and whether the agent reads a reply before a tool call |
+| `HookPayload`, `BackgroundTask` | What a hook sends: event, session, subagent, directory, tool name and input, stop state and background tasks, and the whole object as `raw` for a harness whose format is its own |
 | `ToolCall`, `Replacement` | What a tool call does: a shell command, a read, a write, replacements, an unpredicted change, or nothing the worker follows |
 | `HookReply`, `HookOutput` | What a hook prints |
-| `Event`, `Moment` | Session, actor, working directory, tool, changed/read paths, proposed content and stop state |
+| `Event`, `Moment` | Session, actor, working directory, tool, changed/read paths, proposed content, stop state and what the tool printed |
 | `Answer` | Agent advice, stop hold and a notice for the person using the harness |
-| `Setup`, `Hook`, `Server` | Settings location, event handlers, timeouts and optional MCP registration |
+| `Setup`, `Hook`, `Layout`, `Server` | Settings location and layout, event handlers with the harness's name for each event, timeouts and optional MCP registration |
 
 `HookHarness` turns a `HookPayload` into an `Event`. A subclass implements `call(tool, input)`, which decodes the tool's input with `decode` and a `@Serializable` class of its own, or with `shell`, `read`, `write`, `edit` and `multiEdit` for inputs shaped like Claude Code's. A payload with a field of the wrong type is no event, and a tool input of the wrong shape is a call that changes nothing. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
 

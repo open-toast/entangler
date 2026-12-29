@@ -28,6 +28,13 @@ interface Harness {
 
     val setup: Setup
 
+    /**
+     * Whether the agent reads hook output before a tool call. If it doesn't, the worker saves its response for the next reply
+     * the agent reads.
+     */
+    val hearsBeforeTools: Boolean
+        get() = true
+
     /** Returns the event described by the hook payload, or null if the worker ignores it. */
     fun event(payload: HookPayload): Event?
 
@@ -57,6 +64,7 @@ enum class Moment(
  * @param held whether the worker has already blocked this turn or subagent from ending once
  * @param running the subagents the harness reports as running in the background, or null if it omits that information
  * @param listed all background tasks listed by the harness, each with its type, status and ID for the event log
+ * @param output the tool's original output when the harness replaces it with the hook's reply
  * @param proposed the file contents after a successful edit, predicted from the current contents, or null if the result can't
  *     be predicted before the call
  */
@@ -73,6 +81,7 @@ class Event(
     val held: Boolean,
     val running: Set<String>?,
     val listed: List<String>,
+    val output: String? = null,
     val proposed: (current: String?) -> String?,
 )
 
@@ -89,6 +98,18 @@ data class Answer(
     val notice: String? = null
 )
 
+/**
+ * Hook handlers to add to the harness's JSON settings file so it can contact the worker.
+ *
+ * @param directory the name of the settings directory under the user's home directory. An installation may append a suffix to
+ *     this name.
+ * @param file the JSON file in that directory that contains the hooks
+ * @param owned whether entangler owns [file] and should delete it when it's empty
+ * @param hooks the handlers to install
+ * @param server the MCP server entry that registers the worker when the harness's hooks call its MCP tool
+ * @param changed the message to display after changing the hooks
+ * @param layout how [file] stores hooks
+ */
 class Setup(
     val directory: String,
     val file: String,
@@ -96,14 +117,34 @@ class Setup(
     val hooks: List<Hook>,
     val server: Server?,
     val changed: String,
+    val layout: Layout = Layout.BY_EVENT,
 ) {
     val tellsEveryCall = hooks.any { it.moment == Moment.AFTER_TOOL && it.matcher == null }
 }
 
+/** The format the harness uses to store hooks in its settings file. */
+enum class Layout {
+    /** Claude Code's settings layout. Under `hooks`, each event maps to groups of handlers, each with a matcher. */
+    BY_EVENT,
+
+    /**
+     * Antigravity's hooks file layout. Each top-level key names a set of hooks. Within a set, tool call events map to
+     * groups of handlers, each with a matcher. Other events map directly to handlers.
+     */
+    BY_NAME,
+}
+
+/**
+ * A hook that calls the worker through [handler] at [moment] for tools matching [matcher], or for all tools if the
+ * matcher is null.
+ *
+ * @param event the harness's name for the event at that moment
+ */
 class Hook(
     val moment: Moment,
     val matcher: String?,
-    val handler: Handler
+    val handler: Handler,
+    val event: String = moment.label,
 )
 
 /** The way a hook contacts the worker and how many seconds the harness waits for a response. */

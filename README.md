@@ -148,12 +148,13 @@ Hooks talk to one background process per installation, the worker. Each harness 
 - [Claude Code](harness-claude/README.md)
 - [Codex](harness-codex/README.md)
 - [Devin](harness-devin/README.md)
+- [Antigravity CLI](harness-antigravity/README.md)
 
 ## Where to read more
 
 - [bin](bin/README.md): commands, settings and JVM options.
 - [worker](worker/README.md): session tracking, scheduling, classpaths, stats and limits.
-- [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md), [harness-devin](harness-devin/README.md): the harness contract and its implementations.
+- [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md), [harness-devin](harness-devin/README.md), [harness-antigravity](harness-antigravity/README.md): the harness contract and its implementations.
 - [analyzer-api](analyzer-api/README.md): the analyzer contract, what an analyzer asks of the worker, and how the two halves of an analyzer talk.
 - [analyzer-lint](analyzer-lint/README.md), [analyzer-detekt](analyzer-detekt/README.md), [analyzer-spotless](analyzer-spotless/README.md), [analyzer-buf](analyzer-buf/README.md): how each analyzer plans a run and drives its tool. [tool-shared](tool-shared/README.md) is what the tool halves of detekt and lint share.
 - [sync](sync/README.md): what is read from Gradle, and when.

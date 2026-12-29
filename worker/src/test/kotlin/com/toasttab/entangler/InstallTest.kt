@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.analyzer.api.obj
 import com.toasttab.entangler.cli.Install
+import com.toasttab.entangler.harness.antigravity.Antigravity
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.harness.devin.Devin
@@ -57,7 +58,8 @@ private const val LAUNCHED = "~/.entangler/bin/entangle hook"
 private val CLAUDE = ClaudeCode()
 private val CODEX = Codex()
 private val DEVIN = Devin()
-private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN)
+private val AGY = Antigravity()
+private val HARNESSES = listOf(CLAUDE, CODEX, DEVIN, AGY)
 
 class InstallTest {
     private val base: Path = Files.createTempDirectory("install").toRealPath()
@@ -69,10 +71,13 @@ class InstallTest {
     private val codexHooks = user.resolve(".codex/hooks.json")
     private val codexConfig = user.resolve(".codex/config.toml")
     private val devinConfig = user.resolve(".config/devin/config.json")
+    private val agyHooks = user.resolve(".gemini/config/hooks.json")
     private val link = user.resolve(".entangler")
 
     init {
-        listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin").forEach { user.resolve(it).createDirectories() }
+        listOf(".claude", ".claude-second", ".claude2", ".codex", ".config/devin", ".gemini/config").forEach {
+            user.resolve(it).createDirectories()
+        }
     }
 
     private fun occurrences(file: Path, text: String): Int =
@@ -244,6 +249,58 @@ class InstallTest {
 
         install.remove()
         assertThat(devinConfig.readText()).isEqualTo(EXISTING)
+    }
+
+    @Test
+    fun `adds a named Antigravity command hook set alongside existing sets and removes only that set`() {
+        val theirs = """{
+  "linter": {
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "command": "/other/tool"
+          }
+        ]
+      }
+    ]
+  }
+}
+"""
+        agyHooks.writeText(theirs)
+
+        assertThat(install.install(AGY)).contains("no additional setup")
+        val written = parseObject(agyHooks.readText())!!
+        val ours = written.obj("entangler")!!
+        assertThat(written.keys).containsExactly("linter", "entangler")
+        assertThat(ours.keys).containsExactly("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
+        assertThat(ours.list("SessionStart").toString()).isEqualTo("""[{"type":"command","command":"$LAUNCHED agy","timeout":15}]""")
+        assertThat(ours.list("PreToolUse").toString())
+            .isEqualTo(
+                """[{"matcher":"write_file|edit_file|run_command","hooks":[{"type":"command","command":"$LAUNCHED agy","timeout":30}]}]"""
+            )
+        assertThat(
+            ours.list("PostToolUse").toString()
+        ).isEqualTo("""[{"matcher":"*","hooks":[{"type":"command","command":"$LAUNCHED agy","timeout":5}]}]""")
+        val once = agyHooks.readText()
+        install.refresh()
+        assertThat(agyHooks.readText()).isEqualTo(once)
+
+        install.remove()
+        assertThat(agyHooks.readText()).isEqualTo(theirs)
+    }
+
+    @Test
+    fun `removes an Antigravity hooks file created by install and preserves files that are not JSON objects`() {
+        install.install(AGY)
+        assertThat(agyHooks.exists()).isTrue()
+        install.remove()
+        assertThat(agyHooks.exists()).isFalse()
+
+        agyHooks.writeText("[]\n")
+        assertThat(install.install(AGY)).contains("left $agyHooks alone: it is not a JSON object")
+        assertThat(agyHooks.readText()).isEqualTo("[]\n")
     }
 
     @Test
