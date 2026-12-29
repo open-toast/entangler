@@ -172,4 +172,20 @@ class BaselinesTest {
 
         assertThat(slices).isEqualTo(expected)
     }
+
+    @Test
+    fun `excludes detekt entries with no file or no closing tag from all file slices`() {
+        val odd =
+            DETEKT.replace(
+                "<ID>MagicNumber:Bar.kt:Bar${'$'}5</ID>",
+                "<ID>NoFileNamed</ID>"
+            ).replace("</CurrentIssues>", "<ID>MagicNumber:Foo.kt:Unclosed")
+        val baseline = directory.resolve("detekt.xml").also { it.writeText(odd) }
+
+        val slice = baselines.slice(baseline, "Foo.kt", ::detektBaseline).readText()
+
+        assertThat(slice).contains("<ID>MagicNumber:Foo.kt:Foo${'$'}7</ID>")
+        assertThat(slice).doesNotContain("NoFileNamed")
+        assertThat(slice).doesNotContain("Unclosed")
+    }
 }

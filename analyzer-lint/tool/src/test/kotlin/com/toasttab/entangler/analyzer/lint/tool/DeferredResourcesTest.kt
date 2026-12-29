@@ -30,7 +30,7 @@ import kotlin.io.path.writeText
 private const val NAMING =
     "class Probe {\n    val screen = \"@layout/screen\"\n    val absent = \"@layout/absent\"\n    val greeting = \"@string/greeting\"\n}\n"
 
-private fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, sourceSet: String): List<String> {
+internal fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, sourceSet: String): List<String> {
     val report = root.resolve("report.xml")
     val partial = root.resolve("partial").takeIf { sourceSet != "MAIN" }
     val test = if (partial == null) "" else " test=\"true\""

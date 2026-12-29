@@ -269,4 +269,34 @@ class SpotlessAnalyzerTest {
             )
             .inOrder()
     }
+
+    @Test
+    fun `unreadable steps fail the run with the tool's reason and leave Spotless unable to format`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+        val tools = ScriptedTools<SpotlessSettings>(kept = 0)
+        tools.reply = { ToolReply(ToolOutcome.UNABLE, "ktlint: no such class", emptyList(), emptyList(), null, false) }
+        val analyzer = SpotlessAnalyzer(SteeredHost(engine.host, SteeredBuild(engine.host.build), tools))
+        val target = engine.target("src/A.kt", "class A\n")
+
+        val verdict = assertInstanceOf(Plan.Run::class.java, analyzer.plan(target)).body()
+        val formatting = assertInstanceOf(Formatting.Unable::class.java, analyzer.format(target))
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note).isEqualTo("Spotless's kotlin format could not be read: ktlint: no such class")
+        assertThat(formatting.reason).isEqualTo("Spotless's kotlin format could not be read: ktlint: no such class")
+    }
+
+    @Test
+    fun `Spotless declines files no format covers and explains why it cannot format skipped files`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val engine = synced(there, format(""""steps": [{"name": "ktlint", "state": "absent"}]"""), NO_FILES)
+        val analyzer = SpotlessAnalyzer(engine.host)
+
+        val uncovered = analyzer.format(engine.target("docs/A.kt", "class A\n"))
+        val skipped = assertInstanceOf(Formatting.Unable::class.java, analyzer.format(engine.target("src/A.kt", "class A\n")))
+
+        assertThat(uncovered).isEqualTo(Formatting.NotCovered)
+        assertThat(skipped.reason).isEqualTo("the synced model does not hold the Spotless step absent: run bin/entangle sync")
+    }
 }

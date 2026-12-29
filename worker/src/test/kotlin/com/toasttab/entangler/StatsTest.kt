@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -90,4 +91,16 @@ class StatsTest {
 
     private fun stats() =
         Stats(Journal(directory, "stats"), { now }) { where, failure -> errors += "$where: $failure" }
+
+    @Test
+    fun `skips stats lines that do not contain a flushed series`() {
+        stats().use { stats ->
+            stats.record("hooks", 7)
+            stats.flush()
+            Files.writeString(Journal(directory, "stats").file, "not a series\n{\"at\": \"then\"}\n", StandardOpenOption.APPEND)
+
+            assertThat(stats.report(HOUR)).contains("| hooks | 1 | 7 |")
+        }
+        assertThat(errors).isEmpty()
+    }
 }

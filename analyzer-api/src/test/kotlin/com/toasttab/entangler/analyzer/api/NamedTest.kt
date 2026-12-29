@@ -121,4 +121,10 @@ class NamedTest {
         assertThat(topLevelNames(text))
             .containsExactly("Level", "Task", "Listener", "Registry", "Tasks", "LOW", "short", "firstOf", "guard", "load")
     }
+
+    @Test
+    fun `ignores a function with an unclosed type parameter list`() {
+        assertThat(topLevelNames("fun <T : Comparable<T> largest(items: List<T>): T = items.max()\n")).isEmpty()
+        assertThat(topLevelNames("fun <T : Comparable<T>> largest(items: List<T>): T = items.max()\n")).containsExactly("largest")
+    }
 }

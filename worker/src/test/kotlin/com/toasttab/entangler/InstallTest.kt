@@ -254,4 +254,29 @@ class InstallTest {
         assertThat(bare.install(CODEX)).contains("found no Codex settings directory")
         assertThat(bare.install(DEVIN)).contains("found no Devin settings directory")
     }
+
+    @Test
+    fun `install reports and preserves settings that are not a JSON object`() {
+        settings.writeText("[\"not\", \"settings\"]\n")
+
+        val said = install.install(CLAUDE)
+
+        assertThat(said).contains("left $settings alone: it is not a JSON object")
+        assertThat(settings.readText()).isEqualTo("[\"not\", \"settings\"]\n")
+        assertThat(second.readText()).contains("\"$URL\"")
+    }
+
+    @Test
+    fun `install and uninstall preserve handlers with an unexpected structure`() {
+        settings.writeText(EXISTING.replace("\"type\": \"command\"", "\"type\": [\"command\"]").replace("\"/other/tool\"", "7"))
+        val before = settings.readText()
+
+        install.install(CLAUDE)
+        val installed = settings.readText()
+        install.remove()
+
+        assertThat(before).contains("\"command\": 7")
+        assertThat(installed).contains("\"$URL\"")
+        assertThat(parseObject(settings.readText())).isEqualTo(parseObject(before))
+    }
 }

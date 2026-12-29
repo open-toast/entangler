@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.output
 import com.toasttab.entangler.workspace.readBranchChanges
@@ -250,5 +251,19 @@ class TreeStateTest {
     @Test
     fun `a directory outside a repository has no tree state`() {
         assertThat(readTreeState(Files.createTempDirectory("not-a-repository"))).isNull()
+    }
+
+    @Test
+    fun `finds the git directory directly or via a linked worktree file and returns none if both are absent`() {
+        val base = Files.createTempDirectory("git-directory").toRealPath()
+        val main = base.resolve("main").also { it.resolve(".git").createDirectories() }
+        val linked = base.resolve("linked").createDirectories().also { it.resolve(".git").writeText("gitdir: ../main/.git/worktrees/linked\n") }
+        val bare = base.resolve("bare").createDirectories()
+        val unnamed = base.resolve("unnamed").createDirectories().also { it.resolve(".git").writeText("no directory named\n") }
+
+        assertThat(gitDirectory(main)).isEqualTo(main.resolve(".git"))
+        assertThat(gitDirectory(linked)).isEqualTo(main.resolve(".git/worktrees/linked"))
+        assertThat(gitDirectory(bare)).isNull()
+        assertThat(gitDirectory(unnamed)).isNull()
     }
 }

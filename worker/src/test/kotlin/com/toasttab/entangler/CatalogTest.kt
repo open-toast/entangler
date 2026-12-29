@@ -16,12 +16,15 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.catalogReferences
 import com.toasttab.entangler.workspace.catalogVersions
 import org.junit.jupiter.api.Test
 import org.tomlj.Toml
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
 import kotlin.io.path.writeText
 
 private fun catalog(text: String): Path =
@@ -100,5 +103,30 @@ class CatalogTest {
     @Test
     fun `returns no versions when the catalog has no versions table`() {
         assertThat(catalogVersions(catalog("[libraries]\nplain = \"com.example:plain:1.0\"\n"))).isEmpty()
+    }
+
+    @Test
+    fun `only text and rich version tables can pin a version`() {
+        val versions = catalogVersions(catalog("[versions]\ndetekt = \"2.0.0\"\nrevision = 7\nopen = { reject = [\"1.0\"] }\n"))
+
+        assertThat(versions).containsExactly("detekt", "2.0.0")
+    }
+
+    @Test
+    fun `returns no pins without a catalog and rereads pins when notified of a catalog change`() {
+        val toolchain = Toolchain(Duration.ofHours(1))
+        val written = catalog("[versions]\ndetekt = \"2.0.0\"\n")
+        val absent = written.resolveSibling("absent.versions.toml")
+        val first = toolchain.versions(written)
+        written.writeText("[versions]\ndetekt = \"2.1.0\"\n")
+        Files.setLastModifiedTime(written, FileTime.from(Files.getLastModifiedTime(written).toInstant() + Duration.ofSeconds(2)))
+
+        val believed = toolchain.versions(written)
+        toolchain.changed(written)
+
+        assertThat(toolchain.versions(absent)).isEmpty()
+        assertThat(first).containsExactly("detekt", "2.0.0")
+        assertThat(believed).isEqualTo(first)
+        assertThat(toolchain.versions(written)).containsExactly("detekt", "2.1.0")
     }
 }
