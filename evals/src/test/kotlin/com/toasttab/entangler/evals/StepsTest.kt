@@ -54,6 +54,16 @@ class StepsTest {
     }
 
     @Test
+    fun `parses step notes from log lines and returns null for malformed lines`() {
+        assertThat(StepNote.parse("900 step 1 off start a 2")).isEqualTo(StepNote(900, 1, "off", "start", "a", 2))
+        assertThat(StepNote.parse(" 900  step 1 off start a")).isEqualTo(StepNote(900, 1, "off", "start", "a", null))
+        assertThat(StepNote.parse("900 step 1 off start")).isNull()
+        assertThat(StepNote.parse("soon step 1 off start a 2")).isNull()
+        assertThat(StepNote.parse("900 step one off start a 2")).isNull()
+        assertThat(StepNote.parse("")).isNull()
+    }
+
+    @Test
     fun `runs each step on all streams before grading and logs the step`() {
         val directory = temporary()
         val project = project(directory, "")

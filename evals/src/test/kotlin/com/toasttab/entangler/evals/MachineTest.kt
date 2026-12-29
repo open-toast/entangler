@@ -23,12 +23,15 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 private val LONG = Duration.ofMinutes(10)
+private val BRIEF = Duration.ofMillis(5)
 
 private fun shell(script: String): List<String> =
     listOf("/bin/sh", "-c", script)
@@ -129,6 +132,30 @@ class MachineTest {
         assertThat(ended.events.map { it.event.text("type") }).containsExactly("a")
         assertThat(ended.exit).isEqualTo(KILLED)
         assertThat(ended.errors).isEqualTo("late\n")
+    }
+
+    @Test
+    fun `restarts the program with its arguments and appends its output to the log`() {
+        val log = temporary().resolve("again.log")
+        log.writeText("before\n")
+
+        val exit = Host.again(listOf("project", "--help"), log)()
+
+        assertThat(exit).isEqualTo(0)
+        assertThat(log.readText()).startsWith("before\nUsage: evals project")
+    }
+
+    @Test
+    fun `reports time, load and process id and waits for the requested duration`() {
+        val before = Instant.now()
+        val began = System.nanoTime()
+
+        Host.pause(BRIEF)
+
+        assertThat(System.nanoTime() - began).isAtLeast(BRIEF.toNanos())
+        assertThat(Host.now()).isAtLeast(before)
+        assertThat(Host.load()).isAtLeast(0.0)
+        assertThat(Host.own).isEqualTo(ProcessHandle.current().pid().toString())
     }
 
     @Test

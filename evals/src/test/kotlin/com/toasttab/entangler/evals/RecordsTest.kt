@@ -17,6 +17,8 @@ package com.toasttab.entangler.evals
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 private const val SESSION =
     """{"run":"t-claude-m-on-9","stream":"one","task":"t","level":"easy","kind":"move","harness":"claude","model":"m",""" +
@@ -54,6 +56,18 @@ private val ROW =
     )
 
 class RecordsTest {
+    @TempDir
+    lateinit var given: Path
+
+    @Test
+    fun `reads matching rows in order and returns no rows for a missing file`() {
+        val lines = listOf("""{"run": "a"}""", "not JSON", """{"run": "b", "turns": "many"}""", """{"run": "c"}""")
+        val file = given.file("results.jsonl", lines.joinToString("\n"))
+
+        assertThat(rows<ResultRow>(file).map { it.run }).containsExactly("a", "c").inOrder()
+        assertThat(rows<ResultRow>(given.resolve("absent.jsonl"))).isEmpty()
+    }
+
     @Test
     fun `writes the session grade before entangler's activity`() {
         val row =
