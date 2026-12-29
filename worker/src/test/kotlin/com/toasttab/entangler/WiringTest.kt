@@ -180,6 +180,16 @@ class WiringTest {
     }
 
     @Test
+    fun `an empty model round trips with its original format and no projects`() {
+        val read = StoredModel.read(StoredModel(format = 3).text())!!
+
+        assertThat(read.format).isEqualTo(3)
+        assertThat(read.projects).isEmpty()
+        assertThat(read.follows).isEmpty()
+        assertThat(read.shared).isEmpty()
+    }
+
+    @Test
     fun `stores repeated project strings once and shares one instance after reading the model`() {
         val jar = "/gradle/cache/a-library-with-a-long-name-1.0.0.jar"
         val odd = listOf(jar, "~odd", "~~odder", "~7")
