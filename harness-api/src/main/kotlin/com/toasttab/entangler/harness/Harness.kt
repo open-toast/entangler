@@ -122,6 +122,13 @@ class Setup(
     val changed: String,
     val layout: Layout = Layout.BY_EVENT,
 ) {
+    /**
+     * The environment variables the harness passes to its hooks. A harness may also run command hooks from another
+     * harness's settings. When any of these variables is set, other harnesses' command hooks stay silent so only this
+     * harness reports the session.
+     */
+    val given: Set<String> = hooks.mapNotNullTo(sortedSetOf()) { (it.handler as? Command)?.directory }
+
     val tellsEveryCall = hooks.any { it.moment == Moment.AFTER_TOOL && it.matcher == null }
 }
 
@@ -160,13 +167,10 @@ sealed interface Handler {
  *
  * @property directory the name of the environment variable that supplies the session's directory when events may omit it,
  *     or null to use the hook's working directory
- * @property unless the name of an environment variable another harness sets when it runs these hooks as its own. If set,
- *     the hook stays silent because the other harness already reports the session to the worker.
  */
 class Command(
     override val timeout: Int,
-    val directory: String? = null,
-    val unless: String? = null,
+    val directory: String? = null
 ) : Handler
 
 /** A hook handler that posts the event to the worker over HTTP on the loopback interface. */

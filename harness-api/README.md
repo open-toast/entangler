@@ -18,4 +18,6 @@ To add a harness:
 2. Register the class in `META-INF/services/com.toasttab.entangler.harness.Harness`.
 3. Add the module to the worker's `runtimeOnly` dependencies, or put its jar in the installation's [`extensions/`](../extensions/README.md).
 
+A harness may run the command hooks in another harness's settings beside its own. No harness names another: `Setup.given` is the environment variables a harness gives the hooks it runs, taken from its `Command` handlers, and the installer adds `not:<variable>` to every other harness's command hooks for each. The launcher says nothing where such a variable is set, so the session is told to the worker once, by the harness that runs it. A session one harness starts from a shell command of another is not given those variables and is a session of its own.
+
 `Main` discovers harnesses with `ServiceLoader`. MCP selects the first harness whose setup includes an MCP tool handler. `Setup.tellsEveryCall` is true when an after-tool hook has no matcher.

@@ -275,14 +275,16 @@ class InstallTest {
         val ours = written.obj("entangler")!!
         assertThat(written.keys).containsExactly("linter", "entangler")
         assertThat(ours.keys).containsExactly("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
-        assertThat(ours.list("SessionStart").toString()).isEqualTo("""[{"type":"command","command":"$LAUNCHED agy","timeout":15}]""")
+        assertThat(
+            ours.list("SessionStart").toString()
+        ).isEqualTo("""[{"type":"command","command":"$LAUNCHED agy not:DEVIN_PROJECT_DIR","timeout":15}]""")
         assertThat(ours.list("PreToolUse").toString())
             .isEqualTo(
-                """[{"matcher":"write_file|edit_file|run_command","hooks":[{"type":"command","command":"$LAUNCHED agy","timeout":30}]}]"""
+                """[{"matcher":"write_file|edit_file|run_command","hooks":[{"type":"command","command":"$LAUNCHED agy not:DEVIN_PROJECT_DIR","timeout":30}]}]"""
             )
         assertThat(
             ours.list("PostToolUse").toString()
-        ).isEqualTo("""[{"matcher":"*","hooks":[{"type":"command","command":"$LAUNCHED agy","timeout":5}]}]""")
+        ).isEqualTo("""[{"matcher":"*","hooks":[{"type":"command","command":"$LAUNCHED agy not:DEVIN_PROJECT_DIR","timeout":5}]}]""")
         val once = agyHooks.readText()
         install.refresh()
         assertThat(agyHooks.readText()).isEqualTo(once)
@@ -304,10 +306,15 @@ class InstallTest {
     }
 
     @Test
-    fun `Claude command hooks stay silent when Devin runs them`() {
+    fun `command hook stays silent when another harness sets its hook variable`() {
         install.install(CLAUDE)
+        install.install(DEVIN)
+        val alone = Install(homeAt(tool), user, listOf(CLAUDE))
 
-        assertThat(occurrences(settings, "$LAUNCHED claude not:DEVIN_TRACEPARENT\"")).isEqualTo(2)
+        assertThat(occurrences(settings, "$LAUNCHED claude not:DEVIN_PROJECT_DIR\"")).isEqualTo(2)
+        assertThat(occurrences(devinConfig, "$LAUNCHED devin DEVIN_PROJECT_DIR\"")).isEqualTo(5)
+        alone.install(CLAUDE)
+        assertThat(occurrences(settings, "$LAUNCHED claude\"")).isEqualTo(2)
     }
 
     @Test

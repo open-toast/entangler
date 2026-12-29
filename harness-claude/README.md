@@ -11,6 +11,4 @@
 
 Reads `Read` paths and `Write`, `Edit` and `MultiEdit` destinations. Proposed writes and replacements can be analyzed before the edit. Subagent events carry `agent_id`.
 
-Devin runs the command hooks in Claude Code's settings beside its own. The two launcher hooks are installed with `not:DEVIN_TRACEPARENT`, a variable Devin sets for a hook it runs, so they say nothing in a Devin session, which Devin's own hooks tell the worker of.
-
 A held stop uses `hookSpecificOutput.additionalContext` without a blocking decision. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
