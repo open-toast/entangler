@@ -66,6 +66,9 @@ import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+private const val GATE =
+    "check . at the checkout's root checks every source file the branch changes, and check <directory> those under it. It exits " +
+        "non-zero when something is wrong, and format takes the same arguments."
 private const val SOURCE = "app/src/A.kt"
 private const val BEFORE = "class A {\n    val old = name!!\n}\n"
 private const val AFTER = "class A {\n    val old = name!!\n    val new = other!!\n}\n"
@@ -351,7 +354,7 @@ class GuidanceTest {
     }
 
     private fun naming(file: String): String =
-        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints."
+        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints. $GATE"
 
     private fun said(reply: String): String =
         parseObject(reply)!!.obj("hookSpecificOutput")!!.str("additionalContext")!!
@@ -370,7 +373,7 @@ class GuidanceTest {
 
         assertThat(edited).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
         assertThat(edited).contains("it cannot be said whether $SOURCE compiles for every variant the build has. That took ")
-        assertThat(edited).endsWith("This waits for it and then prints it: ${home.launcher} check $SOURCE\n")
+        assertThat(edited).endsWith("This waits for it and then prints it: ${home.launcher} check $SOURCE\n$GATE\n")
         assertThat(edited).doesNotContain("Ignored")
         assertThat(later).isEqualTo(NOTHING)
         assertThat(synced).contains("$SOURCE\\n  3:1 detekt-tr Ignored")
@@ -402,7 +405,7 @@ class GuidanceTest {
 
         assertThat(held).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
         assertThat(held).endsWith(
-            "Before you finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+            "Before you finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n$GATE\n"
         )
         assertThat(guidance.left("s")).isEmpty()
         assertThat(again).isEqualTo(NOTHING)
@@ -679,7 +682,7 @@ class GuidanceTest {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints. $GATE")
     }
 
     @Test
@@ -696,7 +699,7 @@ class GuidanceTest {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints. $GATE")
     }
 
     @Test
@@ -1624,7 +1627,7 @@ class GuidanceTest {
 
         assertThat(started).contains(
             "by name. Compiler errors in the Kotlin files you change are reported the same way, so compile through Gradle only to " +
-                "check other files that use what you changed. To verify files yourself"
+                "check other files that use what you changed. To verify your work"
         )
     }
 
