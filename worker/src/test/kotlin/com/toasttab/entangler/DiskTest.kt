@@ -37,6 +37,14 @@ class DiskTest {
     }
 
     @Test
+    fun `an overlong filename gets the same stamp as a missing file`() {
+        val unreadable = directory.resolve("n".repeat(2000))
+
+        assertThat(disk.stamp(unreadable)).isEqualTo(disk.stamp(listOf(null)))
+        assertThat(disk.exists(unreadable)).isFalse()
+    }
+
+    @Test
     fun `reads source verbatim and returns no source for directories or missing files`() {
         val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
 

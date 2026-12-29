@@ -32,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -83,6 +84,24 @@ class WiringsTest {
 
         assertThat(first).isEqualTo(synced.main.toString())
         assertThat(within).isFalse()
+        assertThat(marker.readText()).isEqualTo(synced.main.toString())
+    }
+
+    @Test
+    fun `retries a failed checkout registration the next time it reads the cached models`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+        val marker = synced.models().single().parent.parent.resolve(CHECKOUT)
+        val wirings = synced.wirings(GradleProcess, { Instant.parse("2026-12-27T12:00:00Z") }) {}
+        Files.deleteIfExists(marker)
+        marker.createDirectories()
+
+        wirings.sync(synced.worktree)
+        val unwritten = marker.isDirectory()
+        Files.delete(marker)
+        wirings.sync(synced.worktree)
+
+        assertThat(unwritten).isTrue()
         assertThat(marker.readText()).isEqualTo(synced.main.toString())
     }
 
