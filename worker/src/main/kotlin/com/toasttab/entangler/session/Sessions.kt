@@ -268,7 +268,7 @@ internal class Session(
 
     var awaiting = false
 
-    var awaited: Set<Instant> = emptySet()
+    var awaited: Set<Any> = emptySet()
 
     fun rest() {
         resting = true

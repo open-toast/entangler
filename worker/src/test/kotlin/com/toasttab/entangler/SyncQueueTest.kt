@@ -112,6 +112,27 @@ class SyncQueueTest {
     }
 
     @Test
+    fun `a sync keeps the same identity from the queue through execution`() {
+        val queued = Queued()
+        val other = linkedTo(queued.synced.main)
+        queued.synced.report(other.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        queued.wirings.need(other, SOURCE)
+        queued.gradle.awaitRun()
+        queued.need()
+
+        val waiting = queued.wirings.syncing(queued.synced.worktree, SOURCE)!!.pending
+        queued.now = START.plusSeconds(60)
+        queued.gradle.finish()
+        queued.gradle.awaitRun()
+        val running = queued.wirings.syncing(queued.synced.worktree, SOURCE)!!.pending
+        queued.finishAll()
+
+        assertThat(running).isSameInstanceAs(waiting)
+        assertThat(queued.wirings.syncing(queued.synced.worktree, SOURCE)).isNull()
+    }
+
+    @Test
     fun `ignores duplicate requests while a sync is queued`() {
         val queued = Queued()
         val other = linkedTo(queued.synced.main)

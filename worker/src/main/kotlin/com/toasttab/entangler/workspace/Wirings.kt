@@ -108,7 +108,7 @@ internal class Wirings(
     class Syncing(
         val elapsed: Duration,
         val usual: Duration?,
-        val started: Instant,
+        val pending: Any,
     )
 
     private class Found(
@@ -252,7 +252,7 @@ internal class Wirings(
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
-            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, clock()), took[key], it.at) }
+            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, clock()), took[key], finishing[key] ?: it.at) }
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {

@@ -351,8 +351,8 @@ internal class Guidance(
         mine().forEach { refreshLater(session, it) }
         val deadline = monotonic() + settings.stopWait
         finish(session, deadline, analyses = false, mine)
-        val syncing = mine().mapNotNull { state -> syncing(state)?.let { state to it.started } }
-        val waited = syncing.filter { (_, started) -> started in session.awaited }.map { it.first }
+        val syncing = mine().mapNotNull { state -> syncing(state)?.let { state to it.pending } }
+        val waited = syncing.filter { (_, pending) -> pending in session.awaited }.map { it.first }
         session.awaited = syncing.map { it.second }.toSet()
         session.away {
             syncing
