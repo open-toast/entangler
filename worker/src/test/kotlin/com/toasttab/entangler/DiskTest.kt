@@ -37,6 +37,15 @@ class DiskTest {
     }
 
     @Test
+    fun `reads source verbatim and returns no source for directories or missing files`() {
+        val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
+
+        assertThat(disk.source(source)).isEqualTo("class A\n")
+        assertThat(disk.source(directory)).isNull()
+        assertThat(disk.source(directory.resolve("B.kt"))).isNull()
+    }
+
+    @Test
     fun `rereads a rewritten file and updates its stamp`() {
         val file = directory.resolve("rules.yml").also { it.writeText("one") }
         val before = disk.stamp(file)
