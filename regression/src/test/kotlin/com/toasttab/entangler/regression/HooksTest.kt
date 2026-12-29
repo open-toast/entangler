@@ -16,17 +16,14 @@
 package com.toasttab.entangler.regression
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 
 private const val LAUNCHER = "/opt/entangler (1)/bin/entangle"
 
 private fun reply(json: String): Reply =
-    replyOf(Json.parseToJsonElement(json).jsonObject)
+    replyOf(json)
 
 private const val DENIED = """{"hookSpecificOutput": {"permissionDecision": "deny"}}"""
 private const val CHANGED = """{"hookSpecificOutput": {"updatedInput": {"command": "true"}, "additionalContext": "Changed."}}"""
@@ -61,11 +58,10 @@ class HooksTest {
 
         asked.session.hook("PreToolUse", "cd /work && ./gradlew \"detekt\"\n")
 
-        val event = Json.parseToJsonElement(asked.requests.single().substringAfter("\n")).jsonObject
-        assertThat(event.text("hook_event_name")).isEqualTo("PreToolUse")
-        assertThat(event.text("tool_name")).isEqualTo("Bash")
-        assertThat(event.child("tool_input")).hasSize(1)
-        assertThat(event.child("tool_input").text("command")).isEqualTo("cd /work && ./gradlew \"detekt\"\n")
+        val event = sentEvent(asked.requests.single())
+        assertThat(event.name).isEqualTo("PreToolUse")
+        assertThat(event.tool).isEqualTo("Bash")
+        assertThat(event.input).containsExactly("command", "cd /work && ./gradlew \"detekt\"\n")
     }
 
     @Test

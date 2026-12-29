@@ -53,6 +53,7 @@ import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -260,7 +261,10 @@ class GuidanceTest {
     private val events = Journal(home.logs, "events")
 
     private var ahead = Duration.ZERO
-    private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, Never, scheduler::released)
+
+    private var time: Instant? = null
+    private val clock = InstantSource { time ?: Instant.now() }
+    private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, clock, Never, scheduler::released)
     private val guidance =
         Guidance(
             Worktrees(Unwatched),
@@ -273,6 +277,7 @@ class GuidanceTest {
             stats,
             home.launcher,
             Duration.ofHours(1),
+            clock,
         )
 
     init {
@@ -387,6 +392,7 @@ class GuidanceTest {
                 stats,
                 home.launcher,
                 Duration.ofHours(1),
+                clock,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -679,6 +685,28 @@ class GuidanceTest {
         hook("PostToolUse", SHELL)
 
         assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a session claims a file that already differed at checkout only after a later edit`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        time = Files.getLastModifiedTime(synced.main.resolve(OTHER)).toInstant() - Duration.ofMinutes(1)
+        hook("SessionStart")
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(held()).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `logs the time each event arrived`() {
+        val arrived = Instant.parse("2026-01-01T00:00:00Z")
+        time = arrived
+
+        hook("SessionStart")
+
+        assertThat(events.file.readLines().single()).contains("\"at\":${arrived.toEpochMilli()},")
     }
 
     @Test

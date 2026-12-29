@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.transport.Fronts
@@ -473,9 +474,7 @@ class LauncherTest {
         Files.createFile(home.resolve(built).createDirectories().resolve("worker.jar"))
         val answering =
             thread {
-                while (!Files.exists(words)) {
-                    Thread.sleep(10)
-                }
+                await { Files.exists(words) }
                 listen()
                 Files.createFile(listening)
             }

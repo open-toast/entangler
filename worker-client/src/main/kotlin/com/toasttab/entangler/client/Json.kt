@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("NoRawJson")
+
 package com.toasttab.entangler.client
 
 import kotlinx.serialization.json.Json

@@ -50,6 +50,7 @@ internal fun runName(task: String, harness: String, model: String, arm: String, 
 internal fun source(harness: String, named: String?, home: String): String =
     expand(named ?: if (harness == "claude") "~/.claude" else "~/.codex", home)
 
+@Suppress("NoRawJson")
 internal fun claudeSettings(theirs: JsonObject, arm: String): JsonObject? {
     val hooks =
         theirs
@@ -84,6 +85,7 @@ internal fun codexConfig(config: String, source: String, directory: String, arm:
     return moved.joinToString("\n") + "\n" + kept.filterNot { it in preamble }.joinToString("\n") + "\n"
 }
 
+@Suppress("NoRawJson")
 internal fun harnessHome(directory: Path, harness: String, source: String, arm: String): Pair<String, String> {
     directory.createDirectories()
     if (harness == "claude") {

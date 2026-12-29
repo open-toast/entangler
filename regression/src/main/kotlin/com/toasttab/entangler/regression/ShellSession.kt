@@ -24,7 +24,6 @@ import com.toasttab.entangler.log.TasksAsked
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
-import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.listDirectoryEntries
@@ -32,7 +31,9 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal class ShellSession : CliktCommand(name = "shell-session") {
+internal class ShellSession(
+    private val clock: Clock
+) : CliktCommand(name = "shell-session") {
     override fun help(context: Context): String =
         """
         A session that changes files only through the shell, in a checkout other than the one it was started in.
@@ -65,7 +66,7 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
         val status =
             withTodo(telling = true, scratch = listOf(Scratch.RELATIVE, Scratch.LAYOUT_RELATIVE)) { prepared ->
                 val worker = prepared.worker
-                val id = "regression-${Instant.now().toEpochMilli()}"
+                val id = "regression-${clock.millis()}"
                 val replay =
                     Replay(
                         checks = prepared.checks,
@@ -74,7 +75,7 @@ internal class ShellSession : CliktCommand(name = "shell-session") {
                         worktree = prepared.worktree,
                         launch = { worker.launcher(*it.toTypedArray()) },
                         events = { worker.eventsOf(id) },
-                        clock = Clock.systemUTC(),
+                        clock = clock,
                         pause = { Thread.sleep(it) },
                     )
                 replay.start()

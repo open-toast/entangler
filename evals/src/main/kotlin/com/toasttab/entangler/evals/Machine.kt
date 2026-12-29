@@ -44,6 +44,7 @@ internal data class Outcome(
 @Serializable
 internal data class Timed(
     @EncodeDefault val at: Double = 0.0,
+    @Suppress("NoRawJson")
     @EncodeDefault val event: JsonObject = JsonObject(emptyMap()),
 )
 
@@ -85,6 +86,7 @@ internal object Host : Machine {
     override val home: String = System.getenv("HOME") ?: System.getProperty("user.home")
     override val own: String = ProcessHandle.current().pid().toString()
 
+    @Suppress("ForbiddenMethodCall/clock")
     override fun now(): Instant =
         Instant.now()
 
@@ -98,7 +100,7 @@ internal object Host : Machine {
         run(command, directory, null)
 
     override fun timed(command: List<String>, directory: Path, environment: Map<String, String>, limit: Duration): Outcome {
-        val started = Instant.now()
+        val started = now()
         return try {
             val ran = run(command, directory, limit, environment = environment, merged = true)
             Outcome(ran.status, ran.output, since(started))
@@ -120,7 +122,7 @@ internal object Host : Machine {
         }
 
     internal fun session(words: List<String>, directory: Path, environment: Map<String, String>, overdue: (() -> Unit) -> Future<*>): Ended {
-        val started = Instant.now()
+        val started = now()
         val process = builder(words, directory, environment).redirectInput(NOTHING).start()
         val errors = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().decodeToString() }
         val events = mutableListOf<Timed>()
@@ -183,7 +185,7 @@ internal object Host : Machine {
     }
 
     private fun since(started: Instant): Double =
-        Duration.between(started, Instant.now()).toNanos() / NANOS
+        Duration.between(started, now()).toNanos() / NANOS
 }
 
 internal const val MAIN = "com.toasttab.entangler.evals.MainKt"

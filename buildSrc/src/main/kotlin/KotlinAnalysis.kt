@@ -25,7 +25,7 @@ import org.gradle.kotlin.dsl.withType
  * Adds detekt to `check` using the version from the catalog. Analyzes each source set with its compile classpath. Uses only
  * the rules from `config/detekt.yml` and the `build-rules` project.
  *
- * Skips findings listed in `detekt-baseline-<source set>.xml` beside the build script.
+ * No baseline is read. Fix each finding or mark the declaration with `@Suppress`.
  *
  * The `detekt` task runs all source set analysis tasks without analyzing any files itself.
  */
@@ -36,6 +36,7 @@ fun Project.analyzeKotlin() {
         toolVersion.set(catalog.version("detekt"))
         config.setFrom(layout.settingsDirectory.file("config/detekt.yml"))
         parallel.set(true)
+        baseline.unsetConvention()
     }
 
     dependencies {

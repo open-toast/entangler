@@ -30,11 +30,11 @@ import com.toasttab.entangler.client.orFail
 import com.toasttab.entangler.client.tableLines
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.log.LoggedEvent
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.serializer
 import java.nio.file.Path
 import java.time.Duration
@@ -149,14 +149,14 @@ internal class Codex(
     override val everyCall = false
 
     init {
-        call("initialize", Json.encodeToJsonElement(Initialize.serializer(), Initialize("2025-03-26", emptyMap(), ClientInfo("bench", "0"))))
+        call("initialize", Initialize.serializer(), Initialize("2025-03-26", emptyMap(), ClientInfo("bench", "0")))
     }
 
-    private fun call(method: String, params: JsonElement) {
+    private fun <T> call(method: String, shape: KSerializer<T>, params: T) {
         calls++
-        val request = Json.encodeToString(Request.serializer(), Request("2.0", calls, method, params))
-        val reply = Json.parseToJsonElement(server.exchange(request))
-        check(reply is JsonObject) { "the MCP server answered $reply" }
+        val request = Json.encodeToString(Request.serializer(shape), Request("2.0", calls, method, params))
+        val reply = server.exchange(request)
+        check(runCatching { REPLIES.decodeFromString(Reply.serializer(), reply) }.isSuccess) { "the MCP server answered $reply" }
     }
 
     override fun opening(event: HookPayload): Double {
@@ -169,8 +169,8 @@ internal class Codex(
 
     override fun tool(event: HookPayload): Double {
         val arguments = event.copy(hookEventName = null, event = event.hookEventName)
-        val params = Json.encodeToJsonElement(ToolCall.serializer(), ToolCall("static_analysis", Json.parseToJsonElement(arguments.print())))
-        return client.time.timed { call("tools/call", params) }.first
+        val params = ToolCall("static_analysis", arguments)
+        return client.time.timed { call("tools/call", ToolCall.serializer(), params) }.first
     }
 
     override fun edit(path: String, content: String?): ToolUse =
@@ -267,6 +267,7 @@ private val NOWHERE = Path.of("/nowhere/A.kt")
 
 internal class ToolUse(
     val name: String,
+    @Suppress("NoRawJson")
     val input: JsonElement
 )
 
@@ -295,12 +296,15 @@ private class PatchInput(
 )
 
 @Serializable
-private class Request(
+private class Request<T>(
     val jsonrpc: String,
     val id: Int,
     val method: String,
-    val params: JsonElement
+    val params: T
 )
+
+@Serializable
+private class Reply
 
 @Serializable
 private class Initialize(
@@ -318,5 +322,10 @@ private class ClientInfo(
 @Serializable
 private class ToolCall(
     val name: String,
-    val arguments: JsonElement
+    val arguments: HookPayload
 )
+
+private val REPLIES =
+    Json {
+        ignoreUnknownKeys = true
+    }

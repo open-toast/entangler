@@ -24,6 +24,7 @@ internal interface Time {
 }
 
 internal object SystemTime : Time {
+    @Suppress("ForbiddenMethodCall/clock")
     override fun nanos(): Long =
         System.nanoTime()
 

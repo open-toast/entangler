@@ -17,13 +17,12 @@ package com.toasttab.entangler.regression
 
 import com.toasttab.entangler.client.deleteTree
 import com.toasttab.entangler.client.refusal
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
@@ -31,57 +30,79 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.time.Duration
+import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-internal fun script(): JsonObject {
+internal fun script(): Script {
     val held = "\$..[?search(@.text, 'static-analysis findings from this session') && search(@.text, '${Scratch.NAME}')]"
-    return buildJsonObject {
-        putJsonArray("fixtures") {
-            add(turn("", "written", null, shell(written(Scratch.PROBLEMS), "Write the class")))
-            add(turn("written", "stopped", null, said("The file is written.")))
-            add(turn("stopped", "fixed", held, shell(written(Scratch.CLEAN), "Write the class the analyzers pass")))
-            add(turn("fixed", "fixed", null, said("The file passes static analysis.")))
-        }
-    }
+    return Script(
+        listOf(
+            turn("", "written", null, shell(written(Scratch.PROBLEMS), "Write the class")),
+            turn("written", "stopped", null, Response(content = "The file is written.")),
+            turn("stopped", "fixed", held, shell(written(Scratch.CLEAN), "Write the class the analyzers pass")),
+            turn("fixed", "fixed", null, Response(content = "The file passes static analysis.")),
+        )
+    )
 }
 
 internal fun written(content: String): String =
     "cat > ${Scratch.RELATIVE} <<'$HEREDOC'\n$content$HEREDOC"
 
-private fun turn(from: String, to: String, carrying: String?, response: JsonObject): JsonObject =
-    buildJsonObject {
-        put("provider", "anthropic")
-        putJsonObject("match") {
-            put("tool_schema", SHELL)
-            carrying?.let { put("body_jsonpath", it) }
-        }
-        putJsonObject("scenario") {
-            put("name", SCENARIO)
-            put("required_state", from)
-            put("set_state", to)
-        }
-        put("response", response)
-    }
+private fun turn(from: String, to: String, carrying: String?, response: Response): Turn =
+    Turn("anthropic", Match(SHELL, carrying), Scenario(SCENARIO, from, to), response)
 
-private fun shell(command: String, description: String): JsonObject =
-    buildJsonObject {
-        putJsonArray("tool_calls") {
-            add(
-                buildJsonObject {
-                    put("name", SHELL)
-                    putJsonObject("arguments") {
-                        put("command", command)
-                        put("description", description)
-                    }
-                }
-            )
-        }
-    }
+private fun shell(command: String, description: String): Response =
+    Response(toolCalls = listOf(Called(SHELL, Arguments(command, description))))
 
-private fun said(text: String): JsonObject =
-    buildJsonObject { put("content", text) }
+@Serializable
+internal class Script(
+    val fixtures: List<Turn>
+) {
+    fun text(): String =
+        Json.encodeToString(serializer(), this)
+}
 
+@Serializable
+internal class Turn(
+    val provider: String,
+    val match: Match,
+    val scenario: Scenario,
+    val response: Response,
+)
+
+@Serializable
+internal class Match(
+    @SerialName("tool_schema") val toolSchema: String,
+    @SerialName("body_jsonpath") val bodyJsonpath: String? = null
+)
+
+@Serializable
+internal class Scenario(
+    val name: String,
+    @SerialName("required_state") val requiredState: String,
+    @SerialName("set_state") val setState: String,
+)
+
+@Serializable
+internal class Response(
+    val content: String? = null,
+    @SerialName("tool_calls") val toolCalls: List<Called>? = null
+)
+
+@Serializable
+internal class Called(
+    val name: String,
+    val arguments: Arguments
+)
+
+@Serializable
+internal class Arguments(
+    val command: String,
+    val description: String
+)
+
+@Suppress("NoRawJson")
 internal fun scriptedSettings(theirs: JsonObject, launcher: Path, port: Int): JsonObject? {
     val hooks =
         (theirs["hooks"] as? JsonObject)
@@ -92,6 +113,7 @@ internal fun scriptedSettings(theirs: JsonObject, launcher: Path, port: Int): Js
     return if (hooks.isEmpty()) null else JsonObject(mapOf("hooks" to JsonObject(hooks)))
 }
 
+@Suppress("NoRawJson")
 private fun ours(group: JsonObject?, launcher: Path, port: Int): JsonObject? {
     val handlers =
         (group?.get("hooks") as? JsonArray).orEmpty().mapNotNull { handler ->
@@ -123,7 +145,8 @@ internal fun scriptedEnvironment(theirs: Map<String, String>, home: Path, origin
 internal class ScriptedModel(
     executable: Path,
     directory: Path,
-    script: JsonObject
+    script: Script,
+    private val clock: InstantSource
 ) : AutoCloseable {
     private val port = ServerSocket(0).use { it.localPort }
     private val process: Process
@@ -133,7 +156,7 @@ internal class ScriptedModel(
     init {
         directory.createDirectories()
         val fixtures = directory.resolve("fixtures.yaml")
-        fixtures.writeText(script.toString())
+        fixtures.writeText(script.text())
         val command = listOf(executable.toString(), "--fixtures", fixtures.toString(), "--port", port.toString(), "--verbose", "--diagnostics")
         process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(directory.resolve(LOG).toFile()).start()
         if (!healthy()) {
@@ -145,8 +168,8 @@ internal class ScriptedModel(
     private fun healthy(): Boolean {
         val client = HttpClient.newHttpClient()
         val request = HttpRequest.newBuilder(URI.create("$origin/health")).timeout(POLL).build()
-        val deadline = System.nanoTime() + STARTS.toNanos()
-        while (System.nanoTime() < deadline && process.isAlive) {
+        val deadline = clock.instant() + STARTS
+        while (clock.instant() < deadline && process.isAlive) {
             val answered = runCatching { client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == OK }.getOrDefault(false)
             if (answered) {
                 return true
@@ -162,6 +185,7 @@ internal class ScriptedModel(
     }
 }
 
+@Suppress("NoRawJson")
 internal fun scriptedHome(directory: Path, settings: JsonObject) {
     deleteTree(directory)
     directory.createDirectories()

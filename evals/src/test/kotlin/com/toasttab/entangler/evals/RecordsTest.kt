@@ -16,7 +16,6 @@
 package com.toasttab.entangler.evals
 
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Test
 
 private const val SESSION =
@@ -40,7 +39,7 @@ private val ROW =
         stream = "one",
         task = "t",
         level = "easy",
-        kind = JsonPrimitive("move"),
+        kind = json("""{"kind": "move"}""").getValue("kind"),
         harness = "claude",
         model = "m",
         arm = "on",

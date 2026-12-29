@@ -16,16 +16,11 @@
 package com.toasttab.entangler.regression
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.client.child
-import com.toasttab.entangler.client.text
 import com.toasttab.entangler.log.LoggedAnalysis
 import com.toasttab.entangler.log.LoggedEvent
 import com.toasttab.entangler.log.TasksAsked
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -84,7 +79,7 @@ private val HELD =
     )
 
 private fun told(context: String): String =
-    if (context.isEmpty()) "" else buildJsonObject { putJsonObject("hookSpecificOutput") { put("additionalContext", context) } }.toString()
+    if (context.isEmpty()) "" else """{"hookSpecificOutput": {"additionalContext": ${Json.encodeToString(String.serializer(), context)}}}"""
 
 private fun verdict(found: String): LoggedEvent =
     LoggedEvent(tasks = TasksAsked(verdict = found))
@@ -149,9 +144,9 @@ private class Session(
         if (path.exists()) path.readText() else ""
 
     private fun ask(request: String): String {
-        val event = Json.parseToJsonElement(request.substringAfter("\n")).jsonObject
-        val name = event.text("hook_event_name").orEmpty()
-        val command = event.child("tool_input").text("command")
+        val event = sentEvent(request)
+        val name = event.name
+        val command = event.input["command"]
         hooks += name to command
         return replying(name, command) ?: told(context(name, command))
     }

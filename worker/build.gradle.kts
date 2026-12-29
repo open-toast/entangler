@@ -68,6 +68,7 @@ dependencies {
     testImplementation(project(":harness-claude"))
     testImplementation(project(":harness-codex"))
     testImplementation(project(":harness-devin"))
+    testImplementation(testFixtures(project(":harness-api")))
     testImplementation(gradleTestKit())
 
     "benchmarksImplementation"(project(":analyzer-detekt"))

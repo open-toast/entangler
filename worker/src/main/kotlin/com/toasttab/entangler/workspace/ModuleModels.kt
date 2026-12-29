@@ -38,6 +38,7 @@ import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.InstantSource
 import java.util.concurrent.Executor
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -47,6 +48,7 @@ import kotlin.io.path.name
 internal class ModuleModels(
     fresh: Duration,
     refresher: Executor,
+    private val clock: InstantSource,
     private val preferred: (Worktree) -> List<String>,
     private val wiring: (Worktree) -> Wiring
 ) {
@@ -733,7 +735,7 @@ internal class ModuleModels(
             holding
                 .filter { it.isDirectory() }
                 .flatMap { directory -> runCatching { directory.listDirectoryEntries("*.kotlin_module") }.getOrDefault(emptyList()) }
-        if (files.isNotEmpty() && written.all { it < System.currentTimeMillis() - SETTLED.toMillis() }) {
+        if (files.isNotEmpty() && written.all { it < clock.millis() - SETTLED.toMillis() }) {
             markers.put(key, Marked(files, written))
         }
         return files

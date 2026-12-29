@@ -16,6 +16,7 @@
 package com.toasttab.entangler.client
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.harness.await
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -27,8 +28,6 @@ import kotlin.io.path.writeText
 
 private fun sh(script: String): List<String> =
     listOf("/bin/sh", "-c", script)
-
-private val POLL = Duration.ofMillis(10)
 
 class ProcessesTest {
     @TempDir
@@ -150,9 +149,7 @@ class ProcessesTest {
         val thrown =
             assertThrows<TimedOut> {
                 run(sh("echo started; touch $written; exec sleep 600"), null, limit, "", null, true) { process, _ ->
-                    while (!written.exists() && process.isAlive) {
-                        Thread.sleep(POLL)
-                    }
+                    await { written.exists() || !process.isAlive }
                     false
                 }
             }

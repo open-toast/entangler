@@ -49,7 +49,7 @@ internal class Cycle(
         val paths = client.sources(files, worktree)
         val contents = paths.associateWith { it.readText() }
         client.start()
-        val salt = "${ProcessHandle.current().pid()} ${System.nanoTime()}"
+        val salt = "${ProcessHandle.current().pid()} ${client.time.nanos()}"
         val inside = mutableMapOf<String, MutableMap<Path, MutableList<Double>>>()
         val wall = mutableListOf<Double>()
         val lock = Any()

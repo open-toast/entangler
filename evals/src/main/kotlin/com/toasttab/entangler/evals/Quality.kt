@@ -159,6 +159,7 @@ internal fun judgeWords(command: String?, model: String): List<String> =
 internal fun judgeInput(prompt: String, diff: String): String =
     "TASK\n$prompt\n\nDIFF\n${diff.take(DIFF_LIMIT)}"
 
+@Suppress("NoRawJson")
 internal fun scores(reply: String): JsonObject {
     val found = if ("{" in reply && "}" in reply) reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1) else ""
     val scores =
@@ -201,6 +202,7 @@ internal fun qualityReport(rows: List<ResultRow>, grades: List<QualityGrade>): S
         (tableLines(HEADER, each) + disagreement).joinToString("") { "$it\n" }
 }
 
+@Suppress("NoRawJson")
 private fun grade(
     machine: Machine,
     judging: Judging,

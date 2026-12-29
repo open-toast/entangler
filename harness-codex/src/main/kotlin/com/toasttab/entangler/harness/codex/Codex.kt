@@ -49,6 +49,7 @@ class Codex : HookHarness() {
             changed = TRUST,
         )
 
+    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "Bash" -> shell(input)
@@ -56,6 +57,7 @@ class Codex : HookHarness() {
             else -> ToolCall.Other
         }
 
+    @Suppress("NoRawJson")
     private fun patch(input: JsonObject): String =
         decode(PatchInput.serializer(), input)?.let { it.command ?: it.patch }.orEmpty()
 }

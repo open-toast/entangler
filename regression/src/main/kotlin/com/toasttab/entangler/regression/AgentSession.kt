@@ -34,12 +34,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
+import java.time.InstantSource
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal class AgentSession : CliktCommand(name = "agent-session") {
+internal class AgentSession(
+    private val clock: InstantSource
+) : CliktCommand(name = "agent-session") {
     private val harness by option(help = "The harness to run").choice("claude", "codex", "devin", "agy").default("claude")
     private val command by option(help = "The harness's executable, by default the harness's name")
     private val model by option(help = "The model the session runs on, by default haiku for Claude Code and the harness's own choice otherwise")
@@ -72,7 +74,7 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
         val status =
             withTodo(telling = true, scratch = listOf(Scratch.RELATIVE)) { prepared ->
                 val worker = prepared.worker
-                val started = Instant.now().toEpochMilli()
+                val started = clock.millis()
                 val ran = scripted?.let { scripted(it, prepared) } ?: run(agent(harness, command, model), prepared.worktree, LIMIT)
                 transcript?.writeText(ran.output)
                 judge(prepared.checks, harness, ran, prepared.worktree.resolve(Scratch.RELATIVE), scripted != null, {
@@ -84,6 +86,7 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
         throw ProgramResult(status)
     }
 
+    @Suppress("NoRawJson")
     private fun scripted(executable: Path, prepared: Prepared): Ran {
         if (harness != "claude") {
             throw refusal("--scripted answers Claude Code only")
@@ -98,7 +101,7 @@ internal class AgentSession : CliktCommand(name = "agent-session") {
                 ?: throw refusal("$installed has no entangler hooks: run bin/entangle install claude first")
         val directory = installation.home.resolve(SCRIPTED)
         scriptedHome(directory.resolve("home"), settings)
-        return ScriptedModel(executable, directory, script()).use { model ->
+        return ScriptedModel(executable, directory, script(), clock).use { model ->
             val environment = scriptedEnvironment(System.getenv(), directory.resolve("home"), model.origin)
             run(agent(harness, command, this.model), prepared.worktree, LIMIT, environment = environment)
         }

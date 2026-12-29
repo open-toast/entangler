@@ -1,9 +1,0 @@
-<?xml version="1.0" ?>
-<SmellBaseline>
-  <ManuallySuppressedIssues/>
-  <CurrentIssues>
-    <ID>ForbiddenMethodCall/clock:AgentSession.kt:AgentSession$now()</ID>
-    <ID>ForbiddenMethodCall/clock:Scripted.kt:ScriptedModel$nanoTime()</ID>
-    <ID>ForbiddenMethodCall/clock:ShellSession.kt:ShellSession$now()</ID>
-  </CurrentIssues>
-</SmellBaseline>

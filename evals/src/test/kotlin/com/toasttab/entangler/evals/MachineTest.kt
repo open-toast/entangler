@@ -18,6 +18,7 @@ package com.toasttab.entangler.evals
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.text
+import com.toasttab.entangler.harness.await
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -30,7 +31,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.exists
 
 private val LONG = Duration.ofMinutes(10)
-private val POLL = Duration.ofMillis(10)
 
 private fun shell(script: String): List<String> =
     listOf("/bin/sh", "-c", script)
@@ -101,9 +101,7 @@ class MachineTest {
         val ended =
             Host.session(shell(script), Path.of("/"), emptyMap()) { end ->
                 CompletableFuture.runAsync {
-                    while (!printed.exists() && !over.get()) {
-                        Thread.sleep(POLL)
-                    }
+                    await { printed.exists() || over.get() }
                     end()
                 }
             }

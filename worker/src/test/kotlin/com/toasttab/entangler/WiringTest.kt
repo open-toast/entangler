@@ -31,10 +31,6 @@ import com.toasttab.entangler.workspace.StoredModel
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.isSource
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
@@ -189,11 +185,7 @@ class WiringTest {
         val odd = listOf(jar, "~odd", "~~odder", "~7")
         val projects =
             (1..50).map {
-                buildJsonObject {
-                    put("path", ":p$it")
-                    put("classes", JsonArray(odd.map(::JsonPrimitive)))
-                    put("offers", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(jar))))))
-                }
+                parseObject("""{"path": ":p$it", "classes": [${odd.joinToString { "\"$it\"" }}], "offers": [["$jar"]]}""")!!
             }
         val stored = StoredModel(3, emptyList(), emptyMap(), projects)
         val plain = projects.sumOf { it.toString().length }

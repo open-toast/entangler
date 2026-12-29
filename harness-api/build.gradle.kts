@@ -16,8 +16,11 @@
 plugins {
     id("entangler.kotlin")
     id("entangler.serialization")
+    `java-test-fixtures`
 }
 
 dependencies {
     api(libs.kotlinx.serialization.json)
+
+    testFixturesImplementation(libs.truth)
 }

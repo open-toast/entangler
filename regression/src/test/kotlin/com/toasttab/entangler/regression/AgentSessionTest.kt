@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.InstantSource
 import kotlin.io.path.writeText
 
 private const val STARTED = """{"type":"system","session_id":"session-1"}"""
@@ -136,7 +137,7 @@ class AgentSessionTest {
 
     @Test
     fun `help describes the command and its options without running it`() {
-        val result = AgentSession().test("--help")
+        val result = AgentSession(InstantSource.system()).test("--help")
 
         assertThat(result.statusCode).isEqualTo(0)
         assertThat(result.stdout).contains("Usage: agent-session")

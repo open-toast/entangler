@@ -17,10 +17,8 @@ package com.toasttab.entangler.bench
 
 import com.github.ajalt.clikt.testing.test
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.text
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import com.toasttab.entangler.harness.HookPayload
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -85,12 +83,12 @@ class IdleTest {
         assertThat(fake.ran.count { it == listOf("/jdk/bin/jcmd", "4242", "GC.run") }).isEqualTo(2)
         assertThat(fake.ran.count { it == listOf("/jdk/bin/jcmd", "4242", "Compiler.codecache") }).isEqualTo(2)
         assertThat(fake.ran).contains(listOf("git", "-C", file.parent.toString(), "rev-parse", "--show-toplevel"))
-        val events = fake.posted.map { Json.parseToJsonElement(it).jsonObject }
+        val events = fake.posted.map { HookPayload.read(it)!! }
         assertThat(events).hasSize(2)
-        assertThat(events.first().text("cwd")).isEqualTo("/checkout")
-        assertThat(events.first().text("hook_event_name")).isEqualTo("PostToolUse")
-        assertThat(events.first().child("tool_input").text("command")).isEqualTo("ls")
-        assertThat(events.first().text("session_id")).startsWith("bench-idle-")
+        assertThat(events.first().cwd).isEqualTo("/checkout")
+        assertThat(events.first().hookEventName).isEqualTo("PostToolUse")
+        assertThat(events.first().input().text("command")).isEqualTo("ls")
+        assertThat(events.first().sessionId).startsWith("bench-idle-")
         assertThat(fake.time.pauses.reduce(Duration::plus)).isEqualTo(seconds(0.05))
     }
 

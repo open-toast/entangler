@@ -60,6 +60,7 @@ internal class WiringReader(
             stored.projects.map { project(build, ProjectReport.of(it)) }
         )
 
+    @Suppress("NoRawJson")
     fun shared(stored: Map<String, Map<String, JsonObject>>): Map<String, Map<String, Any>> =
         stored
             .mapNotNull { (section, held) ->
@@ -88,6 +89,7 @@ internal class WiringReader(
             generates = report.generates,
         )
 
+    @Suppress("NoRawJson")
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
         reported
             .mapNotNull { (id, section) ->
@@ -103,6 +105,7 @@ internal class WiringReader(
             null
         }
 
+    @Suppress("NoRawJson")
     private fun apart(source: JsonObject): VariantsApart? {
         val from = source.str("from") ?: return null
         val kinds =
@@ -148,6 +151,7 @@ internal const val SHARED = "shared"
 
 internal const val SECTIONS = "sections"
 
+@Suppress("NoRawJson")
 @Serializable
 internal class StoredModel(
     val format: Int = 0,
@@ -197,6 +201,7 @@ internal class StoredFollow(
     val key: String = "",
 )
 
+@Suppress("NoRawJson")
 @Serializable
 internal class ProjectReport(
     val path: String = "",
@@ -221,6 +226,7 @@ internal class ProjectReport(
     }
 }
 
+@Suppress("NoRawJson")
 @Serializable
 internal class CompileReport(
     val models: List<String> = emptyList(),
@@ -228,6 +234,7 @@ internal class CompileReport(
     val apart: JsonObject? = null,
 )
 
+@Suppress("NoRawJson")
 private fun JsonElement.eachString(each: (String) -> Unit) {
     when (this) {
         is JsonObject -> values.forEach { it.eachString(each) }
@@ -242,6 +249,7 @@ private fun JsonElement.eachString(each: (String) -> Unit) {
     }
 }
 
+@Suppress("NoRawJson")
 private fun JsonElement.replaced(other: (String) -> JsonPrimitive?): JsonElement =
     when (this) {
         is JsonObject -> JsonObject(mapValues { (_, value) -> value.replaced(other) })

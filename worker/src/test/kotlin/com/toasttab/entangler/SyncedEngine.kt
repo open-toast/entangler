@@ -29,6 +29,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
@@ -48,7 +49,7 @@ internal fun hostOver(home: Home, worktree: Worktree): AnalyzerHost {
         Settings(home, emptyMap()),
         toolchain,
         wirings,
-        ModuleModels(Duration.ZERO, Runnable::run, wirings::preferred, wirings::of),
+        ModuleModels(Duration.ZERO, Runnable::run, InstantSource.system(), wirings::preferred, wirings::of),
         BaselineSlices(home.scratch, disk),
         Shadows(home.scratch, disk, Duration.ofMinutes(30), ::monotonic),
         disk

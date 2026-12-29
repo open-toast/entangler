@@ -22,13 +22,13 @@ import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.number
 import com.toasttab.entangler.client.text
 import com.toasttab.entangler.harness.HookPayload
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -52,11 +52,10 @@ private val CLAUDE_STEPS =
         "After a tool call the worker cannot follow",
         "Stop after such a call",
     )
+private val WRITTEN = MapSerializer(String.serializer(), String.serializer().nullable)
 private val COMMON = HookPayload(sessionId = "bench-1", cwd = "/checkout")
 
-private fun HookPayload.input(): JsonObject =
-    toolInput as JsonObject
-
+@Suppress("NoRawJson")
 private fun parsed(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
 
@@ -88,13 +87,7 @@ private class Recording(
         send("tool", event)
 
     override fun edit(path: String, content: String?): ToolUse =
-        ToolUse(
-            "Write",
-            buildJsonObject {
-                put("path", path)
-                put("content", content)
-            }
-        )
+        ToolUse("Write", Json.encodeToJsonElement(WRITTEN, mapOf("path" to path, "content" to content)))
 
     override fun close() =
         Unit
@@ -132,8 +125,7 @@ class HooksTest {
         assertThat(steps.map { it.event.cwd }.toSet()).containsExactly("/checkout")
         assertThat(steps[2].event.input().text("file_path")).isEqualTo("/checkout/A.kt")
         assertThat(steps[3].event.toolName).isEqualTo("Write")
-        assertThat(steps[4].event.input())
-            .containsExactly("file_path", JsonPrimitive("/checkout/A.kt"), "content", JsonPrimitive("edited"))
+        assertThat(steps[4].event.input()).isEqualTo(parsed("""{"file_path": "/checkout/A.kt", "content": "edited"}"""))
         assertThat(steps[5].event.input().text("command")).isEqualTo("git status --short")
         assertThat(steps[7].event.input().text("command")).isEqualTo("./gradlew spotlessCheck detekt")
         assertThat(steps[9].event.toolName).isEqualTo("Grep")
@@ -162,7 +154,7 @@ class HooksTest {
         assertThat(fake.ran).containsExactly(shell, shell)
         assertThat(fake.inputs).containsExactly(event.print(), event.print())
         assertThat(fake.posted).containsExactly(event.print())
-        assertThat((claude.edit("/A.kt", null).input as JsonObject)["content"]).isEqualTo(JsonNull)
+        assertThat(claude.edit("/A.kt", null).input).isEqualTo(parsed("""{"file_path": "/A.kt", "content": null}"""))
     }
 
     @Test
@@ -189,8 +181,9 @@ class HooksTest {
         assertThat(calls.map { it.text("jsonrpc") }.toSet()).containsExactly("2.0")
         assertThat(calls[0].child("params").text("protocolVersion")).isEqualTo("2025-03-26")
         assertThat(calls[1].child("params").text("name")).isEqualTo("static_analysis")
-        assertThat(calls[1].child("params").child("arguments"))
-            .containsExactly("event", JsonPrimitive("Stop"), "session_id", JsonPrimitive("bench-1"), "cwd", JsonPrimitive("/checkout"))
+        assertThat(
+            calls[1].child("params").child("arguments")
+        ).isEqualTo(parsed("""{"event": "Stop", "session_id": "bench-1", "cwd": "/checkout"}"""))
         assertThat(fake.exchange.closed).isTrue()
     }
 

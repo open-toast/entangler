@@ -32,6 +32,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -159,10 +160,9 @@ internal class FileState(
 }
 
 internal class Checkout(
-    val worktree: Worktree
+    val worktree: Worktree,
+    val entered: Instant
 ) {
-    val entered: Instant = Instant.now()
-
     var commit: String? = null
 
     val seen = mutableMapOf<String, FileTime>()
@@ -290,6 +290,7 @@ internal class Sessions(
     kept: Duration,
     private val idle: Duration,
     private val now: () -> Duration,
+    private val clock: InstantSource,
     private val deadlines: Deadlines,
     private val release: (String) -> Int
 ) {
@@ -325,7 +326,7 @@ internal class Sessions(
 
     fun get(id: String): Session =
         sessions.get(id) { Session(id) }.also { session ->
-            session.lastEvent = Instant.now()
+            session.lastEvent = clock.instant()
             session.heard = now()
             quiets.computeIfAbsent(id) { Quiet(deadlines, idle, now) { idled(session) } }.touch()
         }
@@ -385,7 +386,7 @@ internal class Sessions(
 
     private fun holder(file: Path): Session? {
         val holder = holders[file] ?: return null
-        if (holder.lastEvent < Instant.now() - EDITOR_QUIET) {
+        if (holder.lastEvent < clock.instant() - EDITOR_QUIET) {
             holders.remove(file, holder)
             return null
         }
@@ -397,7 +398,7 @@ internal class Sessions(
         if (editor === session) {
             return false
         }
-        if (editor.lastEvent < Instant.now() - EDITOR_QUIET) {
+        if (editor.lastEvent < clock.instant() - EDITOR_QUIET) {
             editors.remove(file, editor)
             return false
         }
@@ -405,7 +406,7 @@ internal class Sessions(
     }
 
     fun active(span: Duration): Int {
-        val since = Instant.now() - span
+        val since = clock.instant() - span
         return sessions.asMap().values.count { it.lastEvent >= since }
     }
 }

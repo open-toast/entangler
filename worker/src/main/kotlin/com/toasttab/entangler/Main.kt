@@ -50,7 +50,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
-import java.time.Instant
 import java.time.InstantSource
 import java.util.ServiceLoader
 import java.util.concurrent.CountDownLatch
@@ -74,7 +73,7 @@ fun main(args: Array<String>) {
 internal class Worker(
     private val home: Home
 ) {
-    private val log = WorkerLog(home.logs.resolve("worker.log"))
+    private val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
     private val deadlines = Timers(log::failure)
     private val watching = FileSystems.getDefault().newWatchService()
     private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
@@ -96,11 +95,12 @@ internal class Worker(
             watcher,
             CacheScheduler.systemScheduler(),
             GradleProcess,
-            Instant::now,
+            InstantSource.system()::instant,
             roster,
             log::line,
         )
-    private val models = ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, wirings::preferred, wirings::of)
+    private val models =
+        ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, InstantSource.system(), wirings::preferred, wirings::of)
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
@@ -123,8 +123,21 @@ internal class Worker(
     private val trims: Trailing = Trailing(deadlines, settings.sessionIdle, TRIM_STEP, ::monotonic, ::trim)
     private val idle: Quiet = Quiet(deadlines, settings.idleLimit, ::monotonic, ::idled)
     private val events = Journal(home.logs, "events")
-    private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, deadlines, scheduler::released)
-    private val guidance = Guidance(worktrees, wirings, scheduler, roster, sessions, events, settings, stats, home.launcher, HEARD_WITHIN)
+    private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, ::monotonic, InstantSource.system(), deadlines, scheduler::released)
+    private val guidance =
+        Guidance(
+            worktrees,
+            wirings,
+            scheduler,
+            roster,
+            sessions,
+            events,
+            settings,
+            stats,
+            home.launcher,
+            HEARD_WITHIN,
+            InstantSource.system(),
+        )
     private val updates =
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {
             if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null

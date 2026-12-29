@@ -55,7 +55,7 @@ internal class Burst(
         val elsewhere = worktree.resolve(probe)
         val every = paths + listOf(elsewhere)
         val contents = every.associateWith { it.readText() }
-        val salt = System.nanoTime().toString()
+        val salt = client.time.nanos().toString()
         val reference =
             every.associateWith { path ->
                 client.check(path, contents.getValue(path) + "\n// alone a $salt\n")

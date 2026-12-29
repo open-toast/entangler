@@ -18,22 +18,22 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.readLines
 
 class WorkerLogTest {
     private val file = Files.createTempDirectory("worker-log").resolve("worker.log")
-    private val log = WorkerLog(file)
+    private var time = Instant.parse("2026-01-01T00:00:00Z")
+    private val log = WorkerLog(file) { time }
 
     @Test
     fun `appends each log line with a timestamp`() {
         log.line("ready")
+        time += Duration.ofMinutes(1)
         log.line("idle exit")
 
-        val lines = file.readLines()
-
-        assertThat(lines.map { it.substringAfter(' ') }).containsExactly("ready", "idle exit").inOrder()
-        assertThat(lines.map { Instant.parse(it.substringBefore(' ')) }).isInOrder()
+        assertThat(file.readLines()).containsExactly("2026-01-01T00:00:00Z ready", "2026-01-01T00:01:00Z idle exit").inOrder()
     }
 
     @Test

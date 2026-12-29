@@ -130,6 +130,7 @@ internal class ProtobufBuild {
     fun project(name: String): ProjectWiring =
         WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%$name.json").readText())!!))
 
+    @Suppress("NoRawJson")
     fun state(id: String): JsonObject =
         parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }

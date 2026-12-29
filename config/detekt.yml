@@ -72,15 +72,7 @@ style:
         reason: 'A test that waits is not deterministic. Set a long deadline and cancel it, or inject a clock.'
   ForbiddenMethodCall/clock:
     active: true
-    excludes:
-      - '**/src/test/**'
-      - '**/src/testFixtures/**'
-      - '**/src/regressionTest/**'
-      - '**/src/benchmarks/**'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/Main.kt'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/Monotonic.kt'
-      - '**/bench/src/main/kotlin/com/toasttab/entangler/bench/Time.kt'
-      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Machine.kt'
+    excludes: *tests
     methods:
       - value: 'java.time.Instant.now'
         reason: 'Take the time from the clock the class is given, so that a test can set it.'
@@ -94,32 +86,6 @@ entangler:
     active: true
   NoRawJson:
     active: true
-    excludes:
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/cli/Install.kt'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/Json.kt'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/transport/Mcp.kt'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/workspace/WiringReader.kt'
-      - '**/worker/src/main/kotlin/com/toasttab/entangler/workspace/Wirings.kt'
-      - '**/harness-api/src/main/kotlin/com/toasttab/entangler/harness/HookHarness.kt'
-      - '**/harness-api/src/main/kotlin/com/toasttab/entangler/harness/HookPayload.kt'
-      - '**/harness-antigravity/src/main/kotlin/com/toasttab/entangler/harness/antigravity/Antigravity.kt'
-      - '**/harness-claude/src/main/kotlin/com/toasttab/entangler/harness/claude/ClaudeCode.kt'
-      - '**/harness-codex/src/main/kotlin/com/toasttab/entangler/harness/codex/Codex.kt'
-      - '**/harness-devin/src/main/kotlin/com/toasttab/entangler/harness/devin/Devin.kt'
-      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Json.kt'
-      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Reports.kt'
-      - '**/analyzer-api/src/main/kotlin/com/toasttab/entangler/analyzer/api/Sections.kt'
-      - '**/analyzer-buf/src/main/kotlin/com/toasttab/entangler/analyzer/buf/BufWiring.kt'
-      - '**/analyzer-detekt/src/main/kotlin/com/toasttab/entangler/analyzer/detekt/DetektWiring.kt'
-      - '**/analyzer-lint/src/main/kotlin/com/toasttab/entangler/analyzer/lint/LintWiring.kt'
-      - '**/analyzer-spotless/src/main/kotlin/com/toasttab/entangler/analyzer/spotless/SpotlessWiring.kt'
-      - '**/regression/extension/src/main/kotlin/com/toasttab/entangler/regression/extension/SampleProvider.kt'
-      - '**/regression/src/**'
-      - '**/worker-client/src/main/kotlin/com/toasttab/entangler/client/Json.kt'
-      - '**/worker-client/src/main/kotlin/com/toasttab/entangler/client/Worker.kt'
-      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Machine.kt'
-      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Sessions.kt'
-      - '**/evals/src/main/kotlin/com/toasttab/entangler/evals/Usage.kt'
   NoByteArrayInDataClass:
     active: true
   NoCompanionInTest:

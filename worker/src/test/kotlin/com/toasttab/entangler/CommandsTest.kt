@@ -68,7 +68,7 @@ class CommandsTest {
             ended = {},
             onError = { _, failure -> throw failure },
         )
-    private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, ::monotonic, Never, scheduler::released)
+    private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, ::monotonic, InstantSource.system(), Never, scheduler::released)
     private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }, {}) { _, failure -> throw failure }
     private val status =
         Status(

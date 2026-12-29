@@ -29,6 +29,7 @@ import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.Setup
+import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.transport.END
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.transport.MCP_TOOL
@@ -73,6 +74,7 @@ private class McpConnection(
         channel.write(ByteBuffer.wrap("$message\n".toByteArray()))
     }
 
+    @Suppress("NoRawJson")
     fun call(message: String): JsonObject {
         tell(message)
         return parseObject(replies.readLine())!!
@@ -82,6 +84,10 @@ private class McpConnection(
         channel.close()
     }
 }
+
+@Suppress("NoRawJson")
+private fun JsonObject.results(key: String, field: String): List<String?>? =
+    obj("result")?.list(key)?.map { (it as JsonObject).str(field) }
 
 private class Stand(
     override val name: String,
@@ -298,9 +304,9 @@ class FrontsTest {
 
             assertThat(initialized.obj("result")?.str("protocolVersion")).isEqualTo("2024-11-05")
             assertThat(listed.int("id")).isEqualTo(2)
-            assertThat(listed.obj("result")?.list("tools")?.map { (it as JsonObject).str("name") }).containsExactly(MCP_TOOL)
+            assertThat(listed.results("tools", "name")).containsExactly(MCP_TOOL)
             assertThat(called.str("id")).isEqualTo("three")
-            assertThat(called.obj("result")?.list("content")?.map { (it as JsonObject).str("text") }).containsExactly(ANSWER)
+            assertThat(called.results("content", "text")).containsExactly(ANSWER)
             assertThat(handled()).containsExactly("caller s")
         }
     }
@@ -322,7 +328,7 @@ class FrontsTest {
             val called = client.call("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"arguments":{"session_id":["s"]}}}""")
 
             assertThat(odd.obj("error")?.str("message")).isEqualTo("method not found")
-            assertThat(called.obj("result")?.list("content")?.map { (it as JsonObject).str("text") }).containsExactly(NOTHING)
+            assertThat(called.results("content", "text")).containsExactly(NOTHING)
         }
         assertThat(ask(socket, "HOOK caller\n" + """{"hook_event_name":"Stop","session_id":7,"cwd":["/a"]}""")).isEqualTo(NOTHING)
         assertThat(McpRequest.read("""["no", "object"]""")).isNull()

@@ -47,11 +47,11 @@ Reports are under each module's `build/reports/detekt`.
 | `UndocumentedPublicClass`, `UndocumentedPublicFunction`, `UndocumentedPublicProperty` | KDoc on public classes, functions and properties in main sources. A property named in its class's KDoc as `[name]` or `@property name` is documented. A companion object without a name needs none |
 | `ForbiddenImport` | Tests use JUnit Jupiter and Truth: no `org.junit.Test`, `org.junit.Assert`, `kotlin.test`, AssertJ or Hamcrest |
 | `ForbiddenMethodCall/sleep` | No `Thread.sleep` and no kotlinx `delay` in test sources |
-| `ForbiddenMethodCall/clock` | No `Instant.now()`, `System.currentTimeMillis()` or `System.nanoTime()` in main sources outside the allowlist |
+| `ForbiddenMethodCall/clock` | No `Instant.now()`, `System.currentTimeMillis()` or `System.nanoTime()` in main sources: the time comes from a clock the class is given |
 | `ExplicitGarbageCollectionCall` | No `System.gc()` and no `Runtime.getRuntime().gc()` |
 | `ForbiddenComment` | No issue, ticket or pull request reference in a comment, such as `#1234`, `JIRA-123` or `PR 12`. A comment with `TODO` may have one |
 | `NoCamelCaseTestName` | A JUnit test's name is a sentence in backticks |
-| `NoRawJson` | No `JsonObject`, `JsonElement`, `JsonArray`, `JsonPrimitive`, `buildJsonObject`, `buildJsonArray` or `parseToJsonElement` outside the allowlist |
+| `NoRawJson` | No use of `JsonObject`, `JsonElement`, `JsonArray`, `JsonPrimitive`, `buildJsonObject`, `buildJsonArray` or `parseToJsonElement`: JSON is read and written as `@Serializable` classes |
 | `NoByteArrayInDataClass` | No `ByteArray` parameter in a data class's constructor |
 | `NoCompanionInTest` | No companion object in test sources, unless it holds a `@JvmStatic` declaration |
 | `NoEmDash` | No em dash, U+2014, in a comment, KDoc or string literal |
@@ -59,18 +59,19 @@ Reports are under each module's `build/reports/detekt`.
 
 `NoBracelessIf`, `NoCamelCaseTestName` and the five rules after it are the `entangler` rule set in `build-rules`. The others are detekt's own.
 
-### Allowlists and baselines
+### Permitted uses
+
+A rule has no allowlist of files and no module has a baseline: the build reads none, and a `detekt-baseline-<source set>.xml` beside a build script changes nothing. A use that is what the code is for is marked where it is.
 
 | Mechanism | Where | Use it for |
 |---|---|---|
-| Allowlist | A rule's `excludes` in `config/detekt.yml`, globs from the repository root | A file the rule does not apply to, such as the clock itself or a file that reads another tool's JSON |
-| Baseline | `detekt-baseline-<source set>.xml` beside a module's build script | Findings that predate the rule and are still to be fixed |
-| `@Suppress("<rule>")` | The declaration | A single case that is an exception to the rule |
+| `@Suppress("<rule>")` | The narrowest declaration that holds the use: a function, a property or a constructor parameter, a class when most of it is that use, and `@file:Suppress` only for a file that is nothing else | The one function that reads the clock, the one test helper that sleeps, a declaration that reads or writes JSON whose shape it does not own |
+| `includes` or `excludes` of whole source sets | The rule in `config/detekt.yml` | A rule for test sources alone, or for main sources alone |
 
 - Test sources are `src/test`, `src/testFixtures`, `src/regressionTest` and `src/benchmarks`.
-- `./gradlew :<module>:detektBaselineMain` writes a module's baseline for its main sources again, and `detektBaselineTest` for its tests.
-- A baseline entry names a rule, a file and a declaration, not a line. A new finding of the same rule in the same declaration is hidden with it.
-- Delete an entry when its finding is fixed, and the file when it has none left.
+- A rule that is configured more than once is suppressed by its whole id: `@Suppress("ForbiddenMethodCall/clock")` or `@Suppress("ForbiddenMethodCall/sleep")`. detekt does not honor `ForbiddenMethodCall` alone for either.
+- `NoRawJson` reports each use of a tree type and not its import, so that a mark on one declaration leaves the rest of the file checked.
+- Tests wait for another thread or process with `await` from `harness-api`'s test fixtures, which is the one helper that sleeps.
 
 ### What detekt does not see
 

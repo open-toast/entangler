@@ -183,6 +183,7 @@ internal class FormattedBuild(
     fun otherProject(): ProjectWiring =
         WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%other.json").readText())!!))
 
+    @Suppress("NoRawJson")
     fun state(id: String): JsonObject =
         parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }

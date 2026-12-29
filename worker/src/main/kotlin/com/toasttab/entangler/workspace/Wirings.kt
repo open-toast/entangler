@@ -598,6 +598,7 @@ internal class Wirings(
     private fun wentWrong(output: String): String? =
         output.substringAfterLast(WENT_WRONG, "").substringBefore(TRY).trim().take(FAILURE_LENGTH).takeIf { it.isNotEmpty() }
 
+    @Suppress("NoRawJson")
     private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant, before: List<String>): String? {
         val root = worktree.root
         val now = clock()
@@ -673,6 +674,7 @@ internal class Wirings(
     private fun names(parser: SectionParser, project: ProjectReport): List<String> =
         project.sections[parser.id]?.let { section -> runCatching { parser.names(section) }.getOrNull() }.orEmpty()
 
+    @Suppress("NoRawJson")
     private fun follows(root: Path, build: String, projects: List<ProjectReport>, shared: Map<String, Map<String, JsonObject>>): List<Follow> {
         val reader = WiringReader(roster.parsers)
         val held = reader.shared(shared).mapValues { it.value.values }

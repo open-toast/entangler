@@ -25,7 +25,7 @@ private fun lines(code: String): List<Int> =
 
 class NoRawJsonTest {
     @Test
-    fun `reports tree type and builder imports at the import`() {
+    fun `reports imported tree types and builders at the use site only`() {
         val code =
             """
             import kotlinx.serialization.json.JsonArray
@@ -35,10 +35,50 @@ class NoRawJsonTest {
             import kotlinx.serialization.json.buildJsonArray
             import kotlinx.serialization.json.buildJsonObject
 
-            fun empty(): JsonObject = buildJsonObject {}
+            fun empty(): JsonObject =
+                buildJsonObject {}
+
+            fun none() =
+                buildJsonArray {}
+
+            fun text(element: JsonElement) =
+                (element as? JsonPrimitive)?.content ?: JsonArray(emptyList()).toString()
             """.trimIndent()
 
-        assertThat(lines(code)).containsExactly(1, 2, 3, 4, 5, 6).inOrder()
+        assertThat(lines(code)).containsExactly(8, 9, 12, 14, 15, 15).inOrder()
+    }
+
+    @Test
+    fun `reports uses of tree types imported by alias or wildcard`() {
+        val renamed =
+            """
+            import kotlinx.serialization.json.JsonObject as Tree
+
+            fun size(json: Tree): Int = json.size
+            """.trimIndent()
+        val whole =
+            """
+            import kotlinx.serialization.json.*
+
+            fun size(json: JsonObject): Int = json.size
+            """.trimIndent()
+
+        assertThat(listOf(renamed, whole).map(::lines)).containsExactly(listOf(3), listOf(3)).inOrder()
+    }
+
+    @Test
+    fun `skips uses inside a permitted declaration but reports neighboring uses`() {
+        val code =
+            """
+            import kotlinx.serialization.json.JsonObject
+
+            @Suppress("NoRawJson")
+            fun size(json: JsonObject): Int = json.size
+
+            fun keys(json: JsonObject): Set<String> = json.keys
+            """.trimIndent()
+
+        assertThat(lines(code)).containsExactly(6)
     }
 
     @Test

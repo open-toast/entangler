@@ -20,8 +20,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.need
 import com.toasttab.entangler.client.number
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -83,14 +83,8 @@ private val TABLE =
 private const val DISAGREEMENT =
     "\nJudge disagreement: a session's quality score differs by 15.0 between two passes, on average over 2 graded twice.\n"
 
-private fun reply(result: String): Ran {
-    val printed =
-        buildJsonObject {
-            put("result", result)
-            put("total_cost_usd", 0.5)
-        }
-    return Ran(0, printed.toString(), "")
-}
+private fun reply(result: String): Ran =
+    Ran(0, """{"result": ${Json.encodeToString(String.serializer(), result)}, "total_cost_usd": 0.5}""", "")
 
 private fun session(run: String, task: String): String =
     """{"run":"$run","task":"$task","harness":"claude","model":"$TOLD-model","arm":"on","turns":3,"passes":false,"accepted":false,""" +

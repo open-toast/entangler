@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -66,11 +67,13 @@ private fun finished(outcome: Outcome, errors: List<Finding>) =
 
 class SessionsTest {
     private var now = Duration.ZERO
+    private var time = START
+    private val clock = InstantSource { time }
     private val released = mutableListOf<String>()
     private val deadlines = FakeDeadlines()
 
     private fun sessions(): Sessions =
-        Sessions(Duration.ofHours(1), IDLE, { now }, Never) {
+        Sessions(Duration.ofHours(1), IDLE, { now }, clock, Never) {
             released += it
             2
         }
@@ -127,7 +130,7 @@ class SessionsTest {
 
     @Test
     fun `a session automatically rests after the idle timeout following its last event`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, deadlines) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, clock, deadlines) { 0 }
         val early = sessions.get("early")
         deadlines.pass(IDLE - Duration.ofSeconds(1))
         val late = sessions.get("late")
@@ -143,7 +146,7 @@ class SessionsTest {
 
     @Test
     fun `each session event resets the idle timeout`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, deadlines) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, deadlines::now, clock, deadlines) { 0 }
         val session = sessions.get("s")
         repeat(3) {
             deadlines.pass(IDLE - Duration.ofSeconds(1))
@@ -162,7 +165,7 @@ class SessionsTest {
 
     @Test
     fun `forgetting a session cancels its pending deadline`() {
-        val sessions = Sessions(Duration.ofMinutes(5), IDLE, deadlines::now, deadlines) { 0 }
+        val sessions = Sessions(Duration.ofMinutes(5), IDLE, deadlines::now, clock, deadlines) { 0 }
         sessions.get("s")
 
         deadlines.pass(Duration.ofMinutes(6))
@@ -198,7 +201,7 @@ class SessionsTest {
 
     @Test
     fun `an active session keeps ownership of files it edited`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val editor = sessions.get("editor")
         val other = sessions.get("other")
 
@@ -210,12 +213,12 @@ class SessionsTest {
 
     @Test
     fun `releases edited files once the session goes idle`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val editor = sessions.get("editor")
         val other = sessions.get("other")
         sessions.edits(editor, edited)
 
-        editor.lastEvent = Instant.now() - Duration.ofMinutes(6)
+        time += Duration.ofMinutes(6)
 
         assertThat(sessions.editedByAnother(other, edited)).isFalse()
     }
@@ -233,7 +236,7 @@ class SessionsTest {
 
     @Test
     fun `the only session running a shell command during an edit owns it regardless of who finds it`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val finder = sessions.get("finder")
         val doer = sessions.get("doer")
         doer.shells.getOrPut(checkout.root, ::Shells).run {
@@ -256,7 +259,7 @@ class SessionsTest {
 
     @Test
     fun `the owner keeps the file if no session or two sessions ran commands during the edit`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
         first.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
@@ -272,12 +275,13 @@ class SessionsTest {
 
     @Test
     fun `the session that finds the edit takes ownership once the previous owner goes idle`() {
-        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, Never) { 0 }
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
         sessions.takes(first, checkout.root, edited, START)
 
-        first.lastEvent = Instant.now() - Duration.ofMinutes(6)
+        time += Duration.ofMinutes(6)
+        sessions.get("second")
 
         assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(1))).isTrue()
         assertThat(sessions.heldByAnother(first, edited)).isTrue()

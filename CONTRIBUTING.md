@@ -43,7 +43,7 @@ Run this from the repository root:
 ```
 
 - ktlint, run by `spotlessCheck`, enforces code style.
-- detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules, allowlists and baselines](buildSrc/README.md#static-analysis).
+- detekt, run by `check`, enforces the practices a rule can state, among them several of those under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark the declaration it is in when the use is what the code is for.
 - `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each thing a command checks is a test.
 - A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
 - The regression commands need an Android SDK, and the scripted agent session also needs Claude Code with entangler's hooks installed for it. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.
@@ -52,7 +52,7 @@ Run this from the repository root:
 ## Tests
 
 - Use JUnit Jupiter and Truth.
-- Keep tests deterministic. To prove a timer does not fire, set a long deadline and cancel it, or inject a clock; do not sleep.
+- Keep tests deterministic. To prove a timer does not fire, set a long deadline and cancel it, or inject a clock; do not sleep. To wait for another thread or process, use `await` from `harness-api`'s test fixtures.
 - Write test names as sentences in backticks, such as `missing classes report the compile task`.
 - Test observable behavior, not implementation constants. Assert that missing outputs produce a message naming the build task, rather than asserting the value of a task-name constant.
 

@@ -21,3 +21,5 @@ To add a harness:
 A harness may run the command hooks in another harness's settings beside its own. No harness names another: `Setup.given` is the environment variables a harness gives the hooks it runs, taken from its `Command` handlers. The worker writes them to `given` beside its socket when it starts, each with its harness, and the launcher says nothing for a hook of any other harness where one is set. The session is then told to the worker once, by the harness that runs it, and no installed hook names anything of another harness. A session one harness starts from a shell command of another is not given those variables and is a session of its own.
 
 `Main` discovers harnesses with `ServiceLoader`. MCP selects the first harness whose setup includes an MCP tool handler. `Setup.tellsEveryCall` is true when an after-tool hook has no matcher.
+
+The module's test fixtures hold `await`, the one helper a test of any module waits for another thread or process with.

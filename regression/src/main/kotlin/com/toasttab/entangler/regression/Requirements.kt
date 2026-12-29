@@ -39,6 +39,7 @@ fun lackingSdk(environment: Map<String, String>, home: String): String? {
 }
 
 /** Lists missing prerequisites for the scripted agent session, excluding the Android SDK. */
+@Suppress("NoRawJson")
 fun lackingScripted(environment: Map<String, String>, home: String, llmposter: Path?): List<String> {
     val found = environment["PATH"].orEmpty().split(':').filter { it.isNotEmpty() }.any { Path.of(it).resolve(CLAUDE).isExecutable() }
     val installed = installedSettings(environment, home)

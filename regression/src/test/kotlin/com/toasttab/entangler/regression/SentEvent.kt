@@ -13,16 +13,23 @@
  * limitations under the License.
  */
 
-package com.toasttab.entangler
+package com.toasttab.entangler.regression
 
-import com.google.common.truth.Truth.assertThat
-import java.time.Duration
-import java.time.Instant
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
-internal fun await(done: () -> Boolean) {
-    val deadline = Instant.now() + Duration.ofSeconds(20)
-    while (!done() && Instant.now() < deadline) {
-        Thread.sleep(Duration.ofMillis(20))
+@Serializable
+internal class SentEvent(
+    @SerialName("hook_event_name") val name: String = "",
+    @SerialName("tool_name") val tool: String? = null,
+    @SerialName("tool_input") val input: Map<String, String> = emptyMap(),
+)
+
+internal fun sentEvent(request: String): SentEvent =
+    EVENTS.decodeFromString(SentEvent.serializer(), request.substringAfter("\n"))
+
+private val EVENTS =
+    Json {
+        ignoreUnknownKeys = true
     }
-    assertThat(done()).isTrue()
-}

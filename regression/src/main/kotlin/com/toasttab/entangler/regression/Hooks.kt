@@ -19,7 +19,6 @@ import com.toasttab.entangler.client.child
 import com.toasttab.entangler.client.hookEvent
 import com.toasttab.entangler.client.text
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.nio.file.Path
 
@@ -31,7 +30,9 @@ internal data class Reply(
     val intervened: List<String>,
 )
 
-internal fun replyOf(reply: JsonObject): Reply {
+@Suppress("NoRawJson")
+internal fun replyOf(text: String): Reply {
+    val reply = Json.parseToJsonElement(text).jsonObject
     val specific = reply.child("hookSpecificOutput")
     val intervened = INTERVENTIONS.filter { it in specific }
     val context = specific.text("additionalContext").orEmpty()
@@ -54,7 +55,7 @@ internal class HookSession(
 
     fun hook(name: String, command: String? = null): Reply {
         val event = hookEvent(session, directory.toString(), name, command)
-        val reply = replyOf(Json.parseToJsonElement(ask("HOOK claude\n${event.print()}").ifEmpty { "{}" }).jsonObject)
+        val reply = replyOf(ask("HOOK claude\n${event.print()}").ifEmpty { "{}" })
         interventions += reply.intervened
         return reply
     }

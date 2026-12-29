@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import java.time.Duration
 
+@Suppress("ForbiddenMethodCall/clock")
 internal fun monotonic(): Duration =
     Duration.ofNanos(System.nanoTime())
 

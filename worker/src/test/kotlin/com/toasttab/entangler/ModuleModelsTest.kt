@@ -37,6 +37,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
 import java.util.concurrent.Executor
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
@@ -77,7 +78,8 @@ private class Checkout(
     val external: Path = file("external/external.jar", COMPILED)
     val packaged: Path = file("external/packaged/R.jar", COMPILED)
     var preferred = emptyList<String>()
-    val models = ModuleModels(Duration.ZERO, Runnable::run, { preferred }) { wiring }
+    var time: Instant = Instant.ofEpochMilli(COMPILED)
+    val models = ModuleModels(Duration.ZERO, Runnable::run, { time }, { preferred }) { wiring }
 
     init {
         model(
@@ -543,7 +545,7 @@ class ModuleModelsTest {
         val before = Checkout()
         val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
         var wiring = before.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, { emptyList() }) { wiring }
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, InstantSource.system(), { emptyList() }) { wiring }
         val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
         wiring =
             Wiring(
@@ -993,6 +995,7 @@ class ModuleModelsTest {
         val checkout = Checkout()
         val holding = checkout.root.resolve("app/build/classes/META-INF")
         Files.setLastModifiedTime(holding, FileTime.fromMillis(COMPILED))
+        checkout.time = Instant.ofEpochMilli(COMPILED + 60_000)
         val before = checkout.find()
         val again = checkout.find()
 
@@ -1021,7 +1024,7 @@ class ModuleModelsTest {
         val notes =
             listOf<(MutableList<Runnable>) -> Executor>({ Executor { it.run() } }, { queued -> Executor { queued.add(it) } }).map { refresher ->
                 val built = Checkout()
-                val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), { emptyList() }) { built.wiring }
+                val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), InstantSource.system(), { emptyList() }) { built.wiring }
                 val cli = Files.createTempFile("detekt-cli", ".jar")
                 val app =
                     """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},

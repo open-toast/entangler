@@ -65,6 +65,7 @@ internal val ProjectWiring.buf: BufWiring?
 internal object BufSections : SectionParser {
     override val id: String = "buf"
 
+    @Suppress("NoRawJson")
     override fun project(section: JsonObject, sharing: Sharing): BufWiring {
         val report = section.reported<BufReport>()
         return BufWiring(

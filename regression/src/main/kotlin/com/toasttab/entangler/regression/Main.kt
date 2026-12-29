@@ -22,6 +22,7 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
+import java.time.Clock
 
 /** Runs the regression command specified by [arguments] and exits with 0 if all checks pass. */
 fun main(arguments: Array<String>) =
@@ -43,7 +44,7 @@ fun status(arguments: List<String>): Int =
     }
 
 internal fun regression(): CliktCommand =
-    Regression().subcommands(AgainstGradle(), ShellSession(), AgentSession(), Extension())
+    Clock.systemUTC().let { clock -> Regression().subcommands(AgainstGradle(), ShellSession(clock), AgentSession(clock), Extension()) }
 
 private class Regression : CliktCommand(name = "regression") {
     override fun help(context: Context): String =

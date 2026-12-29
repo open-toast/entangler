@@ -1,9 +1,0 @@
-<?xml version="1.0" ?>
-<SmellBaseline>
-  <ManuallySuppressedIssues/>
-  <CurrentIssues>
-    <ID>ForbiddenMethodCall/sleep:ProcessesTest.kt:ProcessesTest$sleep(POLL)</ID>
-    <ID>NoRawJson:JsonTest.kt:import kotlinx.serialization.json.JsonObject</ID>
-    <ID>NoRawJson:JsonTest.kt:parseToJsonElement( """ {"event": "PreToolUse", "tool": "Bash", "blocked": false, "took": 0, "note": null, "empty": "", "none": [], "bare": {}, "tasks": {"asked": ["detekt", 1, "lint"], "verdict": "problems found"}, "told": [{"rule": "NewApi"}, {"rule": "MaxLineLength"}], "count": 2, "cost": 0.5, "digits": "7"} """ )</ID>
-  </CurrentIssues>
-</SmellBaseline>

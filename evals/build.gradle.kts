@@ -21,3 +21,7 @@ plugins {
 application {
     mainClass.set("com.toasttab.entangler.evals.MainKt")
 }
+
+dependencies {
+    testImplementation(testFixtures(project(":harness-api")))
+}

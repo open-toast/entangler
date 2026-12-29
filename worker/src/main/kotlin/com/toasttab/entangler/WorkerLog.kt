@@ -18,13 +18,14 @@ package com.toasttab.entangler
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.time.Instant
+import java.time.InstantSource
 
 internal class WorkerLog(
-    private val file: Path
+    private val file: Path,
+    private val clock: InstantSource
 ) {
     fun line(message: String) {
-        Files.writeString(file, "${Instant.now()} $message\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        Files.writeString(file, "${clock.instant()} $message\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
     }
 
     fun failure(where: String, failure: Throwable) {

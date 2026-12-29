@@ -37,6 +37,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
  * @property backgroundTasks tasks still running in the background, or null if the harness omits them
  * @property raw the complete object as sent, for harnesses with their own payload format
  */
+@Suppress("NoRawJson")
 @Serializable
 data class HookPayload(
     @SerialName("hook_event_name") val hookEventName: String? = null,

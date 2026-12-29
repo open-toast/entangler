@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.regression
 
+import com.github.ajalt.clikt.core.PrintMessage
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -22,7 +23,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import kotlin.io.path.writeText
 
 private val LAUNCHER = Path.of("/opt/entangler/bin/entangle")
 
@@ -39,39 +45,65 @@ private const val INSTALLED =
   }
 }"""
 
-private fun turns(): List<JsonObject> =
-    script().getValue("fixtures").jsonArray.map { it.jsonObject }
+@Suppress("NoRawJson")
+private fun settings(text: String): JsonObject =
+    Json.parseToJsonElement(text).jsonObject
 
-private fun JsonObject.text(vararg keys: String): String? =
-    keys.dropLast(1).fold(this as JsonObject?) { held, key -> held?.get(key) as? JsonObject }?.get(keys.last())?.jsonPrimitive?.content
-
-private fun JsonObject.command(): String? =
-    getValue("response").jsonObject["tool_calls"]?.jsonArray?.single()?.jsonObject?.text("arguments", "command")
+@Suppress("NoRawJson")
+private fun JsonObject.text(key: String): String? =
+    get(key)?.jsonPrimitive?.content
 
 class ScriptedTest {
     @Test
     fun `the script writes a failing file, stops and writes the fixed file in separate steps`() {
-        val turns = turns()
+        val turns = script().fixtures
 
-        assertThat(turns.map { it.text("scenario", "required_state") }).containsExactly("", "written", "stopped", "fixed").inOrder()
-        assertThat(turns.map { it.text("scenario", "set_state") }).containsExactly("written", "stopped", "fixed", "fixed").inOrder()
-        assertThat(turns.map { it.command() }).containsExactly(written(Scratch.PROBLEMS), null, written(Scratch.CLEAN), null).inOrder()
+        assertThat(turns.map { it.scenario.requiredState }).containsExactly("", "written", "stopped", "fixed").inOrder()
+        assertThat(turns.map { it.scenario.setState }).containsExactly("written", "stopped", "fixed", "fixed").inOrder()
+        assertThat(turns.map { turn -> turn.response.toolCalls?.single()?.arguments?.command })
+            .containsExactly(written(Scratch.PROBLEMS), null, written(Scratch.CLEAN), null)
+            .inOrder()
         assertThat(written(Scratch.CLEAN)).startsWith("cat > ${Scratch.RELATIVE} <<'")
         assertThat(written(Scratch.CLEAN).lines().drop(1).dropLast(1).joinToString("\n", postfix = "\n")).isEqualTo(Scratch.CLEAN)
     }
 
     @Test
-    fun `each turn answers only Claude Code requests that offer the shell tool`() {
-        val turns = turns()
+    fun `writes llmposter fixtures without null fields for turns with no content`() {
+        val written = script().text()
 
-        assertThat(turns.map { it.text("provider") }.distinct()).containsExactly("anthropic")
-        assertThat(turns.map { it.text("match", "tool_schema") }.distinct()).containsExactly("Bash")
-        assertThat(turns.none { "catch_all" in it }).isTrue()
+        assertThat(
+            written
+        ).startsWith("""{"fixtures":[{"provider":"anthropic","match":{"tool_schema":"Bash"},"scenario":{"name":"agent-session",""")
+        assertThat(written).contains(""""required_state":"written","set_state":"stopped"},"response":{"content":"The file is written."}}""")
+        assertThat(written).contains(""""response":{"tool_calls":[{"name":"Bash","arguments":{"command":""")
+        assertThat(written).doesNotContain("null")
+    }
+
+    @Test
+    fun `rejects and stops a model that times out before answering`() {
+        val directory = Files.createTempDirectory("scripted")
+        val silent = directory.resolve("silent")
+        silent.writeText("#!/bin/sh\nexec sleep 600\n")
+        silent.toFile().setExecutable(true)
+        val times = listOf(Instant.EPOCH, Instant.EPOCH + Duration.ofMinutes(1)).iterator()
+
+        val refused = assertThrows<PrintMessage> { ScriptedModel(silent, directory.resolve("model"), script()) { times.next() } }
+
+        assertThat(refused).hasMessageThat().startsWith("$silent did not answer on http://127.0.0.1:")
+    }
+
+    @Test
+    fun `each turn answers only Claude Code requests that offer the shell tool`() {
+        val turns = script().fixtures
+
+        assertThat(turns.map { it.provider }.distinct()).containsExactly("anthropic")
+        assertThat(turns.map { it.match.toolSchema }.distinct()).containsExactly("Bash")
+        assertThat(script().text()).doesNotContain("catch_all")
     }
 
     @Test
     fun `rewrites the file only when the request includes entangler's stop message for that file`() {
-        val carried = turns().map { it.text("match", "body_jsonpath") }
+        val carried = script().fixtures.map { it.match.bodyJsonpath }
 
         assertThat(carried.filterNotNull()).hasSize(1)
         assertThat(carried[2]).contains("static-analysis findings from this session")
@@ -80,7 +112,7 @@ class ScriptedTest {
 
     @Test
     fun `the scripted home contains only entangler hooks pointing to the installation under test`() {
-        val settings = scriptedSettings(Json.parseToJsonElement(INSTALLED).jsonObject, LAUNCHER, 47_990)!!
+        val settings = scriptedSettings(settings(INSTALLED), LAUNCHER, 47_990)!!
         val hooks = settings.getValue("hooks").jsonObject
 
         assertThat(settings.keys).containsExactly("hooks")
@@ -95,10 +127,10 @@ class ScriptedTest {
 
     @Test
     fun `skips scripted home setup without entangler hooks`() {
-        val theirs = Json.parseToJsonElement("""{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "their-own-check"}]}]}}""")
+        val theirs = settings("""{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "their-own-check"}]}]}}""")
 
-        assertThat(scriptedSettings(theirs.jsonObject, LAUNCHER, 47_990)).isNull()
-        assertThat(scriptedSettings(JsonObject(emptyMap()), LAUNCHER, 47_990)).isNull()
+        assertThat(scriptedSettings(theirs, LAUNCHER, 47_990)).isNull()
+        assertThat(scriptedSettings(settings("{}"), LAUNCHER, 47_990)).isNull()
     }
 
     @Test

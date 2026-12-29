@@ -17,8 +17,8 @@ package com.toasttab.entangler.client
 
 import com.toasttab.entangler.harness.HookPayload
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Settings for a headless session with [harness] (`claude`, `codex`, `devin` or `agy`). The executable [command] defaults to
@@ -57,7 +57,7 @@ data class Headless(
         }
         val caches =
             writable?.let { home ->
-                val roots = CACHES.joinToString(", ", "[", "]") { JsonPrimitive("$home/$it").toString() }
+                val roots = CACHES.joinToString(", ", "[", "]") { Json.encodeToString(String.serializer(), "$home/$it") }
                 listOf("-c", "sandbox_workspace_write.network_access=true", "-c", "sandbox_workspace_write.writable_roots=$roots")
             }
         return listOf(command ?: "codex", "exec", "--json", "--ephemeral") +

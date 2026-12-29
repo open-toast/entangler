@@ -55,9 +55,9 @@ internal class Record {
             )
     }
 
-    fun entry(event: Event, started: Duration, fresh: List<Told>, blocked: Boolean): LoggedEvent =
+    fun entry(event: Event, at: Instant, started: Duration, fresh: List<Told>, blocked: Boolean): LoggedEvent =
         LoggedEvent(
-            at = Instant.now().toEpochMilli(),
+            at = at.toEpochMilli(),
             session = event.session,
             harness = event.harness.name,
             event = event.moment.label,

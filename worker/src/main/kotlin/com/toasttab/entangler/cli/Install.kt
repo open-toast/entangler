@@ -50,6 +50,7 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+@Suppress("NoRawJson")
 internal class Install(
     private val home: Home,
     private val userHome: Path,

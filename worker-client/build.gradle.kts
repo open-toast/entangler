@@ -24,4 +24,6 @@ dependencies {
     api(libs.kotlinx.serialization.json)
 
     implementation(libs.clikt)
+
+    testImplementation(testFixtures(project(":harness-api")))
 }
