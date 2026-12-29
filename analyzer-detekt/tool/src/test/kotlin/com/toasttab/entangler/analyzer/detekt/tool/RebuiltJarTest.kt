@@ -20,14 +20,18 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
@@ -54,7 +58,42 @@ class RebuiltJarTest {
             assertThat(second.errors).isEmpty()
         }
     }
+
+    @Test
+    fun `a setup resolves its own classpath during and after a rebuild of another setup's jar`() {
+        val directory = Files.createTempDirectory("rebuilt-beside")
+        val steady = directory.resolve("steady.jar")
+        val rebuilt = directory.resolve("rebuilt.jar")
+        write(steady, directory.resolve("steady"), "Api" to "public class Api { public static int one() { return 1; } }")
+        write(rebuilt, directory.resolve("rebuilt"), "Api" to "public class Api { public static int one() { return 1; } }")
+        val wide = System.getProperty("java.class.path").split(File.pathSeparator).filter { it.endsWith(".jar") }
+        val done = AtomicBoolean()
+        DetektTool().use { tool ->
+            val rebuilding =
+                thread {
+                    while (!done.get()) {
+                        Files.setLastModifiedTime(rebuilt, FileTime.from(Files.getLastModifiedTime(rebuilt).toInstant() + Duration.ofSeconds(2)))
+                        RebuiltJars.fresh(listOf(rebuilt.toString())) {}
+                    }
+                }
+            val replies =
+                try {
+                    (1..ROUNDS).flatMap { round ->
+                        listOf("fun made(): List<Int> = listOf(lib.Api.one())", "fun kept(): Map<Int, Int> = mapOf(lib.Api.one() to 2)")
+                            .map { tool.analyze(request("steady-$round", directory, steady, "package app\n\n$it\n", more = wide)) }
+                    }
+                } finally {
+                    done.set(true)
+                    rebuilding.join()
+                }
+
+            assertThat(replies.flatMap { it.errors }).isEmpty()
+            assertThat(replies.map { it.reused }).isEqualTo((1..ROUNDS).flatMap { listOf(false, true) })
+        }
+    }
 }
+
+private const val ROUNDS = 12
 
 private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
 
@@ -68,6 +107,7 @@ internal fun request(
     beside: List<DetektSource> = emptyList(),
     errorsOnly: Boolean = false,
     compiler: DetektCompiler = DetektCompiler.PLAIN,
+    more: List<String> = emptyList(),
 ): ToolRequest<DetektSettings> =
     ToolRequest(
         path = base.resolve(relPath).toString(),
@@ -84,7 +124,7 @@ internal fun request(
             buildUponDefaultConfig = true,
             plugins = emptyList(),
             pluginsName = "",
-            classpath = listOf(jar.toString(), stdlib),
+            classpath = (listOf(jar.toString(), stdlib) + more).distinct(),
             friends = emptyList(),
             jvmTarget = "21",
             compiler = compiler,

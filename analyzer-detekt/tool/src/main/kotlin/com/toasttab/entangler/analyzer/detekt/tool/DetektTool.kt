@@ -149,7 +149,11 @@ class DetektTool internal constructor(
         }
     }
 
-    private fun answer(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply {
+    /** Keep jar reloads out of setup creation. A lookup that sees two different lists of entries for the same jar can miss a class. */
+    private fun answer(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply =
+        if (slot.holds()) reply(slot, request) else RebuiltJars.fresh(request.settings.classpath) { reply(slot, request) }
+
+    private fun reply(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply {
         val settings = request.settings
         val relPath = Path.of(request.checkout).relativize(Path.of(request.path)).toString()
         var reused = true
@@ -204,7 +208,6 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
         val plugins = plugins(request.settings)
         try {
-            RebuiltJars.forget(request.settings.classpath)
             return Setup(request.settings, request.checkout, plugins, plugged)
         } catch (failure: Throwable) {
             forget(plugins)

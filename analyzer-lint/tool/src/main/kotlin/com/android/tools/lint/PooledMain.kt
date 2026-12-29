@@ -222,7 +222,7 @@ class PooledMain(
                 projects.forEach { it.ideaProject = kept.ideaProject }
                 reused = true
             } else {
-                RebuiltJars.forget(manual.flatMap { it.getJavaLibraries(true) + it.testLibraries }.map { it.path })
+                val libraries = manual.flatMap { it.getJavaLibraries(true) + it.testLibraries }.map { it.path }
                 val folders = manual.map { Folders(it.javaSourceFolders, it.testSourceFolders, it.generatedSourceFolders) }
                 manual.forEach {
                     it.setSources(listOf(emptyDirectory), emptyList())
@@ -230,7 +230,7 @@ class PooledMain(
                     it.setGeneratedSources(emptyList(), emptyList())
                 }
                 try {
-                    super.initializeProjects(driver, knownProjects)
+                    RebuiltJars.fresh(libraries) { super.initializeProjects(driver, knownProjects) }
                 } finally {
                     manual.zip(folders).forEach { (project, original) ->
                         project.setSources(original.main, emptyList())

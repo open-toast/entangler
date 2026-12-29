@@ -41,6 +41,7 @@ With type resolution:
 
 - Cache setups by configuration, plugins and compiler inputs. Syntax-only requests can share a setup; type-resolution requests within a setup take turns.
 - Rebuild a failed setup on its next request.
+- Read a rebuilt classpath jar again before building a setup over it. That drops the jar's old entries for every setup of the process, so it waits for the requests that are building one, and no request builds one during it.
 - Return unsuppressed `Error` issues after applying the request's baseline.
 - With type resolution, return syntax or compiler errors without running rules. Ignore `SEALED_INHERITOR_IN_DIFFERENT_MODULE`.
 - With type resolution, compile with the request's language and API versions, compiler arguments and compiler plugins, which are those of the Kotlin compile task of the file's sources.

@@ -21,6 +21,7 @@ import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
 
 /**
@@ -29,13 +30,14 @@ import kotlin.concurrent.withLock
  */
 internal object RebuiltJars {
     private val checking = ReentrantLock()
+    private val building = ReentrantReadWriteLock()
     private val opened = mutableMapOf<String, Long>()
     private var reported = false
 
     /**
-     * Call before building an environment over [classpath] or it can pick up a rebuilt jar's old list of classes.
+     * Do not call this from [build]. Clearing the shared jar cache waits for all active builds to finish, including the caller.
      */
-    fun forget(classpath: Collection<String>) {
+    fun <T> fresh(classpath: Collection<String>, build: () -> T): T {
         checking.withLock {
             var rebuilt = false
             for (entry in classpath) {
@@ -47,21 +49,21 @@ internal object RebuiltJars {
                 rebuilt = rebuilt || (before != null && before != modified)
             }
             if (rebuilt) {
-                try {
-                    if (ApplicationManager.getApplication() != null) {
-                        (
-                            VirtualFileManager.getInstance().getFileSystem(
-                                StandardFileSystems.JAR_PROTOCOL
-                            ) as CoreJarFileSystem
-                            )
-                            .clearHandlersCache()
-                    }
-                } catch (failure: Throwable) {
-                    if (!reported) {
-                        reported = true
-                        System.err.println("entangler: a rebuilt jar keeps its old list of classes: $failure")
-                    }
-                }
+                building.writeLock().withLock(::drop)
+            }
+        }
+        return building.readLock().withLock(build)
+    }
+
+    private fun drop() {
+        try {
+            if (ApplicationManager.getApplication() != null) {
+                (VirtualFileManager.getInstance().getFileSystem(StandardFileSystems.JAR_PROTOCOL) as CoreJarFileSystem).clearHandlersCache()
+            }
+        } catch (failure: Throwable) {
+            if (!reported) {
+                reported = true
+                System.err.println("entangler: a rebuilt jar keeps its old list of classes: $failure")
             }
         }
     }
