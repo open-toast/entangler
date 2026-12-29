@@ -6,7 +6,7 @@
 | `HookPayload`, `BackgroundTask` | What a hook sends: event, session, subagent, directory, tool name and input, stop state and background tasks, and the whole object as `raw` for a harness whose format is its own |
 | `ToolCall`, `Replacement` | What a tool call does: a shell command, a read, a write, replacements, an unpredicted change, or nothing the worker follows |
 | `HookReply`, `HookOutput` | What a hook prints |
-| `Event`, `Moment` | Session, actor, working directory, tool, changed/read paths, proposed content, stop state and what the tool printed |
+| `Event`, `Moment` | Session, actor, working directory, tool, changed/read paths, proposed content, stop state, what the tool printed and a mark that tells the event from the same one told again |
 | `Answer` | Agent advice, stop hold and a notice for the person using the harness |
 | `Setup`, `Hook`, `Layout`, `Server` | Settings location and layout, event handlers with the harness's name for each event, timeouts and optional MCP registration |
 

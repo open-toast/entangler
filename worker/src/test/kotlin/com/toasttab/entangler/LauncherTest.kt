@@ -238,6 +238,23 @@ class LauncherTest {
     }
 
     @Test
+    fun `hook stays silent and skips the worker when its opt-out variable is set`() {
+        listen()
+
+        val silent = run(STOP, "hook", "codex", "not:RUN_BY_ANOTHER", environment = mapOf("RUN_BY_ANOTHER" to "1"))
+        val reached = events.size
+        val heard = run(STOP, "hook", "codex", "not:RUN_BY_ANOTHER")
+        val unnamed = run(STOP, "hook", "codex", "not:", "not:1x", environment = mapOf("RUN_BY_ANOTHER" to "1"))
+
+        assertThat(silent.output).isEqualTo("{}\n")
+        assertThat(silent.exit).isEqualTo(0)
+        assertThat(reached).isEqualTo(0)
+        assertThat(heard.output).isEqualTo("$BLOCK\n")
+        assertThat(unnamed.output).isEqualTo("$BLOCK\n")
+        assertThat(events).hasSize(2)
+    }
+
+    @Test
     fun `a hook without a harness sends no events`() {
         listen()
 

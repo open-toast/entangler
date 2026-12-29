@@ -231,15 +231,38 @@ stop_worker() {
 
 case "${1:-}" in
     hook)
+        # After the harness a word names the variable that holds the session's directory, and one that begins with not: names
+        # a variable in whose presence the hook says nothing: another harness set it, and is running this one's hooks as its own.
+        harness=${2:-}
         dir=$PWD
-        case "${3:-}" in
-            '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
-            *) eval "dir=\${$3:-\$PWD}" ;;
-        esac
+        if [ $# -gt 2 ]; then
+            shift 2
+        else
+            shift $#
+        fi
+        for word in "$@"; do
+            case "$word" in
+                not:*)
+                    case "${word#not:}" in
+                        '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
+                        *)
+                            eval "present=\${${word#not:}:-}"
+                            if [ -n "$present" ]; then
+                                cat >/dev/null
+                                printf '{}\n'
+                                exit 0
+                            fi
+                            ;;
+                    esac
+                    ;;
+                '' | *[!A-Za-z0-9_]* | [0-9]*) ;;
+                *) eval "dir=\${$word:-\$PWD}" ;;
+            esac
+        done
         case "$dir" in
             *"$tab"* | *"$newline"*) dir= ;;
         esac
-        request="HOOK ${2:-}${dir:+$tab$dir}$newline$(cat)"
+        request="HOOK $harness${dir:+$tab$dir}$newline$(cat)"
         whole "$request" || { [ $? -eq 2 ] && start_worker >/dev/null 2>&1 && whole "$request"; } || answer=
         [ -n "$answer" ] || answer='{}'
         printf '%s\n' "$answer"

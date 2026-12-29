@@ -31,6 +31,9 @@ abstract class HookHarness : Harness {
 
     protected open val holdsWithContext = false
 
+    protected open fun mark(payload: HookPayload): String? =
+        null
+
     protected fun <T> decode(shape: DeserializationStrategy<T>, input: JsonObject): T? =
         try {
             FORMAT.decodeFromJsonElement(shape, input)
@@ -94,6 +97,7 @@ abstract class HookHarness : Harness {
                 ?.filter { it.type == "subagent" && (it.status ?: "running") == "running" }
                 ?.mapNotNullTo(mutableSetOf()) { it.id },
             listed = payload.backgroundTasks.orEmpty().map { "${it.type}:${it.status}:${it.id}" },
+            mark = mark(payload),
             proposed = { current -> proposed(call, current) },
         )
     }

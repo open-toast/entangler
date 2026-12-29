@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.transport
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.toasttab.entangler.harness.Answer
@@ -36,6 +37,7 @@ import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -49,6 +51,8 @@ internal class Fronts(
 ) : AutoCloseable {
     private val handlers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("front-", 1).factory())
     private val byName = harnesses.associateBy { it.name }
+
+    private val recent = Caffeine.newBuilder().expireAfterWrite(REPEATED_WITHIN).build<List<Any?>, Unit>()
 
     private val caller = harnesses.firstOrNull { harness -> harness.setup.hooks.any { it.handler is McpTool } }
 
@@ -215,9 +219,15 @@ internal class Fronts(
         return answer(harness, if (payload.cwd == null) payload.copy(cwd = cwd) else payload)
     }
 
+    private fun repeated(event: Event): Boolean {
+        val mark = event.mark ?: return false
+        val told = listOf(event.harness.name, event.session, event.agent, event.moment, mark)
+        return recent.asMap().putIfAbsent(told, Unit) != null
+    }
+
     private fun answer(harness: Harness?, payload: HookPayload): String =
         try {
-            harness?.event(payload)?.let { harness.reply(it, hook(it)) } ?: NOTHING
+            harness?.event(payload)?.takeUnless(::repeated)?.let { harness.reply(it, hook(it)) } ?: NOTHING
         } catch (failure: Exception) {
             onError("hook", failure)
             NOTHING
@@ -243,3 +253,5 @@ internal const val MCP_TOOL = "static_analysis"
 private const val MCP_TOOL_DESCRIPTION = "Receives a hook event and returns the hook's JSON output. Called by hooks, not by the model."
 
 internal const val HOOK_PATH = "/hook/"
+
+private val REPEATED_WITHIN = Duration.ofSeconds(5)

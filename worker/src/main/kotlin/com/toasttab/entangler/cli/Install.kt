@@ -26,6 +26,7 @@ import com.toasttab.entangler.harness.Layout
 import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Setup
+import com.toasttab.entangler.parseCommented
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.transport.HOOK_PATH
 import com.toasttab.entangler.transport.MCP_TOOL
@@ -166,7 +167,7 @@ internal class Install(
     private fun name(file: Path, harness: Harness?): String {
         val settings =
             if (file.exists()) {
-                parseObject(file.readText()) ?: return "left $file alone: it is not a JSON object"
+                parseObject(file.readText()) ?: return unread(file)
             } else {
                 JsonObject(emptyMap())
             }
@@ -205,9 +206,7 @@ internal class Install(
     private fun rewrite(file: Path, did: String, add: (Map<String, JsonArray>) -> Map<String, JsonArray>): String {
         val settings =
             if (file.exists()) {
-                parseObject(
-                    file.readText()
-                ) ?: return "left $file alone: it is not a JSON object"
+                parseObject(file.readText()) ?: return unread(file)
             } else {
                 JsonObject(emptyMap())
             }
@@ -231,6 +230,13 @@ internal class Install(
         return "$did $file"
     }
 
+    private fun unread(file: Path): String =
+        if (parseCommented(file.readText()) == null) {
+            "left $file alone: it is not a JSON object"
+        } else {
+            "left $file alone: it has comments or trailing commas, which writing it again would lose. Add the hooks to it by hand"
+        }
+
     private fun ours(handler: JsonElement): Boolean {
         val installed = installed(handler) ?: return false
         return installed.url?.let(ourUrl::matches) == true ||
@@ -253,7 +259,16 @@ internal class Install(
             is Command ->
                 Installed(
                     type = "command",
-                    command = listOfNotNull(LAUNCHER, "hook", harness.name, handler.directory).joinToString(" "),
+                    command =
+                    listOfNotNull(
+                        LAUNCHER,
+                        "hook",
+                        harness.name,
+                        handler.directory,
+                        handler.unless?.let {
+                            "$UNLESS$it"
+                        }
+                    ).joinToString(" "),
                     timeout = handler.timeout,
                 )
 
@@ -305,6 +320,8 @@ private val HANDLERS =
         explicitNulls = false
     }
 private const val LAUNCHER = "~/.entangler/bin/entangle"
+
+private const val UNLESS = "not:"
 
 private const val NAMED = "entangler"
 private const val EVERY_TOOL = "*"

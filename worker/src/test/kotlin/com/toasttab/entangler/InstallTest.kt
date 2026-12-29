@@ -304,6 +304,24 @@ class InstallTest {
     }
 
     @Test
+    fun `Claude command hooks stay silent when Devin runs them`() {
+        install.install(CLAUDE)
+
+        assertThat(occurrences(settings, "$LAUNCHED claude not:DEVIN_TRACEPARENT\"")).isEqualTo(2)
+    }
+
+    @Test
+    fun `install warns and leaves settings unchanged if it would lose comments or a trailing comma`() {
+        val commented = "{\n  // mine\n  \"theme\": \"dark\",\n}\n"
+        devinConfig.writeText(commented)
+
+        val said = install.install(DEVIN)
+
+        assertThat(said).contains("left $devinConfig alone: it has comments or trailing commas, which writing it again would lose")
+        assertThat(devinConfig.readText()).isEqualTo(commented)
+    }
+
+    @Test
     fun `reports a missing harness when its settings directory is absent`() {
         val bare = Install(homeAt(tool), base.resolve("nobody").createDirectories(), HARNESSES)
 

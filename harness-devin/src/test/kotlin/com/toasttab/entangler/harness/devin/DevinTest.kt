@@ -44,6 +44,17 @@ class DevinTest {
     }
 
     @Test
+    fun `marks events by tool call, prompt and session source and leaves them unmarked if all are missing`() {
+        fun marked(event: String, more: String): String? =
+            DEVIN.event(HookPayload.read("""{"hook_event_name":"$event","session_id":"s"$more}""")!!)!!.mark
+
+        assertThat(marked("PostToolUse", ""","prompt_id":"p","tool_name":"write","tool_use_id":"t"""")).isEqualTo("t p false")
+        assertThat(marked("Stop", ""","prompt_id":"p","stop_hook_active":true""")).isEqualTo("p true")
+        assertThat(marked("SessionStart", ""","source":"startup"""")).isEqualTo("startup false")
+        assertThat(marked("Stop", "")).isNull()
+    }
+
+    @Test
     fun `blocking a turn at stop includes a reason`() {
         val stop = DEVIN.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
 

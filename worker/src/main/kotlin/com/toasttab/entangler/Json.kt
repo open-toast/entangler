@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
@@ -22,6 +23,16 @@ import java.io.InputStream
 
 internal fun parseObject(text: String): JsonObject? =
     runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
+internal fun parseCommented(text: String): JsonObject? =
+    runCatching { COMMENTED.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
+@OptIn(ExperimentalSerializationApi::class)
+private val COMMENTED =
+    Json {
+        allowComments = true
+        allowTrailingComma = true
+    }
 
 internal fun readJsonObject(input: InputStream): String? {
     val buffer = ByteArrayOutputStream()

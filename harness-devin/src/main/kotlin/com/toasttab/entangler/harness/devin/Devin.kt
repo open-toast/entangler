@@ -18,9 +18,11 @@ package com.toasttab.entangler.harness.devin
 import com.toasttab.entangler.harness.Command
 import com.toasttab.entangler.harness.Hook
 import com.toasttab.entangler.harness.HookHarness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
@@ -31,6 +33,9 @@ import kotlinx.serialization.json.JsonObject
  * plugin's `hooks.json`.
  *
  * To block a stop, the harness returns `decision: block` with a reason.
+ *
+ * Installing the same hooks at both the user and plugin levels delivers each event twice. The harness tags each event with its
+ * tool call or prompt to identify duplicates.
  */
 class Devin : HookHarness() {
     override val name = "devin"
@@ -52,6 +57,12 @@ class Devin : HookHarness() {
             changed = "Devin: no additional setup. New sessions pick the hooks up.",
         )
 
+    override fun mark(payload: HookPayload): String? {
+        val told = payload.raw?.let { decode(Told.serializer(), it) } ?: return null
+        val marks = listOfNotNull(told.call, told.prompt, told.source)
+        return if (marks.isEmpty()) null else (marks + payload.stopHookActive).joinToString(" ")
+    }
+
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "exec" -> decode(ExecInput.serializer(), input)?.let { ToolCall.Shell(it.command, it.workdir) } ?: ToolCall.Shell(null)
@@ -62,6 +73,13 @@ class Devin : HookHarness() {
             else -> ToolCall.Other
         }
 }
+
+@Serializable
+private class Told(
+    @SerialName("tool_use_id") val call: String? = null,
+    @SerialName("prompt_id") val prompt: String? = null,
+    val source: String? = null,
+)
 
 @Serializable
 private class ExecInput(
