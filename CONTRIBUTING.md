@@ -36,36 +36,17 @@ Report failures as they occur. Name skipped checks as skipped.
 
 ## Validation before proposing a change
 
-Run these from the repository root:
+Run this from the repository root:
 
-1. Run formatting, all tests and module coverage checks:
+```sh
+./gradlew spotlessCheck check
+```
 
-   ```sh
-   ./gradlew spotlessCheck check
-   ```
-
-   ktlint, run by `spotlessCheck`, enforces code style. A module below its coverage minimum fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
-
-2. Rebuild the installation driven by the regression programs:
-
-   ```sh
-   bin/entangle build
-   ```
-
-   A stale installation can fail with errors such as `NoSuchMethodError` unrelated to the change.
-
-3. Build and run the regression programs:
-
-   ```sh
-   ./gradlew :regression:installDist
-   regression/build/install/regression/bin/regression against-gradle
-   regression/build/install/regression/bin/regression shell-session
-   regression/build/install/regression/bin/regression extension
-   ```
-
-   Each ends with `all held` on success. Read the [regression README](regression/README.md) for prerequisites, including an Android SDK.
-
-4. Never run `bin/entangle install`, `bin/entangle reinstall` or `bin/entangle update` from a development clone against a live installation.
+- ktlint, run by `spotlessCheck`, enforces code style.
+- `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each thing a command checks is a test.
+- A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
+- The regression commands need an Android SDK, and the scripted agent session also needs Claude Code with entangler's hooks installed for it. A command whose needs your machine lacks is skipped and named in the test report: say so in the pull request. Where `CI` is set it fails instead.
+- Never run `bin/entangle install`, `bin/entangle reinstall` or `bin/entangle update` from a development clone against a live installation.
 
 ## Tests
 

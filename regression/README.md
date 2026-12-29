@@ -1,10 +1,19 @@
-# Local regression commands
+# Regression commands
 
 The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. The app compiles with the parcelize compiler plugin and an opt-in for the whole module. Its `debugtools` module is on the app's debug classpath alone, and its `labels` module is on none until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. Its commands are separate from the modules' test tasks, and `todo` is a Gradle build of its own, not part of entangler's.
 
-Build and run:
+`./gradlew check` runs every command but the unscripted `agent-session`, as the JUnit suite `:regression:regressionTest`:
+
+- Each thing a command checks is a test of its own, named as the command prints it.
+- The suite runs an installation Gradle lays out under `regression/build/installation`: the worker's distribution, the to-do app and these commands. Its worker listens on a port of its own, chosen by the checkout's path or named with `-PregressionPort`, keeps its logs, cache and settings under `regression/build/regression-worker`, and is stopped when the suite ends. A worker that runs from the checkout is left alone.
+- The worker's JVM and the suite's are measured by JaCoCo, and what they run counts toward the [build's coverage floor](../buildSrc/README.md).
+- A command whose needs the machine lacks is skipped with what is lacking. Where `CI` is set it fails instead.
+- Gradle fetches llmposter's release for the machine and unpacks it under `regression/build/llmposter`.
+
+To run one command by hand against the checkout's own installation:
 
 ```sh
+bin/entangle build
 ./gradlew :regression:installDist
 regression/build/install/regression/bin/regression against-gradle
 ```
