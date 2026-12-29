@@ -22,7 +22,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-@Suppress("NoRawJson")
 private val EVENT: JsonObject =
     Json
         .parseToJsonElement(

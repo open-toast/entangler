@@ -60,7 +60,6 @@ internal class WiringReader(
             stored.projects.map { project(build, ProjectReport.of(it)) }
         )
 
-    @Suppress("NoRawJson")
     fun shared(stored: Map<String, Map<String, JsonObject>>): Map<String, Map<String, Any>> =
         stored
             .mapNotNull { (section, held) ->
@@ -89,7 +88,6 @@ internal class WiringReader(
             generates = report.generates,
         )
 
-    @Suppress("NoRawJson")
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
         reported
             .mapNotNull { (id, section) ->
@@ -201,7 +199,6 @@ internal class StoredFollow(
     val key: String = "",
 )
 
-@Suppress("NoRawJson")
 @Serializable
 internal class ProjectReport(
     val path: String = "",
@@ -226,7 +223,6 @@ internal class ProjectReport(
     }
 }
 
-@Suppress("NoRawJson")
 @Serializable
 internal class CompileReport(
     val models: List<String> = emptyList(),

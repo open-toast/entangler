@@ -94,7 +94,6 @@ internal fun Synced.state(id: String): StepState? =
 internal val Reported.states: List<StepState>
     get() = shared(SpotlessSections.id).filterIsInstance<StepState>()
 
-@Suppress("NoRawJson")
 internal object SpotlessSections : SectionParser {
     override val id: String = "spotless"
 

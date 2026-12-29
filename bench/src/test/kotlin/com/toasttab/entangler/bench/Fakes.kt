@@ -100,7 +100,6 @@ internal class FakeExchange : Exchange {
     }
 }
 
-@Suppress("NoRawJson")
 internal fun HookPayload.input(): JsonObject =
     toolInput as JsonObject
 

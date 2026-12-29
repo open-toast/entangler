@@ -63,7 +63,6 @@ class Devin : HookHarness() {
         return if (marks.isEmpty()) null else (marks + payload.stopHookActive).joinToString(" ")
     }
 
-    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "exec" -> decode(ExecInput.serializer(), input)?.let { ToolCall.Shell(it.command, it.workdir) } ?: ToolCall.Shell(null)

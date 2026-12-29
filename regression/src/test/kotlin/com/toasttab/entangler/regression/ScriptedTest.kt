@@ -49,7 +49,6 @@ private const val INSTALLED =
   }
 }"""
 
-@Suppress("NoRawJson")
 private fun settings(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
 
@@ -59,7 +58,6 @@ private fun claude(): Script =
 private fun Turn.command(): String? =
     response.toolCalls?.single()?.arguments?.command
 
-@Suppress("NoRawJson")
 private fun JsonObject.text(key: String): String? =
     get(key)?.jsonPrimitive?.content
 

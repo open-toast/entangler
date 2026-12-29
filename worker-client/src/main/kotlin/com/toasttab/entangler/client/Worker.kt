@@ -116,7 +116,6 @@ class Worker(
  * Returns the first nonempty session ID in [events], or null if none is present. Checks session ID fields in each event
  * and also accepts `id` when `type` is `session`.
  */
-@Suppress("NoRawJson")
 fun sessionOf(events: List<JsonObject>): String? =
     events.firstNotNullOfOrNull { event ->
         val keys = if (event.text("type") == SESSION_RECORD) SESSION_KEYS + "id" else SESSION_KEYS

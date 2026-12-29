@@ -37,7 +37,6 @@ internal data class ProjectSettings(
     @SerialName("callers_compile") val callersCompile: String? = null,
     @SerialName("dependency_cache") val dependencyCache: String? = null,
     val goal: Boolean = true,
-    @Suppress("NoRawJson")
     @SerialName("session_cap") val sessionCap: JsonPrimitive? = null,
     val cap: Double? = null,
     val timeout: Double? = null,
@@ -69,7 +68,6 @@ internal data class Flag(
 internal data class Task(
     val id: String,
     val level: String? = null,
-    @Suppress("NoRawJson")
     val kind: JsonElement = JsonNull,
     val prompt: String? = null,
     val modules: List<String> = emptyList(),

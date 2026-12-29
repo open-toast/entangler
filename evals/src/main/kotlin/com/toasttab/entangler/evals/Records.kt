@@ -88,7 +88,6 @@ internal data class ResultRow(
     val stream: String? = null,
     @EncodeDefault val task: String = "",
     @EncodeDefault val level: String = "",
-    @Suppress("NoRawJson")
     @EncodeDefault val kind: JsonElement = JsonNull,
     @EncodeDefault val harness: String = "",
     @EncodeDefault val model: String = "",

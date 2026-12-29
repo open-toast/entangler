@@ -136,7 +136,6 @@ internal val ProjectWiring.detekt: DetektWiring?
 internal object DetektSections : SectionParser {
     override val id: String = "detekt"
 
-    @Suppress("NoRawJson")
     override fun project(section: JsonObject, sharing: Sharing): DetektWiring {
         val report = section.reported<DetektReport>()
         return DetektWiring(

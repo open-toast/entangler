@@ -42,11 +42,9 @@ internal const val CODEX_EVENTS =
 
 internal const val RATES = """{"openai.gpt-6.1-sol": {"input": 2.0, "cached_input": 0.1, "output": 10.0}, "small": {"input": 0.1}}"""
 
-@Suppress("NoRawJson")
 internal fun json(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
 
-@Suppress("NoRawJson")
 internal fun events(text: String): List<Timed> =
     Json.parseToJsonElement(text).let { it as JsonArray }.map { pair ->
         val (at, event) = pair as JsonArray
@@ -173,10 +171,8 @@ internal class FakeMachine(
 internal const val NOW = 1766000000L
 private const val LOAD = 2.5
 
-@Suppress("NoRawJson")
 internal inline fun <reified T> written(row: T): JsonObject =
     Json.parseToJsonElement(line(row)).jsonObject
 
-@Suppress("NoRawJson")
 internal fun records(file: Path): List<JsonObject> =
     if (file.exists()) file.useLines { objects(it) } else emptyList()

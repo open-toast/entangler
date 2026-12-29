@@ -266,7 +266,6 @@ private val NOWHERE = Path.of("/nowhere/A.kt")
 
 internal class ToolUse(
     val name: String,
-    @Suppress("NoRawJson")
     val input: JsonElement
 )
 

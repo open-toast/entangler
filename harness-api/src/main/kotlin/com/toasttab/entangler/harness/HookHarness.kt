@@ -26,7 +26,6 @@ import java.nio.file.Path
  * A base class for harnesses that use Claude Code's hook format. Codex also uses this format. Each payload identifies the
  * event, session, session directory and tool call. Hooks print JSON objects. Subclasses describe what each tool does.
  */
-@Suppress("NoRawJson")
 abstract class HookHarness : Harness {
     protected abstract fun call(tool: String, input: JsonObject): ToolCall
 
@@ -75,6 +74,7 @@ abstract class HookHarness : Harness {
     private fun path(input: JsonObject): String? =
         decode(FileInput.serializer(), input)?.path
 
+    @Suppress("NoRawJson")
     final override fun event(payload: HookPayload): Event? {
         val moment = MOMENTS[payload.hookEventName ?: payload.event] ?: return null
         val tool = payload.toolName

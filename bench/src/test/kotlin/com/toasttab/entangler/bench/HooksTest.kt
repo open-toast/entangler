@@ -55,7 +55,6 @@ private val CLAUDE_STEPS =
 private val WRITTEN = MapSerializer(String.serializer(), String.serializer().nullable)
 private val COMMON = HookPayload(sessionId = "bench-1", cwd = "/checkout")
 
-@Suppress("NoRawJson")
 private fun parsed(text: String): JsonObject =
     Json.parseToJsonElement(text).jsonObject
 

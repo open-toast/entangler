@@ -32,7 +32,6 @@ private class Plain(
     override val title = "Plain"
     override val setup = Setup("", "", false, listOf(Hook(Moment.AFTER_TOOL, tools, Http(1))), null, "")
 
-    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "Bash" -> shell(input)
@@ -53,7 +52,6 @@ private object Filing : HookHarness() {
     override val title = "Filing"
     override val setup = Setup("", "", false, emptyList(), null, "")
 
-    @Suppress("NoRawJson")
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
             "Read" -> read(input)
@@ -219,7 +217,6 @@ class HookHarnessTest {
                 override val title = "Custom"
                 override val setup = Setup("", "", false, emptyList(), null, "")
 
-                @Suppress("NoRawJson")
                 override fun call(tool: String, input: JsonObject): ToolCall =
                     decode(Exec.serializer(), input)?.takeIf { tool == "exec" }?.let { ToolCall.Shell(it.command, it.workdir) } ?: ToolCall.Other
             }

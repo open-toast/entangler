@@ -191,7 +191,6 @@ internal class ScriptedModel(
     }
 }
 
-@Suppress("NoRawJson")
 internal fun scriptedHome(directory: Path, settings: JsonObject) {
     deleteTree(directory)
     directory.createDirectories()

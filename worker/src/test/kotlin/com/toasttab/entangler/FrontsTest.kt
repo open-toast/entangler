@@ -74,7 +74,6 @@ private class McpConnection(
         channel.write(ByteBuffer.wrap("$message\n".toByteArray()))
     }
 
-    @Suppress("NoRawJson")
     fun call(message: String): JsonObject {
         tell(message)
         return parseObject(replies.readLine())!!
@@ -85,7 +84,6 @@ private class McpConnection(
     }
 }
 
-@Suppress("NoRawJson")
 private fun JsonObject.results(key: String, field: String): List<String?>? =
     obj("result")?.list(key)?.map { (it as JsonObject).str(field) }
 

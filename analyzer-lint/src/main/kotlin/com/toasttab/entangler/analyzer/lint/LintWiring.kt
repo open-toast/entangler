@@ -54,7 +54,6 @@ internal val ProjectWiring.lint: LintWiring?
 internal object LintSections : SectionParser {
     override val id: String = "lint"
 
-    @Suppress("NoRawJson")
     override fun project(section: JsonObject, sharing: Sharing): LintWiring {
         val report = section.reported<LintReport>()
         return LintWiring(

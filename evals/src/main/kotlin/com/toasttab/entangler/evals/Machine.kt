@@ -44,7 +44,6 @@ internal data class Outcome(
 @Serializable
 internal data class Timed(
     @EncodeDefault val at: Double = 0.0,
-    @Suppress("NoRawJson")
     @EncodeDefault val event: JsonObject = JsonObject(emptyMap()),
 )
 

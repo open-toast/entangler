@@ -21,7 +21,6 @@ import kotlinx.serialization.json.JsonObject
  * A parser for the output of an analyzer's sync reader. An [AnalyzerProvider] lists its module's parsers. The worker
  * parses each section once and stores the result with the synced model.
  */
-@Suppress("NoRawJson")
 interface SectionParser {
     /** The ID of the sync reader that produces these sections. */
     val id: String

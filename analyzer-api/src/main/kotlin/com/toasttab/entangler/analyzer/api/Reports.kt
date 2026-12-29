@@ -25,7 +25,6 @@ import kotlinx.serialization.json.decodeFromJsonElement
  * default for a required field set to null, and converts numbers and booleans to strings where the class expects text.
  * Throws a `SerializationException` if the section has an incompatible structure, causing the worker to skip that section.
  */
-@Suppress("NoRawJson")
 inline fun <reified T> JsonObject.reported(): T =
     REPORTS.decodeFromJsonElement<T>(this)
 
