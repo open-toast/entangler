@@ -45,8 +45,12 @@ fun Project.kotlinModule() {
         "testRuntimeOnly"(catalog.library("junit-platformLauncher"))
     }
 
+    val ci = providers.environmentVariable("CI").isPresent
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
+        if (ci) {
+            testLogging.events("started", "failed")
+        }
         if (!utf8Locale()) {
             environment("LC_ALL", "C.UTF-8")
         }
