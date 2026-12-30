@@ -207,6 +207,7 @@ class WorkerTest {
         val worker = Worker(installation)
 
         assertThat(worker.latest("devin", 150)).isEqualTo("two")
+        assertThat(worker.latest("devin", 220)).isEqualTo("two")
         assertThat(worker.latest("devin", 221)).isNull()
         assertThat(worker.latest("agy", 0)).isNull()
         assertThat(Worker(installation(temporary.resolve("bare").createDirectories())).latest("devin", 0)).isNull()

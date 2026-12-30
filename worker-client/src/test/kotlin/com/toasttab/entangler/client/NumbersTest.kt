@@ -40,15 +40,17 @@ class NumbersTest {
     }
 
     @Test
-    fun `preserves the sign when a negative number rounds to zero`() {
+    fun `negative values rounded to zero keep their sign but zero has none`() {
         assertThat((-0.5).fixed(0)).isEqualTo("-0")
         assertThat((-1.5).fixed(0)).isEqualTo("-2")
+        assertThat(0.0.fixed(2)).isEqualTo("0.00")
     }
 
     @Test
-    fun `prints nonfinite numbers unchanged`() {
+    fun `prints nonfinite values unchanged and the largest finite value in fixed form`() {
         assertThat(Double.NaN.fixed(1)).isEqualTo("NaN")
         assertThat(Double.POSITIVE_INFINITY.fixed(0)).isEqualTo("Infinity")
+        assertThat(Double.MAX_VALUE.fixed(0)).startsWith("17976931348623157")
     }
 
     @Test
