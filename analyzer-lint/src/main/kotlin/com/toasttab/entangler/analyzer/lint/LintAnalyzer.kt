@@ -266,15 +266,12 @@ internal class LintAnalyzer(
                 }
                 throw failure
             }
-        if (!steady(inputs)) {
-            return REBUILDING
-        }
         if (reply.outcome == ToolOutcome.UNABLE) {
-            return Verdict(Outcome.FAILED, emptyList(), reply.note)
+            return if (steady(inputs)) Verdict(Outcome.FAILED, emptyList(), reply.note) else REBUILDING
         }
         val cold = !reply.reused
         reply.findings.firstOrNull { it.rule == INTERNAL_ERROR }?.let {
-            return Verdict(Outcome.FAILED, emptyList(), it.message.take(NOTE_LENGTH), cold)
+            return if (steady(inputs)) Verdict(Outcome.FAILED, emptyList(), it.message.take(NOTE_LENGTH), cold) else REBUILDING
         }
         if (reply.outcome == ToolOutcome.UNSURE) {
             return Verdict(Outcome.DEGRADED, emptyList(), reply.note, cold)

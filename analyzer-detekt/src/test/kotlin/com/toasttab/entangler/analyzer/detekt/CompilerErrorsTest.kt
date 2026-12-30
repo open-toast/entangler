@@ -17,6 +17,7 @@ package com.toasttab.entangler.analyzer.detekt
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.tool.CompileError
 import org.junit.jupiter.api.Test
 
