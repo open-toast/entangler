@@ -463,6 +463,26 @@ class IncrementalRunnerTest {
     }
 
     @Test
+    fun `retries with just the task after both sync routes fail`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        fetch = { error("no") }
+        exit = 1
+
+        assertThat(run(runner)).isEqualTo(1)
+        assertThat(run(runner)).isEqualTo(1)
+        exit = 0
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(asked).hasSize(1)
+        assertThat(ran).isEqualTo(3)
+        assertThat(measured)
+            .containsExactly("sync µs|the task after the Tooling API", "sync µs|the task", "sync µs|the task")
+            .inOrder()
+        assertThat(route.declined(build)).contains("so the task runs until the worker restarts")
+    }
+
+    @Test
     fun `a stopped sync reports only its route without the previous sync's counts`() {
         val runner = runner(places.eligible())
 
