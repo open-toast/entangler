@@ -178,6 +178,37 @@ private class Outdated : FormatterStep {
         Unit
 }
 
+private class Unlinked :
+    RuntimeException("reports in a way that does not link"),
+    Lint.Has {
+    override fun getLints(): List<Lint> =
+        throw NoSuchMethodError("Lint.Has.getLints")
+}
+
+private class Misreporting : FormatterStep {
+    override fun getName(): String =
+        "misreporting"
+
+    override fun format(rawUnix: String, file: File): String =
+        throw Unlinked()
+
+    override fun close() =
+        Unit
+}
+
+private class Typed : FormatterStep {
+    private val type: Class<*> = Int::class.java
+
+    override fun getName(): String =
+        "typed"
+
+    override fun format(rawUnix: String, file: File): String =
+        "${type.name} $rawUnix"
+
+    override fun close() =
+        Unit
+}
+
 private class Exhausting : FormatterStep {
     override fun getName(): String =
         "exhausting"
@@ -377,6 +408,24 @@ class SpotlessToolTest {
         assertThat(reply.outcome).isEqualTo(ToolOutcome.TOLD)
         assertThat(reply.rewrite!!.content).isEqualTo("fine\n")
         assertThat(reply.findings).isEmpty()
+    }
+
+    @Test
+    fun `reports a failed step without lints when reporting throws a linkage error`() {
+        val reply = ask("fine\n", listOf(step(Misreporting())))
+
+        assertThat(reply.outcome).isEqualTo(ToolOutcome.UNSURE)
+        assertThat(reply.failed.map { it.rule to it.message.substringAfter(": ") })
+            .containsExactly("misreporting" to "reports in a way that does not link")
+        assertThat(reply.lints).isEmpty()
+    }
+
+    @Test
+    fun `preserves the primitive type when deserializing a step`() {
+        val reply = ask("fine\n", listOf(step(Typed())))
+
+        assertThat(reply.outcome).isEqualTo(ToolOutcome.TOLD)
+        assertThat(reply.rewrite!!.content).isEqualTo("int fine\n")
     }
 
     @Test
