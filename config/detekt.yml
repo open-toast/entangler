@@ -82,6 +82,8 @@ potential-bugs:
     excludes: *tests
   ElseCaseInsteadOfExhaustiveWhen:
     active: true
+  ExitOutsideMain:
+    active: true
   ExplicitGarbageCollectionCall:
     active: true
   ImplicitDefaultLocale:

@@ -127,6 +127,7 @@ Reports are under each module's `build/reports/detekt`.
 | `ExpressionBodySyntax`, `EqualsOnSignatureLine`, `OptionalUnit` | A function that only returns an expression has an expression body, with `=` on the line of its signature and no `Unit` return type written out |
 | `CascadingCallWrapping`, `MandatoryBracesLoops`, `CollapsibleIfStatements` | A chain that wraps wraps at every call, a loop has braces, and an `if` that holds only another `if` is one `if` |
 | `RedundantExplicitType`, `UnnecessaryParentheses`, `UnnecessaryBackticks`, `UnnecessaryFullyQualifiedName`, `UnnecessaryInnerClass` | Nothing is written that changes nothing. Parentheses that make precedence plain may stay |
+| `ExitOutsideMain` | Only a `main` ends the process, with the status that what it runs returns |
 | `ElseCaseInsteadOfExhaustiveWhen`, `UnnecessaryNotNullCheck`, `NullCheckOnMutableProperty`, `CastNullableToNonNullableType`, `UnconditionalJumpStatementInLoop`, `MissingPackageDeclaration` | Potential bugs detekt leaves off by default. `CastNullableToNonNullableType` is for main sources |
 | `DontDowncastCollectionTypes`, `UnnecessaryLet`, `UnnecessaryAny`, `UseIfEmptyOrIfBlank` | Uses of the standard library detekt leaves off by default |
 | `NoBracelessIf` | An `if` without an `else` has its body in braces |
@@ -161,7 +162,6 @@ Of the rules detekt has off by default that were tried, these stay off, since ea
 |---|---|
 | `MaxChainedCallsOnSameLine` | A chain of six short calls that fits the line, and a call that fits the line stays on it |
 | `MissingUseCall` | A closeable that a pool or a field keeps open on purpose, and a reader of a string |
-| `ExitOutsideMain` | The worker ending its own process when it stalls, idles or is told to stop |
 | `PropertyUsedBeforeDeclaration` | Properties wired in a circle, each read by a lambda of the other |
 | `RedundantVisibilityModifier` | A fixture whose modifiers are what its test reads |
 
