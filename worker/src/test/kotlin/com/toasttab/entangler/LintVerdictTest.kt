@@ -370,7 +370,13 @@ class LintVerdictTest {
                 during to lint.run()
             }
 
-        assertThat(verdicts.map { (during, _) -> during }.distinct()).containsExactly(REBUILDING)
+        assertThat(verdicts.map { (during, _) -> during.note }.distinct()).containsExactly(REBUILDING.note)
+        assertThat(verdicts.map { (during, _) -> during.unsettled }.distinct()).containsExactly(true)
+        assertThat(
+            verdicts.map { (during, _) ->
+                during.against?.substringAfterLast("/app/build/")
+            }.distinct()
+        ).containsExactly("classes changed")
         assertThat(verdicts.map { (_, after) -> after.outcome }.distinct()).containsExactly(Outcome.OK)
         assertThat(verdicts.flatMap { (_, after) -> after.findings.map { it.rule } }.distinct()).containsExactly("NewApi")
     }
@@ -388,7 +394,10 @@ class LintVerdictTest {
             told()
         }
 
-        assertThat(resource.body()).isEqualTo(REBUILDING)
+        val told = resource.body()
+        assertThat(told.note).isEqualTo(REBUILDING.note)
+        assertThat(told.unsettled).isTrue()
+        assertThat(told.against).isEqualTo("$classes changed")
         assertThat(script.body().outcome).isEqualTo(Outcome.OK)
     }
 

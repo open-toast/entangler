@@ -26,7 +26,6 @@ import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
-import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
@@ -36,6 +35,7 @@ import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
+import com.toasttab.entangler.analyzer.api.rebuilding
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.sourcesOf
@@ -299,16 +299,16 @@ internal class DetektAnalyzer(
             } catch (failure: Throwable) {
                 val changed = { other: Variant ->
                     val classpath = checkNotNull(other.inputs.classpath)
-                    !host.steady(inputs.target, classpath, other.name) || rewritten(inputs.target, classpath)
+                    if (host.steady(inputs.target, classpath, other.name)) {
+                        rewritten(inputs.target, classpath)
+                    } else {
+                        "the ${other.name} classpath is another now or lacks an entry"
+                    }
                 }
-                if (others.any(changed)) {
-                    return REBUILDING
-                }
+                others.firstNotNullOfOrNull(changed)?.let { return rebuilding("$it, and the run failed: ${said(failure)}") }
                 throw failure
             }
-        if (others.any { rewritten(inputs.target, checkNotNull(it.inputs.classpath)) }) {
-            return REBUILDING
-        }
+        others.firstNotNullOfOrNull { rewritten(inputs.target, checkNotNull(it.inputs.classpath)) }?.let { return rebuilding(it) }
         val failing =
             elsewhere
                 .filter { (other, reply) ->
@@ -321,23 +321,24 @@ internal class DetektAnalyzer(
 
     private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
         val whole = inputs.classpath?.entries?.all(host.files::exists) == true
-        val first = asked(inputs, whole) ?: return REBUILDING to inputs.beside
+        val first = asked(inputs, whole) { return rebuilding(it) to inputs.beside }
         val sourced = sourced(inputs, first.errors)
         val more = unsupplied(inputs, first.errors, sourced)
         val again = inputs.copy(beside = (more + inputs.beside).distinctBy { it.relPath }.take(MAX_SOURCES_BESIDE).sortedBy { it.relPath })
-        val reply = if (more.isEmpty()) first else asked(again, whole) ?: return REBUILDING to inputs.beside
+        val reply = if (more.isEmpty()) first else asked(again, whole) { return rebuilding(it) to inputs.beside }
         return told(again, reply, whole, sourced) to again.beside
     }
 
-    private fun asked(inputs: Inputs, whole: Boolean): ToolReply? =
+    private inline fun asked(inputs: Inputs, whole: Boolean, rebuilt: (String) -> Nothing): ToolReply =
         try {
             ask(inputs, errorsOnly = false)
         } catch (failure: Throwable) {
-            if (inputs.classpath == null || !moved(inputs.target, inputs.classpath, whole)) {
-                throw failure
-            }
-            null
+            val moved = inputs.classpath?.let { moved(inputs.target, it, whole) } ?: throw failure
+            rebuilt("$moved, and the run failed: ${said(failure)}")
         }
+
+    private fun said(failure: Throwable): String =
+        failure.toString().lineSequence().first().take(SHOWN_LENGTH)
 
     private fun unsupplied(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): List<DetektSource> {
         val root = inputs.target.checkout.root
@@ -350,9 +351,7 @@ internal class DetektAnalyzer(
     private fun told(inputs: Inputs, reply: ToolReply, whole: Boolean, sourced: List<Path>): Verdict {
         val target = inputs.target
         val classpath = inputs.classpath
-        if (classpath != null && rewritten(target, classpath)) {
-            return REBUILDING
-        }
+        classpath?.let { rewritten(target, it) }?.let { return rebuilding(it) }
         val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
         if (reply.errors.isEmpty()) {
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
@@ -363,9 +362,7 @@ internal class DetektAnalyzer(
                 .distinctBy { it.message }
                 .take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
-        if (classpath != null && moved(target, classpath, whole)) {
-            return REBUILDING
-        }
+        classpath?.let { moved(target, it, whole) }?.let { return rebuilding("$it, and the file has compiler errors") }
         val said = "${reply.errors.size} compiler errors, first at $shown"
         val against = classpath?.described(host.files::exists)
         val messages = reply.errors.map { it.message }
@@ -504,17 +501,20 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun rewritten(target: Target, classpath: ModuleClasspath): Boolean {
-        if (classpath.classes.current()) {
-            return false
-        }
+    private fun rewritten(target: Target, classpath: ModuleClasspath): String? {
+        val changed = classpath.classes.changed() ?: return null
         host.reread(target, classpath)
-        return true
+        return "$changed changed"
     }
 
-    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean {
+    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): String? {
         host.reread(target, classpath)
-        return changedUnder(classpath.stamp, host.classpath(target) { return true }.stamp, whole, classpath.entries.all(host.files::exists))
+        val now = host.classpath(target) { return "the file has no classpath now: ${it.reason}" }
+        val gone = classpath.entries.firstOrNull { !host.files.exists(it) }
+        if (!changedUnder(classpath.stamp, now.stamp, whole, gone == null)) {
+            return null
+        }
+        return if (now.stamp != classpath.stamp) "the classpath was read again and is another" else "$gone is gone"
     }
 
     private fun ask(inputs: Inputs, errorsOnly: Boolean): ToolReply {

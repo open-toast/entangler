@@ -66,6 +66,7 @@ class ClassListingTest {
         val listed = compiled.listed()
 
         assertThat(listed.current()).isTrue()
+        assertThat(listed.changed()).isNull()
         assertThat(compiled.listed(JUST_AFTER).current()).isTrue()
         assertThat(compiled.listed().contents).isEqualTo(listed.contents)
         assertThat(compiled.listed()).isEqualTo(listed)
@@ -79,6 +80,7 @@ class ClassListingTest {
         compiled.gone.deleteExisting()
 
         assertThat(listed.current()).isFalse()
+        assertThat(listed.changed()).isEqualTo(compiled.classes)
         assertThat(compiled.listed().contents).isNotEqualTo(listed.contents)
     }
 

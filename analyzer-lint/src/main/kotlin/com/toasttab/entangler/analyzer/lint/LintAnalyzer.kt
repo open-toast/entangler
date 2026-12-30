@@ -27,7 +27,6 @@ import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.NOTE_LENGTH
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
-import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
@@ -37,6 +36,7 @@ import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
+import com.toasttab.entangler.analyzer.api.rebuilding
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
@@ -279,20 +279,21 @@ internal class LintAnalyzer(
             try {
                 run(inputs)
             } catch (failure: Throwable) {
-                if (!steady(inputs) || rewritten(inputs)) {
-                    return REBUILDING
+                (unsteady(inputs) ?: rewritten(inputs))?.let {
+                    return rebuilding("$it, and the run failed: ${failure.toString().lineSequence().first().take(NOTE_LENGTH)}")
                 }
                 throw failure
             }
-        if (rewritten(inputs)) {
-            return REBUILDING
-        }
+        rewritten(inputs)?.let { return rebuilding(it) }
         if (reply.outcome == ToolOutcome.UNABLE) {
-            return if (steady(inputs)) Verdict(Outcome.FAILED, emptyList(), reply.note) else REBUILDING
+            return unsteady(inputs)?.let { rebuilding("$it, and lint could not run: ${reply.note}") }
+                ?: Verdict(Outcome.FAILED, emptyList(), reply.note)
         }
         val cold = !reply.reused
         reply.findings.firstOrNull { it.rule == INTERNAL_ERROR }?.let {
-            return if (steady(inputs)) Verdict(Outcome.FAILED, emptyList(), it.message.take(NOTE_LENGTH), cold) else REBUILDING
+            val told = it.message.take(NOTE_LENGTH)
+            return unsteady(inputs)?.let { why -> rebuilding("$why, and lint had an error of its own: $told") }
+                ?: Verdict(Outcome.FAILED, emptyList(), told, cold)
         }
         if (reply.outcome == ToolOutcome.UNSURE) {
             return Verdict(Outcome.DEGRADED, emptyList(), reply.note, cold)
@@ -311,24 +312,21 @@ internal class LintAnalyzer(
         return Verdict(Outcome.OK, findings, note, cold, unchecked = unchecked)
     }
 
-    private fun rewritten(inputs: Inputs): Boolean {
-        if (inputs.kind == Kind.SCRIPT || inputs.classpath.classes.current()) {
-            return false
-        }
+    private fun rewritten(inputs: Inputs): String? {
+        val changed = inputs.classpath.classes.takeIf { inputs.kind != Kind.SCRIPT }?.changed() ?: return null
         host.reread(inputs.target, inputs.classpath)
-        return true
+        return "$changed changed"
     }
 
-    private fun steady(inputs: Inputs): Boolean {
+    private fun unsteady(inputs: Inputs): String? {
         val classpath = inputs.classpath
         if (inputs.kind != Kind.KOTLIN) {
-            return true
+            return null
         }
-        if (!classpath.entries.all(host.files::exists)) {
-            return false
-        }
+        classpath.entries.firstOrNull { !host.files.exists(it) }?.let { return "$it is gone" }
         host.reread(inputs.target, classpath)
-        return host.classpaths(inputs.target) { return false }.any { it.stamp == classpath.stamp }
+        val now = host.classpaths(inputs.target) { return "the file has no classpath now: ${it.reason}" }
+        return if (now.any { it.stamp == classpath.stamp }) null else "the classpath was read again and is another"
     }
 
     private fun beyond(inputs: Inputs, issue: ToolFinding): Boolean {

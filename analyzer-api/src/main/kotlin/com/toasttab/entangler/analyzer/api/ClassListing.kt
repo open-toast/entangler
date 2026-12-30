@@ -45,7 +45,11 @@ data class ClassListing(
      * seconds before they were listed. Otherwise, the next listing picks up the change.
      */
     fun current(): Boolean =
-        directories.all { it.current() }
+        changed() == null
+
+    /** Returns the first directory that [current] reports has changed since it was listed, or null if none changed. */
+    fun changed(): Path? =
+        directories.firstOrNull { !it.current() }?.root
 
     /** Returns a new listing with the directories from [other] appended to this listing. */
     operator fun plus(other: ClassListing): ClassListing =

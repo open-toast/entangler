@@ -91,10 +91,17 @@ inline fun Host.classpaths(target: Target, otherwise: (Plan.Skip) -> Nothing): L
     return build.asked(target.checkout, usual.module, sourcesOf(target.relPath, usual.module)).ifEmpty { listOf(usual) }
 }
 
-val REBUILDING =
-    Verdict(
-        Outcome.FAILED,
-        emptyList(),
-        "a build was rewriting the classes this file compiles against: check again once the build has ended",
-        unsettled = true
-    )
+/**
+ * Returns a verdict with no findings when a build changes the classpath during analysis. Check the file again after the
+ * build.
+ *
+ * @param why The class directory that changed, the entry that disappeared or a description of the failure. Only the
+ *     event log includes this detail. The agent always gets the same message.
+ */
+fun rebuilding(why: String): Verdict =
+    Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true, against = why)
+
+/** The verdict from [rebuilding] without details about what changed. */
+val REBUILDING = Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true)
+
+private const val REBUILDING_NOTE = "a build was rewriting the classes this file compiles against: check again once the build has ended"

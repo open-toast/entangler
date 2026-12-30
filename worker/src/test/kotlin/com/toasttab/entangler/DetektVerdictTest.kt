@@ -145,6 +145,10 @@ class DetektVerdictTest {
         assertThat(verdict.note).isEqualTo(REBUILDING)
         assertThat(verdict.unsettled).isTrue()
         assertThat(verdict.findings).isEmpty()
+        assertThat(verdict.against)
+            .isEqualTo(
+                "the classpath was read again and is another, and the run failed: java.lang.IllegalStateException: a class changed while it was read"
+            )
     }
 
     @Test
@@ -159,6 +163,7 @@ class DetektVerdictTest {
 
         assertThat(verdict.note).isEqualTo(REBUILDING)
         assertThat(verdict.unsettled).isTrue()
+        assertThat(verdict.against).isEqualTo("${detekt.classes} is gone, and the run failed: java.lang.IllegalStateException: a class is gone")
     }
 
     @Test
@@ -191,6 +196,8 @@ class DetektVerdictTest {
         assertThat(verdicts.map { it.note }.distinct()).containsExactly(REBUILDING)
         assertThat(verdicts.map { it.unsettled }.distinct()).containsExactly(true)
         assertThat(verdicts.flatMap { it.findings }).isEmpty()
+        assertThat(verdicts.map { it.against?.substringAfterLast(' ') }.distinct()).containsExactly("changed")
+        assertThat(verdicts.map { it.against?.substringBeforeLast(' ')?.substringAfterLast('/') }.distinct()).containsExactly("classes")
     }
 
     @Test
