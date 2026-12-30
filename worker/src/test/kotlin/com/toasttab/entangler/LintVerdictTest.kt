@@ -275,6 +275,30 @@ class LintVerdictTest {
     }
 
     @Test
+    fun `passes lint the model used for the classpath if the variant matches plus jars synced since`() {
+        val lint =
+            Linted(compile = """"models": [], "libraries": {"main": ["project::lib", "/fetched/added.jar"], "test": ["/fetched/added.jar"]}""")
+        val model = lint.compiled.origin.createDirectories()
+        model.resolve("debug.xml").writeText("<variant/>\n")
+        val given = mutableListOf<String?>()
+        var synced = emptyList<String>()
+        lint.tools.reply = { request ->
+            given += request.settings.model
+            synced = request.settings.synced
+            told()
+        }
+
+        lint.run()
+        lint.compiled = lint.compiled.copy(variant = "release", stamp = "second")
+        lint.run()
+        lint.compiled = lint.compiled.copy(variant = "debug", modeled = false, stamp = "third")
+        lint.run()
+
+        assertThat(given).containsExactly(model.toString(), null, null).inOrder()
+        assertThat(synced).containsExactly("/fetched/added.jar")
+    }
+
+    @Test
     fun `fails with lint's reason when lint cannot run`() {
         val lint = Linted()
         lint.tools.reply = { ToolReply(ToolOutcome.UNABLE, "lint could not read its project", emptyList(), emptyList(), null, false) }

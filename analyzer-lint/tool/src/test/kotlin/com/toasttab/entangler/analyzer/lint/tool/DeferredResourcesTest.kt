@@ -65,6 +65,8 @@ internal fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, s
             partial = partial?.toString(),
             backported = emptyList(),
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
+            model = null,
+            synced = emptyList(),
         )
     return analyze(ToolRequest(file.toString(), NAMING, root.toString(), "app", 2, settings)).findings.map { "${it.rule} ${it.line}" }
 }
@@ -99,6 +101,8 @@ private fun ToolHalf<LintSettings>.lintLayout(root: Path, checks: Path, file: Pa
             partial = null,
             backported = emptyList(),
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
+            model = null,
+            synced = emptyList(),
         )
     return analyze(ToolRequest(file.toString(), file.readText(), root.toString(), "app", 2, settings)).findings.map { "${it.rule} ${it.line}" }
 }

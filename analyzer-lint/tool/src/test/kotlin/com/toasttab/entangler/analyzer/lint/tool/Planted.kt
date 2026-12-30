@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import java.io.File
+import java.io.InputStream
 import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -43,6 +44,14 @@ internal class SharedParent : ClassLoader(getPlatformClassLoader()) {
 
     override fun loadClass(name: String, resolve: Boolean): Class<*> =
         if (name.substringBeforeLast('.') in SHARED) worker.loadClass(name) else super.loadClass(name, resolve)
+}
+
+internal class Unreadable(
+    classpath: Array<URL>,
+    private val hidden: String
+) : URLClassLoader(classpath, SharedParent()) {
+    override fun getResourceAsStream(name: String): InputStream? =
+        if (name == hidden) null else super.getResourceAsStream(name)
 }
 
 internal fun checksJar(jar: Path, registry: Class<*>): Path {
@@ -96,6 +105,8 @@ internal fun ToolHalf<LintSettings>.lintMain(
     reported: Boolean = true,
     classes: List<Path> = emptyList(),
     environment: String = "app",
+    model: Path? = null,
+    synced: List<Path> = emptyList(),
 ): ToolReply {
     val report = root.resolve("report.xml")
     val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
@@ -132,6 +143,8 @@ internal fun ToolHalf<LintSettings>.lintMain(
             partial = null,
             backported = backported.map { it.toString() },
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
+            model = model?.toString(),
+            synced = synced.map { it.toString() },
         )
     return analyze(ToolRequest(file.toString(), content, root.toString(), environment, 2, settings))
 }

@@ -55,7 +55,7 @@ If the planning half cannot verify the manifest, it excludes the manifest from l
 |---|---|
 | Lint wrote no report | `UNABLE`, with lint's exit code |
 | A check read the merged manifest, and the request says the manifest may be out of date | `UNSURE`, with the reason |
-| Any other | `TOLD`, with every issue in the report as a finding at lint's severity, except those of a check that listed the module's files. The note names the ones among them that fail a build |
+| Any other | `TOLD`, with every issue in the report as a finding at lint's severity, except those of a check that listed the module's files or asked for what [the build's lint model](#the-builds-lint-model) does not say here. The note names the ones among them that fail a build |
 
 Issues from checks that requested partial results have no file or line number, so the planning half leaves them out. Partial results let a check gather findings across an application's modules.
 
@@ -78,6 +78,7 @@ For Kotlin files, the settings include the additional inputs the build’s lint 
 | `resources`, `resourcesStamp` | Resource directories read into one repository per environment, kept until the stamp changes. The repository handles every project scope; lint still supplies framework resources |
 | `partial` | Enabled for test-source and test-fixture files. Lint runs twice, as a build's analysis and report tasks do: `--analyze-only` with no resources, then `--report-only` against `resources`, reading the results the first run stored in this directory |
 | `backported` | The build's lists of desugared methods, read once per environment and attached to the project for the file's source set |
+| `model`, `synced` | The directory of the build's lint model, and the jars a sync found the module to compile against since the model was written. See [the build's lint model](#the-builds-lint-model) |
 | `folders` | Existing unit-test, instrumented-test and test-fixture source directories listed in the file’s lint model. Lint’s project exposes these directories just as the build’s lint task does |
 
 The resource repository records lookups that return no items. The tool half drops an incident when all three conditions hold:
@@ -109,6 +110,24 @@ A check that lists files only on some paths reports as it does in a build on the
 
 If lint's `Project` could not be given the wrapped getters, the tool half disables every check whose detector lists the module's files, and the note names them all. This detection misses detectors that list files through another class and excludes detectors that list only resource or asset directories.
 
+### The build's lint model
+
+A build's lint task gives each check the variant of the module's lint model: the libraries the sources compile against by group, artifact and version, the module's own coordinates and the rest of what the build says of the variant. Checks such as `RestrictedApi` decide from it. A project loaded from a descriptor has no variant, so such a check reported nothing.
+
+| Who asks lint's project for its build variant | Answer |
+|---|---|
+| A check, when the planning half supplied a model | The variant of that model, read once per environment with lint's own reader |
+| A check, when there is no model | None. The reply leaves out the check's issues, and its note names those that fail a build |
+| The lookup of what the build desugars | None. It reads the `backported` lists from lint's project |
+| Lint's client | None, as before. With a variant the client would write partial results and caches into the build's directories |
+
+1. The planning half supplies the model directory the classpath was read from when a lint model covers the sources and it is the model of the classpath's variant. A classpath derived for another variant, or for a source set no model covers, has none.
+2. `AnsweredVariant` wraps `getBuildVariant` in the class of the descriptor's project before anything in the class loader uses it. If a lint version lacks the getter, every run replies `UNABLE`.
+3. `ModelAsks` reads the stack. A check asks when a class of its detector, or one nested in it, is the nearest caller that is either a detector or lint's client.
+4. Lint's evaluator finds a jar's library among the variant's dependencies by the jar's path. If the model lists no library for a jar that a sync found after the model was written, the check that asked is left out and named like one that had no model.
+
+The verdict's note names the Gradle lint task, which writes the model again.
+
 See [shared helpers](../tool-shared/README.md) for compiler state.
 
 ## Sync half
@@ -127,5 +146,7 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 - The tool half infers the scope of the supplied inputs as an editor does for an open file. Each lint issue declares the scopes needed to detect it. Lint skips checks that need more inputs, including checks requiring both module sources and resources, such as `InconsistentLayout` and `UnusedResources`. The Gradle lint task runs those checks.
 - For a resource file, the planning half supplies the other XML resource files from its source set and `main`, and declares that lint has all module resources. Cross-resource checks, such as `UnknownId`, `NotSibling` and `DuplicateIncludedIds`, run on that set. The analyzer reports only findings in the target file. Ids declared only by dependencies are unavailable, matching the module’s lint task. Lint looks up referenced classes on the module’s classpath. The analyzer excludes a `MissingClass` issue if a module source file has the missing class’s name, because resource-file requests include no source files.
 - Lint resolves other source sets and modules from the same compiled classes as type-resolution detekt, and reports no compiler errors. Where those classes are [behind their sources](../analyzer-detekt/README.md#classes-behind-their-sources), the worker withholds lint's findings for a file that type-resolution detekt also covers. For a file it does not cover, lint analyzes against the older classes without saying so.
+
+- A check is given the build's lint model only through lint's project and evaluator. `Project.dependsOn` and the other answers a project built from a Gradle lint model overrides still come from the descriptor's project. A sync reports the jars a module compiles against only when its build script is newer than its lint models, so a dependency added elsewhere, such as in a version catalog, is not known to be missing from the model.
 
 See the [worker limits](../worker/README.md#limits) for limits shared with detekt's type resolution.

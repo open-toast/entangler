@@ -16,11 +16,13 @@
 package com.toasttab.entangler.analyzer.lint.tool
 
 import com.android.ide.common.resources.ResourceRepository
+import com.android.tools.lint.AnsweredVariant
 import com.android.tools.lint.LintCliFlags
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
 import com.android.tools.lint.checks.DesugaredMethodLookup
 import com.android.tools.lint.detector.api.AnsweredFolders
+import com.android.tools.lint.model.LintModelVariant
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
@@ -50,6 +52,7 @@ class LintTool :
 
     init {
         AnsweredFolders.install()
+        AnsweredVariant.install()
         EventThread.retire()
     }
 
@@ -69,6 +72,9 @@ class LintTool :
 
     override fun analyze(request: ToolRequest<LintSettings>): ToolReply {
         val settings = request.settings
+        if (!AnsweredVariant.telling) {
+            return ToolReply(ToolOutcome.UNABLE, UNTELLING, emptyList(), emptyList(), null, false)
+        }
         val seat = seats.enter(request.environment) { Seat(request.environment) }
         try {
             return seat.turn.withLock {
@@ -78,9 +84,10 @@ class LintTool :
                 partial?.mkdirs()
                 val runs = mutableListOf<PooledMain>()
                 val listing = Listing()
+                val asks = ModelAsks()
                 var exit = 0
                 for (pass in if (partial == null) listOf(Pass.WHOLE) else listOf(Pass.ANALYSIS, Pass.REPORT)) {
-                    val main = main(seat, request, pass, listing)
+                    val main = main(seat, request, pass, listing, asks)
                     runs += main
                     exit = main.run((settings.args + pass.arguments).toTypedArray())
                     check(main.served) { "lint did not analyze the in-memory content" }
@@ -93,23 +100,24 @@ class LintTool :
                     return@withLock ToolReply(ToolOutcome.UNABLE, "lint exit $exit without a report", emptyList(), emptyList(), null, reused)
                 }
                 val gathered = runs.flatMap { it.gathered }
-                val untold = listing.untold
+                val untold = listing.untold + asks.untold
                 val told = issues(report).filter { it.rule !in untold }
                 val findings = told.map { if (it.rule in gathered) it.copy(file = "", line = 0, column = 0) else it }
                 if (runs.any { it.readManifest } && settings.manifestUnsure != null) {
                     val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
                     return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, reused)
                 }
-                val unchecked = listing.unchecked
-                val note = unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
-                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, reused, unchecked)
+                val unlisted = listing.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
+                val unmodeled = asks.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNMODELED${it.joinToString(", ")}$ASKING" }
+                val note = listOfNotNull(unlisted, unmodeled).takeIf { it.isNotEmpty() }?.joinToString("; ")
+                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, reused, listing.unchecked + asks.unchecked)
             }
         } finally {
             seats.leave(seat, request.limit)
         }
     }
 
-    private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass, listing: Listing): PooledMain {
+    private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass, listing: Listing, asks: ModelAsks): PooledMain {
         val settings = request.settings
         return PooledMain(
             seat,
@@ -128,9 +136,12 @@ class LintTool :
                 settings.folders.unitTests.map(::File),
                 settings.folders.instrumentedTests.map(::File),
                 settings.folders.testFixtures.map(::File),
+                settings.model?.let(::File),
+                settings.synced.mapTo(mutableSetOf(), ::File),
             ),
             pass,
             listing,
+            asks,
         )
     }
 
@@ -154,6 +165,9 @@ class LintTool :
 
 private const val UNCHECKED = "lint here has one of the module's files, so it could not check "
 private const val LISTING = ", whose checks list them"
+private const val UNMODELED = "lint here has no lint model of the build for what these sources compile against now, so it could not check "
+private const val ASKING = ", whose checks ask for one"
+private const val UNTELLING = "this lint's project cannot tell which checks ask for the build's lint model"
 
 /**
  * The part of a lint run handled by one invocation of lint.
@@ -189,12 +203,16 @@ class Seat internal constructor(
     @Volatile
     internal var backported: Pair<List<File>, DesugaredMethodLookup>? = null
 
+    @Volatile
+    internal var model: Pair<File, LintModelVariant>? = null
+
     /** Releases the compiler environment if a run left one behind. */
     fun dispose() {
         environment?.dispose()
         environment = null
         resources = null
         backported = null
+        model = null
     }
 }
 
@@ -208,6 +226,9 @@ class Seat internal constructor(
  * @property unitTests unit test source directories reported by lint's project
  * @property instrumentedTests instrumented test source directories reported by lint's project
  * @property testFixtures test fixture source directories reported by lint's project
+ * @property model directory containing the build's lint model for the file's compile classpath, or null if there's no
+ *     model
+ * @property synced jars found on the build's compile classpath by a sync since the model was written
  */
 class Surroundings(
     val sourceSet: String,
@@ -217,4 +238,6 @@ class Surroundings(
     val unitTests: List<File>,
     val instrumentedTests: List<File>,
     val testFixtures: List<File>,
+    val model: File?,
+    val synced: Set<File>,
 )

@@ -28,9 +28,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.io.PrintStream
-import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -39,14 +37,6 @@ import kotlin.io.path.writeText
 private const val SOURCE = "class Probe\n"
 private const val PROJECT = "com.android.tools.lint.detector.api.Project"
 private const val UNREAD = "com/android/tools/lint/detector/api/Project.class"
-
-private class Unreadable(
-    classpath: Array<URL>,
-    private val hidden: String
-) : URLClassLoader(classpath, SharedParent()) {
-    override fun getResourceAsStream(name: String): InputStream? =
-        if (name == hidden) null else super.getResourceAsStream(name)
-}
 
 private fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, sourceSet: String, folders: LintFolders): ToolReply {
     val report = root.resolve("report.xml")
@@ -80,6 +70,8 @@ private fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, so
             partial = null,
             backported = emptyList(),
             folders = folders,
+            model = null,
+            synced = emptyList(),
         )
     return analyze(ToolRequest(file.toString(), SOURCE, root.toString(), "app", 2, settings))
 }

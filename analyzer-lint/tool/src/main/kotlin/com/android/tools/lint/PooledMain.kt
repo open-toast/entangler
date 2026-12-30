@@ -39,10 +39,15 @@ import com.android.tools.lint.detector.api.SourceSetType
 import com.android.tools.lint.detector.api.TEST_FIXTURES_FOLDERS
 import com.android.tools.lint.detector.api.TextFormat
 import com.android.tools.lint.detector.api.UNIT_TEST_FOLDERS
+import com.android.tools.lint.helpers.DefaultJavaEvaluator
+import com.android.tools.lint.model.LintModelLibrary
+import com.android.tools.lint.model.LintModelSerialization
+import com.android.tools.lint.model.LintModelVariant
 import com.toasttab.entangler.analyzer.lint.tool.DirectoryReaders
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryClasses
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryResolution
 import com.toasttab.entangler.analyzer.lint.tool.Listing
+import com.toasttab.entangler.analyzer.lint.tool.ModelAsks
 import com.toasttab.entangler.analyzer.lint.tool.Pass
 import com.toasttab.entangler.analyzer.lint.tool.Seat
 import com.toasttab.entangler.analyzer.lint.tool.Surroundings
@@ -89,6 +94,11 @@ import java.nio.file.Path
  * (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both phases and reads the first phase's output
  * from the project's partial results directory during the second.
  *
+ * Checks that query the project for its build variant get the variant from the build's lint model, as they would during a
+ * build. The evaluator uses the same variant to identify the library that owns a jar. The lint client must not receive the
+ * variant because it would use the build's directories as its own. The run records checks whose results it cannot determine
+ * because the model is missing or a sync discovered the requested jar after the model was written.
+ *
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
  * @param file on-disk path of the file under analysis, as listed in the lint project
@@ -100,6 +110,7 @@ import java.nio.file.Path
  * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
  * @param pass phase of the lint run to perform
  * @param listing record of which checks access the module's files
+ * @param asks record of checks that request information unavailable from the build's lint model
  */
 class PooledMain(
     private val seat: Seat,
@@ -113,6 +124,7 @@ class PooledMain(
     private val surroundings: Surroundings,
     private val pass: Pass,
     private val listing: Listing,
+    private val asks: ModelAsks,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -140,6 +152,7 @@ class PooledMain(
 
     override fun run(args: Array<String>): Int {
         AnsweredFolders.asking.set(listing::asked)
+        AnsweredVariant.asking.set(::variant)
         try {
             val state = ArgumentState()
             val flags = FLAGS.get(this) as LintCliFlags
@@ -162,10 +175,39 @@ class PooledMain(
             throw failure
         } finally {
             AnsweredFolders.asking.remove()
+            AnsweredVariant.asking.remove()
             classes?.files = emptyList()
             classes = null
             seat.environment?.let { Leftovers.clear(it.ideaProject) }
             pin = null
+        }
+    }
+
+    private fun variant(stock: LintModelVariant?): LintModelVariant? {
+        val asker = asks.asker() ?: return stock
+        val modeled = model()
+        if (modeled == null) {
+            asks.unanswered(asker)
+        }
+        return modeled ?: stock
+    }
+
+    private fun model(): LintModelVariant? {
+        val directory = surroundings.model ?: return null
+        return seat.model?.takeIf { it.first == directory }?.second
+            ?: LintModelSerialization.readModule(directory).variants.first().also { seat.model = directory to it }
+    }
+
+    private inner class Identifying(
+        idea: com.intellij.openapi.project.Project,
+        project: Project
+    ) : DefaultJavaEvaluator(idea, project) {
+        override fun findOwnerLibrary(jarFile: String): LintModelLibrary? {
+            val library = super.findOwnerLibrary(jarFile)
+            if (library == null && File(jarFile) in surroundings.synced) {
+                asks.asker()?.let(asks::unanswered)
+            }
+            return library
         }
     }
 
@@ -203,9 +245,13 @@ class PooledMain(
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
             driver?.addLintListener { running, type, _, _ ->
                 if (type == LintListener.EventType.STARTING) {
-                    val checked = running.registry.issues.filter { it.implementation.isAdequate(running.scope) && it.id !in flags.suppressedIds }
                     val configuration = knownProjects.first().getConfiguration(running)
-                    val reading = DirectoryReaders.among(checked).filter { configuration.isEnabled(it) }
+                    val checked =
+                        running.registry.issues.filter {
+                            it.implementation.isAdequate(running.scope) && it.id !in flags.suppressedIds && configuration.isEnabled(it)
+                        }
+                    asks.watch(checked, checked.filter { configuration.getSeverity(it).isError })
+                    val reading = DirectoryReaders.among(checked)
                     val errors = reading.filter { configuration.getSeverity(it).isError }
                     if (AnsweredFolders.telling) {
                         listing.watch(reading, errors)
@@ -324,6 +370,9 @@ class PooledMain(
                 // Resource checks can look up classes before lint parses any source. The reused environment already supports those lookups.
                 prepared = true
             }
+
+            override fun createEvaluator(project: Project?, p: com.intellij.openapi.project.Project): DefaultJavaEvaluator =
+                Identifying(p, checkNotNull(project))
 
             override fun parse(context: JavaContext): UFile? {
                 if (sourceSet != null) {

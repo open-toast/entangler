@@ -81,6 +81,8 @@ internal class LintAnalyzer(
         val resources: String,
         val folders: TestFolders,
         val task: String?,
+        val model: Path?,
+        val synced: List<String>,
     )
 
     private enum class Kind {
@@ -146,6 +148,7 @@ internal class LintAnalyzer(
         val toolStamp = sha256("${tool.stamp}|${disk.stamp(listOf(half) + groovy)}")
         val beside = if (kind == Kind.RESOURCE) resourcesBeside(checkout.root, target.relPath) else emptyList()
         val around = directoryConfigs(target) + listOfNotNull(CATALOG.takeIf { kind == Kind.SCRIPT })
+        val synced = owner.compile?.libraries.orEmpty().values.flatten().filter { it.startsWith('/') }.distinct()
         val runs =
             classpaths.map { classpath ->
                 val loaded = checks + classpath.checks
@@ -170,6 +173,8 @@ internal class LintAnalyzer(
                         resources,
                         folders,
                         lintTask(lint, classpath.variant)?.let(owner::named),
+                        classpath.origin.takeIf { classpath.modeled && disk.exists(it.resolve("${classpath.variant}$XML")) },
+                        synced,
                     )
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { checkout.root.resolve(it) } + manifest?.reads.orEmpty()
@@ -389,6 +394,8 @@ internal class LintAnalyzer(
                     partial = partial?.toString(),
                     backported = classpath.facts.backported.map { it.toString() },
                     folders = lintFolders(inputs.folders, root, shadow.root, shadow.file),
+                    model = inputs.model?.toString(),
+                    synced = inputs.synced,
                 )
             val request =
                 ToolRequest(

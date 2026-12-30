@@ -33,6 +33,9 @@ package com.toasttab.entangler.analyzer.lint.settings
  *     for reporting, as the build does for tests and test fixtures. Null if lint does both in one run.
  * @property backported files listing the APIs the build desugars when core library desugaring is enabled
  * @property folders the test and test fixture source directories the lint project reports for a Kotlin file
+ * @property model the directory containing the build's lint model for the file's variant when lint uses the model's compile
+ *     classpath, or null if the build wrote no model
+ * @property synced compile classpath jars found by a sync after the build wrote the lint model. The model may omit them.
  */
 class LintSettings(
     val args: List<String>,
@@ -48,6 +51,8 @@ class LintSettings(
     val partial: String?,
     val backported: List<String>,
     val folders: LintFolders,
+    val model: String?,
+    val synced: List<String>,
 )
 
 /**
