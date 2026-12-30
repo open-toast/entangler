@@ -144,6 +144,9 @@ private class Marked(
     @Volatile
     var rebuilding = false
 
+    @Volatile
+    var failing = false
+
     val released = CopyOnWriteArrayList<String>()
 
     val plans = CopyOnWriteArrayList<Pair<Path, Thread>>()
@@ -181,6 +184,9 @@ private class Marked(
                 }
                 if (rebuilding) {
                     return@Run Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true)
+                }
+                if (failing) {
+                    return@Run Verdict(Outcome.FAILED, emptyList(), "the tool could not run")
                 }
                 Verdict(
                     if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
@@ -935,7 +941,7 @@ class GuidanceTest {
     }
 
     @Test
-    fun `reanalyzes the restored file as soon as it detects that a shell command reverted it`() {
+    fun `stops planning a file once it detects that a shell command reverted it`() {
         sync()
         hook("SessionStart")
         synced.main.resolve(SOURCE).writeText(AFTER)
@@ -949,7 +955,7 @@ class GuidanceTest {
         looked()
 
         assertThat(told).contains("3:1 detekt Marked")
-        assertThat(marked.plans.drop(planned).map { it.first }).contains(synced.main.resolve(SOURCE))
+        assertThat(marked.plans.drop(planned).map { it.first }).doesNotContain(synced.main.resolve(SOURCE))
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
     }
 
@@ -2447,6 +2453,43 @@ class GuidanceTest {
         assertThat(passed).contains("\"blocked\":false")
         assertThat(passed).contains("\"unfinished\":1,")
         assertThat(third).isEqualTo(unfinished(SOURCE))
+    }
+
+    @Test
+    fun `repeated analyzer failures block turn end only once while the file stays unchanged`() {
+        sync()
+        marked.failing = true
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val ends = (1..3).map { holding(hook("Stop")) }
+
+        assertThat(ends.first()).startsWith("entangler: static analysis could not be completed here for $SOURCE: the tool could not run.")
+        assertThat(ends.drop(1)).containsExactly(null, null)
+    }
+
+    @Test
+    fun `drops a file from the session when its contents match the original`() {
+        sync()
+        hook("PreToolUse", EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        marked.plans.clear()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        val restored = hook("Stop")
+        settle()
+        val planned = marked.plans.toList()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val changed = holding(hook("Stop"))
+
+        assertThat(restored).isEqualTo(NOTHING)
+        assertThat(changed).isEqualTo(naming(SOURCE))
+        assertThat(planned).isEmpty()
     }
 
     @Test
