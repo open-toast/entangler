@@ -296,8 +296,12 @@ internal class DetektAnalyzer(
         val elsewhere =
             try {
                 others.map { other -> other to ask(other.inputs.copy(beside = beside), errorsOnly = true) }
-            } catch (failure: Exception) {
-                if (others.any { !host.steady(inputs.target, checkNotNull(it.inputs.classpath), it.name) }) {
+            } catch (failure: Throwable) {
+                val changed = { other: Variant ->
+                    val classpath = checkNotNull(other.inputs.classpath)
+                    !host.steady(inputs.target, classpath, other.name) || rewritten(inputs.target, classpath)
+                }
+                if (others.any(changed)) {
                     return REBUILDING
                 }
                 throw failure
@@ -328,7 +332,7 @@ internal class DetektAnalyzer(
     private fun asked(inputs: Inputs, whole: Boolean): ToolReply? =
         try {
             ask(inputs, errorsOnly = false)
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             if (inputs.classpath == null || !moved(inputs.target, inputs.classpath, whole)) {
                 throw failure
             }

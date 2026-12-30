@@ -346,6 +346,30 @@ class LintVerdictTest {
     }
 
     @Test
+    fun `requests a recheck if lint crashes after a build rewrites the classpath`() {
+        val lint = Linted()
+        lint.tools.reply = {
+            lint.build.usual = lint.compiled.copy(stamp = "second")
+            throw AssertionError("a class was gone when it was read")
+        }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.note).isEqualTo(REBUILDING.note)
+        assertThat(verdict.unsettled).isTrue()
+    }
+
+    @Test
+    fun `reports the lint exception if the classpath stays unchanged`() {
+        val lint = Linted()
+        lint.tools.reply = { throw AssertionError("lint gave up") }
+
+        val failure = assertThrows<AssertionError> { lint.run() }
+
+        assertThat(failure).hasMessageThat().isEqualTo("lint gave up")
+    }
+
+    @Test
     fun `reports the lint tool failure when compile dependencies stay unchanged`() {
         val lint = Linted()
         lint.tools.reply = { error("lint broke") }

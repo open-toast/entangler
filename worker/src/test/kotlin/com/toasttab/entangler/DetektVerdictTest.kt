@@ -214,6 +214,51 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `requests a recheck if the compiler fails on a class deleted mid-run`() {
+        val detekt = TypedDetekt()
+        detekt.tools.reply = {
+            detekt.classes.deleteExisting()
+            throw AssertionError("the diagnostic collector was interrupted")
+        }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.unsettled).isTrue()
+    }
+
+    @Test
+    fun `requests a recheck if the compiler fails on rebuilt classes from another applicable variant`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val release = detekt.root.resolve("app/build/release")
+        val nested = compiledPackage(release)
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(listOf(release)))
+        detekt.tools.reply = { request ->
+            if (request.settings.errorsOnly) {
+                RECOMPILES.first()(nested)
+                throw AssertionError("the diagnostic collector was interrupted")
+            }
+            told()
+        }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.unsettled).isTrue()
+    }
+
+    @Test
+    fun `reports the compiler exception if the classpath has not changed since planning`() {
+        val detekt = TypedDetekt()
+        detekt.tools.reply = { throw AssertionError("the diagnostic collector was interrupted") }
+
+        val failure = assertThrows<AssertionError> { detekt.run() }
+
+        assertThat(failure).hasMessageThat().isEqualTo("the diagnostic collector was interrupted")
+    }
+
+    @Test
     fun `fails with the tool's exception if the classpath has not changed since planning`() {
         val detekt = TypedDetekt()
         detekt.tools.reply = { error("detekt broke") }

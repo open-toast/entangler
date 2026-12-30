@@ -269,8 +269,8 @@ internal class LintAnalyzer(
         val (reply, prefix) =
             try {
                 run(inputs)
-            } catch (failure: Exception) {
-                if (!steady(inputs)) {
+            } catch (failure: Throwable) {
+                if (!steady(inputs) || rewritten(inputs)) {
                     return REBUILDING
                 }
                 throw failure
