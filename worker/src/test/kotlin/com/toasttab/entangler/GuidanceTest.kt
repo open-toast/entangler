@@ -2234,6 +2234,7 @@ class GuidanceTest {
         hook("SessionStart")
         hook("PostToolUse", SHELL + BY_A)
         looked()
+        hook("PreToolUse", SHELL)
         synced.main.resolve(OTHER).writeText(MARKED)
         hook("PostToolUse", SHELL)
         looked()
@@ -2499,6 +2500,54 @@ class GuidanceTest {
         assertThat(restored).isEqualTo(NOTHING)
         assertThat(changed).isEqualTo(naming(SOURCE))
         assertThat(planned).isEmpty()
+    }
+
+    @Test
+    fun `assigns a change during a subagent run to the subagent unless the main agent's command wrote it`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val held = holding(hook("SubagentStop", BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(held).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `waits while two subagents run and assigns the change to the last one to stop`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        hook("PostToolUse", SEARCH + BY_B)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val first = hook("SubagentStop", BY_A)
+        val last = holding(hook("SubagentStop", BY_B))
+
+        assertThat(listOf(own, first)).containsExactly(NOTHING, NOTHING)
+        assertThat(last).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `main agent takes unassigned subagent changes once all subagents stop`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val ended = hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val held = holding(hook("Stop"))
+
+        assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
+        assertThat(held).isEqualTo(naming(OTHER))
     }
 
     @Test

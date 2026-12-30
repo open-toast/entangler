@@ -263,6 +263,8 @@ internal class Session(
 
     val shells = ConcurrentHashMap<Path, Shells>()
 
+    val own = ConcurrentHashMap<Path, Shells>()
+
     val running = mutableSetOf<String>()
 
     var left: List<Told> = emptyList()
@@ -463,3 +465,5 @@ internal fun introduced(current: List<Finding>, currentText: String, baseline: L
 private val EDITOR_QUIET = Duration.ofMinutes(5)
 
 private const val MAX_SPANS = 64
+
+internal const val SOME_SUBAGENT = "*"

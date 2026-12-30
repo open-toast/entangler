@@ -46,6 +46,7 @@ import com.toasttab.entangler.workspace.rewriting
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -114,6 +115,9 @@ internal class Guidance(
                     if (event.command != null) {
                         commands(session, concerned, actor, ended = null)
                         concerned.forEach { session.shells.getOrPut(it.worktree.root, ::Shells).began(at) }
+                        if (actor == null) {
+                            concerned.forEach { session.own.getOrPut(it.worktree.root, ::Shells).began(at) }
+                        }
                     }
                     if (event.command != null && heard) {
                         val deadline = monotonic() + settings.editWait
@@ -145,12 +149,15 @@ internal class Guidance(
                     if (event.command != null) {
                         commands(session, concerned, actor, ended = monotonic())
                         concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
+                        if (actor == null) {
+                            concerned.forEach { session.own[it.worktree.root]?.ended(at) }
+                        }
                         concerned.forEach { look(session, it, AFTER_COMMAND) }
                     }
                 }
 
                 Moment.PROMPT -> {
-                    session.shells.values.forEach { it.rested(at) }
+                    (session.shells.values + session.own.values).forEach { it.rested(at) }
                     if (heard) {
                         if (!session.greeted) {
                             advice = greet(session, concerned)
@@ -161,7 +168,7 @@ internal class Guidance(
                 }
 
                 Moment.STOP -> {
-                    session.shells.values.forEach { it.rested(at) }
+                    (session.shells.values + session.own.values).forEach { it.rested(at) }
                     event.running?.let { listed ->
                         record.released += session.running - listed
                         record.released.forEach { release(session, it) }
@@ -229,7 +236,8 @@ internal class Guidance(
     private fun release(session: Session, agent: String) {
         session.running -= agent
         session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
-        for (state in session.files.values.filter { it.owner == agent }) {
+        val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
+        for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
             state.owner = null
             state.delivered.clear()
             state.current?.folded?.clear()
@@ -647,8 +655,11 @@ internal class Guidance(
 
     private fun mine(session: Session, actor: String?): List<FileState> =
         session.files.values.filter {
-            it.edited && it.owner == actor && !sessions.heldByAnother(session, it.worktree.root.resolve(it.relPath))
+            it.edited && owns(session, actor, it) && !sessions.heldByAnother(session, it.worktree.root.resolve(it.relPath))
         }
+
+    private fun owns(session: Session, actor: String?, state: FileState): Boolean =
+        state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && session.running.singleOrNull() == actor)
 
     private fun finish(session: Session, deadline: Duration, analyses: Boolean, states: () -> Collection<FileState>) {
         while (true) {
@@ -782,13 +793,14 @@ internal class Guidance(
         val root = checkout.worktree.root
         val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
-            if (!sessions.takes(session, root, root.resolve(relPath), survey.modified[relPath]?.toInstant())) {
+            val written = survey.modified[relPath]?.toInstant()
+            if (!sessions.takes(session, root, root.resolve(relPath), written)) {
                 continue
             }
             val state = state(session, root.resolve(relPath)) ?: continue
             baselineLater(session, state, before)
             if (!state.edited || owner != null) {
-                state.owner = owner
+                state.owner = owner ?: SOME_SUBAGENT.takeIf { session.running.isNotEmpty() && !own(session, written) }
             }
             state.edited = true
             state.needed = true
@@ -804,6 +816,9 @@ internal class Guidance(
         }
         replan(session, adopted)
     }
+
+    private fun own(session: Session, written: Instant?): Boolean =
+        written != null && session.own.values.any { it.covers(written) }
 
     private fun replan(session: Session, changed: Set<FileState>) {
         val roots = changed.mapTo(mutableSetOf()) { it.worktree.root }
