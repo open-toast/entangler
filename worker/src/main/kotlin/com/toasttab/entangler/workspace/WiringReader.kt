@@ -79,7 +79,7 @@ internal class WiringReader(
             sets = report.sets?.let(::texts),
             synced = Instant.ofEpochMilli(report.synced),
             included = report.included,
-            compile = report.compile?.let { CompileWiring(it.models, it.libraries, it.apart?.let(::apart)) },
+            compile = report.compile?.let { CompileWiring(it.models, it.libraries, it.apart?.let(::apart), it.writers) },
             sections = sections(report.sections),
             offers = report.offers,
             classes = report.classes,
@@ -87,6 +87,7 @@ internal class WiringReader(
             umbrellas = sharedSet(report.umbrellas),
             compiles = report.compiles,
             generates = report.generates,
+            builders = report.builders,
         )
 
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
@@ -219,6 +220,7 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
     val umbrellas: List<String> = emptyList()
     val compiles: List<String> = emptyList()
     val generates: List<String> = emptyList()
+    val builders: Map<String, String> = emptyMap()
 
     companion object {
         fun of(project: JsonObject): ProjectReport =
@@ -230,6 +232,7 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
 internal class CompileReport @SkippedByGeneratedSerializer constructor() {
     val models: List<String> = emptyList()
     val libraries: Map<String, List<String>> = emptyMap()
+    val writers: List<String> = emptyList()
 
     val apart: JsonObject? = null
 }

@@ -164,6 +164,26 @@ A command that does not end a quote, a substitution or a here-document it begins
 
 When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of the same name that remain in the other directories of the same resource type, such as a wide-screen layout whose default was deleted. Every finding there counts as the branch's. Which of a build's tasks repeat an analyzer, and which detekt task answers for a file, are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
 
+### What an analyzer says when it cannot answer
+
+An analyzer that covers a file and does not answer `OK` gives a note, which `check` prints. Each note names the next step, as words and as the tasks or the sync that `check` [repeats in its last line](../bin/README.md#what-check-and-format-say-and-how-they-exit), or is one of those where the worker knows none. Hooks tell an agent only of `DEGRADED` and `FAILED`, as before.
+
+| Note | Analyzer | Next step |
+|---|---|---|
+| `no worktree has built a lint model that covers <module>/<source set> (<task> writes it)` | detekt with type resolution, lint | The task, picked among the lint model writers the sync reported by the source set's name: `generate<Variant>LintModel`, with `UnitTest`, `AndroidTest` or `TestFixtures` before `LintModel`, as the Android Gradle plugin 9.5.1 names them. For a source set of another kind of test, and for a sync from before the writers were reported: `(the sync named no task that writes one)` |
+| `no worktree has built a lint model for <module> (<task> writes it)` | lint, for a script or a resource | The same, for the main sources |
+| `no worktree has built <jar> (<task> builds it)` | detekt and Spotless for a jar of rules, lint for a jar of checks | The task the sync reported for the jar, or `(the sync named no task that builds it)` |
+| `not built here: <source sets> (<task> builds them). N compiler errors, first at ...` | detekt with type resolution | The compile tasks |
+| `N compiler errors, first at ...` | detekt with type resolution | None but the errors, which `check` prints in full |
+| `a build script changed since the build was synced ...`, `... is gone ...: sync again`, `the build was synced before a sync reported ... jars: sync again`, `which Groovy the build runs on is not known until the build is synced again`, `...: run bin/entangle sync` | All | A sync |
+| `a build was rewriting the classes this file compiles against: check again once the build has ended` | detekt with type resolution | To let the build end |
+| `no worktree has built <modules>, so what the file imports from there is missing: build the module once` | buf | In words: the sync names no task for it |
+| `Gradle could not resolve <tool>'s jars: ...`, `the last sync could not read ...` | detekt, lint, Spotless, buf | None: the note carries what Gradle said |
+| `<file> is gone, a config of <task>` | detekt | None: the file is to be put back |
+| `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `lint check <path> is not one this tool fetches`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | None: the worker cannot analyze the file, and the analyzer's Gradle task is what judges it |
+| `the Spotless tool half is not built` | Spotless | None here: the installation is incomplete |
+| What a tool printed when it failed, `plan failed: ...` | All | None |
+
 ## Engine: `engine`
 
 ### Scheduling and results

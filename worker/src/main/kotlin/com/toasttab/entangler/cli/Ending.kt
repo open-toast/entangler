@@ -27,8 +27,10 @@ internal enum class Ending(
     FAILED("failed"),
 }
 
-internal fun ending(command: String, ending: Ending, counts: List<String>): String =
-    "entangler: $command ${ending.said}: ${counts.joinToString(", ")}\n"
+internal fun ending(command: String, ending: Ending, counts: List<String>, next: List<String> = emptyList()): String {
+    val then = if (next.isEmpty()) "" else ". Next: ${next.joinToString("; ")}, then run it again."
+    return "entangler: $command ${ending.said}: ${counts.joinToString(", ")}$then\n"
+}
 
 internal fun counted(number: Int, one: String): String =
     "$number ${if (number == 1) one else "${one}s"}"

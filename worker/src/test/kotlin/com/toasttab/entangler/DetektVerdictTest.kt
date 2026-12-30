@@ -159,6 +159,8 @@ class DetektVerdictTest {
         assertThat(verdict.errors.map { "${it.analyzer} ${it.rule} ${it.line}" })
             .containsExactly("kotlin UNRESOLVED_REFERENCE 3", "kotlin RETURN_TYPE_MISMATCH 5", "kotlin UNRESOLVED_REFERENCE 9")
             .inOrder()
+        assertThat(verdict.compiler).isEqualTo(verdict.errors)
+        assertThat(verdict.doubt).isNull()
         assertThat(verdict.unbuilt).isEmpty()
         assertThat(verdict.unsettled).isFalse()
     }
@@ -193,6 +195,13 @@ class DetektVerdictTest {
             )
         assertThat(verdict.unbuilt).containsExactly(filed, declaring).inOrder()
         assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler.map { "${it.line}:${it.column} ${it.rule}: ${it.message}" })
+            .containsExactly(
+                "3:16 UNRESOLVED_REFERENCE: Unresolved reference 'Fixture'.",
+                "3:18 UNRESOLVED_REFERENCE: Unresolved reference 'helper'."
+            )
+            .inOrder()
+        assertThat(verdict.doubt).isEqualTo("classes they name are not built here")
     }
 
     @Test
@@ -273,6 +282,34 @@ class DetektVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note).isEqualTo("1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.")
         assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler.map { it.rule }).containsExactly("RETURN_TYPE_MISMATCH")
+        assertThat(verdict.doubt).isEqualTo("what the file compiles against is not known for certain")
+    }
+
+    @Test
+    fun `keeps parse errors without questioning whether the build will report them`() {
+        val detekt = TypedDetekt()
+        detekt.build.usual = detekt.compiled.copy(modeled = false)
+        detekt.tools.reply = { erring(CompileError(2, 1, "Expecting a top level declaration", CompileError.SYNTAX)) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler.map { "${it.line}:${it.column} ${it.rule}" }).containsExactly("2:1 SYNTAX")
+        assertThat(verdict.doubt).isNull()
+    }
+
+    @Test
+    fun `keeps unresolved references and flags pending code generation as a possible cause`() {
+        val detekt = TypedDetekt()
+        detekt.build.differing = listOf("app/src/main/proto/api.proto")
+        detekt.tools.reply = { erring(UNRESOLVED, MISMATCH) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler.map { it.rule }).containsExactly("UNRESOLVED_REFERENCE", "RETURN_TYPE_MISMATCH").inOrder()
+        assertThat(verdict.doubt).isEqualTo("the build may have code yet to generate")
     }
 
     @Test
@@ -287,6 +324,7 @@ class DetektVerdictTest {
         assertThat(verdict.note).isEqualTo("1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.")
         assertThat(verdict.against).startsWith("${detekt.compiled.origin} debug, 0 of 0 boot and 0 of 1 entries there, stamp ")
         assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.doubt).isEqualTo("the classes it compiles against are missing or were changing")
     }
 
     @Test

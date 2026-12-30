@@ -145,12 +145,15 @@ internal class Scheduler(
                 answered(
                     analyzer,
                     "skipped, ${plan.code}",
-                    CompletableFuture.completedFuture(Analysis(Verdict(Outcome.SKIPPED, emptyList(), plan.reason), Duration.ZERO, false))
+                    CompletableFuture.completedFuture(Analysis(skipped(plan), Duration.ZERO, false))
                 )
 
             is Plan.Run -> run(analyzer, target, plan)
         }
     }
+
+    private fun skipped(plan: Plan.Skip): Verdict =
+        Verdict(Outcome.SKIPPED, emptyList(), plan.reason, tasks = plan.tasks, sync = plan.sync)
 
     private fun run(analyzer: Analyzer, target: Target, plan: Plan.Run): CompletableFuture<Analysis> {
         val key = sha256("${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")

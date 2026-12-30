@@ -41,6 +41,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
+import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.settings.LintSource
@@ -105,17 +106,17 @@ internal class LintAnalyzer(
         }
         val lint = owner.lint ?: return Plan.NotApplicable
         if (lint.classpath.isEmpty()) {
-            return Plan.Skip("tool", lint.unable?.let { "Gradle could not resolve lint's jars: $it" } ?: UNREPORTED)
+            return Plan.Skip("tool", lint.unable?.let { "Gradle could not resolve lint's jars: $it" } ?: UNREPORTED, sync = lint.unable == null)
         }
         val tool = host.build.jars(checkout, lint.classpath)
-        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of lint: sync again") }
+        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of lint: sync again", sync = true) }
         tool.partial?.let { return Plan.Skip("tool", partial(it)) }
         val checks =
             lint.checks.map { check ->
                 if (!check.endsWith(".jar")) {
                     return Plan.Skip("rules", "lint check $check is not one this tool fetches")
                 }
-                val built = host.build.built(checkout, check) ?: return Plan.Skip("rules", "no worktree has built $check")
+                val built = host.build.built(checkout, check) ?: return host.build.wiring(checkout).unbuilt("rules", check)
                 host.build.whole(built) ?: return Plan.Skip("rules", partial(check))
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
@@ -213,15 +214,21 @@ internal class LintAnalyzer(
                 cold = verdicts.any { it.cold },
             )
 
+    private fun unmodeled(target: Target, module: String): Plan.Skip {
+        val owner = host.build.wiring(target.checkout).owner(target.relPath)
+        val writer = owner?.compile?.writer(MAIN_SOURCES)?.let(owner::named)
+        val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
+        return Plan.Skip("classpath", "no worktree has built a lint model for $module ($next)", listOfNotNull(writer))
+    }
+
     private inline fun uncompiled(target: Target, module: String, groovy: List<Path>, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
         if (module.isEmpty()) {
             otherwise(Plan.Skip("module", "the files of the root project are not ones lint is run on here"))
         }
         if (target.relPath.endsWith(GROOVY_SCRIPT) && groovy.isEmpty()) {
-            otherwise(Plan.Skip("tool", "which Groovy the build runs on is not known until the build is synced again"))
+            otherwise(Plan.Skip("tool", "which Groovy the build runs on is not known until the build is synced again", sync = true))
         }
-        return host.build.classpath(target.checkout, module, MAIN_SOURCES)
-            ?: otherwise(Plan.Skip("classpath", "no worktree has built a lint model for $module"))
+        return host.build.classpath(target.checkout, module, MAIN_SOURCES) ?: otherwise(unmodeled(target, module))
     }
 
     private fun environment(inputs: Inputs): String =

@@ -175,7 +175,8 @@ class CommandsTest {
 
         assertThat(run("check", gone.toString(), outside.toString())).isEqualTo(
             "$gone: no such file\n$outside: not in a git checkout with a Gradle wrapper\n" +
-                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 2 paths not checked\n"
+                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 2 paths not checked. " +
+                "Next: name paths that exist in a checkout, then run it again.\n"
         )
         assertThat(run("format", outside.toString(), gone.toString())).isEqualTo(
             "$outside: not in a git checkout with a Gradle wrapper\n$gone: unreadable\n" +

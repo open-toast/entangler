@@ -56,7 +56,9 @@ class LintAnalyzerTest {
         val jar = root.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
         val gone = root.resolve("gone.jar")
 
-        assertThat(skipped(""""classpath": ["$jar"]""")).isEqualTo("no worktree has built a lint model that covers app/src/main")
+        assertThat(skipped(""""classpath": ["$jar"]""")).isEqualTo(
+            "no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)"
+        )
         assertThat(skipped(""""classpath": ["$jar", "$gone"]""")).isEqualTo("$gone is gone, a jar of lint: sync again")
         assertThat(skipped(""""unable": "Could not find com.android.tools.lint:lint-gradle:32.5.1.""""))
             .isEqualTo("Gradle could not resolve lint's jars: Could not find com.android.tools.lint:lint-gradle:32.5.1.")

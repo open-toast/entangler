@@ -43,6 +43,7 @@ import com.toasttab.entangler.analyzer.api.tool.CompileError
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
+import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
@@ -89,15 +90,28 @@ internal class DetektAnalyzer(
         val wiring = host.build.wiring(checkout)
         val (detekt, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
         if (detekt.classpath.isEmpty()) {
-            return Plan.Skip("tool", detekt.unable?.let { "Gradle could not resolve detekt's jars: $it" } ?: UNREPORTED)
+            return Plan.Skip(
+                "tool",
+                detekt.unable?.let { "Gradle could not resolve detekt's jars: $it" } ?: UNREPORTED,
+                sync =
+                detekt.unable == null
+            )
         }
         val tool = host.build.jars(checkout, detekt.classpath)
-        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of detekt: sync again") }
+        tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of detekt: sync again", sync = true) }
         tool.partial?.let { return Plan.Skip("tool", partial(it)) }
         val rules = host.build.jars(checkout, detekt.pluginClasspath)
         rules.missing?.let { gone ->
             val fetched = gone.startsWith('/')
-            return Plan.Skip("rules", if (fetched) "$gone is gone, a jar of detekt's rules: sync again" else "no worktree has built $gone")
+            return if (fetched) {
+                Plan.Skip(
+                    "rules",
+                    "$gone is gone, a jar of detekt's rules: sync again",
+                    sync = true
+                )
+            } else {
+                wiring.unbuilt("rules", gone)
+            }
         }
         rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
@@ -297,18 +311,45 @@ internal class DetektAnalyzer(
         val said = "${reply.errors.size} compiler errors, first at $shown"
         val against = classpath?.described(host.files::exists)
         val lacked = lacked(inputs, reply.errors.map { it.message })
+        val all = compilerFindings(reply.errors, generating = false)
         if (lacked.isNotEmpty()) {
             val missing = lacked.joinToString(", ") { set -> set.named + set.builder?.let { " ($it builds them)" }.orEmpty() }
-            return Verdict(Outcome.DEGRADED, findings, "not built here: $missing. $said", !reply.reused, unbuilt = lacked, against = against)
+            return Verdict(
+                Outcome.DEGRADED,
+                findings,
+                "not built here: $missing. $said",
+                !reply.reused,
+                unbuilt = lacked,
+                against = against,
+                compiler = all,
+                doubt = "classes they name are not built here",
+            )
         }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
+        val certain = told.size == all.size || reply.errors.all { it.kind == CompileError.SYNTAX }
+        val doubt =
+            when {
+                certain -> null
+                inputs.generating == null -> "what the file compiles against is not known for certain"
+                !steady -> "the classes it compiles against are missing or were changing"
+                else -> "the build may have code yet to generate"
+            }
         val absent =
             ungenerated(inputs, reply.errors.sortedWith(compareBy({ it.line }, { it.column })))
-                ?: return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told, against = against)
+                ?: return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told, against = against, compiler = all, doubt = doubt)
         val first = told.firstOrNull { UNRESOLVED.find(it.message)?.groupValues?.get(1) == absent.first }
         val noted = told.map { if (it === first) it.copy(message = "${it.message} ${absent.second}") else it }
-        return Verdict(Outcome.DEGRADED, findings, "$said ${absent.second}", !reply.reused, noted, against = against)
+        return Verdict(
+            Outcome.DEGRADED,
+            findings,
+            "$said ${absent.second}",
+            !reply.reused,
+            noted,
+            against = against,
+            compiler = all,
+            doubt = doubt,
+        )
     }
 
     private fun ungenerated(inputs: Inputs, errors: List<CompileError>): Pair<String, String>? {

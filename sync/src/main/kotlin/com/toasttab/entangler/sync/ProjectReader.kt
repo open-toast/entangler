@@ -22,6 +22,7 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -77,6 +78,7 @@ class ProjectReader(
     fun read(): Model {
         val sections = READERS.mapNotNull { reader -> reader.read(this)?.let { reader.id to it } }
         val graph = TaskGraph(this)
+        val offers = offers(compilation.usual)
         val reported =
             entry(
                 "path" to project.path,
@@ -86,12 +88,13 @@ class ProjectReader(
                 "included" to if (project.path == ":") project.gradle.includedBuilds.map { rel(it.projectDir) } else emptyList(),
                 "compile" to compilation.entry,
                 "sections" to sections.associateTo(linkedMapOf()) { (id, section) -> id to section.entry(graph) },
-                "offers" to offers(compilation.usual),
+                "offers" to offers,
                 "classes" to classes(),
                 "tasks" to graph.tasks,
                 "umbrellas" to graph.umbrellas,
                 "compiles" to types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted(),
-                "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted()
+                "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
+                "builders" to builders(offers.flatten().toSet())
             )
         val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
         return Model(JsonOutput.toJson(reported), shared)
@@ -152,6 +155,20 @@ class ProjectReader(
             .sortedWith(compareBy({ (name, _) -> if (usual.any { name.lowercase().startsWith(it.lowercase()) }) 0 else 1 }, { it.first }))
             .map { it.second }
 
+    private fun builders(offered: Set<String>): Map<String, String> =
+        classes
+            .filterValues { offered.isNotEmpty() && implements(it, JAR_TASK) }
+            .keys
+            .mapNotNull { name ->
+                try {
+                    val jar = task(name) as AbstractArchiveTask
+                    rel(jar.archiveFile.get().asFile).takeIf { it in offered }?.let { it to jar.path }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .toMap(sortedMapOf())
+
     private fun classes(): List<String> =
         try {
             (project.extensions.findByName("sourceSets") as? SourceSetContainer)
@@ -174,6 +191,8 @@ private val READERS: List<SectionReader> =
 /** Returns the SHA-256 hash of [bytes] in hexadecimal. */
 fun sha256(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+private const val JAR_TASK = "org.gradle.jvm.tasks.Jar"
 
 private val COMPILERS = listOf("Kotlin", "JavaWithJavac", "Java")
 

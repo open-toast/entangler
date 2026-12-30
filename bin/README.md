@@ -29,14 +29,35 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 
 `check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file named twice, or named and under a directory that is named, is checked once.
 
-The last line counts the files checked, every finding printed and the files not analyzed, and the command exits with the value the line stands for. The first row that applies decides:
+A file that does not compile has every compiler error under the line of the analyzer that resolves types, in the form of a finding, where the note names only the first three. When a build may not report them as they are here, the line ends with why:
+
+```text
+app/src/main/kotlin/app/Screen.kt
+  detekt-tr  DEGRADED  41.2 ms   2 compiler errors, first at 12:9 Unresolved reference 'DaggerApp'.; 14:5 Return type mismatch: expected 'Int'. A build may not report these errors: the build may have code yet to generate.
+    12:9 UNRESOLVED_REFERENCE: Unresolved reference 'DaggerApp'.
+    14:5 RETURN_TYPE_MISMATCH: Return type mismatch: expected 'Int'.
+```
+
+The last line counts the files checked, every finding printed, the files not analyzed and the compiler errors, and the command exits with the value the line stands for. The first row that applies decides:
 
 | Exit | Last line | When |
 |---|---|---|
-| 1 | `entangler: check failed: 2 files, 0 findings, 0 files not analyzed, 1 path not checked` | A path could not be checked: it does not exist (`<path>: no such file`), is in no git checkout with a Gradle wrapper or cannot be read, or it is a directory whose changes git cannot list in full. Also when the worker goes away before it answers, which prints no such line |
+| 1 | `entangler: check failed: 2 files, 0 findings, 0 files not analyzed, 1 path not checked. Next: name paths that exist in a checkout, then run it again.` | A path could not be checked: it does not exist (`<path>: no such file`), is in no git checkout with a Gradle wrapper or cannot be read, or it is a directory whose changes git cannot list in full. Also when the worker goes away before it answers, which prints no such line |
 | 3 | `entangler: check found problems: 2 files, 3 findings, 0 files not analyzed` | An analyzer has a finding for a file |
-| 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed` | A file was not analyzed: an analyzer that covers it answered `SKIPPED`, `DEGRADED` or `FAILED`, as when classes it needs are not built here, or its build is not synced as the checkout is now, which adds a `not synced` line under the file. The analyzer's Gradle task is what settles such a file |
+| 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed, 5 compiler errors. Next: run :app:generateDebugAndroidTestLintModel with Gradle, then run it again.` | A file was not analyzed: an analyzer that covers it answered `SKIPPED`, `DEGRADED` or `FAILED`, as when it has compiler errors or classes it needs are not built here, or its build is not synced as the checkout is now, which adds a `not synced` line under the file |
 | 0 | `entangler: check passed: 2 files, 0 findings, 0 files not analyzed` | Every analyzer that covers a file answered `OK` and none has a finding. A file no analyzer covers has nothing to fail, and neither has a directory the branch changes no such file under |
+
+A file with compiler errors is not analyzed, since the rules did not run on it, and its errors are counted beside the findings, not among them.
+
+A last line that says `failed` or `incomplete` ends with what to do before the command is run again, as far as what was printed says, so that it is enough to read the last line. Nothing is added when no line names a step.
+
+| Next | From |
+|---|---|
+| `run <tasks> with Gradle` | The Gradle tasks the analyzers' notes name, each once, the first four and then `and N more`: the task that writes a lint model, compiles a source set or builds a jar of rules |
+| `run entangle sync` | An analyzer whose note says the build is to be synced again, and a build that is still not synced as the checkout is once the check has waited for its sync |
+| `let the build that is running end` | An analyzer that found a build rewriting the classes it read |
+| `name paths that exist in a checkout` | A path that does not exist, is outside every checkout or cannot be read |
+| `name the files to check` | A directory whose changes git cannot list in full |
 
 A path with a tab or a line break in it exits with 2 before anything is checked.
 

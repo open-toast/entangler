@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
 import org.junit.jupiter.api.Test
 import kotlin.io.path.createDirectories
@@ -23,11 +24,14 @@ import kotlin.io.path.writeText
 
 private const val ROOT = """{"path": ":", "dir": ""}"""
 
-private fun missingClasspath(app: String): String? {
-    val engine = SyncedEngine(ROOT, app)
-    engine.host.classpath(engine.target("app/src/main/kotlin/A.kt", "class A\n")) { return it.reason }
+private fun missing(app: String, sources: String = "main", rootProject: String = ROOT): Plan.Skip? {
+    val engine = SyncedEngine(rootProject, app)
+    engine.host.classpath(engine.target("app/src/$sources/kotlin/A.kt", "class A\n")) { return it }
     return null
 }
+
+private fun missingClasspath(app: String): String? =
+    missing(app)?.reason
 
 class HostTest {
     @Test
@@ -41,7 +45,44 @@ class HostTest {
     fun `no classpath until a worktree builds the module's lint model`() {
         val app = """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "sections": {"lint": {"agp": "9.5.1"}}}"""
 
-        assertThat(missingClasspath(app)).isEqualTo("no worktree has built a lint model that covers app/src/main")
+        assertThat(missingClasspath(app))
+            .isEqualTo("no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)")
+        assertThat(missing(app)?.tasks).isEmpty()
+    }
+
+    @Test
+    fun `if no worktree built the source set's lint model, reports the task sync identified to build it`() {
+        val writers =
+            listOf(
+                "generateDebugAndroidTestLintModel",
+                "generateDebugLintModel",
+                "generateDebugLintReportModel",
+                "generateDebugTestFixturesLintModel",
+                "generateDebugUnitTestLintModel",
+                "generateReleaseLintModel",
+            )
+        val compile = """"compile": {"models": ["app/build/model/debug"], "writers": [${writers.joinToString { "\"$it\"" }}]}"""
+        val app = """{"path": ":app", "dir": "app", $compile, "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val sets = listOf("main", "debug", "test", "testDebug", "androidTest", "androidTestDebug", "testFixtures")
+
+        val named = sets.map { missing(app, it) }
+
+        assertThat(named.map { it?.tasks?.single() })
+            .containsExactly(
+                ":app:generateDebugLintModel",
+                ":app:generateDebugLintModel",
+                ":app:generateDebugUnitTestLintModel",
+                ":app:generateDebugUnitTestLintModel",
+                ":app:generateDebugAndroidTestLintModel",
+                ":app:generateDebugAndroidTestLintModel",
+                ":app:generateDebugTestFixturesLintModel",
+            )
+            .inOrder()
+        assertThat(named[4]?.reason).isEqualTo(
+            "no worktree has built a lint model that covers app/src/androidTest (:app:generateDebugAndroidTestLintModel writes it)"
+        )
+        assertThat(missing(app, "screenshotTest")?.reason).endsWith("app/src/screenshotTest (the sync named no task that writes one)")
+        assertThat(missing(app, "screenshotTest")?.tasks).isEmpty()
     }
 
     @Test
@@ -63,12 +104,14 @@ class HostTest {
         engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
         val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
 
-        fun reason(): String? {
-            engine.host.classpath(target) { return it.reason }
+        fun skip(): Plan.Skip? {
+            engine.host.classpath(target) { return it }
             return null
         }
 
-        assertThat(reason())
+        assertThat(skip()?.reason)
             .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(skip()?.sync).isTrue()
+        assertThat(skip()?.tasks).isEmpty()
     }
 }

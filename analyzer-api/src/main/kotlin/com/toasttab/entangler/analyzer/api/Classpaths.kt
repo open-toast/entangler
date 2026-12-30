@@ -34,9 +34,18 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
                     target.relPath
                 ) -> "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
 
-                else -> "no worktree has built a lint model that covers $module/$sources"
+                else -> null
             }
-        otherwise(Plan.Skip("classpath", missing))
+        val writer = owner.compile?.writer(sources)?.let(owner::named)
+        val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
+        otherwise(
+            Plan.Skip(
+                "classpath",
+                missing ?: "no worktree has built a lint model that covers $module/$sources ($next)",
+                listOfNotNull(writer.takeIf { missing == null }),
+                sync = missing != null && owner.compile != null,
+            )
+        )
     }
 }
 

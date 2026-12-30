@@ -35,6 +35,7 @@ class CompilationTest {
         assertThat(checkout.reported().at("compile")).isEqualTo(
             mapOf(
                 "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug"),
+                "writers" to listOf("generateReleaseLintModel", "generateDebugLintModel"),
                 "libraries" to null,
                 "apart" to null
             )

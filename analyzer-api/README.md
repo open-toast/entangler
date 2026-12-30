@@ -14,7 +14,7 @@ The contract between the worker and the analyzers it hosts, and between the two 
 | `Tooling` | What a build resolved for an analyzer: its tools and jars, the rule jars built in the repository, and the versions a catalog may pin |
 | `Target` | A checkout, a path relative to it and the content to analyze, which is never read from disk |
 | `Plan` | `NotApplicable`, `Skip` with a counted code and a reason, or `Run` with a fingerprint, the compiler session it keeps and a body |
-| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, the compiler errors it vouches for, and whether what it read was changing under it |
+| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, the compiler errors it vouches for, every compiler error with why a build may not report them, the Gradle tasks its note names and whether a sync is what it lacked, and whether what it read was changing under it |
 | `Formatting` | `NotCovered`, `Unable` with a reason, or `Done` with the rewritten content and what could not be corrected |
 
 The worker starts the costliest analyzer first and caches a result by the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint names everything besides the content that decides the result.

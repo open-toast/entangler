@@ -53,7 +53,7 @@ internal class Check(
             return analyze(path, tally, named = true).orEmpty()
         }
         val changed = worktrees.changedUnder(path) ?: return tally.unchecked(outside(path))
-        val gap = changed.gap?.let { tally.unchecked("$path: $it\n") }.orEmpty()
+        val gap = changed.gap?.let { tally.unlisted("$path: $it\n") }.orEmpty()
         val covered = changed.files.mapNotNull { analyze(it, tally, named = false) }
         if (covered.isEmpty()) {
             return gap.ifEmpty { "$path: the branch changes no file here that an analyzer covers\n" }
@@ -84,11 +84,16 @@ internal class Check(
             return null
         }
         val stale = wirings.outdated(worktree, relPath).firstOrNull()?.second?.takeIf { analyses.isNotEmpty() }
+        val verdicts = analyses.map { it.second.verdict }
         tally.files++
-        tally.findings += analyses.sumOf { it.second.verdict.findings.size }
-        if (stale != null || analyses.any { it.second.verdict.outcome != Outcome.OK }) {
+        tally.findings += verdicts.sumOf { it.findings.size }
+        tally.errors += verdicts.sumOf { it.compiler.size }
+        if (stale != null || verdicts.any { it.outcome != Outcome.OK }) {
             tally.unanalyzed++
         }
+        tally.tasks += verdicts.flatMap { verdict -> verdict.tasks + verdict.unbuilt.mapNotNull { it.builder } }
+        tally.rebuilt = tally.rebuilt || verdicts.any { it.unsettled }
+        tally.unsynced = tally.unsynced || stale != null || verdicts.any { it.sync }
         return buildString {
             append(relPath).append('\n')
             if (stale != null) {
@@ -97,8 +102,9 @@ internal class Check(
             for ((analyzer, analysis) in analyses) {
                 val verdict = analysis.verdict
                 val source = if (analysis.cached) "cached" else "%.1f ms".format(Locale.ROOT, analysis.took.toMicros() / MICROS_PER_MILLI)
-                append("  %-10s %-9s %-9s %s\n".format(analyzer, verdict.outcome, source, verdict.note.orEmpty()))
-                verdict.findings.forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
+                val doubt = verdict.doubt?.let { " A build may not report these errors: $it." }.orEmpty()
+                append("  %-10s %-9s %-9s %s\n".format(analyzer, verdict.outcome, source, verdict.note.orEmpty() + doubt))
+                (verdict.findings + verdict.compiler).forEach { append("    ${it.line}:${it.column} ${it.rule}: ${it.message.take(240)}\n") }
             }
         }
     }
@@ -135,11 +141,26 @@ private class Tally {
     var files = 0
     var findings = 0
     var unanalyzed = 0
+
+    var errors = 0
+
+    val tasks = linkedSetOf<String>()
+
+    var unsynced = false
+
+    var rebuilt = false
     private var unchecked = 0
+
+    private var unlisted = false
 
     fun unchecked(said: String): String {
         unchecked++
         return said
+    }
+
+    fun unlisted(said: String): String {
+        unlisted = true
+        return unchecked(said)
     }
 
     fun line(): String {
@@ -155,8 +176,22 @@ private class Tally {
                 counted(files, "file"),
                 counted(findings, "finding"),
                 "${counted(unanalyzed, "file")} not analyzed",
+                counted(errors, "compiler error").takeIf { errors > 0 },
                 "${counted(unchecked, "path")} not checked".takeIf { unchecked > 0 },
             )
-        return ending("check", ending, counts)
+        return ending("check", ending, counts, next().takeIf { ending == Ending.INCOMPLETE || ending == Ending.FAILED }.orEmpty())
+    }
+
+    private fun next(): List<String> {
+        val shown = tasks.take(MAX_TASKS).joinToString(", ") + if (tasks.size > MAX_TASKS) " and ${tasks.size - MAX_TASKS} more" else ""
+        return listOfNotNull(
+            "name paths that exist in a checkout".takeIf { unchecked > 0 && !unlisted },
+            "name the files to check".takeIf { unlisted },
+            "run $shown with Gradle".takeIf { tasks.isNotEmpty() },
+            "run entangle sync".takeIf { unsynced },
+            "let the build that is running end".takeIf { rebuilt },
+        )
     }
 }
+
+private const val MAX_TASKS = 4

@@ -140,7 +140,7 @@ internal class BufAnalyzer(
         buf.unable?.let { otherwise(Plan.Skip("sync", "the last sync could not read how the build runs buf: $it")) }
         val exe =
             buf.exe?.let(Path::of)?.takeIf(host.files::exists)
-                ?: otherwise(Plan.Skip("exe", "the buf that Gradle fetched is gone: run bin/entangle sync"))
+                ?: otherwise(Plan.Skip("exe", "the buf that Gradle fetched is gone: run bin/entangle sync", sync = true))
         val config = buf.config?.let(root::resolve)
         val inside = target.relPath.removePrefix("$holder/")
         val workspace = buf.workspace
@@ -148,7 +148,8 @@ internal class BufAnalyzer(
             otherwise(
                 Plan.Skip(
                     "config",
-                    "${buf.config} changed since the build was synced, and the workspace the build makes holds it: run bin/entangle sync"
+                    "${buf.config} changed since the build was synced, and the workspace the build makes holds it: run bin/entangle sync",
+                    sync = true,
                 )
             )
         }
@@ -181,7 +182,7 @@ internal class BufAnalyzer(
                     listOf(
                         "--config",
                         host.files.text(config)?.let(::withoutComments)
-                            ?: otherwise(Plan.Skip("config", "${buf.config} is gone: run bin/entangle sync"))
+                            ?: otherwise(Plan.Skip("config", "${buf.config} is gone: run bin/entangle sync", sync = true))
                     )
                 }
         }

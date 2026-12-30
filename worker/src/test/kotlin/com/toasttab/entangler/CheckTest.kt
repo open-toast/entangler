@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.engine.Holders
@@ -39,6 +40,8 @@ import kotlin.io.path.writeText
 
 private const val TIDY = "class A\n"
 private const val ASSERTING = "class B {\n    val b = name!!\n    val c = other!!\n}\n"
+private const val NAMED = "Next: name paths that exist in a checkout, then run it again."
+private const val LISTED = "Next: name the files to check, then run it again."
 private const val PASSED = "entangler: check passed: 1 file, 0 findings, 0 files not analyzed\n"
 
 private class Reading : Analyzer {
@@ -48,7 +51,7 @@ private class Reading : Analyzer {
         when {
             !target.relPath.endsWith(".kt") && !target.relPath.endsWith(".sh") -> Plan.NotApplicable
 
-            "unbuilt" in target.content -> Plan.Skip("classpath", "nothing is built yet")
+            "unbuilt" in target.content -> Plan.Skip("classpath", "nothing is built yet", tasks(target.content), "// sync" in target.content)
 
             else ->
                 Plan.Run("reading", null) {
@@ -56,14 +59,45 @@ private class Reading : Analyzer {
                         target.content.lines().mapIndexedNotNull { index, line ->
                             if ("!!" in line) Finding("reading", "Asserted", "asserts a value is not null", index + 1, 1) else null
                         }
+                    val errors =
+                        target.content.lines().mapIndexedNotNull { index, line ->
+                            line.substringAfter("// error ", "").takeIf(String::isNotEmpty)?.let {
+                                Finding("kotlin", "UNRESOLVED", it, index + 1, 4)
+                            }
+                        }
                     when {
+                        errors.isNotEmpty() ->
+                            Verdict(
+                                Outcome.DEGRADED,
+                                found,
+                                "${errors.size} compiler errors, first at 1:4",
+                                compiler = errors,
+                                doubt = "the build may have code yet to generate".takeIf { "generated" in target.content },
+                                unbuilt = listOfNotNull(FIXTURES.takeIf { "Fixture" in target.content }),
+                            )
+
+                        "// rebuilt" in target.content ->
+                            Verdict(
+                                Outcome.FAILED,
+                                emptyList(),
+                                "a build was rewriting the classes",
+                                unsettled = true
+                            )
+
                         "broken" in target.content -> Verdict(Outcome.DEGRADED, emptyList(), "not built here")
+
                         "crashes" in target.content -> Verdict(Outcome.FAILED, emptyList(), "the run ended early")
+
                         else -> Verdict(Outcome.OK, found)
                     }
                 }
         }
 }
+
+private val FIXTURES = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "tools")
+
+private fun tasks(content: String): List<String> =
+    content.lines().mapNotNull { line -> line.substringAfter("// task ", "").takeIf(String::isNotEmpty) }
 
 class CheckTest {
     private val synced = SyncedRepository()
@@ -131,7 +165,9 @@ class CheckTest {
         assertThat(
             printed
         ).contains("app/src/A.kt\n  not synced: its build logic has no synced model, so the analyzers read the build as it was\n")
-        assertThat(printed).endsWith("app/src/notes.txt\nentangler: check incomplete: 2 files, 0 findings, 1 file not analyzed\n")
+        assertThat(printed).endsWith(
+            "app/src/notes.txt\nentangler: check incomplete: 2 files, 0 findings, 1 file not analyzed. Next: run entangle sync, then run it again.\n"
+        )
     }
 
     @Test
@@ -142,7 +178,7 @@ class CheckTest {
         val printed = check.print(listOf(gone, outside, source("B.kt", ASSERTING)))
 
         assertThat(printed).startsWith("$gone: no such file\n$outside: not in a git checkout with a Gradle wrapper\napp/src/B.kt\n")
-        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 2 findings, 0 files not analyzed, 2 paths not checked\n")
+        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 2 findings, 0 files not analyzed, 2 paths not checked. $NAMED\n")
     }
 
     @Test
@@ -201,7 +237,7 @@ class CheckTest {
 
         assertThat(printed).isEqualTo(
             "app/src/notes.md\n$locked: unreadable\n" +
-                "entangler: check failed: 1 file, 0 findings, 0 files not analyzed, 1 path not checked\n"
+                "entangler: check failed: 1 file, 0 findings, 0 files not analyzed, 1 path not checked. $NAMED\n"
         )
     }
 
@@ -213,7 +249,7 @@ class CheckTest {
         val printed = check.print(listOf(synced.main))
 
         assertThat(printed).startsWith("${said}app/src/A.kt\n")
-        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 0 findings, 0 files not analyzed, 1 path not checked\n")
+        assertThat(printed).endsWith("\nentangler: check failed: 1 file, 0 findings, 0 files not analyzed, 1 path not checked. $LISTED\n")
         assertThat(check.print(listOf(synced.main.resolve("gradle")))).startsWith("${synced.main.resolve("gradle")}: git names no default")
     }
 
@@ -228,14 +264,78 @@ class CheckTest {
         assertThat(
             printed
         ).startsWith("${synced.main}: git lists only some of the new files here, so not every file the branch changes was read\n")
-        assertThat(printed).endsWith("entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked\n")
+        assertThat(printed).endsWith("entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked. $LISTED\n")
     }
 
     @Test
     fun `directories outside all checkouts fail`() {
         assertThat(check.print(listOf(synced.base))).isEqualTo(
             "${synced.base}: not in a git checkout with a Gradle wrapper\n" +
-                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked\n"
+                "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked. $NAMED\n"
         )
+    }
+
+    @Test
+    fun `prints each compiler error under its analyzer and counts errors in the summary`() {
+        val errors = (1..5).joinToString("") { "val v$it = gone$it() // error Unresolved reference 'gone$it'.\n" }
+        val file = source("A.kt", errors + "val asserted = name!!\n")
+
+        val printed = check.print(listOf(file))
+
+        assertThat(printed.lines().drop(1).map { it.replace(Regex("""\d+\.\d ms +"""), "") })
+            .containsExactly(
+                "  reading    DEGRADED  5 compiler errors, first at 1:4",
+                "    6:1 Asserted: asserts a value is not null",
+                "    1:4 UNRESOLVED: Unresolved reference 'gone1'.",
+                "    2:4 UNRESOLVED: Unresolved reference 'gone2'.",
+                "    3:4 UNRESOLVED: Unresolved reference 'gone3'.",
+                "    4:4 UNRESOLVED: Unresolved reference 'gone4'.",
+                "    5:4 UNRESOLVED: Unresolved reference 'gone5'.",
+                "entangler: check found problems: 1 file, 1 finding, 1 file not analyzed, 5 compiler errors",
+                "",
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `explains why the build might omit compiler errors and counts the file as unanalyzed`() {
+        val file = source("A.kt", "// generated\nval made = Made() // error Unresolved reference 'Made'.\n")
+
+        val printed = check.print(listOf(file))
+
+        assertThat(printed).contains(
+            "1 compiler errors, first at 1:4 A build may not report these errors: the build may have code yet to generate.\n" +
+                "    2:4 UNRESOLVED: Unresolved reference 'Made'.\n"
+        )
+        assertThat(printed).endsWith("entangler: check incomplete: 1 file, 0 findings, 1 file not analyzed, 1 compiler error\n")
+    }
+
+    @Test
+    fun `incomplete check summary lists each suggested Gradle task once and truncates long lists`() {
+        val one = source("A.kt", "// unbuilt\n// task :app:generateDebugAndroidTestLintModel\n")
+        val same = source("B.kt", "// unbuilt\n// task :app:generateDebugAndroidTestLintModel\n// task :rules:jar\n")
+        val fixtures = source("C.kt", "val fixture = Fixture() // error Unresolved reference 'Fixture'.\n")
+        val many = source("D.kt", "// unbuilt\n" + (1..3).joinToString("") { "// task :lib$it:jar\n" })
+        val counts = "entangler: check incomplete: 3 files, 0 findings, 3 files not analyzed, 1 compiler error"
+        val tasks = ":app:generateDebugAndroidTestLintModel, :rules:jar, :lib:compileDebugTestFixturesKotlin in the build at tools"
+
+        assertThat(check.print(listOf(one, same, fixtures))).endsWith("\n$counts. Next: run $tasks with Gradle, then run it again.\n")
+        assertThat(check.print(listOf(one, same, fixtures, many))).endsWith(
+            "4 files not analyzed, 1 compiler error. Next: run $tasks, :lib1:jar and 2 more with Gradle, then run it again.\n"
+        )
+    }
+
+    @Test
+    fun `incomplete check summary suggests syncing or waiting for the build only when notes call for it`() {
+        val unsynced = source("A.kt", "// unbuilt\n// sync\n// task :app:jar\n")
+        val rebuilt = source("B.kt", "// rebuilt\n")
+        val unnamed = source("C.kt", "// crashes\n")
+
+        assertThat(check.print(listOf(unsynced, rebuilt))).endsWith(
+            "2 files not analyzed. Next: run :app:jar with Gradle; run entangle sync; let the build that is running end, then run it again.\n"
+        )
+        assertThat(check.print(listOf(unnamed))).endsWith("entangler: check incomplete: 1 file, 0 findings, 1 file not analyzed\n")
+        assertThat(check.print(listOf(unsynced, source("D.kt", ASSERTING))))
+            .endsWith("entangler: check found problems: 2 files, 2 findings, 1 file not analyzed\n")
     }
 }

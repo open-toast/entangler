@@ -32,6 +32,7 @@ import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import java.nio.file.Path
@@ -128,7 +129,7 @@ internal class SpotlessAnalyzer(
         steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { otherwise(gone(it)) }
         steps.firstNotNullOfOrNull { it.partial }?.let { otherwise(Plan.Skip("rules", partial(it))) }
         steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(file) }?.let {
-            otherwise(Plan.Skip("rules", "no worktree has built ${it.key}"))
+            otherwise(wiring.unbuilt("rules", it.key))
         }
         val local = steps.flatMap { it.local.values }.distinct()
         val named =
@@ -214,10 +215,10 @@ internal class SpotlessAnalyzer(
         file.name.endsWith(JAR)
 
     private fun gone(jar: String): Plan =
-        Plan.Skip("jars", "${jar.substringAfterLast('/')} that Gradle fetched for Spotless is gone: run bin/entangle sync")
+        Plan.Skip("jars", "${jar.substringAfterLast('/')} that Gradle fetched for Spotless is gone: run bin/entangle sync", sync = true)
 
     private fun missing(state: String): Plan =
-        Plan.Skip("steps", "the synced model does not hold the Spotless step $state: run bin/entangle sync")
+        Plan.Skip("steps", "the synced model does not hold the Spotless step $state: run bin/entangle sync", sync = true)
 }
 
 internal fun editorConfigs(file: Path): List<Path> =

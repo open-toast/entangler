@@ -100,9 +100,18 @@ sealed interface Plan {
     /** A file outside the analyzer's scope. */
     data object NotApplicable : Plan
 
+    /**
+     * An analysis that applies to the file but can't run. Use [code] to count skips by category and [reason] for the full
+     * explanation.
+     *
+     * @property tasks the Gradle tasks listed in [reason] that build the missing inputs
+     * @property sync whether the analyzer needs a build sync
+     */
     class Skip(
         val code: String,
-        val reason: String
+        val reason: String,
+        val tasks: List<String> = emptyList(),
+        val sync: Boolean = false,
     ) : Plan
 
     /**
@@ -210,8 +219,13 @@ interface AnalyzerProvider {
  * @property unsettled whether inputs other than the file content changed during analysis, for example while a build rewrote a
  *     module's classes. Retrying once the inputs stop changing may give a complete result.
  * @property unbuilt source sets that declare names the compiler couldn't resolve and whose classes haven't been built
- * @property against the source and size of the classpath used when type resolution failed, for the event log. Excludes all
- *     file contents.
+ * @property against the source and size of the classpath used when type resolution failed, for the event log. Excludes all file
+ *     contents.
+ * @property compiler all compiler errors that prevented a type-resolving analyzer from running its rules, in file order. Only
+ *     the errors a build would also report appear in [errors].
+ * @property doubt a brief explanation of why a build might omit some errors in [compiler], or null if it would report them all
+ * @property tasks the Gradle tasks named in [note] that build the analyzer's missing inputs
+ * @property sync whether the analyzer needed a build sync
  */
 class Verdict(
     val outcome: Outcome,
@@ -222,6 +236,10 @@ class Verdict(
     val unsettled: Boolean = false,
     val unbuilt: List<Unbuilt> = emptyList(),
     val against: String? = null,
+    val compiler: List<Finding> = emptyList(),
+    val doubt: String? = null,
+    val tasks: List<String> = emptyList(),
+    val sync: Boolean = false,
 )
 
 /** The maximum number of characters to keep in a run's failure note. */

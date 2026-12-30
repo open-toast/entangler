@@ -17,6 +17,7 @@ package com.toasttab.entangler.sync
 
 import com.google.common.truth.Truth.assertThat
 import com.google.devtools.ksp.gradle.KspAATask
+import org.gradle.jvm.tasks.Jar
 import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -41,7 +42,8 @@ class ProjectReaderTest {
             "tasks", emptyMap<String, Any>(),
             "umbrellas", emptyList<String>(),
             "compiles", emptyList<String>(),
-            "generates", emptyList<String>()
+            "generates", emptyList<String>(),
+            "builders", emptyMap<String, String>()
         )
         assertThat(checkout.reader().read().shared).isEmpty()
     }
@@ -104,7 +106,17 @@ class ProjectReaderTest {
         val reported = checkout.reported()
 
         assertThat(reported["offers"]).isEqualTo(listOf(listOf("build/libs/fixture.jar")))
+        assertThat(reported["builders"]).isEqualTo(mapOf("build/libs/fixture.jar" to ":jar"))
         assertThat(reported["classes"]).isEqualTo(listOf("build/classes/java/main"))
+    }
+
+    @Test
+    fun `lists only the task that builds the jar the project offers`() {
+        project.pluginManager.apply("java-library")
+        project.tasks.register("sourcesJar", Jar::class.java) { it.archiveClassifier.set("sources") }
+        project.tasks.register("brokenJar", Jar::class.java) { it.destinationDirectory.set(project.provider { error("no directory") }) }
+
+        assertThat(checkout.reported()["builders"]).isEqualTo(mapOf("build/libs/fixture.jar" to ":jar"))
     }
 
     @Test

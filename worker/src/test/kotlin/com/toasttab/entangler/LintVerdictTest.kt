@@ -47,13 +47,14 @@ private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
 private val LINT_JAR = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
 private val GROOVY_JAR = fetched.resolve("groovy-4.0.jar").also { it.writeText("") }
 
-private fun project(path: String, dir: String, lint: String = ""): String =
-    """{"path": "$path", "dir": "$dir", "compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
+private fun project(path: String, dir: String, lint: String = "", compile: String = """"models": []"""): String =
+    """{"path": "$path", "dir": "$dir", "compile": {$compile}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
 
 private class Linted(
-    lint: String = ""
+    lint: String = "",
+    compile: String = """"models": []"""
 ) {
-    val engine = SyncedEngine(project(":", ""), project(":app", "app", lint))
+    val engine = SyncedEngine(project(":", ""), project(":app", "app", lint, compile))
     val root: Path = engine.synced.main
     val compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
     val build = SteeredBuild(engine.host.build)
@@ -93,7 +94,7 @@ class LintVerdictTest {
         val unbuilt = Linted(""", "checks": ["$CHECKS"]""")
 
         assertThat(listed.skipped(SOURCE)).isEqualTo("lint check rules/checks.txt is not one this tool fetches")
-        assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS")
+        assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS (the sync named no task that builds it)")
     }
 
     @Test
@@ -123,8 +124,13 @@ class LintVerdictTest {
         val lint = Linted()
 
         assertThat(lint.skipped("build.gradle.kts")).isEqualTo("the files of the root project are not ones lint is run on here")
-        assertThat(lint.skipped("app/build.gradle.kts")).isEqualTo("no worktree has built a lint model for app")
-        assertThat(lint.skipped("app/src/main/res/values/strings.xml")).isEqualTo("no worktree has built a lint model for app")
+        val unnamed = "no worktree has built a lint model for app (the sync named no task that writes one)"
+        val named = Linted(compile = """"models": [], "writers": ["generateDebugLintModel"]""").plan("app/build.gradle.kts") as Plan.Skip
+
+        assertThat(lint.skipped("app/build.gradle.kts")).isEqualTo(unnamed)
+        assertThat(lint.skipped("app/src/main/res/values/strings.xml")).isEqualTo(unnamed)
+        assertThat(named.reason).isEqualTo("no worktree has built a lint model for app (:app:generateDebugLintModel writes it)")
+        assertThat(named.tasks).containsExactly(":app:generateDebugLintModel")
     }
 
     @Test

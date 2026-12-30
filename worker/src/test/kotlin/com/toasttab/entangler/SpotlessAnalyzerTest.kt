@@ -210,7 +210,7 @@ class SpotlessAnalyzerTest {
 
         val reason = skipReason(there, steps, """{"bytes": "", "local": [".editorconfig", "rules/build/libs/rules.jar"], "fetched": []}""")
 
-        assertThat(reason).isEqualTo("no worktree has built rules/build/libs/rules.jar")
+        assertThat(reason).isEqualTo("no worktree has built rules/build/libs/rules.jar (the sync named no task that builds it)")
     }
 
     @Test

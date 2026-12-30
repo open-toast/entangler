@@ -103,12 +103,42 @@ class VariantsApart(
  *     and `test` if the build script is newer than the models, and `androidTest` and `screenshotTest` if the project has those
  *     sources. Each entry is a jar path or `project:<path>` for another project in the build.
  * @property apart differences between variants' compile classpaths, or null if the sync found none
+ * @property writers names of tasks that write lint models, with the default variant's tasks first. Empty if the sync omitted
+ *     them.
  */
 class CompileWiring(
     val models: List<String>,
     val libraries: Map<String, List<String>>,
-    val apart: VariantsApart?
-)
+    val apart: VariantsApart?,
+    val writers: List<String> = emptyList(),
+) {
+    /**
+     * Returns the task that writes the lint model for [sources], a project-relative source set directory such as
+     * `src/androidTest`, or null if the sync reported no matching task.
+     *
+     * Android Gradle plugin 9.5.1 names the task for a variant's main sources `generate<Variant>LintModel`. It inserts
+     * `UnitTest`, `AndroidTest` or `TestFixtures` before `LintModel` for unit tests, instrumented tests or test fixtures,
+     * respectively. Other test source sets have no lint model task.
+     */
+    fun writer(sources: String): String? {
+        val set = sources.removePrefix("src/")
+        val kind =
+            when {
+                set.startsWith("androidTest") -> "AndroidTest"
+                set.startsWith("testFixtures") -> "TestFixtures"
+                set.startsWith("test") -> "UnitTest"
+                "Test" in set -> return null
+                else -> ""
+            }
+        return writers.firstOrNull { task ->
+            val named = task.removeSuffix(LINT_MODEL)
+            named != task && named.endsWith(kind) && TESTS.none { it != kind && named.endsWith(it) }
+        }
+    }
+}
+
+private val TESTS = listOf("AndroidTest", "UnitTest", "TestFixtures")
+private const val LINT_MODEL = "LintModel"
 
 /**
  * A Gradle project's static analysis configuration as reported during sync.
@@ -130,6 +160,7 @@ class CompileWiring(
  * @property compiles names of tasks that compile Kotlin or Java sources for a source set. Empty if the sync omitted them.
  * @property generates names of tasks that use annotation processing to generate sources for a source set. Empty if the sync
  *     omitted them.
+ * @property builders task path for each jar the project offers, keyed by jar. Empty if the sync omitted these paths.
  */
 class ProjectWiring(
     val build: String,
@@ -148,7 +179,15 @@ class ProjectWiring(
     val umbrellas: Set<String>,
     val compiles: List<String>,
     val generates: List<String>,
+    val builders: Map<String, String> = emptyMap(),
 ) {
+    /** The suffix that identifies the build in task descriptions, or an empty string for the checkout's own build. */
+    val elsewhere: String = if (build.isEmpty()) "" else " in the build at $build"
+
+    /** Returns the path of [task] in this project. For projects outside the checkout's own build, the result includes the build location. */
+    fun named(task: String): String =
+        "${path.trimEnd(':')}:$task$elsewhere"
+
     /** Returns the project section parsed by the [SectionParser] with ID [id], or null if the project reported no such section. */
     fun section(id: String): Any? =
         sections[id]

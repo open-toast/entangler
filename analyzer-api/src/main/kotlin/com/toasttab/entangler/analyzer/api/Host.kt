@@ -183,6 +183,16 @@ interface Synced {
     fun shared(section: String, id: String): Any?
 }
 
+/**
+ * Returns a skip plan when no worktree has built the artifact the sync reported at [relPath]. The message names the Gradle
+ * task that builds it or says the sync found no such task.
+ */
+fun Synced.unbuilt(code: String, relPath: String): Plan.Skip {
+    val task = nearest(relPath) { project -> project.builders[relPath]?.let { it + project.elsewhere } }
+    val next = task?.let { "$it builds it" } ?: "the sync named no task that builds it"
+    return Plan.Skip(code, "no worktree has built $relPath ($next)", listOfNotNull(task))
+}
+
 /** Isolated class loaders for analyzer tool halves, each with one tool's jars. */
 interface ToolHalves {
     /** The installation directory for tool half jars and the libraries they compile against. */

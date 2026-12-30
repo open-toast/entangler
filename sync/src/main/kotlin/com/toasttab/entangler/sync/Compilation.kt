@@ -75,6 +75,7 @@ internal fun ProjectReader.compilation(): Compilation {
         lintTypes.filterValues { it.endsWith(".AndroidLintAnalysisTask") }.keys.map { it.removePrefix(ANALYSIS) }.filter { it.isNotEmpty() },
         entry(
             "models" to directories,
+            "writers" to models.filter { it.kind == 0 }.sortedWith(compareBy({ it.unusual }, { it.task })).map { it.task },
             "libraries" to libraries(variants, kinds(variants), directories),
             "apart" to apart(variants, lintTypes)
         )
