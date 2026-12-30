@@ -44,7 +44,37 @@ The annotation is kept in class files and is not needed at run time, so modules 
 
 Run test tasks by name, for example `./gradlew :worker:test :sync:test`. Test JVM options and worker fixture arguments also reach mutation-test JVMs.
 
-Kotlin modules expose an independent `mutate` task: `./gradlew :<module>:mutate`. It runs PIT at the [catalog version](../gradle/libs.versions.toml) with the module's tests and writes `build/reports/pitest`; `check` does not run it. There is no threshold or Kotlin filter, so reports include compiler-generated code. `analyzer-buf` has no tests to run.
+Kotlin modules expose an independent `mutate` task, described under [Mutation testing](#mutation-testing). `check` does not run it.
+
+## Mutation testing
+
+`mutate` runs [PIT](https://pitest.org) at the [catalog version](../gradle/libs.versions.toml): it changes a module's compiled main code a little at a time and runs the tests that reach each change. A change no test fails on is a survivor. The task has no threshold, and nothing depends on it.
+
+| Command | Changes | Report |
+|---|---|---|
+| `./gradlew :sync:mutate` | The module's main classes, with its own tests | `sync/build/reports/pitest` |
+| `./gradlew :worker:mutate -Pmutate.classes='com.toasttab.entangler.session.*'` | Only the classes the globs match, separated by commas | `worker/build/reports/pitest` |
+| `./gradlew :worker:mutate -Pmutate.of=:analyzer-api` | The main classes of another project, with this module's tests | `worker/build/reports/pitest-analyzer-api` |
+
+- `-Pmutate.threads=<n>` sets how many JVMs run tests at once. The default is half the machine's processors.
+- Run one module at a time: each run starts that many JVMs.
+- `mutations.xml` in the report directory lists every change with its status, and `index.html` shows them on the source.
+- The worker's tests are the ones that run `analyzer-api` and the analyzers, so their own `mutate` reports most of their code as not covered. `-Pmutate.of` measures them with the worker's tests.
+- A full run of `worker` takes more than 45 minutes on four threads. Run it a package at a time with `-Pmutate.classes`.
+- A fixture built once for a test class, such as a top-level `val`, is built before PIT makes a change and is not built again for it. A change to code that only runs while the fixture is built survives unless a test builds one of its own.
+
+### What the report leaves out
+
+| Left out | How |
+|---|---|
+| Classes the compiler writes whole: the `$$serializer` of a `@Serializable` class and the `$DefaultImpls` of an interface | `--excludedClasses` |
+| Lines that call a logging framework, and code on line 0 of a Kotlin file | PIT's `FLOGCALL` and `FKOTLIN` features, which are on by default |
+
+The report still has changes to code the compiler generates inside a class we wrote, which no test of ours should have to catch:
+
+- The removal of a call to `kotlin.jvm.internal.Intrinsics`, such as the null check after a call into Java. PIT can leave out every line that makes such a call with `--avoidCallsTo`, but a comparison with `==` is one too, and the line's other changes go with it: in `sync` that dropped 88 removed null checks and 90 changes to our own logic, 10 of them survivors.
+- The getter of a stored property that no test of the module reads, and the bridge method that calls an interface's default implementation.
+- The type check at the start of an inlined `any`, `all` or `none`, and the `Unit` a lambda returns.
 
 ## Static analysis
 
