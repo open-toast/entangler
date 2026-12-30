@@ -18,9 +18,11 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.readBranchChanges
+import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 internal class Changed(
     val files: List<Path>,
@@ -40,8 +42,10 @@ internal fun Worktrees.changedUnder(directory: Path): Changed? {
     val within = directory.toRealPath()
     val files =
         (branch?.files ?: tree.present)
-            .filter(::isSource)
             .map(root::resolve)
             .filter { (it.startsWith(within) || it.startsWith(directory)) && it.exists() }
     return Changed(files, gap)
 }
+
+internal fun readChanged(file: Path, relPath: String, named: Boolean): String? =
+    if (named || isSource(relPath)) runCatching { file.readText() }.getOrNull() else readSource(file)

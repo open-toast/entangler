@@ -25,6 +25,7 @@ import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.isSource
 import java.nio.file.Path
 import java.time.Duration
 import java.util.Locale
@@ -32,7 +33,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
-import kotlin.io.path.readText
 
 internal class Check(
     private val worktrees: Worktrees,
@@ -50,29 +50,39 @@ internal class Check(
             return tally.unchecked("$path: no such file\n")
         }
         if (!path.isDirectory()) {
-            return analyze(path, tally)
+            return analyze(path, tally, named = true).orEmpty()
         }
         val changed = worktrees.changedUnder(path) ?: return tally.unchecked(outside(path))
         val gap = changed.gap?.let { tally.unchecked("$path: $it\n") }.orEmpty()
-        if (changed.files.isEmpty()) {
-            return gap.ifEmpty { "$path: the branch changes no source file here\n" }
+        val covered = changed.files.mapNotNull { analyze(it, tally, named = false) }
+        if (covered.isEmpty()) {
+            return gap.ifEmpty { "$path: the branch changes no file here that an analyzer covers\n" }
         }
-        return gap + changed.files.joinToString("") { analyze(it, tally) }
+        return gap + covered.joinToString("")
     }
 
-    private fun analyze(file: Path, tally: Tally): String {
+    private fun analyze(file: Path, tally: Tally, named: Boolean): String? {
         if (!tally.seen.add(file)) {
             return ""
         }
-        val (worktree, relPath) = worktrees.find(file) ?: return tally.unchecked(outside(file))
-        val content = runCatching { file.readText() }.getOrElse { return tally.unchecked("$file: unreadable\n") }
-        wirings.need(worktree, relPath)
-        wirings.settle(worktree, relPath, LIMIT)
+        val found = worktrees.find(file)
+        val content = found?.let { readChanged(file, it.second, named) }
+        if (found == null || content == null) {
+            return if (named) tally.unchecked(if (found == null) outside(file) else "$file: unreadable\n") else null
+        }
+        val (worktree, relPath) = found
+        if (named || isSource(relPath) || wirings.outdated(worktree, relPath).isNotEmpty()) {
+            wirings.need(worktree, relPath)
+            wirings.settle(worktree, relPath, LIMIT)
+        }
         val analyses =
             scheduler.submit(Target(worktree, relPath, content)).map { (analyzer, future) ->
                 analyzer to
                     future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
             }
+        if (!named && analyses.isEmpty()) {
+            return null
+        }
         val stale = wirings.outdated(worktree, relPath).firstOrNull()?.second?.takeIf { analyses.isNotEmpty() }
         tally.files++
         tally.findings += analyses.sumOf { it.second.verdict.findings.size }
