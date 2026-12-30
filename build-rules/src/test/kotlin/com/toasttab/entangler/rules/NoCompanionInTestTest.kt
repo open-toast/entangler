@@ -61,6 +61,39 @@ class NoCompanionInTestTest {
     }
 
     @Test
+    fun `reports a test companion object even with an AfterAll method`() {
+        val code =
+            """
+            import org.junit.jupiter.api.AfterAll
+
+            class FirstTest {
+                companion object {
+                    @AfterAll
+                    fun stop() = Unit
+                }
+            }
+            """.trimIndent()
+
+        assertThat(lines(code)).containsExactly(4)
+    }
+
+    @Test
+    fun `reports a test companion in a class nested inside an object`() {
+        val code =
+            """
+            object Fixtures {
+                class FirstTest {
+                    companion object {
+                        const val LIMIT = 3
+                    }
+                }
+            }
+            """.trimIndent()
+
+        assertThat(lines(code)).containsExactly(3)
+    }
+
+    @Test
     fun `ignores top-level constants and objects`() {
         val code =
             """

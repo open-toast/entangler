@@ -37,6 +37,18 @@ class NoByteArrayInDataClassTest {
     }
 
     @Test
+    fun `reports a ByteArray in a nested data class`() {
+        val code =
+            """
+            class Store {
+                data class Blob(val content: ByteArray)
+            }
+            """.trimIndent()
+
+        assertThat(messages(code)).containsExactly("content is a ByteArray in the data class Blob.")
+    }
+
+    @Test
     fun `ignores ByteArray in a non-data class`() {
         val code =
             """

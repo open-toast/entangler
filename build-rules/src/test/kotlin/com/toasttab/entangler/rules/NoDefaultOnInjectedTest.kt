@@ -52,6 +52,18 @@ class NoDefaultOnInjectedTest {
     }
 
     @Test
+    fun `reports a default for a nested class function parameter`() {
+        val code =
+            """
+            class Timers {
+                class Timer(private val clock: () -> Long = System::nanoTime)
+            }
+            """.trimIndent()
+
+        assertThat(messages(code)).containsExactly("clock of Timer is a function with a default value.")
+    }
+
+    @Test
     fun `ignores function-typed constructor parameters without defaults`() {
         val code =
             """

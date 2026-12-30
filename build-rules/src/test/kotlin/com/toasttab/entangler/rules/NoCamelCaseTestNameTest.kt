@@ -64,6 +64,23 @@ class NoCamelCaseTestNameTest {
     }
 
     @Test
+    fun `reports camelCase tests in local classes`() {
+        val code =
+            """
+            import org.junit.jupiter.api.Test
+
+            fun suite() {
+                class TimerTest {
+                    @Test
+                    fun missingClasses() = Unit
+                }
+            }
+            """.trimIndent()
+
+        assertThat(messages(code)).containsExactly("Name the test missingClasses as a sentence in backticks.")
+    }
+
+    @Test
     fun `ignores tests named with sentences and functions that are not tests`() {
         val code =
             """
