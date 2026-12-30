@@ -140,8 +140,15 @@ class ToolingModelsTest {
         assertThat(third).isEqualTo(byTask)
         assertThat(third.getValue("%lib.json")).isNotEqualTo(first.getValue("%lib.json"))
         assertThat(third.getValue("%app.json")).isEqualTo(first.getValue("%app.json"))
-        assertThat(build.logged.toSet()).containsExactly("sync of ${build.root} is asked of the Tooling API, on the build's Gradle daemons")
-        assertThat(build.tasks).isEqualTo(1)
+        val behind = build.logged.count { "is thrown away, so the task runs this once" in it }
+        assertThat(build.logged.count { "is asked of the Tooling API, on the build's Gradle daemons" in it }).isEqualTo(2)
+        assertThat(build.logged).hasSize(4)
+        assertThat(build.logged[1]).contains("having read 3 of 3 projects again and returned 0 from its cache")
+        assertThat(build.logged[1]).contains("Configuration cache entry stored.")
+        if (behind == 0) {
+            assertThat(build.runner.last(build.root)).isEqualTo("the Tooling API, 1 of 3 projects read again")
+        }
+        assertThat(build.tasks).isEqualTo(1 + behind)
         assertThat(build.fetches).containsExactly(false, false)
         assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
     }
@@ -158,9 +165,11 @@ class ToolingModelsTest {
 
         assertThat(marked).isEmpty()
         assertThat(second).isEqualTo(byTask)
-        assertThat(build.tasks).isEqualTo(1)
+        val behind = build.logged.count { "is thrown away, so the task runs this once" in it }
+        assertThat(build.tasks).isEqualTo(1 + behind)
         assertThat(build.fetches).containsExactly(true)
-        assertThat(build.logged).containsExactly("sync of ${build.root} is asked of the Tooling API, on a Gradle daemon of its own")
+        assertThat(build.logged.first()).isEqualTo("sync of ${build.root} is asked of the Tooling API, on a Gradle daemon of its own")
+        assertThat(build.logged).hasSize(2)
         assertThat(build.runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's")
     }
 
@@ -207,7 +216,10 @@ class ToolingModelsTest {
 
         assertThat(ended).hasMessageThat().isEqualTo("took longer than 0 s")
         assertThat(dropped).hasMessageThat().isEqualTo("took longer than 0 s")
-        assertThat(fetched.keys).containsExactly("project :", "project :app", "project :lib")
+        assertThat(
+            fetched.keys
+        ).containsExactly("project :", "project :app", "project :lib", "built :", "built :app", "built :lib", "daemon", "daemon started")
+        assertThat(fetched.getValue("daemon").toLong()).isNotEqualTo(ProcessHandle.current().pid())
     }
 
     @Test

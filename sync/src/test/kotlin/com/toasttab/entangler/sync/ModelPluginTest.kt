@@ -93,7 +93,12 @@ class ModelPluginTest {
         val model = builder.buildAll(MODEL, checkout.project) as ReportedModel
 
         assertThat(model.json).isEqualTo(task.model.get())
+        val before = System.currentTimeMillis()
+        val again = builder.buildAll(MODEL, checkout.project) as ReportedModel
+
         assertThat(model.shared).isEqualTo(task.shared.get())
+        assertThat(again.built).isAtLeast(before)
+        assertThat(model.built).isAtMost(before)
         assertThat(ModelBuilder().canBuild("another.Model")).isFalse()
     }
 

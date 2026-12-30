@@ -40,6 +40,8 @@ internal fun interface ModelSource {
     ): Map<String, String>
 }
 
+internal const val TOOK_LONGER = "took longer than "
+
 internal class StoppedException(
     message: String
 ) : RuntimeException(message)
@@ -72,7 +74,9 @@ internal class ToolingModels(
             val action =
                 connection
                     .action(SyncAction(revision))
-                    .withArguments(arguments + OPTIONS + if (own) listOf("-Dorg.gradle.daemon.idletimeout=${idle.toMillis()}") else emptyList())
+                    .withArguments(
+                        arguments - QUIET + OPTIONS + if (own) listOf("-Dorg.gradle.daemon.idletimeout=${idle.toMillis()}") else emptyList()
+                    )
                     .setEnvironmentVariables(environment)
                     .setJavaHome(File(environment.getValue(JAVA_HOME)))
                     .setStandardOutput(printed)
@@ -92,7 +96,7 @@ internal class ToolingModels(
                 } catch (_: TimeoutException) {
                     connections.remove(build)
                 }
-                throw StoppedException("took longer than ${limit.toSeconds()} s")
+                throw StoppedException("$TOOK_LONGER${limit.toSeconds()} s")
             }
         }
         if (stop.isDone) {
@@ -126,6 +130,8 @@ private val OPTIONS =
         "-Dorg.gradle.internal.isolated-projects.caching=tooling",
         "-Dorg.gradle.internal.isolated-projects.configure-on-demand=tooling",
     )
+
+private const val QUIET = "-q"
 
 private const val JAVA_HOME = "JAVA_HOME"
 

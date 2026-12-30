@@ -22,6 +22,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
@@ -45,6 +46,7 @@ internal class Route(
 
     private val facts = ConcurrentHashMap<Path, Facts>()
     private val failures = ConcurrentHashMap<Path, String>()
+    private val slow = ConcurrentHashMap<Path, Instant>()
     private val last = ConcurrentHashMap<Path, String>()
 
     private val known: List<String> by lazy { listed(VERSIONS) }
@@ -59,6 +61,9 @@ internal class Route(
             !enabled -> "ENTANGLER_INCREMENTAL_SYNC is not on"
 
             failures[build] != null -> "${failures[build]}, so the task runs until the worker restarts"
+
+            slow[build]?.let { clock() < it } == true ->
+                "a sync through the Tooling API took longer than its limit, so the task runs until ${slow[build]}"
 
             reported == null -> "no sync of this build by this worker has said whether Isolated Projects is active"
 
@@ -99,6 +104,10 @@ internal class Route(
 
     fun failed(build: Path, cause: String) {
         failures[build] = "a sync through the Tooling API failed at ${clock()} ($cause)"
+    }
+
+    fun slow(build: Path, period: Duration) {
+        slow[build] = clock() + period
     }
 
     fun describe(): List<String> =

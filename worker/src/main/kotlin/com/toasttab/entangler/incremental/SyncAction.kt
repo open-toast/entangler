@@ -18,24 +18,33 @@ package com.toasttab.entangler.incremental
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
+import java.lang.management.ManagementFactory
 
 internal interface ProjectModel {
     val json: String
 
     val shared: Map<String, String>
+
+    val built: Long
 }
 
 internal const val PROJECT = "project "
 
 internal const val SHARED = "shared "
 
+internal const val BUILT = "built "
+
+internal const val DAEMON = "daemon"
+
+internal const val DAEMON_STARTED = "daemon started"
+
 internal const val AGENT_MARKER = "entangler.gradle.agent"
 
 internal const val UNMARKED = "entangler: this Gradle daemon's agent marker is not the one expected, it is: "
 
 /**
- * Check the daemon's marker against [agent] before requesting any models. Gradle can cache incorrect models without the
- * expected agent, and a failed action stores nothing.
+ * Check the daemon's marker against [agent] before requesting any models. Gradle can cache incorrect models without the expected agent, and a
+ * failed action stores nothing.
  */
 internal class SyncAction(
     private val agent: String
@@ -48,6 +57,8 @@ internal class SyncAction(
             fetches.add(FetchAction(project))
         }
         val result = HashMap<String, String>()
+        result[DAEMON] = ProcessHandle.current().pid().toString()
+        result[DAEMON_STARTED] = ManagementFactory.getRuntimeMXBean().startTime.toString()
         for (fetched in controller.run(fetches)) {
             var index = 0
             while (index < fetched.size) {
@@ -67,6 +78,8 @@ internal class FetchAction(
         val entries = ArrayList<String>()
         entries.add(PROJECT + project.path)
         entries.add(model.json)
+        entries.add(BUILT + project.path)
+        entries.add(model.built.toString())
         for (held in model.shared.entries) {
             entries.add(SHARED + held.key)
             entries.add(held.value)

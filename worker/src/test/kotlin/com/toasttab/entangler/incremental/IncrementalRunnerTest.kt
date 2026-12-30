@@ -63,8 +63,8 @@ class IncrementalRunnerTest {
         mapOf(
             "project :" to root("9.9.4", true),
             "project :app" to "{}",
-            "shared steps/one" to "[]"
-        )
+            "shared steps/one" to "[]",
+        ) + ANSWERED
     }
     private val task =
         SyncRunner { _, _, _, _, _ ->
@@ -106,6 +106,24 @@ class IncrementalRunnerTest {
         assertThat(out.resolve("shared/steps/one.json").readText()).isEqualTo("[]")
         assertThat(route.describe().last())
             .isEqualTo("sync of $build: last synced by the Tooling API at $NOW, next by the Tooling API on the build's Gradle daemons")
+        assertThat(logged)
+            .containsExactly(
+                shared,
+                "sync of $build through the Tooling API: Gradle daemon 77, up 3 min before it, answered in 0 ms, " +
+                    "having read 1 of 2 projects again and returned 1 from its cache; the models were written in 0 ms; " +
+                    "Gradle said: nothing of its cache",
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `logs Gradle's configuration cache output with the sync`() {
+        val runner = runner(places.eligible())
+        output.writeText("Reusing configuration cache.\nsome other line\nConfiguration cache entry reused.\n")
+
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(logged.last()).endsWith("Gradle said: Reusing configuration cache.; Configuration cache entry reused.")
     }
 
     @Test
@@ -121,7 +139,7 @@ class IncrementalRunnerTest {
         assertThat(own).containsExactly(false)
         assertThat(runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
         assertThat(measured).containsExactly("sync µs|the task", "sync µs|the Tooling API").inOrder()
-        assertThat(runner.last(build)).isEqualTo("the Tooling API")
+        assertThat(runner.last(build)).isEqualTo("the Tooling API, 1 of 2 projects read again")
         assertThat(runner.last(build.resolveSibling("another"))).isNull()
     }
 
@@ -135,7 +153,8 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(1)
         assertThat(own).containsExactly(true, true)
-        assertThat(logged.toSet()).containsExactly("sync of $build is asked of the Tooling API, on a Gradle daemon of its own")
+        assertThat(logged.filter { "is asked" in it }.toSet())
+            .containsExactly("sync of $build is asked of the Tooling API, on a Gradle daemon of its own")
         assertThat(runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's: add -javaagent:")
     }
 
@@ -276,18 +295,43 @@ class IncrementalRunnerTest {
     }
 
     @Test
-    fun `discards models with stale build scripts and sticks with the task`() {
+    fun `drops stale build script models and runs the task, sticking with it after two in a row`() {
         val route = places.eligible()
+        val runner = runner(route)
         val script = written("lib/build.gradle.kts", "plugins { java }", Duration.ofSeconds(1))
         fetch = { lib("lib/build.gradle.kts", "") }
+        val cause = "Gradle returned the model of :lib from before $script changed"
 
-        assertThat(run(runner(route))).isEqualTo(0)
+        assertThat(run(runner)).isEqualTo(0)
 
         assertThat(ran).isEqualTo(1)
         assertThat(out.resolve("%lib.json").exists()).isFalse()
-        val cause = "Gradle returned the model of :lib from before $script changed"
-        assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API failed, so the task runs: $cause")
+        assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API is thrown away, so the task runs this once: $cause")
+        assertThat(route.declined(build)).isNull()
+        assertThat(runner.last(build)).isEqualTo("the task after the Tooling API")
+
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(2)
+        assertThat(logged.last()).isEqualTo("sync of $build through the Tooling API failed, so the task runs: $cause")
         assertThat(route.declined(build)).contains(cause)
+    }
+
+    @Test
+    fun `a successful sync resets the count of consecutive stale build script models`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        written("lib/build.gradle.kts", "plugins { java }", Duration.ofSeconds(1))
+        val behind = { lib("lib/build.gradle.kts", "") }
+        val current = { lib("lib/build.gradle.kts", "plugins { java }") }
+
+        listOf(behind, current, behind).forEach {
+            fetch = it
+            assertThat(run(runner)).isEqualTo(0)
+        }
+
+        assertThat(ran).isEqualTo(2)
+        assertThat(route.declined(build)).isNull()
     }
 
     @Test
@@ -304,12 +348,40 @@ class IncrementalRunnerTest {
         assertThat(run(runner)).isEqualTo(0)
 
         assertThat(ran).isEqualTo(0)
-        assertThat(logged).containsExactly(shared)
+        assertThat(logged.first()).isEqualTo(shared)
+        assertThat(logged.last()).contains("Gradle daemon null, started for this request, answered")
+        assertThat(logged.last()).contains("having read 0 of 0 projects again")
         assertThat(
             out.listDirectoryEntries().map {
                 it.fileName.toString()
             }
         ).containsExactly("%.json", "daemon-agent", "%lib.json", "%late.json", "%bare.json")
+    }
+
+    @Test
+    fun `falls back to the task on timeout and retries the Tooling API after 30 minutes`() {
+        val route = places.eligible()
+        var now = NOW
+        val timed = Route(true, places.agent, places.userHome, { "" }) { now }
+        timed.learn(build, out, TASK_ROUTE, byTask = true)
+        val runner = IncrementalRunner(task, timed, models, { now }, { _, _ -> }, logged::add)
+        fetch = { throw StoppedException("took longer than 1200 s") }
+
+        assertThat(run(runner)).isEqualTo(0)
+        fetch = { mapOf("project :" to root("9.9.4", true)) }
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(2)
+        assertThat(asked).hasSize(1)
+        assertThat(logged[1]).endsWith("StoppedException: took longer than 1200 s, so the task runs for 30 min")
+        assertThat(timed.declined(build))
+            .isEqualTo("a sync through the Tooling API took longer than its limit, so the task runs until ${NOW + Duration.ofMinutes(30)}")
+        assertThat(route.declined(build)).isNull()
+
+        now += Duration.ofMinutes(30)
+        assertThat(timed.declined(build)).isNull()
+        assertThat(run(runner)).isEqualTo(0)
+        assertThat(asked).hasSize(2)
     }
 
     @Test
@@ -355,3 +427,11 @@ internal fun Path.file(path: String, text: String): Path =
         it.parent.createDirectories()
         it.writeText(text)
     }
+
+private val ANSWERED =
+    mapOf(
+        "built :" to NOW.toEpochMilli().toString(),
+        "built :app" to (NOW.toEpochMilli() - 1).toString(),
+        "daemon" to "77",
+        "daemon started" to (NOW.toEpochMilli() - 200_000).toString()
+    )

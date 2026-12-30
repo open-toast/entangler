@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.lang.management.ManagementFactory
 import java.lang.reflect.Proxy
 
 private inline fun <reified T> standIn(crossinline answer: (String, List<Any?>) -> Any?): T =
@@ -41,7 +42,8 @@ private fun project(path: String): BasicGradleProject =
 
 private class Reported(
     override val json: String,
-    override val shared: Map<String, String>
+    override val shared: Map<String, String>,
+    override val built: Long = 7,
 ) : ProjectModel
 
 private fun controller(models: Map<String, ProjectModel>): BuildController {
@@ -88,9 +90,14 @@ class SyncActionTest {
 
         assertThat(result)
             .containsExactly(
+                "daemon", ProcessHandle.current().pid().toString(),
+                "daemon started", ManagementFactory.getRuntimeMXBean().startTime.toString(),
                 "project :", "root",
+                "built :", "7",
                 "project :app", "app",
+                "built :app", "7",
                 "project :lib", "lib",
+                "built :lib", "7",
                 "shared steps/one", "from the root",
                 "shared steps/two", "from app",
             )
@@ -98,7 +105,7 @@ class SyncActionTest {
 
     @Test
     fun `a build with no projects returns no models`() {
-        assertThat(SyncAction("1").execute(controller(emptyMap()))).isEmpty()
+        assertThat(SyncAction("1").execute(controller(emptyMap())).keys).containsExactly("daemon", "daemon started")
     }
 
     @Test

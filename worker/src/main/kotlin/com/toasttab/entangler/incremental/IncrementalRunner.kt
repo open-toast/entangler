@@ -28,8 +28,13 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.readBytes
+import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
+/**
+ * Gradle 9.9.4 can reuse a stale model after a build script changes just before sync, so check the model against the
+ * script.
+ */
 internal class IncrementalRunner(
     private val task: SyncRunner,
     private val route: Route,
@@ -40,6 +45,8 @@ internal class IncrementalRunner(
 ) : SyncRunner {
     private val ran = ConcurrentHashMap<Path, String>()
     private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
+    private val behind = ConcurrentHashMap<Path, Int>()
+    private val counted = ConcurrentHashMap<Path, String>()
 
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
@@ -74,7 +81,7 @@ internal class IncrementalRunner(
                 route.learn(asked.build, asked.out, how, byTask = true)
             }
             if (answered != Answer.STOPPED) {
-                ran[asked.build] = how
+                ran[asked.build] = if (answered == Answer.YES) "$how, ${counted[asked.build]}" else how
                 measured("sync µs|$how", Duration.between(started, clock()))
             }
             return exit
@@ -103,6 +110,7 @@ internal class IncrementalRunner(
         val failure = fetch(asked, output, limit, stop, own)
         return when {
             failure == null -> {
+                behind.remove(asked.build)
                 route.learn(asked.build, asked.out, TOOLING_ROUTE, byTask = false)
                 Answer.YES
             }
@@ -114,6 +122,17 @@ internal class IncrementalRunner(
 
             UNMARKED in failure && !own -> {
                 log("the Gradle daemon that answered for ${asked.build} is not marked by this worker's agent, so the task runs")
+                Answer.FAILED
+            }
+
+            failure.startsWith(BEHIND) && behind.merge(asked.build, 1) { before, one -> before + one }!! < BEHIND_LIMIT -> {
+                log("sync of ${asked.build} through the Tooling API is thrown away, so the task runs this once: $failure")
+                Answer.FAILED
+            }
+
+            TOOK_LONGER in failure -> {
+                route.slow(asked.build, SLOW_BACK_OFF)
+                log("sync of ${asked.build} through the Tooling API $failure, so the task runs for ${SLOW_BACK_OFF.toMinutes()} min")
                 Answer.FAILED
             }
 
@@ -134,9 +153,11 @@ internal class IncrementalRunner(
         try {
             val started = clock()
             val fetched = models.fetch(asked.build, asked.arguments, output, limit, stop, own)
+            val answered = clock()
             val stale = stale(fetched, asked.root, started)
             if (stale == null) {
                 write(fetched, asked.out)
+                told(asked.build, fetched, output, started, answered)
             }
             stale
         } catch (failure: Throwable) {
@@ -146,16 +167,31 @@ internal class IncrementalRunner(
         }
 
     private fun stale(fetched: Map<String, String>, root: Path, started: Instant): String? =
-        fetched.entries.firstNotNullOfOrNull { (key, json) ->
+        fetched.entries.filter { it.key.startsWith(PROJECT) }.firstNotNullOfOrNull { (key, json) ->
             val read = SCRIPT.find(json.take(SCRIPT_WITHIN))
             val script = read?.let { root.resolve(STRINGS.decodeFromString<String>("\"${it.groupValues[1]}\"")) }
             val changed =
                 script != null && sha256(script.readBytes()) != read.groupValues[2] && script.getLastModifiedTime().toInstant() <= started
-            "Gradle returned the model of ${key.removePrefix(PROJECT)} from before $script changed".takeIf { changed }
+            "$BEHIND${key.removePrefix(PROJECT)} from before $script changed".takeIf { changed }
         }
 
+    private fun told(build: Path, fetched: Map<String, String>, output: Path, started: Instant, answered: Instant) {
+        val built = fetched.filterKeys { it.startsWith(BUILT) }.values.map(String::toLong)
+        val again = built.count { it >= started.toEpochMilli() }
+        val said = runCatching { output.readLines().filter { CACHE in it }.joinToString("; ") }.getOrDefault("")
+        counted[build] = "$again of ${built.size} projects read again"
+        val up = fetched[DAEMON_STARTED]?.toLongOrNull()?.let { started.toEpochMilli() - it }
+        val age = if (up == null || up < 0) "started for this request" else "up ${Duration.ofMillis(up).toMinutes()} min before it"
+        log(
+            "sync of $build through the Tooling API: Gradle daemon ${fetched[DAEMON]}, $age, answered in " +
+                "${Duration.between(started, answered).toMillis()} ms, having read $again of ${built.size} projects again and " +
+                "returned ${built.size - again} from its cache; the models were written in " +
+                "${Duration.between(answered, clock()).toMillis()} ms; Gradle said: ${said.ifEmpty { "nothing of its cache" }}"
+        )
+    }
+
     private fun write(fetched: Map<String, String>, out: Path) {
-        fetched.forEach { (key, json) ->
+        fetched.filterKeys { it.startsWith(PROJECT) || it.startsWith(SHARED) }.forEach { (key, json) ->
             val file =
                 if (key.startsWith(PROJECT)) {
                     out.resolve("${key.removePrefix(PROJECT).replace(':', '%')}.json")
@@ -200,6 +236,14 @@ private const val OUT = "-Dentangler.out="
 private const val ROOT = "-Dentangler.root="
 private const val TASK = "entanglerModel"
 private const val FAILURE_LENGTH = 600
+
+private const val CACHE = "onfiguration cache"
+
+private const val BEHIND = "Gradle returned the model of "
+
+private const val BEHIND_LIMIT = 2
+
+private val SLOW_BACK_OFF: Duration = Duration.ofMinutes(30)
 private const val OWN_DAEMON = "a Gradle daemon of its own"
 private const val SHARED_DAEMONS = "the build's Gradle daemons"
 

@@ -94,7 +94,8 @@ internal class ModelBuilder : ToolingModelBuilder {
                 read.shared.flatMap { (section, held) ->
                     held.map { (id, json) -> "$section/$id" to json }
                 }.toMap()
-            )
+            ),
+            System.currentTimeMillis(),
         )
     }
 }
@@ -104,10 +105,13 @@ internal class ModelBuilder : ToolingModelBuilder {
  *
  * @property json the project's part of the model as JSON
  * @property shared data shared across projects, keyed by `<section>/<id>`
+ * @property built time Gradle read the project, in milliseconds since the epoch. For a cached model, this predates the
+ *     current request.
  */
 class ReportedModel(
     val json: String,
-    val shared: HashMap<String, String>
+    val shared: HashMap<String, String>,
+    val built: Long,
 ) : Serializable
 
 /** Gradle task that writes the project model and any shared data its sections reference that no project has written yet. */
