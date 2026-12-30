@@ -224,6 +224,26 @@ class CompilationTest {
     }
 
     @Test
+    fun `omits apart when a variant disallows compile classpath resolution`() {
+        variants()
+        project.dependencies.add("debugImplementation", checkout.child("beside").also { it.configurations.create("default") })
+        project.configurations.getByName("releaseCompileClasspath").isCanBeResolved = false
+
+        assertThat(checkout.reported().at("compile")["apart"]).isNull()
+    }
+
+    @Test
+    fun `reports no compile dependencies for a source set kind that disallows classpath resolution`() {
+        androidLint(project)
+        project.extensions.add("android", Android(LintSettings(null, null)))
+        project.configurations.create("debugScreenshotTestCompileClasspath").isCanBeResolved = false
+        project.dependencies.add("debugScreenshotTestCompileClasspath", checkout.child("beside").also { it.configurations.create("default") })
+        checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
+
+        assertThat(checkout.reported().at("compile")["libraries"]).isEqualTo(mapOf("screenshotTest" to emptyList<String>()))
+    }
+
+    @Test
     fun `reports no variant differences when Android variants lack compile classpaths`() {
         androidLint(project, usual = "Debug")
         project.extensions.add("android", Android(LintSettings(null, null)))
