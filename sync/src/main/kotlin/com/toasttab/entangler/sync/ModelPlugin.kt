@@ -26,9 +26,15 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
+import org.gradle.tooling.provider.model.ToolingModelBuilder
+import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import java.io.File
+import java.io.Serializable
+import javax.inject.Inject
 
 internal const val TASK = "entanglerModel"
+
+internal const val MODEL = "com.toasttab.entangler.incremental.ProjectModel"
 
 /**
  * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes
@@ -45,6 +51,7 @@ internal class Register : IsolatedAction<Project> {
     override fun execute(project: Project) {
         // Gradle tracks this read even though the value is unused. Changing the plugin version invalidates the configuration cache.
         project.providers.systemProperty("entangler.stamp").orNull
+        project.objects.newInstance(Builders::class.java).registry.register(ModelBuilder())
         project.tasks.register(TASK, ModelTask::class.java) { task ->
             val root = project.providers.systemProperty("entangler.root").get()
             val read = lazy { ProjectReader(project, root).read() }
@@ -56,6 +63,40 @@ internal class Register : IsolatedAction<Project> {
         }
     }
 }
+
+internal abstract class Builders
+@Inject
+constructor(
+    val registry: ToolingModelBuilderRegistry
+)
+
+internal class ModelBuilder : ToolingModelBuilder {
+    override fun canBuild(modelName: String): Boolean =
+        modelName == MODEL
+
+    override fun buildAll(modelName: String, project: Project): Any {
+        val read = ProjectReader(project, project.providers.systemProperty("entangler.root").get()).read()
+        return ReportedModel(
+            read.project,
+            HashMap(
+                read.shared.flatMap { (section, held) ->
+                    held.map { (id, json) -> "$section/$id" to json }
+                }.toMap()
+            )
+        )
+    }
+}
+
+/**
+ * A project's model as sent to the worker through the Tooling API.
+ *
+ * @property json the project's part of the model as JSON
+ * @property shared data shared across projects, keyed by `<section>/<id>`
+ */
+class ReportedModel(
+    val json: String,
+    val shared: HashMap<String, String>
+) : Serializable
 
 /** Gradle task that writes the project model and any shared data its sections reference that no project has written yet. */
 abstract class ModelTask : DefaultTask() {

@@ -17,6 +17,8 @@ package com.toasttab.entangler.sync
 
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.Project
+import org.gradle.api.internal.project.ProjectInternal
+import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -55,6 +57,19 @@ class ModelPluginTest {
         assertThat(parsed(File(out, "%.json").readText())["path"]).isEqualTo(":")
         assertThat(parsed(File(out, "%other.json").readText())["dir"]).isEqualTo("other")
         assertThat(File(out, "shared").exists()).isFalse()
+    }
+
+    @Test
+    fun `the Tooling API model matches the project's task output`() {
+        checkout.project.extensions.add("marked", "shared")
+        val task = task(checkout.project)
+        val builder = (checkout.project as ProjectInternal).services.get(ToolingModelBuilderRegistry::class.java).getBuilder(MODEL)
+
+        val model = builder.buildAll(MODEL, checkout.project) as ReportedModel
+
+        assertThat(model.json).isEqualTo(task.model.get())
+        assertThat(model.shared).isEqualTo(task.shared.get())
+        assertThat(ModelBuilder().canBuild("another.Model")).isFalse()
     }
 
     @Test
