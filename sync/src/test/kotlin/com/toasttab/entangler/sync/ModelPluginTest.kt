@@ -60,6 +60,31 @@ class ModelPluginTest {
     }
 
     @Test
+    fun `only the root task writes the daemon marker set by the worker's agent`() {
+        System.setProperty(AGENT_MARKER, "7")
+        try {
+            val other = task(checkout.child("other"))
+            val root = task(checkout.project)
+
+            other.write()
+            assertThat(File(out, DAEMON_AGENT).exists()).isFalse()
+            root.write()
+
+            assertThat(File(out, DAEMON_AGENT).readText()).isEqualTo("7")
+            assertThat(File(out, "%.json").readText()).doesNotContain("\"7\"")
+        } finally {
+            System.clearProperty(AGENT_MARKER)
+        }
+    }
+
+    @Test
+    fun `the root task records an absent marker when the daemon has no agent`() {
+        task(checkout.project).write()
+
+        assertThat(File(out, DAEMON_AGENT).readText()).isEmpty()
+    }
+
+    @Test
     fun `the Tooling API model matches the project's task output`() {
         checkout.project.extensions.add("marked", "shared")
         val task = task(checkout.project)

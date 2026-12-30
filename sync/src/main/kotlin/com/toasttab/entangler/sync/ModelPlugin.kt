@@ -24,6 +24,7 @@ import org.gradle.api.invocation.Gradle
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import org.gradle.tooling.provider.model.ToolingModelBuilder
@@ -36,10 +37,18 @@ internal const val TASK = "entanglerModel"
 
 internal const val MODEL = "com.toasttab.entangler.incremental.ProjectModel"
 
+internal const val AGENT_MARKER = "entangler.gradle.agent"
+
+internal const val DAEMON_AGENT = "daemon-agent"
+
 /**
- * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes
- * the project's static analysis configuration to the directory specified by `-Dentangler.out`. Paths inside the checkout
- * specified by `-Dentangler.root` are relative to that checkout. `-Dentangler.stamp` specifies the plugin version.
+ * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes the
+ * project's static analysis configuration to the directory specified by `-Dentangler.out`. Paths inside the checkout specified
+ * by `-Dentangler.root` are relative to that checkout. `-Dentangler.stamp` specifies the plugin version.
+ *
+ * The root project's task also writes the worker's Java agent marker to [DAEMON_AGENT] in the output directory. The file is
+ * empty if the daemon runs without the agent. Only a task run records the marker. The project model is the same regardless of
+ * which daemon wrote it.
  */
 class ModelPlugin : Plugin<Gradle> {
     override fun apply(gradle: Gradle) {
@@ -60,6 +69,9 @@ internal class Register : IsolatedAction<Project> {
                 project.provider { read.value.shared.flatMap { (section, held) -> held.map { (id, json) -> "$section/$id" to json } }.toMap() }
             )
             task.target.set(File(project.providers.systemProperty("entangler.out").get(), "${project.path.replace(':', '%')}.json"))
+            if (project.path == ":") {
+                task.daemonAgent.set(project.providers.systemProperty(AGENT_MARKER).orNull.orEmpty())
+            }
         }
     }
 }
@@ -108,11 +120,19 @@ abstract class ModelTask : DefaultTask() {
     @get:Input
     abstract val shared: MapProperty<String, String>
 
+    /**
+     * The Java agent's marker for the root project's Gradle daemon, or an empty value if the daemon has no marker. Unset for
+     * all other projects.
+     */
+    @get:Input
+    @get:Optional
+    abstract val daemonAgent: Property<String>
+
     /** The output file for the project's part of the model. Shared data goes in `shared/<section>` alongside the file. */
     @get:OutputFile
     abstract val target: RegularFileProperty
 
-    /** Writes [model] to [target] and saves any missing entries from [shared] alongside it. */
+    /** Writes [model] to [target] and saves any missing entries from [shared] alongside it. If [daemonAgent] is set, writes it there too. */
     @TaskAction
     fun write() {
         val file = target.get().asFile
@@ -125,5 +145,8 @@ abstract class ModelTask : DefaultTask() {
             }
         }
         file.writeText(model.get())
+        if (daemonAgent.isPresent) {
+            File(file.parentFile, DAEMON_AGENT).writeText(daemonAgent.get())
+        }
     }
 }

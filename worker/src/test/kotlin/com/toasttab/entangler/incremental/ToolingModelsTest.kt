@@ -33,6 +33,7 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
 import kotlin.io.path.walk
@@ -53,6 +54,8 @@ private class Build(
     val output: Path = root.resolveSibling("${root.fileName}-printed")
     val logged = mutableListOf<String>()
     var tasks = 0
+
+    var marker: String? = null
     val fetches = mutableListOf<Boolean>()
     private val counted =
         SyncRunner { command, directory, output, limit, stop ->
@@ -109,7 +112,8 @@ private class Build(
         out.createDirectories()
         val exit = runner.run(command, root, output, LIMIT, stop)
         check(exit == 0) { "exit $exit: ${output.takeIf { it.exists() }?.readText()} $logged" }
-        return out.walk().associate { it.relativeTo(out).toString() to it.readText() }
+        marker = out.resolve(DAEMON_AGENT).takeIf { it.exists() }?.readText()
+        return out.walk().filter { it.name.endsWith(".json") }.associate { it.relativeTo(out).toString() to it.readText() }
     }
 
     val arguments: List<String> = Asked.of(command)!!.arguments
@@ -121,20 +125,24 @@ class ToolingModelsTest {
         val build = Build(isolated = true)
 
         val first = build.synced(build.runner)
+        val marked = build.marker
         val second = build.synced(build.runner)
         build.root.file("lib/build.gradle.kts", "plugins {\n    `java-library`\n}\n")
         val third = build.synced(build.runner)
         val byTask = build.synced(GradleProcess)
 
+        assertThat(marked).isEqualTo(build.route.revision)
+        assertThat(build.marker).isEqualTo(build.route.revision)
+
         assertThat(first.keys).containsExactly("%.json", "%app.json", "%lib.json")
-        assertThat(first.getValue("%.json")).contains("\"isolated\":true,\"agent\":\"${build.route.revision}\"")
+        assertThat(first.getValue("%.json")).contains("\"isolated\":true}")
         assertThat(second).isEqualTo(first)
         assertThat(third).isEqualTo(byTask)
         assertThat(third.getValue("%lib.json")).isNotEqualTo(first.getValue("%lib.json"))
         assertThat(third.getValue("%app.json")).isEqualTo(first.getValue("%app.json"))
+        assertThat(build.logged.toSet()).containsExactly("sync of ${build.root} is asked of the Tooling API, on the build's Gradle daemons")
         assertThat(build.tasks).isEqualTo(1)
         assertThat(build.fetches).containsExactly(false, false)
-        assertThat(build.logged.toSet()).containsExactly("sync of ${build.root} is asked of the Tooling API, on the build's Gradle daemons")
         assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
     }
 
@@ -147,8 +155,8 @@ class ToolingModelsTest {
         val second = build.synced(build.runner)
         val byTask = build.synced(GradleProcess)
 
-        assertThat(first.getValue("%.json")).contains("\"agent\":null")
-        assertThat(second - "%.json").isEqualTo(byTask - "%.json")
+        assertThat(build.marker).isEmpty()
+        assertThat(second).isEqualTo(byTask)
         assertThat(build.tasks).isEqualTo(1)
         assertThat(build.fetches).containsExactly(true)
         assertThat(build.logged).containsExactly("sync of ${build.root} is asked of the Tooling API, on a Gradle daemon of its own")

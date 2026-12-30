@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.SyncRunner
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
@@ -60,7 +61,7 @@ class IncrementalRunnerTest {
     private var marker: String? = "1"
     private var fetch: () -> Map<String, String> = {
         mapOf(
-            "project :" to root("9.9.4", true, "1"),
+            "project :" to root("9.9.4", true),
             "project :app" to "{}",
             "shared steps/one" to "[]"
         )
@@ -68,7 +69,8 @@ class IncrementalRunnerTest {
     private val task =
         SyncRunner { _, _, _, _, _ ->
             ran++
-            out.resolve("%.json").writeText(root("9.9.4", true, marker))
+            out.resolve("%.json").writeText(root("9.9.4", true))
+            out.resolve(DAEMON_AGENT).writeText(marker.orEmpty())
             exit
         }
     private val models =
@@ -99,7 +101,7 @@ class IncrementalRunnerTest {
         assertThat(ran).isEqualTo(0)
         assertThat(asked.single()).containsExactly("-I", "model.init.gradle", "-Dentangler.out=$out", "-Dentangler.root=$build", "-q").inOrder()
         assertThat(own).containsExactly(false)
-        assertThat(out.resolve("%.json").readText()).isEqualTo(root("9.9.4", true, "1"))
+        assertThat(out.resolve("%.json").readText()).isEqualTo(root("9.9.4", true))
         assertThat(out.resolve("%app.json").readText()).isEqualTo("{}")
         assertThat(out.resolve("shared/steps/one.json").readText()).isEqualTo("[]")
         assertThat(route.describe().last())
@@ -160,7 +162,7 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(2)
         assertThat(asked).hasSize(1)
-        assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json")
+        assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json", "daemon-agent")
         val cause = "java.lang.IllegalStateException: could not run the action: java.lang.IllegalStateException: Class X is private"
         assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API failed, so the task runs: $cause")
         assertThat(route.declined(build))
@@ -188,7 +190,7 @@ class IncrementalRunnerTest {
         places.reported("9.9.4", isolated = true)
         var readable = true
         val route = Route(true, places.agent, places.userHome, { check(readable).let { "" } }) { NOW }
-        route.learn(build, out, TASK_ROUTE, own = false)
+        route.learn(build, out, TASK_ROUTE, byTask = true)
         val runner = runner(route)
         readable = false
 
@@ -215,25 +217,50 @@ class IncrementalRunnerTest {
     }
 
     @Test
-    fun `an unmarked build daemon triggers task fallback and later syncs use the worker's own daemon`() {
+    fun `falls back to the task on a missing worker marker and uses its report to pick the next route`() {
         val route = places.eligible()
         val runner = runner(route)
-        fetch = { throw IllegalStateException("The supplied build action failed", IllegalStateException(UNMARKED + "null")) }
+        fetch = { throw IllegalStateException("The supplied build action failed", IllegalStateException(UNMARKED + "0")) }
+        marker = "0"
 
         assertThat(run(runner)).isEqualTo(0)
-        fetch = { mapOf("project :" to root("9.9.4", true, "1")) }
         assertThat(run(runner)).isEqualTo(0)
 
-        assertThat(ran).isEqualTo(1)
-        assertThat(own).containsExactly(false, true).inOrder()
+        assertThat(ran).isEqualTo(2)
+        assertThat(own).containsExactly(false)
         assertThat(logged)
-            .containsExactly(
-                shared,
-                "the Gradle daemon that answered for $build does not have the agent, so the task runs",
-                "sync of $build is asked of the Tooling API, on a Gradle daemon of its own",
-            )
+            .containsExactly(shared, "the Gradle daemon that answered for $build is not marked by this worker's agent, so the task runs")
             .inOrder()
-        assertThat(route.declined(build)).isNull()
+        assertThat(route.declined(build)).startsWith("the build's Gradle daemons load revision 0 of the agent")
+        assertThat(runner.last(build)).isEqualTo("the task")
+    }
+
+    @Test
+    fun `shows the sync route and elapsed time only while the sync runs`() {
+        val route = places.eligible()
+        var now = NOW
+        var during = emptyList<String>()
+        lateinit var runner: IncrementalRunner
+        val watched =
+            ModelSource { _, _, _, _, _, _ ->
+                now += Duration.ofSeconds(90)
+                during = runner.routes()
+                error("no")
+            }
+        var duringTask = emptyList<String>()
+        val slow =
+            SyncRunner { _, _, _, _, _ ->
+                now += Duration.ofSeconds(30)
+                duringTask = runner.routes()
+                error("the task could not start")
+            }
+        runner = IncrementalRunner(slow, route, watched, { now }, { _, _ -> }, logged::add)
+
+        assertThrows<IllegalStateException> { run(runner) }
+
+        assertThat(during.last()).isEqualTo("sync of $build: under way for 90 s, by the Tooling API on the build's Gradle daemons")
+        assertThat(duringTask.last()).isEqualTo("sync of $build: under way for 120 s, by the task after the Tooling API")
+        assertThat(runner.routes().filter { "under way" in it }).isEmpty()
     }
 
     @Test
@@ -278,7 +305,11 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(0)
         assertThat(logged).containsExactly(shared)
-        assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json", "%lib.json", "%late.json", "%bare.json")
+        assertThat(
+            out.listDirectoryEntries().map {
+                it.fileName.toString()
+            }
+        ).containsExactly("%.json", "daemon-agent", "%lib.json", "%late.json", "%bare.json")
     }
 
     @Test

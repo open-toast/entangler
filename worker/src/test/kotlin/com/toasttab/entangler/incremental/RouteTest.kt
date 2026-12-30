@@ -40,42 +40,56 @@ class RouteTest {
     }
 
     @Test
-    fun `uses a dedicated daemon if the build's daemons lack the agent or have an older revision`() {
+    fun `uses a dedicated daemon if the build's daemons lack the agent`() {
         val without = places.eligible(marker = null)
-        val earlier = places.eligible(marker = "0")
 
         assertThat(without.declined(build)).isNull()
         assertThat(without.shared(build)).isFalse()
-        assertThat(earlier.shared(build)).isFalse()
         assertThat(places.route().shared(build)).isFalse()
     }
 
     @Test
-    fun `a worker daemon sync reveals nothing about the build's daemons`() {
+    fun `uses the task for a different agent revision until a task sync reports the current one`() {
+        val route = places.eligible(marker = "0")
+
+        assertThat(route.declined(build))
+            .isEqualTo(
+                "the build's Gradle daemons load revision 0 of the agent and this worker ships revision 1, " +
+                    "so the task runs until a daemon started since answers it"
+            )
+        assertThat(route.shared(build)).isFalse()
+
+        places.reported("9.9.4", isolated = true, marker = "1")
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
+        assertThat(route.declined(build)).isNull()
+        assertThat(route.shared(build)).isTrue()
+    }
+
+    @Test
+    fun `a Tooling API sync cannot establish the build's daemon marker`() {
         val route = places.eligible(marker = null)
         places.reported("9.9.4", isolated = true, marker = "1")
 
-        route.learn(build, places.out, TOOLING_ROUTE, own = true)
+        route.learn(build, places.out, TOOLING_ROUTE, byTask = false)
 
         assertThat(route.shared(build)).isFalse()
     }
 
     @Test
-    fun `an unmarked reply clears the build daemon's agent status`() {
-        val route = places.eligible(marker = "1")
+    fun `uses the task if the last task sync omitted the daemon marker`() {
+        val route = places.eligible()
+        places.out.resolve(DAEMON_AGENT).deleteExisting()
 
-        route.unmarked(build)
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
 
-        assertThat(route.shared(build)).isFalse()
-        assertThat(route.declined(build)).isNull()
+        assertThat(route.declined(build)).startsWith("no sync of this build")
     }
 
     @Test
     fun `leaving the setting off forces the task regardless of the report`() {
         places.eligible()
         val off = places.route(enabled = false)
-        off.learn(build, places.out, TASK_ROUTE, own = false)
+        off.learn(build, places.out, TASK_ROUTE, byTask = true)
 
         assertThat(off.declined(build)).isEqualTo("ENTANGLER_INCREMENTAL_SYNC is not on")
     }
@@ -92,7 +106,7 @@ class RouteTest {
         places.agent("9.9.4")
         places.reported("9.9.4", isolated = false)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
 
         assertThat(route.declined(build)).isEqualTo("Isolated Projects is not active in the build")
     }
@@ -102,7 +116,7 @@ class RouteTest {
         places.agent("9.9.4", "9.9.5")
         places.reported("9.9.6", isolated = true)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
 
         assertThat(route.declined(build)).isEqualTo("Gradle 9.9.6 is not a version the agent knows")
     }
@@ -111,7 +125,7 @@ class RouteTest {
     fun `runs the task if the worker lacks the agent jar`() {
         places.reported("9.9.4", isolated = true)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
 
         assertThat(route.declined(build)).isEqualTo("there is no ${places.agent}")
     }
@@ -131,7 +145,7 @@ class RouteTest {
             file.writeText("org.gradle.unsafe.isolated-projects=false")
 
             assertThat(route.declined(build)).isEqualTo("a Gradle properties file changed since Isolated Projects was reported active")
-            route.learn(build, places.out, TASK_ROUTE, own = false)
+            route.learn(build, places.out, TASK_ROUTE, byTask = true)
             assertThat(route.declined(build)).isNull()
             file.deleteExisting()
         }
@@ -153,10 +167,10 @@ class RouteTest {
         val route = places.eligible()
         places.out.resolve("%.json").writeText("""{"path":":"}""")
 
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
         assertThat(route.declined(build)).startsWith("no sync of this build")
 
-        places.eligible().also { it.learn(build, places.base.resolve("nowhere"), TASK_ROUTE, own = false) }.let {
+        places.eligible().also { it.learn(build, places.base.resolve("nowhere"), TASK_ROUTE, byTask = true) }.let {
             assertThat(it.declined(build)).startsWith("no sync of this build")
         }
     }
@@ -167,9 +181,9 @@ class RouteTest {
         val own = build.resolveSibling("own")
         val other = build.resolveSibling("other")
         places.reported("9.9.4", isolated = true, marker = null)
-        route.learn(own, places.out, TASK_ROUTE, own = false)
+        route.learn(own, places.out, TASK_ROUTE, byTask = true)
         places.reported("9.9.4", isolated = false)
-        route.learn(other, places.out, TOOLING_ROUTE, own = false)
+        route.learn(other, places.out, TOOLING_ROUTE, byTask = true)
         val argument = "-javaagent:${places.agent}"
 
         assertThat(route.describe())
@@ -197,7 +211,7 @@ class RouteTest {
         places.reported("9.9.4", isolated = true)
         places.agent.writeText("not a jar")
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE, own = false)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
 
         assertThat(route.revision).isEmpty()
         assertThat(route.declined(build)).isEqualTo("Gradle 9.9.4 is not a version the agent knows")

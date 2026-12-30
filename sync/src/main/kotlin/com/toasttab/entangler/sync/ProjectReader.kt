@@ -158,15 +158,7 @@ class ProjectReader(
     }
 
     private fun gradle(): Entry? =
-        if (project.path == ":") {
-            entry(
-                "version" to project.gradle.gradleVersion,
-                "isolated" to isolated(BUILD_FEATURES),
-                "agent" to project.providers.systemProperty(AGENT_MARKER).orNull,
-            )
-        } else {
-            null
-        }
+        if (project.path == ":") entry("version" to project.gradle.gradleVersion, "isolated" to isolated(BUILD_FEATURES)) else null
 
     internal fun isolated(features: String): Boolean =
         try {
@@ -359,6 +351,7 @@ private fun unfetched(failure: Throwable, depth: Int): Boolean =
             )
 
 internal const val AGENT_MARKER = "entangler.gradle.agent"
+
 
 private val READERS: List<SectionReader> =
     ServiceLoader.load(SectionReader::class.java, SectionReader::class.java.classLoader).sortedBy { it.id }

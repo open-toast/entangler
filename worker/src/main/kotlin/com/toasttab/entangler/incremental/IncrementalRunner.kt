@@ -39,42 +39,55 @@ internal class IncrementalRunner(
     private val log: (String) -> Unit,
 ) : SyncRunner {
     private val ran = ConcurrentHashMap<Path, String>()
+    private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
 
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
         val started = clock()
-        val answered =
-            try {
-                tooling(asked, output, limit, stop)
-            } catch (failure: Throwable) {
-                failed(asked, failure.toString().lineSequence().first())
+        try {
+            val answered =
+                try {
+                    tooling(asked, output, limit, stop)
+                } catch (failure: Throwable) {
+                    failed(asked, failure.toString().lineSequence().first())
+                }
+            val how =
+                if (answered == Answer.YES) {
+                    TOOLING_ROUTE
+                } else if (answered == Answer.NO) {
+                    TASK_ROUTE
+                } else {
+                    FALLBACK_ROUTE
+                }
+            val exit =
+                when (answered) {
+                    Answer.YES -> 0
+
+                    Answer.STOPPED -> TIMED_OUT
+
+                    else -> {
+                        underWay[asked.build] = how to started
+                        task.run(command, directory, output, limit, stop)
+                    }
+                }
+            if (answered != Answer.YES && exit == 0) {
+                route.learn(asked.build, asked.out, how, byTask = true)
             }
-        val exit =
-            when (answered) {
-                Answer.YES -> 0
-                Answer.STOPPED -> TIMED_OUT
-                else -> task.run(command, directory, output, limit, stop)
+            if (answered != Answer.STOPPED) {
+                ran[asked.build] = how
+                measured("sync µs|$how", Duration.between(started, clock()))
             }
-        val how =
-            if (answered == Answer.YES) {
-                TOOLING_ROUTE
-            } else if (answered == Answer.NO) {
-                TASK_ROUTE
-            } else {
-                FALLBACK_ROUTE
-            }
-        if (answered != Answer.YES && exit == 0) {
-            route.learn(asked.build, asked.out, how, own = false)
+            return exit
+        } finally {
+            underWay.remove(asked.build)
         }
-        if (answered != Answer.STOPPED) {
-            ran[asked.build] = how
-            measured("sync µs|$how", Duration.between(started, clock()))
-        }
-        return exit
     }
 
     override fun routes(): List<String> =
-        route.describe()
+        route.describe() +
+            underWay.entries.sortedBy { it.key }.map { (build, sync) ->
+                "sync of $build: under way for ${Duration.between(sync.second, clock()).toSeconds()} s, by ${sync.first}"
+            }
 
     override fun last(build: Path): String? =
         ran[build]
@@ -84,11 +97,13 @@ internal class IncrementalRunner(
             return Answer.NO
         }
         val own = !route.shared(asked.build)
-        log("sync of ${asked.build} is asked of the Tooling API, on ${if (own) OWN_DAEMON else SHARED_DAEMONS}")
+        val daemon = if (own) OWN_DAEMON else SHARED_DAEMONS
+        underWay[asked.build] = "$TOOLING_ROUTE on $daemon" to clock()
+        log("sync of ${asked.build} is asked of the Tooling API, on $daemon")
         val failure = fetch(asked, output, limit, stop, own)
         return when {
             failure == null -> {
-                route.learn(asked.build, asked.out, TOOLING_ROUTE, own)
+                route.learn(asked.build, asked.out, TOOLING_ROUTE, byTask = false)
                 Answer.YES
             }
 
@@ -98,8 +113,7 @@ internal class IncrementalRunner(
             }
 
             UNMARKED in failure && !own -> {
-                route.unmarked(asked.build)
-                log("the Gradle daemon that answered for ${asked.build} does not have the agent, so the task runs")
+                log("the Gradle daemon that answered for ${asked.build} is not marked by this worker's agent, so the task runs")
                 Answer.FAILED
             }
 

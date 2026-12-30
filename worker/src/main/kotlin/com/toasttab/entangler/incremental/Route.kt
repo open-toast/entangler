@@ -46,7 +46,6 @@ internal class Route(
     private val facts = ConcurrentHashMap<Path, Facts>()
     private val failures = ConcurrentHashMap<Path, String>()
     private val last = ConcurrentHashMap<Path, String>()
-    private val unshared = ConcurrentHashMap.newKeySet<Path>()
 
     private val known: List<String> by lazy { listed(VERSIONS) }
 
@@ -58,24 +57,36 @@ internal class Route(
         val reported = facts[build]
         return when {
             !enabled -> "ENTANGLER_INCREMENTAL_SYNC is not on"
+
             failures[build] != null -> "${failures[build]}, so the task runs until the worker restarts"
+
             reported == null -> "no sync of this build by this worker has said whether Isolated Projects is active"
+
             !reported.isolated -> "Isolated Projects is not active in the build"
+
             !agent.exists() -> "there is no $agent"
+
             reported.version !in known -> "Gradle ${reported.version} is not a version the agent knows"
+
+            reported.marker != null && reported.marker != revision ->
+                "the build's Gradle daemons load revision ${reported.marker} of the agent and this worker ships revision $revision, " +
+                    "so the task runs until a daemon started since answers it"
+
             reported.settings != settings(build) -> "a Gradle properties file changed since Isolated Projects was reported active"
+
             else -> null
         }
     }
 
     fun shared(build: Path): Boolean =
-        facts[build]?.marker == revision && build !in unshared
+        facts[build]?.marker == revision
 
-    fun learn(build: Path, out: Path, route: String, own: Boolean) {
+    fun learn(build: Path, out: Path, route: String, byTask: Boolean) {
         val learned =
             runCatching {
                 REPORT.decodeFromString<RootReport>(out.resolve(ROOT).readText()).gradle?.let {
-                    Facts(it.version, it.isolated, if (own) facts[build]?.marker else it.agent, settings(build))
+                    val marker = if (byTask) out.resolve(DAEMON_AGENT).readText().ifEmpty { null } else facts[build]?.marker
+                    Facts(it.version, it.isolated, marker, settings(build))
                 }
             }.getOrNull()
         if (learned == null) {
@@ -88,10 +99,6 @@ internal class Route(
 
     fun failed(build: Path, cause: String) {
         failures[build] = "a sync through the Tooling API failed at ${clock()} ($cause)"
-    }
-
-    fun unmarked(build: Path) {
-        unshared.add(build)
     }
 
     fun describe(): List<String> =
@@ -148,7 +155,6 @@ private class RootReport @SkippedByGeneratedSerializer constructor() {
 private class GradleReport @SkippedByGeneratedSerializer constructor() {
     val version: String = ""
     val isolated: Boolean = false
-    val agent: String? = null
 }
 
 private val REPORT = Json { ignoreUnknownKeys = true }
@@ -160,6 +166,8 @@ internal const val TOOLING_ROUTE = "the Tooling API"
 internal const val FALLBACK_ROUTE = "the task after the Tooling API"
 
 private const val ROOT = "%.json"
+
+internal const val DAEMON_AGENT = "daemon-agent"
 private const val PROPERTIES = "gradle.properties"
 private const val WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
 

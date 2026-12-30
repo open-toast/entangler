@@ -60,7 +60,7 @@ class ProjectReaderTest {
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>(),
-            "gradle", mapOf("version" to GradleVersion.current().version, "isolated" to false, "agent" to null)
+            "gradle", mapOf("version" to GradleVersion.current().version, "isolated" to false)
         )
         assertThat(checkout.reader().read().shared).isEmpty()
     }
@@ -70,16 +70,6 @@ class ProjectReaderTest {
         checkout.file("build.gradle", "// a script")
 
         assertThat(checkout.reported()["read"]).isEqualTo(sha256("// a script".toByteArray()))
-    }
-
-    @Test
-    fun `the root project reports the agent's daemon marker`() {
-        System.setProperty(AGENT_MARKER, "7")
-        try {
-            assertThat(checkout.reported().at("gradle")["agent"]).isEqualTo("7")
-        } finally {
-            System.clearProperty(AGENT_MARKER)
-        }
     }
 
     @Test

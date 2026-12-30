@@ -44,7 +44,8 @@ internal class Places {
     }
 
     fun reported(version: String, isolated: Boolean, marker: String? = "1") {
-        out.resolve("%.json").writeText(root(version, isolated, marker))
+        out.resolve("%.json").writeText(root(version, isolated))
+        out.resolve(DAEMON_AGENT).writeText(marker.orEmpty())
     }
 
     fun route(enabled: Boolean = true): Route =
@@ -53,9 +54,9 @@ internal class Places {
     fun eligible(marker: String? = "1"): Route {
         agent("9.9.4")
         reported("9.9.4", isolated = true, marker)
-        return route().also { it.learn(build, out, TASK_ROUTE, own = false) }
+        return route().also { it.learn(build, out, TASK_ROUTE, byTask = true) }
     }
 }
 
-internal fun root(version: String, isolated: Boolean, marker: String?): String =
-    """{"path":":","gradle":{"version":"$version","isolated":$isolated,"agent":${marker?.let { "\"$it\"" }}}}"""
+internal fun root(version: String, isolated: Boolean): String =
+    """{"path":":","gradle":{"version":"$version","isolated":$isolated}}"""
