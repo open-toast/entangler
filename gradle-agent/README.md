@@ -54,6 +54,6 @@ A client that finds anything other than `active` and four `changed` lines for it
 
 ## Adding a Gradle version
 
-Add the version to `KnownGradle.kt` with the SHA-256 of each class in that distribution. If a class changed, read the new bytecode before reusing its rewrite. The tests run against the distribution of the Gradle that runs this build, and fail when that version is not listed.
+Add the version to `KnownGradle.kt` with the SHA-256 of each class in that distribution, and to the resource `versions`, which the worker reads from the jar to decide whether a build's Gradle is one the agent knows. If a class changed, read the new bytecode before reusing its rewrite. The tests run against the distribution of the Gradle that runs this build, and fail when that version is not listed.
 
 The jar carries ASM and the Kotlin standard library, on the daemon's system class loader. Gradle's own class loaders do not delegate to it, so neither reaches build logic. The agent is compiled for JVM 17, the oldest JVM a Gradle 9 daemon runs on.

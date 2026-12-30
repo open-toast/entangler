@@ -44,6 +44,13 @@ class GradleTransformerTest {
     }
 
     @Test
+    fun `the agent jar lists supported Gradle versions for clients`() {
+        val listed = Agent::class.java.getResourceAsStream("versions")!!.use { it.reader().readLines() }
+
+        assertThat(listed).containsExactlyElementsIn(knownGradle.keys)
+    }
+
+    @Test
     fun `rewrites, links and records every supported class`() {
         val transformer = transformer(patches)
 
