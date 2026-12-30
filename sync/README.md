@@ -23,9 +23,24 @@ The sync runs the wrapper with:
 
 ### Through the Tooling API
 
-With `ENTANGLER_INCREMENTAL_SYNC=on`, a build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then configures again only the projects a change invalidates and returns the others' models from its cache.
+With `ENTANGLER_INCREMENTAL_SYNC=on`, a build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then reads again only the projects a change invalidates and returns the others' models from its cache. The setting is off by default.
 
-The setting is off by default, because it costs a second Gradle daemon's memory for each build it serves unless the build's own daemons load the agent:
+What it cost on a 1,400-project Android build, measured in one day on a 128 GB Mac shared with other Gradle builds, at 1-minute loads from 6 to 54:
+
+| Sync | Through the Tooling API | By the task |
+|---|---|---|
+| Nothing changed | 3 to 16 s | 30 to 55 s |
+| One project's Groovy build script edited, each request on the same warm daemon | 28 to 36 s, one project read again | Not measured on a matched daemon |
+| The same edit, each request landing on a different daemon | 83 to 96 s | 72 to 97 s |
+| One `.kts` build script edited that 125 projects are read again for | 41 to 78 s | Not measured |
+| A worker's first sync of a checkout through the Tooling API | 88 to 110 s in Gradle: every project is read | Does not apply |
+| The sync after one that a build file change interrupted | One more sync of every project, 103 s when measured | Does not apply |
+
+- The gain is in syncs where nothing or little changed and the request reaches a daemon that served the build before. Where each request lands on another daemon there was no difference from the task.
+- A worker restarts at every update, and its first sync of each checkout through the Tooling API reads every project.
+- Receiving and writing the models took 0.4 to 1.9 s of each sync.
+
+It also costs a second Gradle daemon's memory for each build it serves unless the build's own daemons load the agent:
 
 | The build's own Gradle daemons | A sync through the Tooling API runs in | Memory |
 |---|---|---|

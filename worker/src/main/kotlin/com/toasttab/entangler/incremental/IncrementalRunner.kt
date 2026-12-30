@@ -80,7 +80,9 @@ internal class IncrementalRunner(
             if (answered != Answer.YES && exit == 0) {
                 route.learn(asked.build, asked.out, how, byTask = true)
             }
-            if (answered != Answer.STOPPED) {
+            if (answered == Answer.STOPPED) {
+                ran[asked.build] = TOOLING_ROUTE
+            } else {
                 ran[asked.build] = if (answered == Answer.YES) "$how, ${counted[asked.build]}" else how
                 measured("sync µs|$how", Duration.between(started, clock()))
             }

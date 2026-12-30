@@ -463,6 +463,19 @@ class IncrementalRunnerTest {
     }
 
     @Test
+    fun `a stopped sync reports only its route without the previous sync's counts`() {
+        val runner = runner(places.eligible())
+
+        assertThat(run(runner)).isEqualTo(0)
+        assertThat(runner.last(build)).isEqualTo("the Tooling API, 1 of 2 projects read again")
+        fetch = { throw StoppedException("stopped") }
+        assertThat(run(runner, CompletableFuture.completedFuture(Unit))).isEqualTo(TIMED_OUT)
+
+        assertThat(runner.last(build)).isEqualTo("the Tooling API")
+        assertThat(measured).containsExactly("sync µs|the Tooling API")
+    }
+
+    @Test
     fun `a stopped sync neither fails nor falls back to the task`() {
         val route = places.eligible()
         val runner = runner(route)
