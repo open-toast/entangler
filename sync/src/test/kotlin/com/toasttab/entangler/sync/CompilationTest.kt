@@ -116,6 +116,7 @@ class CompilationTest {
             it.lintModelDirectory.set(project.layout.buildDirectory.dir("intermediates/android_test_lint_model/Debug"))
         }
         project.extensions.add("android", Android(LintSettings(null, null)))
+        project.configurations.create("debugCompileClasspath")
         listOf("ScreenshotTest", "AndroidTest", "UnitTest", "Benchmark").forEach { project.configurations.create("debug${it}CompileClasspath") }
         checkout.file("src/screenshotTestDebug/kotlin/Shot.kt")
         checkout.file("src/androidTest/kotlin/OnDevice.kt")
@@ -209,6 +210,23 @@ class CompilationTest {
         variants()
         project.dependencies.add("debugImplementation", checkout.child("beside").also { it.configurations.create("default") })
         project.dependencies.add("debugImplementation", "lib:missing:1")
+
+        assertThat(checkout.reported().at("compile")["apart"]).isNull()
+    }
+
+    @Test
+    fun `skips classpath comparison if Gradle cannot fully resolve a nondefault variant`() {
+        variants()
+        project.dependencies.add("debugImplementation", checkout.child("beside").also { it.configurations.create("default") })
+        project.dependencies.add("releaseImplementation", "lib:missing:1")
+
+        assertThat(checkout.reported().at("compile")["apart"]).isNull()
+    }
+
+    @Test
+    fun `reports no variant differences when Android variants lack compile classpaths`() {
+        androidLint(project, usual = "Debug")
+        project.extensions.add("android", Android(LintSettings(null, null)))
 
         assertThat(checkout.reported().at("compile")["apart"]).isNull()
     }
