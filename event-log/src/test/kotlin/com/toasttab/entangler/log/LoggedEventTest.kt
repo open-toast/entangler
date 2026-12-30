@@ -35,6 +35,32 @@ class LoggedEventTest {
     }
 
     @Test
+    fun `reads event details, analyses and reported findings from a log line`() {
+        val stop = LoggedEvent.read(STOP)!!
+        val shell = LoggedEvent.read(SHELL)!!
+
+        assertThat(stop.copy(analyses = emptyList(), told = emptyList())).isEqualTo(
+            LoggedEvent(
+                at = 5,
+                session = "s",
+                harness = "claude",
+                event = "Stop",
+                micros = 7,
+                blocked = true,
+                unresolved = 1,
+                resolved = 0,
+                unanalyzed = 0,
+                listed = listOf("subagent:running:a"),
+            )
+        )
+        assertThat(stop.analyses).containsExactly(LoggedAnalysis("A.kt", "detekt", "OK", 3, false, 1))
+        assertThat(stop.told).containsExactly(ToldFinding("A.kt", "detekt", "R", 2))
+        assertThat(shell.agent).isEqualTo("a")
+        assertThat(shell.tool).isEqualTo("Bash")
+        assertThat(shell.tasks).isEqualTo(TasksAsked("detekt", "nothing found", "detekt", 1, 0))
+    }
+
+    @Test
     fun `defaults missing event fields and ignores unknown ones`() {
         val bare = LoggedEvent.read("""{"session":"s","event":"Stop","since":"later"}""")!!
 
