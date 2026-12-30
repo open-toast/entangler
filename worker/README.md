@@ -334,7 +334,7 @@ Type-aware runs take turns within a retained compiler session; syntax-only and f
 |---|---|
 | `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
 | `Wirings`, `Wiring` | Load [synced models](../sync/README.md), select the project's analyzers and [queue syncs](../sync/README.md#when-a-sync-runs): one thread for all checkouts, with at most one running sync and one queued sync per build per checkout |
-| The `incremental` package | Run a sync [through the Tooling API](../sync/README.md#through-the-tooling-api) where a build allows it. `Route` decides for each build and says why. `IncrementalRunner` takes the task sync's command, asks through the Tooling API and falls back to the task. `ToolingModels` keeps one connection per build and starts the daemon. `SyncAction` runs inside the daemon |
+| The `incremental` package | Run a sync [through the Tooling API](../sync/README.md#through-the-tooling-api) where a build allows it. `Route` decides for each build and says why. `IncrementalRunner` takes the task sync's command, asks through the Tooling API and falls back to the task. `ToolingModels` keeps one connection per build and asks the build's own daemons, or one started with the agent. `SyncAction` runs inside the daemon |
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
@@ -468,6 +468,7 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 | `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
 | `wiring at stop µs`, `planning at stop µs`, `sync wait at stop µs`, `gather at stop µs` | The steps of a stop after its scans: reading wiring, waiting for planning, waiting for syncs, waiting for analyses and collecting findings |
 | `files of the session at stop`, `files planned again at stop`, `files passed unfinished at stop` | How many files a stop answered for, how many of them had their planning started by the time it replied, and how many it passed with their planning or analyses unfinished |
+| `sync µs` by `the task`, `the Tooling API` or `the task after the Tooling API` | A sync of one build, by [how it was done](../sync/README.md#through-the-tooling-api) |
 | `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
 | `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
 

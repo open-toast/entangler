@@ -23,21 +23,54 @@ The sync runs the wrapper with:
 
 ### Through the Tooling API
 
-A build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then configures again only the projects a change invalidates and returns the others' models from its cache. This is on by default; `ENTANGLER_INCREMENTAL_SYNC=off` runs the task every time.
+With `ENTANGLER_INCREMENTAL_SYNC=on`, a build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then configures again only the projects a change invalidates and returns the others' models from its cache.
 
-1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build and whether Isolated Projects is active.
-2. A later sync asks every project for the Tooling API model `com.toasttab.entangler.incremental.ProjectModel`, with the task sync's arguments but for the task. `model.init.gradle` registers the model's builder beside the task, and both read the project with `ProjectReader`, so both report the same.
-3. The worker writes the models where the task would have, and stores them as in step 4 above.
+The setting is off by default, because it costs a second Gradle daemon's memory for each build it serves unless the build's own daemons load the agent:
+
+| The build's own Gradle daemons | A sync through the Tooling API runs in | Memory |
+|---|---|---|
+| Load the agent | Those daemons, which shell builds and the task sync also use | No more than before |
+| Do not | A daemon the worker starts with the build's JVM arguments and the agent. It ends after `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` without a sync | A second daemon of the build's size. For a build of 1,400 projects with a 14 GB heap, on a 128 GB Mac, that daemon held 15.4 GB after three syncs and 27.7 GB after 88 minutes |
+
+For the build's own daemons to load the agent, add the argument that `bin/entangle status` prints to `org.gradle.jvmargs`:
+
+```properties
+org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory>/gradle-agent.jar"
+```
+
+- `org.gradle.jvmargs` in the `gradle.properties` of Gradle's user home replaces the one in a build's own `gradle.properties`. Add the argument where the value that applies is set.
+- The worker keeps the jar in its [settings directory](../bin/README.md#state-on-disk), which a rebuild or `bin/entangle update` leaves alone. It replaces the jar by writing a new file beside it and moving that into place, and never removes it. A JVM that is named a missing agent jar does not start.
+- The agent does nothing in a JVM that is not a daemon of a Gradle version it lists. See [what it refuses to touch](../gradle-agent/README.md#what-it-refuses-to-touch).
+- Start the worker once before adding the argument, so that the jar is there.
+- Daemons already running keep the arguments they started with. Gradle starts new ones for the changed arguments.
+
+How a sync goes:
+
+1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build, whether Isolated Projects is active, and whether the daemon has the agent.
+2. A later sync asks every project for the Tooling API model `com.toasttab.entangler.incremental.ProjectModel`, with the task sync's arguments but for the task, the task sync's environment and its JVM. `model.init.gradle` registers the model's builder beside the task, and both read the project with `ProjectReader`, so both report the same.
+3. The request checks inside the daemon that the agent is at work there before it asks for anything.
+4. The worker writes the models where the task would have, and stores them as in step 4 above.
 
 | The worker | Why |
 |---|---|
 | Keeps one connection per build for as long as it runs | Gradle keys its cache by the class loader the request came from, so a new process starts over |
-| Starts a Gradle daemon of its own with the agent, `-Xmx` of `ENTANGLER_SYNC_DAEMON_HEAP` in place of the build's heap, and an idle timeout of `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` | The agent and the two internal options that turn the cache on are for syncs only. A daemon is reused only for the same JVM arguments, so a developer's builds never run in it |
+| Passes the two internal options that turn the cache on as system properties of the one request | They change neither which daemon the request can use nor the configuration cache entries of task runs |
+| Runs the task instead when one of the build's own daemons answers without the agent, and asks a daemon of its own from then on | Gradle's cache of models is not sound without the agent. The request fails before Gradle stores anything |
+| Counts a daemon marked by another revision of the agent as one without it | Its rewrites are not the ones this worker was built with |
 | Runs the task instead when a sync through the Tooling API fails, and keeps that build to the task until it restarts | A build that fails this way would otherwise pay for two syncs each time. The worker's log has the cause |
+| Treats a model made from another build script than the checkout has as a failure | Each model names the SHA-256 of its build script as Gradle read it |
 | Lets a sync run to its end when a build file changes meanwhile, then stores nothing | Cancelling a Tooling API request ends the daemon of Gradle 9.9.4 ten seconds later. A sync that ends leaves what it made in Gradle's cache for the next one |
 | Runs the task when a `gradle.properties` of the build or of Gradle's user home, or the wrapper's properties, changed since the report | Those can turn Isolated Projects off or change the Gradle version |
 
-The worker never turns Isolated Projects on, and never gives the agent or the internal options to a build that has not reported it active. `status` lists each build synced with how it was synced last, how it will be synced next and why.
+The worker never turns Isolated Projects on, and never gives the agent or the internal options to a build that has not reported it active.
+
+What to read:
+
+| Where | What |
+|---|---|
+| `bin/entangle status` | The argument to add, and for each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task |
+| `worker.log` | Each sync's line ends with how it was done: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The line before that one says why |
+| [Stats](../worker/README.md#stats) | `sync µs` by the same three names |
 
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). The worker reports each configuration failure once to sessions that changed an affected file.
 
