@@ -22,6 +22,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
@@ -34,37 +35,81 @@ internal class IncrementalRunner(
     private val route: Route,
     private val models: ModelSource,
     private val clock: () -> Instant,
+    private val measured: (String, Duration) -> Unit,
     private val log: (String) -> Unit,
 ) : SyncRunner {
+    private val ran = ConcurrentHashMap<Path, String>()
+
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
-        if (route.declined(asked.build) == null) {
-            val own = !route.shared(asked.build)
-            val failure = fetch(asked, output, limit, stop, own)
-            if (failure == null) {
-                route.learn(asked.build, asked.out, TOOLING_ROUTE, own)
-                return 0
+        val started = clock()
+        val answered =
+            try {
+                tooling(asked, output, limit, stop)
+            } catch (failure: Throwable) {
+                failed(asked, failure.toString().lineSequence().first())
             }
-            if (stop.isDone) {
-                return TIMED_OUT
+        val exit =
+            when (answered) {
+                Answer.YES -> 0
+                Answer.STOPPED -> TIMED_OUT
+                else -> task.run(command, directory, output, limit, stop)
             }
-            if (UNMARKED in failure && !own) {
-                route.unmarked(asked.build)
-                log("the Gradle daemon that answered for ${asked.build} does not have the agent, so the task runs")
+        val how =
+            if (answered == Answer.YES) {
+                TOOLING_ROUTE
+            } else if (answered == Answer.NO) {
+                TASK_ROUTE
             } else {
-                route.failed(asked.build, failure)
-                log("sync of ${asked.build} through the Tooling API failed, so the task runs: $failure")
+                FALLBACK_ROUTE
             }
+        if (answered != Answer.YES && exit == 0) {
+            route.learn(asked.build, asked.out, how, own = false)
         }
-        val exit = task.run(command, directory, output, limit, stop)
-        if (exit == 0) {
-            route.learn(asked.build, asked.out, TASK_ROUTE, own = false)
+        if (answered != Answer.STOPPED) {
+            ran[asked.build] = how
+            measured("sync µs|$how", Duration.between(started, clock()))
         }
         return exit
     }
 
     override fun routes(): List<String> =
         route.describe()
+
+    override fun last(build: Path): String? =
+        ran[build]
+
+    private fun tooling(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Answer {
+        if (route.declined(asked.build) != null) {
+            return Answer.NO
+        }
+        val own = !route.shared(asked.build)
+        val failure = fetch(asked, output, limit, stop, own)
+        return when {
+            failure == null -> {
+                route.learn(asked.build, asked.out, TOOLING_ROUTE, own)
+                Answer.YES
+            }
+
+            stop.isDone -> Answer.STOPPED
+
+            UNMARKED in failure && !own -> {
+                route.unmarked(asked.build)
+                log("the Gradle daemon that answered for ${asked.build} does not have the agent, so the task runs")
+                Answer.FAILED
+            }
+
+            else -> failed(asked, failure)
+        }
+    }
+
+    private fun failed(asked: Asked, failure: String): Answer {
+        route.failed(asked.build, failure)
+        log("sync of ${asked.build} through the Tooling API failed, so the task runs: $failure")
+        return Answer.FAILED
+    }
+
+    private enum class Answer { YES, NO, FAILED, STOPPED }
 
     @OptIn(ExperimentalPathApi::class)
     private fun fetch(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>, own: Boolean): String? =
@@ -76,7 +121,7 @@ internal class IncrementalRunner(
                 write(fetched, asked.out)
             }
             stale
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             asked.out.deleteRecursively()
             asked.out.createDirectories()
             causes(failure)

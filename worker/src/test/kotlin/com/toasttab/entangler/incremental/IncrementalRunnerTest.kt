@@ -53,6 +53,7 @@ class IncrementalRunnerTest {
     private val logged = mutableListOf<String>()
     private val asked = mutableListOf<List<String>>()
     private val own = mutableListOf<Boolean>()
+    private val measured = mutableListOf<String>()
     private var exit = 0
     private var ran = 0
     private var marker: String? = "1"
@@ -77,7 +78,7 @@ class IncrementalRunnerTest {
         }
 
     private fun runner(route: Route): IncrementalRunner =
-        IncrementalRunner(task, route, models, { NOW }, logged::add)
+        IncrementalRunner(task, route, models, { NOW }, { series, _ -> measured += series }, logged::add)
 
     private fun run(runner: IncrementalRunner, stop: CompletableFuture<Unit> = CompletableFuture()): Int =
         runner.run(command, build, output, LIMIT, stop)
@@ -116,6 +117,9 @@ class IncrementalRunnerTest {
         assertThat(ran).isEqualTo(1)
         assertThat(own).containsExactly(false)
         assertThat(runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
+        assertThat(measured).containsExactly("sync µs|the task", "sync µs|the Tooling API").inOrder()
+        assertThat(runner.last(build)).isEqualTo("the Tooling API")
+        assertThat(runner.last(build.resolveSibling("another"))).isNull()
     }
 
     @Test
@@ -160,6 +164,53 @@ class IncrementalRunnerTest {
         assertThat(logged).containsExactly("sync of $build through the Tooling API failed, so the task runs: $cause")
         assertThat(route.declined(build))
             .isEqualTo("a sync through the Tooling API failed at $NOW ($cause), so the task runs until the worker restarts")
+        assertThat(measured).containsExactly("sync µs|the task after the Tooling API", "sync µs|the task").inOrder()
+        assertThat(route.describe().last()).startsWith("sync of $build: last synced by the task at")
+    }
+
+    @Test
+    fun `falls back to the task on Tooling API errors including class loading errors`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        fetch = { throw NoClassDefFoundError("org/gradle/tooling/Gone") }
+
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(runner.last(build)).isEqualTo("the task after the Tooling API")
+        assertThat(route.declined(build)).contains("java.lang.NoClassDefFoundError: org/gradle/tooling/Gone")
+    }
+
+    @Test
+    fun `uses the task if the sync route is unknown`() {
+        places.agent("9.9.4")
+        places.reported("9.9.4", isolated = true)
+        var readable = true
+        val route = Route(true, places.agent, places.userHome, { check(readable).let { "" } }) { NOW }
+        route.learn(build, out, TASK_ROUTE, own = false)
+        val runner = runner(route)
+        readable = false
+
+        assertThat(run(runner)).isEqualTo(0)
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(2)
+        assertThat(asked).isEmpty()
+        assertThat(
+            logged.single()
+        ).startsWith("sync of $build through the Tooling API failed, so the task runs: java.lang.IllegalStateException")
+    }
+
+    @Test
+    fun `records the task fallback timing even if it times out after a Tooling API failure`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        fetch = { error("no") }
+        exit = TIMED_OUT
+
+        assertThat(run(runner)).isEqualTo(TIMED_OUT)
+
+        assertThat(measured).containsExactly("sync µs|the task after the Tooling API")
     }
 
     @Test

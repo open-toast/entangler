@@ -73,7 +73,7 @@ private class Build(
             fetches += own
             daemon.fetch(build, arguments, output, limit, stop, own)
         }
-    val runner = IncrementalRunner(counted, route, models, Instant::now, logged::add)
+    val runner = IncrementalRunner(counted, route, models, Instant::now, { _, _ -> }, logged::add)
 
     init {
         listOf("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {

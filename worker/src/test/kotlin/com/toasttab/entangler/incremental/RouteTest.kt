@@ -193,6 +193,17 @@ class RouteTest {
     }
 
     @Test
+    fun `an unreadable agent jar yields no versions or revision and the task runs`() {
+        places.reported("9.9.4", isolated = true)
+        places.agent.writeText("not a jar")
+        val route = places.route()
+        route.learn(build, places.out, TASK_ROUTE, own = false)
+
+        assertThat(route.revision).isEmpty()
+        assertThat(route.declined(build)).isEqualTo("Gradle 9.9.4 is not a version the agent knows")
+    }
+
+    @Test
     fun `reads the agent revision from its jar`() {
         places.agent("9.9.4", revision = "12")
 

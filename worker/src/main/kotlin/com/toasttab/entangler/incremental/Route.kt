@@ -72,11 +72,16 @@ internal class Route(
         facts[build]?.marker == revision && build !in unshared
 
     fun learn(build: Path, out: Path, route: String, own: Boolean) {
-        val reported = runCatching { REPORT.decodeFromString<RootReport>(out.resolve(ROOT).readText()).gradle }.getOrNull()
-        if (reported == null) {
+        val learned =
+            runCatching {
+                REPORT.decodeFromString<RootReport>(out.resolve(ROOT).readText()).gradle?.let {
+                    Facts(it.version, it.isolated, if (own) facts[build]?.marker else it.agent, settings(build))
+                }
+            }.getOrNull()
+        if (learned == null) {
             facts.remove(build)
         } else {
-            facts[build] = Facts(reported.version, reported.isolated, if (own) facts[build]?.marker else reported.agent, settings(build))
+            facts[build] = learned
         }
         last[build] = "$route at ${clock()}"
     }
@@ -109,7 +114,9 @@ internal class Route(
         identity(listOf(build.resolve(PROPERTIES), userHome.resolve(PROPERTIES), build.resolve(WRAPPER_PROPERTIES)))
 
     private fun listed(name: String): List<String> =
-        JarFile(agent.toFile()).use { jar -> jar.getInputStream(jar.getEntry(name)).reader().readLines().filter(String::isNotBlank) }
+        runCatching {
+            JarFile(agent.toFile()).use { jar -> jar.getInputStream(jar.getEntry(name)).reader().readLines().filter(String::isNotBlank) }
+        }.getOrDefault(emptyList())
 }
 
 /**
@@ -149,6 +156,8 @@ private val REPORT = Json { ignoreUnknownKeys = true }
 internal const val TASK_ROUTE = "the task"
 
 internal const val TOOLING_ROUTE = "the Tooling API"
+
+internal const val FALLBACK_ROUTE = "the task after the Tooling API"
 
 private const val ROOT = "%.json"
 private const val PROPERTIES = "gradle.properties"

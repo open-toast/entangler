@@ -136,6 +136,7 @@ internal class Worker(
                 route,
                 ToolingModels(home.agent, route.revision, settings.syncDaemonIdle, CANCEL_GRACE),
                 InstantSource.system()::instant,
+                { series, took -> stats.record(series, took) },
                 log::line,
             ),
             InstantSource.system()::instant,

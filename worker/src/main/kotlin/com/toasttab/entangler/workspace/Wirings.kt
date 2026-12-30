@@ -941,7 +941,8 @@ internal class Wirings(
             } else {
                 "a build file changed during the sync, so nothing was stored"
             }
-        val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
+        val by = runner.last(root.resolve(build))?.let { ", by $it" }.orEmpty()
+        val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s$by"
         log("sync of $root $summary")
         tally()?.let { log("before the sync of $root ${shown(build)}, $it") }
         renew(worktree)
@@ -1162,6 +1163,9 @@ internal fun interface SyncRunner {
 
     fun routes(): List<String> =
         emptyList()
+
+    fun last(build: Path): String? =
+        null
 }
 
 internal object GradleProcess : SyncRunner {

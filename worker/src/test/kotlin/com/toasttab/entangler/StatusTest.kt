@@ -125,10 +125,19 @@ class StatusTest {
 
                 override fun routes(): List<String> =
                     listOf("the agent: add -javaagent:/kept/agent.jar", "sync of /a/build: last synced by the task at noon")
+
+                override fun last(build: Path): String =
+                    "the Tooling API"
             }
         val on = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "on"))
+        val logged = mutableListOf<String>()
+        val wirings = synced.wirings(routed, Instant::now, logged::add)
 
-        val said = status(on, synced.wirings(routed, Instant::now) {}).render().lines()
+        val said = status(on, wirings).render().lines()
+        val synced = wirings.sync(synced.worktree)
+
+        assertThat(synced.trim()).endsWith(" s, by the Tooling API")
+        assertThat(logged.last()).endsWith(" s, by the Tooling API")
 
         assertThat(status.render().lines()).contains("sync through the Tooling API off")
         assertThat(status.render().lines().filter { it.startsWith("  sync of") }).isEmpty()
