@@ -102,7 +102,8 @@ internal class LintAnalyzer(
                 isResource(target.relPath) -> Kind.RESOURCE
                 else -> return Plan.NotApplicable
             }
-        val owner = host.build.wiring(checkout).owner(target.relPath) ?: return Plan.NotApplicable
+        val wiring = host.build.wiring(checkout)
+        val owner = wiring.owner(target.relPath) ?: return Plan.NotApplicable
         if (kind == Kind.SCRIPT && owner.dir != target.relPath.substringBeforeLast('/', "")) {
             return Plan.NotApplicable
         }
@@ -115,11 +116,19 @@ internal class LintAnalyzer(
         tool.partial?.let { return Plan.Skip("tool", partial(it)) }
         val checks =
             lint.checks.map { check ->
-                if (!check.endsWith(".jar")) {
-                    return Plan.Skip("rules", "lint check $check is not one this tool fetches")
+                when {
+                    !check.endsWith(".jar") -> return Plan.Skip("rules", UNRESOLVED, sync = true)
+
+                    check.startsWith('/') -> {
+                        Path.of(check).takeIf(disk::exists)
+                            ?: return Plan.Skip("rules", "$check is gone, a jar of lint's checks: sync again", sync = true)
+                    }
+
+                    else -> {
+                        val built = host.build.built(checkout, check) ?: return wiring.unbuilt("rules", check)
+                        host.build.whole(built) ?: return Plan.Skip("rules", partial(check))
+                    }
                 }
-                val built = host.build.built(checkout, check) ?: return host.build.wiring(checkout).unbuilt("rules", check)
-                host.build.whole(built) ?: return Plan.Skip("rules", partial(check))
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
         val classpaths =
@@ -488,6 +497,7 @@ private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
 internal const val XML = ".xml"
 private const val UNREPORTED = "the build was synced before a sync reported lint's jars: sync again"
+private const val UNRESOLVED = "the build was synced before a sync reported lint's check jars: sync again"
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")
 

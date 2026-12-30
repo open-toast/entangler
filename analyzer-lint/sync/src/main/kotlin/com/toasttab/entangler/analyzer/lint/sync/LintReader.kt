@@ -26,6 +26,7 @@ import com.toasttab.entangler.sync.read
 import com.toasttab.entangler.sync.readOrNull
 import groovy.lang.GroovySystem
 import org.codehaus.groovy.ast.builder.AstBuilder
+import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileCollection
 import java.io.File
 import java.net.URI
@@ -37,6 +38,10 @@ private val REWRITING = listOf("lintFix", "updateLintBaseline")
 private val RUNNING = listOf("AndroidLintAnalysisTask", "AndroidLintTask")
 
 private const val LINT_TOOL = "androidLintTool"
+
+private const val LINT_CHECKS = "lintChecks"
+
+private val ARTIFACT_TYPE = Attribute.of("artifactType", String::class.java)
 
 /** A reader for the project's Android lint version, settings, checks and runtime jars. */
 class LintReader : SectionReader {
@@ -58,13 +63,13 @@ class LintReader : SectionReader {
             entry(
                 "agp" to reader.agp(lintTypes.keys.first()),
                 "version" to reader.project.providers.gradleProperty("android.experimental.lint.version").orNull,
-                "checks" to reader.declared(reader.project.configurations.findByName("lintChecks")),
                 "config" to reader.setting(dsl, "lintConfig"),
                 "baseline" to reader.setting(dsl, "baseline"),
                 "dependencies" to checksDependencies(dsl),
                 "groovy" to GROOVY
             )
         try {
+            model["checks"] = reader.checks().map(reader::rel)
             model["classpath"] = reader.tool(lintTypes).map(reader::rel)
         } catch (failure: Exception) {
             model["unable"] = reader.unable(failure)
@@ -96,6 +101,15 @@ private fun ProjectReader.tool(lintTypes: Map<String, String>): Set<File> {
     val held = running.firstNotNullOfOrNull { name -> task(name).readOrNull<Any>("lintTool")?.read<FileCollection>("classpath") }
     return (held ?: project.configurations.findByName(LINT_TOOL))?.files.orEmpty()
 }
+
+private fun ProjectReader.checks(): Set<File> =
+    project.configurations
+        .findByName(LINT_CHECKS)
+        ?.incoming
+        ?.artifactView { view -> view.attributes { it.attribute(ARTIFACT_TYPE, "jar") } }
+        ?.files
+        ?.files
+        .orEmpty()
 
 private val GROOVY: List<String> =
     listOf(GroovySystem::class.java, AstBuilder::class.java)

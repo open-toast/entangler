@@ -22,6 +22,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.sync.Android
 import com.toasttab.entangler.sync.Checkout
 import com.toasttab.entangler.sync.LintSettings
+import com.toasttab.entangler.sync.POM
 import com.toasttab.entangler.sync.androidLint
 import com.toasttab.entangler.sync.at
 import org.junit.jupiter.api.Test
@@ -67,6 +68,38 @@ class LintTest {
                 "variants" to FOLLOWED
             )
         )
+    }
+
+    @Test
+    fun `reports a local lint checks project's jar and runtime dependencies`() {
+        androidLint(project)
+        val fetched = checkout.file("repository/lib/added/1/added-1.jar")
+        checkout.file("repository/lib/added/1/added-1.pom", POM)
+        project.repositories.maven { it.url = checkout.file("repository/marker").parentFile.toURI() }
+        val rules = checkout.child("rules")
+        rules.pluginManager.apply("java-library")
+        rules.dependencies.add("implementation", "lib:added:1")
+        rules.dependencies.add("compileOnly", rules.files("libs/lint-api.jar"))
+        project.configurations.create("lintChecks")
+        project.dependencies.add("lintChecks", rules)
+        project.dependencies.add("lintChecks", project.files("rules/checks.txt"))
+
+        val checks = checkout.reported().at("sections").at("lint")["checks"]
+
+        assertThat(checks).isEqualTo(listOf("rules/build/libs/rules.jar", "repository/lib/added/1/${fetched.name}"))
+    }
+
+    @Test
+    fun `reports Gradle's error for unresolved lint checks and omits lint runtime jars`() {
+        androidLint(project)
+        project.configurations.create("lintChecks")
+        project.dependencies.add("lintChecks", "lib:missing:1")
+
+        val lint = checkout.reported().at("sections").at("lint")
+
+        assertThat(lint["unable"] as String).endsWith("Could not resolve all files for configuration ':lintChecks'.")
+        assertThat(lint["checks"]).isNull()
+        assertThat(lint["classpath"]).isNull()
     }
 
     @Test

@@ -72,9 +72,10 @@ private fun project(path: String, dir: String, lint: String = "", compile: Strin
 
 private class Linted(
     lint: String = "",
-    compile: String = """"models": []"""
+    compile: String = """"models": []""",
+    rootProject: String = project(":", "")
 ) {
-    val engine = SyncedEngine(project(":", ""), project(":app", "app", lint, compile))
+    val engine = SyncedEngine(rootProject, project(":app", "app", lint, compile))
     val root: Path = engine.synced.main
     var compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
     val build = SteeredBuild(engine.host.build)
@@ -109,12 +110,46 @@ class LintVerdictTest {
     }
 
     @Test
-    fun `skips lint and identifies custom checks that are not jars or are unbuilt in every worktree`() {
-        val listed = Linted(""", "checks": ["rules/checks.txt"]""")
+    fun `skips lint if no worktree built the check and names its build task if sync provided one`() {
         val unbuilt = Linted(""", "checks": ["$CHECKS"]""")
+        val builders = project(":", "").replaceFirst("{", """{"builders": {"$CHECKS": ":rules:jar"}, """)
+        val named = Linted(""", "checks": ["$CHECKS"]""", rootProject = builders).plan(SOURCE) as Plan.Skip
 
-        assertThat(listed.skipped(SOURCE)).isEqualTo("lint check rules/checks.txt is not one this tool fetches")
         assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS (the sync named no task that builds it)")
+        assertThat(named.reason).isEqualTo("no worktree has built $CHECKS (:rules:jar builds it)")
+        assertThat(named.tasks).containsExactly(":rules:jar")
+    }
+
+    @Test
+    fun `requests a resync if sync recorded only a check declaration or a downloaded check jar is missing`() {
+        val gone = fetched.resolve("gone-checks.jar")
+        val declared = Linted(""", "checks": ["project::rules"]""").plan(SOURCE) as Plan.Skip
+        val missing = Linted(""", "checks": ["$gone"]""").plan(SOURCE) as Plan.Skip
+
+        assertThat(declared.reason).isEqualTo("the build was synced before a sync reported lint's check jars: sync again")
+        assertThat(declared.sync).isTrue()
+        assertThat(missing.reason).isEqualTo("$gone is gone, a jar of lint's checks: sync again")
+        assertThat(missing.sync).isTrue()
+    }
+
+    @Test
+    fun `passes lint a check from Gradle's cache alongside a locally built check`() {
+        val kept = jarOf(fetched.resolve("fetched-checks.jar"), "a fetched check")
+        val lint = Linted(""", "checks": ["$CHECKS", "$kept"]""")
+        lint.build.built = mapOf(CHECKS to jarOf(fetched.resolve("made-checks.jar"), "a check"))
+        var project = ""
+        lint.tools.reply = { request ->
+            project = request.settings.args.let { Path.of(it[it.indexOf("--project") + 1]).readText() }
+            told()
+        }
+
+        val verdict = lint.run()
+        val given = Regex("<lint-checks jar=\"([^\"]+)\"").findAll(project).map { Path.of(it.groupValues[1]) }.toList()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(given).hasSize(2)
+        assertThat(given.first().name).isEqualTo("${sha256(given.first().readBytes())}.jar")
+        assertThat(given.last()).isEqualTo(kept)
     }
 
     @Test

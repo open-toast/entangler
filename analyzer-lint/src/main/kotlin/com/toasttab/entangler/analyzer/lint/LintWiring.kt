@@ -26,9 +26,9 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Android lint configuration for a project.
  *
- * @property agp the Android Gradle plugin version, which determines the lint version unless [version] overrides
- *     it
- * @property checks the jars containing lint checks the build adds to the built-in checks
+ * @property agp the Android Gradle plugin version, which determines the lint version unless [version] overrides it
+ * @property checks the jars containing lint checks the build adds to the built-in checks. Gradle resolves jars built in the
+ *     repository to paths relative to the checkout and downloaded jars to paths in its cache.
  * @property config the project's lint configuration file, or null if it has none
  * @property baseline the project's lint baseline, or null if it has none
  * @property variants the variants analyzed by each task that runs only lint, keyed by task name
@@ -61,7 +61,7 @@ internal object LintSections : SectionParser {
         return LintWiring(
             agp = report.agp?.let(sharing::text),
             version = report.version?.let(sharing::text),
-            checks = sharing.texts(report.checks),
+            checks = sharing.jars(report.checks),
             config = report.config?.let(sharing::text),
             baseline = report.baseline?.let(sharing::text),
             variants = report.variants.mapValues { (_, tasks) -> sharing.texts(tasks) },

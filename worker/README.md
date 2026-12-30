@@ -192,7 +192,7 @@ An analyzer that covers a file and returns a result other than `OK` includes a n
 | `no worktree has built <modules>, so what the file imports from there is missing: build the module once` | buf | Build the module; the sync identifies no task |
 | `Gradle could not resolve <tool>'s jars: ...`, `the last sync could not read ...` | detekt, lint, Spotless, buf | No known next step; the note includes Gradle's error |
 | `<file> is gone, a config of <task>` | detekt | Restore the file |
-| `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `lint check <path> is not one this tool fetches`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | Run the analyzer's Gradle task; the worker cannot analyze this file |
+| `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | Run the analyzer's Gradle task; the worker cannot analyze this file |
 | `the Spotless tool half is not built` | Spotless | None here: the installation is incomplete |
 | What a tool printed when it failed, `plan failed: ...` | All | None |
 
@@ -311,7 +311,7 @@ Wait limits, rate limits and cache retention:
 | The one-second reuse of file attributes and source-set classpaths | Reuse lasts until a request triggers a refresh |
 | Unused cached values, sessions and results are dropped after their retention time | Release memory after the retention time |
 
-detekt, its rules and lint use jars resolved by the project's build and reported by a [sync](../sync/README.md#what-the-model-holds). These include jars in Gradle's cache and rule jars built in a worktree. The worker downloads nothing. If analyzer jars are unresolved or missing, it skips analysis with a note. A sync resolves the jars.
+detekt, its rules, lint and its checks use jars resolved by the project's build and reported by a [sync](../sync/README.md#what-the-model-holds). These include jars in Gradle's cache and rule jars built in a worktree. The worker downloads nothing. If analyzer jars are unresolved or missing, it skips analysis with a note. A sync resolves the jars.
 
 The worker reads lint models with an XML parser that rejects document types.
 
