@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
@@ -74,13 +75,15 @@ internal class ModuleModels(
         val entries: List<Path>,
         val written: Long,
         val stale: List<Path>,
-        val unbuilt: Unbuilt?
+        val unbuilt: Unbuilt?,
+        val built: Built?,
     )
 
     private class Lent(
         val entries: List<Path>,
         val written: Long,
-        val root: Path
+        val root: Path,
+        val compiled: Long,
     )
 
     private enum class Classes(
@@ -141,7 +144,8 @@ internal class ModuleModels(
 
     private class Offered(
         val entries: List<Path>,
-        val written: Long
+        val written: Long,
+        val compiled: Long,
     )
 
     private class Located(
@@ -518,9 +522,36 @@ internal class ModuleModels(
             ) +
                 (stood.values + lending + joined).mapNotNull { it.unbuilt }
         val stale = (stood.values + lending + joined).flatMap { it.stale }.distinct()
+        val apart = kind != SourceKind.MAIN && mainClasses.isNotEmpty()
+        val beneath =
+            if (apart) {
+                built(
+                    worktree,
+                    ownRoot,
+                    module,
+                    variant,
+                    Classes.MAIN,
+                    main.orEmpty() + place.coverage.main,
+                    builds.first()
+                )
+            } else {
+                null
+            }
+        val depended =
+            model.libraries.zip(offered).mapNotNull { (library, offer) ->
+                when (library) {
+                    is Dependency -> depended(worktree, place.root, library.module, variant, checkNotNull(offer))
+
+                    is Jars ->
+                        library.local
+                            ?.takeIf { library.gone == null && (it.fixtures || it.module != module) }
+                            ?.let { named(worktree, place.root, it, variant, library.paths) }
+                }
+            }
+        val built = (listOfNotNull(beneath) + depended + (stood.values + lending + joined).mapNotNull { it.built }).distinctBy { it.set }
         val standing =
             (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt +
-                listOfNotNull(generates)
+                listOfNotNull(generates) + built
         val entries = newer.toMutableSet()
         model.libraries.zip(offered).forEach { (library, offer) ->
             entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: checkNotNull(offer).entries
@@ -578,22 +609,57 @@ internal class ModuleModels(
             stale,
             generates,
             classes,
+            built,
         )
+    }
+
+    private fun built(
+        worktree: Worktree,
+        root: Path,
+        module: String,
+        variant: String,
+        classes: Classes,
+        sources: List<String>,
+        compiled: Long
+    ): Built? =
+        if (compiled > 0) Built(set(worktree, module, variant, classes, sources) { false }, compiled, root) else null
+
+    private fun depended(worktree: Worktree, root: Path, module: String, usual: String, offer: Offered): Built? {
+        val sources = mainCoverage(root, wiring(worktree).at(module))?.main ?: MAIN_DIRECTORIES
+        return built(worktree, root, module, usual.takeIf { varies(worktree, module) }.orEmpty(), Classes.MAIN, sources, offer.compiled)
+    }
+
+    private fun named(worktree: Worktree, root: Path, local: Local, usual: String, paths: List<Path>): Built? {
+        val variant = local.variant ?: usual.takeIf { varies(worktree, local.module) }.orEmpty()
+        val written = paths.fold(0L) { latest, jar -> maxOf(latest, jar.toFile().lastModified()) }
+        if (!local.fixtures) {
+            val sources = mainCoverage(root, wiring(worktree).at(local.module))?.main ?: MAIN_DIRECTORIES
+            return built(worktree, root, local.module, variant, Classes.MAIN, sources, written)
+        }
+        val sources = fixtureModels(worktree, local.module).flatMap { it.fixtures }.ifEmpty { FIXTURE_DIRECTORIES }
+        return built(worktree, root, local.module, variant, Classes.FIXTURES, sources, written)
     }
 
     private fun stand(worktree: Worktree, root: Path, local: Local, usual: String): Stood {
         if (!local.fixtures) {
-            val offer = listOf(root, worktree.root).distinct().map { offer(worktree, it, local.module) }.firstOrNull { it.entries.isNotEmpty() }
+            val found =
+                listOf(root, worktree.root)
+                    .distinct()
+                    .map { it to offer(worktree, it, local.module) }
+                    .firstOrNull { it.second.entries.isNotEmpty() }
+            val offer = found?.second
             val sources = mainCoverage(root, wiring(worktree).at(local.module))?.main ?: MAIN_DIRECTORIES
             val lacked = if (offer == null) unbuilt(worktree, local.module, local.variant ?: usual, Classes.MAIN, sources) else null
-            return Stood(offer?.entries.orEmpty(), offer?.written ?: 0, emptyList(), lacked)
+            val built = found?.let { (under, offered) -> depended(worktree, under, local.module, local.variant ?: usual, offered) }
+            return Stood(offer?.entries.orEmpty(), offer?.written ?: 0, emptyList(), lacked, built)
         }
         val models = fixtureModels(worktree, local.module)
         val sources = models.flatMap { it.fixtures }.ifEmpty { FIXTURE_DIRECTORIES }
         val lent = lend(worktree, local.module, local.variant, models)
         val lacked = if (lent == null) unbuilt(worktree, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources) else null
         val directories = sources.map(worktree.root.resolve(local.module)::resolve).distinct()
-        return Stood(lent?.entries.orEmpty(), lent?.written ?: 0, lent?.let { stale(worktree, directories, it) }.orEmpty(), lacked)
+        val built = lent?.let { built(worktree, it.root, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources, it.compiled) }
+        return Stood(lent?.entries.orEmpty(), lent?.written ?: 0, lent?.let { stale(worktree, directories, it) }.orEmpty(), lacked, built)
     }
 
     private fun varies(worktree: Worktree, module: String): Boolean =
@@ -635,7 +701,7 @@ internal class ModuleModels(
                 return null
             }
             val compiled = compiled("$root|$module|$variant|fixtures", held)
-            return Lent(held, if (compiled > 0) compiled else held.maxOf { it.toFile().lastModified() }, root)
+            return Lent(held, if (compiled > 0) compiled else held.maxOf { it.toFile().lastModified() }, root, compiled)
         }
 
         return at(roots.first()) ?: roots.drop(1).mapNotNull(::at).maxByOrNull { it.written }
@@ -682,13 +748,23 @@ internal class ModuleModels(
             }
             .sorted()
 
-    private fun unbuilt(worktree: Worktree, module: String, variant: String, classes: Classes, sources: List<String>): Unbuilt {
+    private fun unbuilt(worktree: Worktree, module: String, variant: String, classes: Classes, sources: List<String>): Unbuilt =
+        set(worktree, module, variant, classes, sources) { it.any(::holdsJava) }
+
+    private fun set(
+        worktree: Worktree,
+        module: String,
+        variant: String,
+        classes: Classes,
+        sources: List<String>,
+        java: (List<Path>) -> Boolean
+    ): Unbuilt {
         val project = wiring(worktree).at(module)
         val plain = variant.isEmpty() || variant == JVM_MAIN
         val middle = if (plain) classes.jvm else variant + classes.android
         val directories = sources.map(worktree.root.resolve(module)::resolve).filter { it.isDirectory() }.distinct()
         val task =
-            (if (directories.any(::holdsJava)) COMPILERS.reversed() else COMPILERS).firstNotNullOfOrNull { compiler ->
+            (if (java(directories)) COMPILERS.reversed() else COMPILERS).firstNotNullOfOrNull { compiler ->
                 project?.compiles?.firstOrNull { it.equals("compile$middle$compiler", ignoreCase = true) }
             }
         return Unbuilt(
@@ -718,9 +794,9 @@ internal class ModuleModels(
             if (written.first() < compiled) {
                 break
             }
-            return Offered(jars.filterIndexed { index, _ -> written[index] != 0L }, written.fold(0L) { sum, at -> 31 * sum + at })
+            return Offered(jars.filterIndexed { index, _ -> written[index] != 0L }, written.fold(0L) { sum, at -> 31 * sum + at }, written.max())
         }
-        return Offered(classOutputs(worktree, root, module), compiled)
+        return Offered(classOutputs(worktree, root, module), compiled, compiled)
     }
 
     /**

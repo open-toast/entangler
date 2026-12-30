@@ -120,6 +120,35 @@ class WordingTest {
     }
 
     @Test
+    fun `lists files using stale classes with the source file, declared name and compile task`() {
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+        val fixtures =
+            Unbuilt(
+                "lib",
+                "debug test fixtures",
+                emptyList(),
+                ":lib:compileDebugTestFixturesKotlin",
+                "",
+                behind = "lib/src/testFixtures/kotlin/lib/Orders.kt, which declares order",
+            )
+        val tests = Unbuilt("tools", "unit tests", emptyList(), ":compileTestKotlin", "tools")
+
+        assertThat(wording.unbuilt(files.take(1), listOf(fixtures), Path.of("/work"))).isEqualTo(
+            "entangler: app/A.kt uses classes that are behind their sources: the debug test fixtures of lib " +
+                "(lib/src/testFixtures/kotlin/lib/Orders.kt, which declares order). The analyzers that resolve types cannot check it " +
+                "until those are built, and the unresolved references may not be errors in your change. This Gradle task builds them: " +
+                ":lib:compileDebugTestFixturesKotlin. The file is checked again here once they are built.\n"
+        )
+        assertThat(wording.unbuilt(files, listOf(fixtures, tests), Path.of("/work"))).isEqualTo(
+            "entangler: app/A.kt app/B.kt use classes that no worktree of this repository has built: the unit tests of tools, and classes " +
+                "that are behind their sources: the debug test fixtures of lib (lib/src/testFixtures/kotlin/lib/Orders.kt, which " +
+                "declares order). The analyzers that resolve types cannot check them until those are built, and the unresolved " +
+                "references may not be errors in your change. These Gradle tasks build them: :lib:compileDebugTestFixturesKotlin, " +
+                ":compileTestKotlin in the build at tools. The files are checked again here once they are built.\n"
+        )
+    }
+
+    @Test
     fun `lists files affected by a concurrent class rebuild with the command to recheck them`() {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
 

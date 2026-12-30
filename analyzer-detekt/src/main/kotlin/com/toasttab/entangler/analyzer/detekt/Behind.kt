@@ -1,0 +1,166 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.analyzer.detekt
+
+import com.toasttab.entangler.analyzer.api.Built
+import com.toasttab.entangler.analyzer.api.FileFacts
+import com.toasttab.entangler.analyzer.api.KOTLIN
+import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.topLevelNames
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+
+internal class Declared(
+    val top: Set<String>,
+    val all: Set<String>
+)
+
+internal fun declared(text: String): Declared {
+    val top = mutableSetOf<String>()
+    val all = mutableSetOf<String>()
+    val bodies = ArrayDeque<Boolean>()
+    var type = false
+    var parentheses = 0
+    for (line in text.replace(UNREAD) { match -> match.value.filter { it == '\n' } }.lineSequence()) {
+        val code = line.trim()
+        val leading = if (parentheses == 0) LEADING.find(code)?.groupValues?.get(1) else null
+        if (leading != null) {
+            type = leading in TYPES && !ANONYMOUS.containsMatchIn(code)
+        }
+        if (bodies.all { it }) {
+            val named = if (leading == null) emptySet() else topLevelNames(code) + DELEGATED.findAll(code).map { it.groupValues[1] }
+            val properties = if (type) PROPERTY.findAll(code.substringBefore('{')).map { it.groupValues[1] }.toList() else emptyList()
+            all += named + properties
+            if (bodies.isEmpty()) {
+                top += named
+            }
+        }
+        for (character in code) {
+            when (character) {
+                '(' -> parentheses++
+
+                ')' -> parentheses--
+
+                '{' -> {
+                    bodies.addLast(type)
+                    type = false
+                }
+
+                '}' -> {
+                    bodies.removeLastOrNull()
+                    type = false
+                }
+            }
+        }
+    }
+    return Declared(top, all)
+}
+
+internal fun declaring(own: Path, content: String, roots: List<Path>, declared: (Path) -> Set<String>): List<Path> {
+    val words = WORD.findAll(content).mapTo(mutableSetOf()) { it.value }
+    val wanted = Wanted()
+    FILE_PACKAGE.find(content)?.groupValues?.get(1).orEmpty().let { wanted.at(it.split('.').filter(String::isNotEmpty)).names += words }
+    IMPORTED_PATH.findAll(content).forEach { match ->
+        val path = match.groupValues[1].split('.')
+        if (match.groupValues[2].isEmpty()) {
+            path.drop(1).forEachIndexed { index, name -> wanted.at(path.take(index + 1)).names += name }
+        } else {
+            wanted.at(path).names += words
+        }
+    }
+    return roots.distinct().flatMap { wanted.under(it, own, declared) }.distinct()
+}
+
+private class Wanted {
+    val names = mutableSetOf<String>()
+    val packages = mutableMapOf<String, Wanted>()
+
+    fun at(path: List<String>): Wanted =
+        path.fold(this) { wanted, name -> wanted.packages.getOrPut(name, ::Wanted) }
+
+    fun under(directory: Path, own: Path, declared: (Path) -> Set<String>): List<Path> {
+        val listed = if (names.isNotEmpty() || packages.size > ASKED) entries(directory) else null
+        val files = if (names.isEmpty()) emptyList() else listed.orEmpty().filter { it.toString().endsWith(KOTLIN) && it != own }.sorted()
+        val there = listed?.mapTo(mutableSetOf()) { it.fileName.toString() }
+        return files.filter { file -> declared(file).any(names::contains) } +
+            packages
+                .filter { (name, _) -> there?.contains(name) ?: directory.resolve(name).isDirectory() }
+                .flatMap { (name, wanted) -> wanted.under(directory.resolve(name), own, declared) }
+    }
+
+    private fun entries(directory: Path): List<Path> =
+        runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList())
+}
+
+internal fun behind(root: Path, content: String, errors: List<String>, built: List<Built>, files: List<Path>, facts: FileFacts): List<Unbuilt> {
+    val names = errors.mapNotNull { UNRESOLVED.find(it)?.groupValues?.get(1) }.distinct()
+    if (names.isEmpty() || built.isEmpty()) {
+        return emptyList()
+    }
+    val imports = IMPORTED.findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    val read =
+        files.distinct().mapNotNull { file ->
+            val made = built.firstOrNull { set -> set.set.sources.any(file::startsWith) }
+            val text = if (made == null) null else facts.text(file)?.takeIf { names.any(it::contains) }
+            if (made == null || text == null) null else Read(file, made, text, declared(text))
+        }
+    return names
+        .flatMap { name ->
+            read
+                .filter { name in it.declared.all && (it.imported(name, imports) || newer(root, it.file, it.made)) }
+                .map { it.made.set.copy(behind = "${root.relativize(it.file)}, which declares $name") }
+        }
+        .distinctBy { it.named }
+}
+
+private class Read(
+    val file: Path,
+    val made: Built,
+    val text: String,
+    val declared: Declared
+) {
+    fun imported(name: String, imports: List<Pair<String, String>>): Boolean {
+        val within = FILE_PACKAGE.find(text)?.groupValues?.get(1).orEmpty()
+        val directory = made.set.sources.first(file::startsWith).relativize(file.parent).joinToString(".")
+        return name in declared.top && within == directory && imports.contains(within to name)
+    }
+}
+
+private fun newer(root: Path, file: Path, made: Built): Boolean {
+    val lent = made.root.resolve(root.relativize(file))
+    return written(file) > made.compiled &&
+        (written(lent) > made.compiled || runCatching { Files.mismatch(file, lent) != -1L }.getOrDefault(true))
+}
+
+private fun written(file: Path): Long =
+    runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(0)
+
+private const val ASKED = 2
+private val WORD = Regex("""[A-Za-z_]\w*""")
+private val IMPORTED_PATH = Regex("""(?m)^import\s+([\w.]+?)(\.\*)?(?:\s+as\s+\w+)?\s*$""")
+private val TYPES = setOf("class", "interface", "object")
+private val UNREAD = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])+'|/\\*[\\s\\S]*?\\*/|//[^\\n]*")
+private val LEADING =
+    Regex(
+        """^(?:@[\w.]+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*?(class|interface|object|typealias|fun|val|var|init|constructor|get|set)\b(?!\s+interface\b)"""
+    )
+private val ANONYMOUS = Regex("""^object\s*[:{]""")
+private val DELEGATED = Regex("""^[^={]*\b(?:val|var)\s+(\w+)\s+by\b""")
+private val PROPERTY = Regex("""\b(?:val|var)\s+(\w+)""")
+private val IMPORTED = Regex("""(?m)^import\s+(?:([\w.]+)\.)?(\w+)(?:\s+as\s+\w+)?\s*$""")
+private val FILE_PACKAGE = Regex("""(?m)^package\s+([\w.]+)""")

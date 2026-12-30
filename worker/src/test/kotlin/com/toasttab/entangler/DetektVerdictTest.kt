@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -69,6 +70,18 @@ private const val BASELINE =
 </SmellBaseline>
 """
 
+private const val COMPILED = 1_700_000_000_000L
+private const val ORDERS = "app/src/testFixtures/kotlin/app/Orders.kt"
+private const val ORDERING =
+    "package app\n\nclass OrderPage {\n    fun seeTotal() = Unit\n}\n\nfun order(checks: OrderPage.() -> Unit) = OrderPage().checks()\n"
+private const val ORDERED = "package app\n\nfun checks() {\n    order {\n        seeTotal()\n    }\n}\n"
+private const val BEHIND_FIXTURES =
+    "not analyzed yet: the debug test fixtures of app are behind $ORDERS, which declares order ($FIXTURES_TASK compiles them). " +
+        "Check again once they are compiled."
+
+private val UNINFERRED = CompileError(4, 5, "Cannot infer type for type parameter 'R'. Specify it explicitly.", "CANNOT_INFER_PARAMETER_TYPE")
+private val ORDER = CompileError(4, 5, "Unresolved reference 'order'.", "UNRESOLVED_REFERENCE")
+private val TOTAL = CompileError(5, 9, "Unresolved reference 'seeTotal'.", "UNRESOLVED_REFERENCE")
 private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNRESOLVED_REFERENCE")
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
@@ -103,6 +116,15 @@ private class TypedDetekt(
 
     fun run(content: String = CONTENT): Verdict =
         (analyzer.plan(engine.target(SOURCE, content)) as Plan.Run).body()
+
+    fun fixtures(compiled: Long = COMPILED): Unbuilt {
+        val sources = root.resolve("app/src/testFixtures/kotlin")
+        root.resolve(ORDERS).also { it.parent.createDirectories() }.writeText(ORDERING)
+        val set = Unbuilt("app", "debug test fixtures", listOf(sources), FIXTURES_TASK, "")
+        val main = Unbuilt("app", "debug classes", listOf(root.resolve("app/src/main/kotlin")), ":app:compileDebugKotlin", "", true)
+        build.usual = this.compiled.copy(built = listOf(Built(set, compiled, root)), generates = main)
+        return set
+    }
 }
 
 class DetektVerdictTest {
@@ -324,6 +346,118 @@ class DetektVerdictTest {
                 "Return type mismatch: expected 'Int'.",
             )
             .inOrder()
+    }
+
+    @Test
+    fun `defers analysis for names declared in another source set's uncompiled edits`() {
+        val detekt = TypedDetekt()
+        val fixtures = detekt.fixtures()
+        detekt.tools.reply = { erring(UNINFERRED, ORDER, TOTAL) }
+
+        val verdict = detekt.run(ORDERED)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note).isEqualTo(BEHIND_FIXTURES)
+        assertThat(verdict.unbuilt).containsExactly(fixtures.copy(behind = "$ORDERS, which declares order"))
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler).isEmpty()
+        assertThat(verdict.doubt).isNull()
+        assertThat(verdict.unsettled).isFalse()
+    }
+
+    @Test
+    fun `defers analysis for a member declared in another module's uncompiled edits`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        val api = sources.resolve("lib").createDirectories().resolve("Api.kt")
+        api.writeText("package lib\n\nobject Api {\n    fun two() = 2\n\n    fun three() = 3\n}\n")
+        val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "tools")
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
+        detekt.tools.reply = { erring(CompileError(5, 24, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")) }
+
+        val verdict = detekt.run("package app\n\nimport lib.Api\n\nfun three(): Int = Api.three()\n")
+
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/Api.kt, which declares three " +
+                    "(:lib:compileKotlin in the build at tools compiles them). Check again once they are compiled."
+            )
+        assertThat(verdict.unbuilt).containsExactly(lib.copy(behind = "lib/src/main/kotlin/lib/Api.kt, which declares three"))
+        assertThat(verdict.errors).isEmpty()
+    }
+
+    @Test
+    fun `defers analysis for a member in a changed checkout file even if nothing else references that file`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
+        deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
+        val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
+        detekt.tools.reply = { erring(CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")) }
+        val content = "package app\n\nfun three(): Int = made().three()\n"
+
+        val unchanged = detekt.run(content)
+        val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
+        detekt.build.differing =
+            listOf("lib/src/main/kotlin/lib/deep/Deep.kt", "lib/src/main/kotlin/lib/deep/notes.md", "other/src/main/kotlin/Other.kt")
+        val after = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
+        val changed = after.body()
+
+        assertThat(unchanged.note).isEqualTo("1 compiler errors, first at 3:27 Unresolved reference 'three'.")
+        assertThat(changed.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/deep/Deep.kt, which declares three. Check again once they are compiled."
+            )
+        assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+    }
+
+    @Test
+    fun `defers a file's own error until the stale classes it references are rebuilt`() {
+        val detekt = TypedDetekt()
+        detekt.fixtures()
+        detekt.tools.reply = { erring(ORDER, MISMATCH) }
+
+        val behind = detekt.run(ORDERED)
+        detekt.fixtures(Long.MAX_VALUE)
+        detekt.tools.reply = { erring(MISMATCH) }
+        val compiled = detekt.run(ORDERED)
+
+        assertThat(behind.note).isEqualTo(BEHIND_FIXTURES)
+        assertThat(behind.errors).isEmpty()
+        assertThat(behind.compiler).isEmpty()
+        assertThat(compiled.note).isEqualTo("1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.")
+        assertThat(compiled.unbuilt).isEmpty()
+        assertThat(compiled.errors.map { it.rule }).containsExactly("RETURN_TYPE_MISMATCH")
+    }
+
+    @Test
+    fun `rules out generation for a name in another source set and reports the error after compilation`() {
+        val detekt = TypedDetekt()
+        detekt.fixtures(Long.MAX_VALUE)
+        detekt.tools.reply = { erring(ORDER) }
+
+        val verdict = detekt.run(ORDERED)
+
+        assertThat(verdict.note).isEqualTo("1 compiler errors, first at 4:5 Unresolved reference 'order'.")
+        assertThat(verdict.unbuilt).isEmpty()
+        assertThat(verdict.errors.map { it.message }).containsExactly("Unresolved reference 'order'.")
+    }
+
+    @Test
+    fun `treats a name as possibly generated if no source set on the classpath declares it`() {
+        val detekt = TypedDetekt()
+        detekt.fixtures()
+        detekt.tools.reply = { erring(CompileError(4, 5, "Unresolved reference 'DaggerOrders'.", "UNRESOLVED_REFERENCE")) }
+
+        val verdict = detekt.run("package app\n\nfun checks() {\n    DaggerOrders.create()\n}\n")
+
+        val told =
+            "No source file here declares DaggerOrders. The build generates sources for the debug classes of app: if DaggerOrders is one " +
+                "it generates, :app:compileDebugKotlin makes it, and the file is checked again here once that has run."
+        assertThat(verdict.note).isEqualTo("1 compiler errors, first at 4:5 Unresolved reference 'DaggerOrders'. $told")
+        assertThat(verdict.unbuilt).isEmpty()
+        assertThat(verdict.errors.map { it.message }).containsExactly("Unresolved reference 'DaggerOrders'. $told")
     }
 
     @Test

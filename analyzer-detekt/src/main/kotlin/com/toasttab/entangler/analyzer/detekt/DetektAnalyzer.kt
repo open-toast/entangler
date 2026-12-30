@@ -69,6 +69,7 @@ internal class DetektAnalyzer(
         val classpath: ModuleClasspath?,
         val beside: List<DetektSource>,
         val generating: Boolean?,
+        val edited: List<Path>,
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
@@ -143,6 +144,7 @@ internal class DetektAnalyzer(
         val stale = classpath?.stale.orEmpty().filter { it != own }.mapNotNull { source(checkout.root, it) }
         val beside = (named + stale + behind.take(MAX_BESIDE)).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
         val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
+        val edited = classpath?.let { edited(target, it) }.orEmpty()
         val inputs =
             Inputs(
                 target,
@@ -155,6 +157,7 @@ internal class DetektAnalyzer(
                 classpath,
                 beside,
                 generating,
+                edited,
                 task.jvmTarget,
                 compiler,
                 setup,
@@ -169,7 +172,8 @@ internal class DetektAnalyzer(
             }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
-        val fingerprint = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating).joinToString("#")
+        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, disk.stamp(edited))
+        val fingerprint = read.joinToString("#")
         return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}", setups) }) { both(inputs, others) }
     }
 
@@ -233,6 +237,16 @@ internal class DetektAnalyzer(
             .distinct()
             .take(MAX_BESIDE + 1)
             .mapNotNull { source(root, it) }
+    }
+
+    private fun edited(target: Target, classpath: ModuleClasspath): List<Path> {
+        val root = target.checkout.root
+        val roots = classpath.built.flatMap { it.set.sources }
+        return host.build
+            .differing(target.checkout)
+            .filter { it.endsWith(KOTLIN) }
+            .map(root::resolve)
+            .filter { file -> roots.any(file::startsWith) }
     }
 
     private fun source(root: Path, file: Path): DetektSource? =
@@ -317,7 +331,8 @@ internal class DetektAnalyzer(
         }
         val said = "${reply.errors.size} compiler errors, first at $shown"
         val against = classpath?.described(host.files::exists)
-        val lacked = lacked(inputs, reply.errors.map { it.message })
+        val messages = reply.errors.map { it.message }
+        val lacked = lacked(inputs, messages)
         val all = compilerFindings(reply.errors, generating = false)
         if (lacked.isNotEmpty()) {
             val missing = lacked.joinToString(", ") { set -> set.named + set.builder?.let { " ($it builds them)" }.orEmpty() }
@@ -332,6 +347,22 @@ internal class DetektAnalyzer(
                 doubt = "classes they name are not built here",
             )
         }
+        val sourced = sourced(inputs, reply.errors)
+        val outdated = behind(target.checkout.root, target.content, messages, classpath?.built.orEmpty(), sourced + inputs.edited, host.files)
+        if (outdated.isNotEmpty()) {
+            val sets =
+                outdated.joinToString(", ") { set ->
+                    "${set.named} are behind ${set.behind}" + set.builder?.let { " ($it compiles them)" }.orEmpty()
+                }
+            return Verdict(
+                Outcome.DEGRADED,
+                findings,
+                "not analyzed yet: $sets. Check again once they are compiled.",
+                !reply.reused,
+                unbuilt = outdated,
+                against = against,
+            )
+        }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         val certain = told.size == all.size || reply.errors.all { it.kind == CompileError.SYNTAX }
@@ -343,7 +374,7 @@ internal class DetektAnalyzer(
                 else -> "the build may have code yet to generate"
             }
         val absent =
-            ungenerated(inputs, reply.errors.sortedWith(compareBy({ it.line }, { it.column })))
+            ungenerated(inputs, reply.errors.sortedWith(compareBy({ it.line }, { it.column })), sourced)
                 ?: return Verdict(Outcome.DEGRADED, findings, said, !reply.reused, told, against = against, compiler = all, doubt = doubt)
         val first = told.firstOrNull { UNRESOLVED.find(it.message)?.groupValues?.get(1) == absent.first }
         val noted = told.map { if (it === first) it.copy(message = "${it.message} ${absent.second}") else it }
@@ -359,7 +390,7 @@ internal class DetektAnalyzer(
         )
     }
 
-    private fun ungenerated(inputs: Inputs, errors: List<CompileError>): Pair<String, String>? {
+    private fun ungenerated(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): Pair<String, String>? {
         val classpath = inputs.classpath
         val set = classpath?.generates ?: return null
         val target = inputs.target
@@ -368,11 +399,23 @@ internal class DetektAnalyzer(
         }
         val content = target.content
         val own = { error: CompileError, name: String ->
-            !filed(content, classpath.sources, setOf(name)) && ownName(content, classpath.sources, name, error.line, error.column)
+            !filed(content, classpath.sources, setOf(name)) &&
+                sourced.none { name in host.files.names(it, ::topLevelNames) } &&
+                ownName(content, classpath.sources, name, error.line, error.column)
         }
         return errors
             .firstNotNullOfOrNull { error -> UNRESOLVED.find(error.message)?.groupValues?.get(1)?.takeIf { own(error, it) } }
             ?.let { it to ungenerated(it, set) }
+    }
+
+    private fun sourced(inputs: Inputs, errors: List<CompileError>): List<Path> {
+        val classpath = inputs.classpath
+        if (classpath == null || errors.none { UNRESOLVED.containsMatchIn(it.message) }) {
+            return emptyList()
+        }
+        val target = inputs.target
+        val roots = classpath.sources + (classpath.built.map { it.set } + classpath.unbuilt).flatMap { it.sources }
+        return declaring(target.checkout.root.resolve(target.relPath), target.content, roots) { host.files.names(it, ::topLevelNames) }
     }
 
     private fun lacked(inputs: Inputs, errors: List<String>): List<Unbuilt> {
@@ -442,7 +485,7 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
     now != planned || (whole && !wholeNow)
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
-private val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
+internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LIGHT_SETUP_LIMIT = 4
 private const val MAX_BESIDE = 24

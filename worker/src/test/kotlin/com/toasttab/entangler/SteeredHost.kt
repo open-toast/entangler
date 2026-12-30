@@ -180,6 +180,7 @@ internal fun compiledAgainst(root: Path, module: String, entries: List<Path>, st
         stale = emptyList(),
         generates = null,
         classes = ClassListing.of(entries, Instant.now()),
+        built = emptyList(),
     )
 
 internal fun sourcesOfKind(kind: SourceKind): SourceFacts =

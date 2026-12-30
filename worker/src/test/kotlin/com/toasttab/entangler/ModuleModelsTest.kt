@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Plan
@@ -63,7 +64,8 @@ private const val FIXTURES = ":@@:app::debug::testFixtures"
 private class Checkout(
     libraries: String = "",
     compiles: String = "",
-    generates: String = ""
+    generates: String = "",
+    lib: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root, Unwatched))
@@ -73,6 +75,7 @@ private class Checkout(
         MODEL
             .replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""")
             .replace(""""compileDebugUnitTestKotlin"]""", """"compileDebugUnitTestKotlin"$compiles], "generates": [$generates]""")
+            .replace(""""compile": {"models": ["lib/""", """$lib"compile": {"models": ["lib/""")
             .replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
@@ -473,6 +476,105 @@ class ModuleModelsTest {
         assertThat(test.entries).contains(classes)
         assertThat(test.stale).containsExactly(written)
         assertThat(test.unbuilt.map { it.classes }).containsExactly("debug unit tests")
+    }
+
+    @Test
+    fun `reports sources, Kotlin compile task and compilation time for modules on the classpath`() {
+        val checkout = Checkout(lib = """"compiles": ["compileDebugKotlin", "compileDebugJavaWithJavac"], """)
+        val sources = checkout.root.resolve("lib/src/main/kotlin").createDirectories()
+        checkout.file("lib/src/main/kotlin/lib/Legacy.java", COMPILED)
+
+        val jars = checkout.find().built
+        checkout.file("lib/build/classes/META-INF/lib.kotlin_module", COMPILED + 5_000)
+        Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
+        Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
+        val classes = checkout.find().built
+
+        val lib = Unbuilt("lib", "debug classes", listOf(sources), ":lib:compileDebugKotlin", "")
+        assertThat(jars)
+            .containsExactly(
+                Built(lib, COMPILED + 1_000, checkout.root),
+                Built(
+                    Unbuilt("plain", "classes", emptyList(), null, ""),
+                    COMPILED + 1_000,
+                    checkout.root
+                )
+            )
+            .inOrder()
+        assertThat(classes).containsExactly(Built(lib, COMPILED + 5_000, checkout.root))
+    }
+
+    @Test
+    fun `test classpaths track compile times for main classes, test fixtures and projects with missing jars`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES, ":@@:extra::debug")
+        checkout.file("app/build/out/debugTestFixtures/classes/META-INF/app_debugTestFixtures.kotlin_module", COMPILED + 2_000)
+        val main = checkout.root.resolve("app/src/main/kotlin").createDirectories()
+        val fixtures = checkout.root.resolve("app/src/testFixtures/kotlin").createDirectories()
+
+        val built = checkout.find("src/test")!!.built
+
+        assertThat(built)
+            .containsExactly(
+                Built(Unbuilt("app", "debug classes", listOf(main), ":app:compileDebugKotlin", ""), COMPILED, checkout.root),
+                Built(
+                    Unbuilt("app", "debug test fixtures", listOf(fixtures), ":app:compileDebugTestFixturesKotlin", ""),
+                    COMPILED + 2_000,
+                    checkout.root
+                ),
+                Built(Unbuilt("extra", "classes", emptyList(), null, ""), COMPILED + 1_000, checkout.root),
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `leaves the compile time unknown for undated classes`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES)
+        checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
+        Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
+
+        assertThat(checkout.find("src/test")!!.built).isEmpty()
+    }
+
+    @Test
+    fun `uses the newest project jar in the lint model for compile time and excludes the module's own main jar`() {
+        val checkout = Checkout()
+        val fixtures = checkout.file("external/lib-fixtures.jar", COMPILED + 3_000)
+        val whole = checkout.file("external/extra.jar", COMPILED + 4_000)
+        val sources = checkout.root.resolve("lib/src/testFixtures/kotlin").createDirectories()
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes" type="MAIN"/>""",
+            roots = ":@@:lib::debug::testFixtures,:@@:extra,:@@:app::packaged",
+            libraries =
+            """<library name=":@@:lib::debug::testFixtures" jars="$fixtures"/>
+               <library name=":@@:extra" jars="$whole:${checkout.external}"/>""",
+        )
+
+        assertThat(checkout.find().built)
+            .containsExactly(
+                Built(Unbuilt("lib", "debug test fixtures", listOf(sources), null, ""), COMPILED + 3_000, checkout.root),
+                Built(Unbuilt("extra", "classes", emptyList(), null, ""), COMPILED + 4_000, checkout.root),
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `attributes test fixtures to the worktree that compiled them`() {
+        val checkout = Checkout()
+        val other = checkout.other()
+        checkout.tested(FIXTURES)
+        val marker = other.resolve("app/build/out/debugTestFixtures/classes/META-INF").createDirectories().resolve("fixtures.kotlin_module")
+        marker.writeText("")
+        Files.setLastModifiedTime(marker, FileTime.fromMillis(COMPILED + 2_000))
+
+        val built = checkout.find("src/test")!!.built
+
+        assertThat(built.map { Triple(it.set.classes, it.compiled, it.root) })
+            .containsExactly(Triple("debug classes", COMPILED, checkout.root), Triple("debug test fixtures", COMPILED + 2_000, other))
+            .inOrder()
     }
 
     @Test

@@ -98,6 +98,7 @@ private class Manifests(
                 stale = emptyList(),
                 generates = null,
                 classes = ClassListing.of(emptyList(), Instant.EPOCH),
+                built = emptyList(),
             )
         return lintManifest(root, classpath, disk, seen)
     }

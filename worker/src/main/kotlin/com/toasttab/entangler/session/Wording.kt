@@ -114,10 +114,17 @@ internal class Wording(
                 else -> "These Gradle tasks build them: ${tasks.joinToString(", ")}."
             }
         val checked = "${if (files.size == 1) "The file is" else "The files are"} checked again here once they are built."
-        val lacking = unbuilt.joinToString(", ") { it.named }
-        return "entangler: $named ${if (files.size == 1) "uses" else "use"} classes that no worktree of this repository has built: " +
-            "$lacking. The analyzers that resolve types cannot check ${if (files.size == 1) "it" else "them"} " +
-            "until those are built, and the unresolved references may not be errors in your change. $build $checked\n"
+        val (older, absent) = unbuilt.partition { it.behind != null }
+        val lacking =
+            listOfNotNull(
+                absent.takeIf { it.isNotEmpty() }?.joinToString(", ", "that no worktree of this repository has built: ") { it.named },
+                older.takeIf { it.isNotEmpty() }?.joinToString(", ", "that are behind their sources: ") { "${it.named} (${it.behind})" },
+            )
+        val which = lacking.joinToString(", and classes ")
+        val them = if (files.size == 1) "it" else "them"
+        return "entangler: $named ${if (files.size == 1) "uses" else "use"} classes $which. " +
+            "The analyzers that resolve types cannot check $them until those are built, " +
+            "and the unresolved references may not be errors in your change. $build $checked\n"
     }
 
     fun unconfigured(said: String): String =

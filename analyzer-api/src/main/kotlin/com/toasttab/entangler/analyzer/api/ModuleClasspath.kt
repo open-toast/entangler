@@ -135,6 +135,9 @@ class TestFolders(
  *     for the checkout's own build
  * @property generated whether sync found an annotation processing task that generates sources for this set. Applies to unit
  *     tests, test fixtures and source sets without a lint model
+ * @property behind the checkout-relative path of a source file and the name it declares that the compiler couldn't resolve
+ *     against stale classes, formatted as `<file>, which declares <name>`. Null if the classes are missing from the
+ *     classpath
  */
 data class Unbuilt(
     val module: String,
@@ -143,6 +146,7 @@ data class Unbuilt(
     val task: String?,
     val build: String,
     val generated: Boolean = false,
+    val behind: String? = null,
 ) {
     /** The source set name formatted for use in a sentence. */
     val named: String = "the $classes of ${module.ifEmpty { "the root project" }}"
@@ -153,6 +157,19 @@ data class Unbuilt(
      */
     val builder: String? = task?.let { if (build.isEmpty()) it else "$it in the build at $build" }
 }
+
+/**
+ * A source set whose compiled classes are on the classpath.
+ *
+ * @property set the source set, including its source directories and Kotlin compile task
+ * @property compiled the latest possible compilation time for these classes, in epoch milliseconds
+ * @property root the checkout where the build compiled the classes
+ */
+data class Built(
+    val set: Unbuilt,
+    val compiled: Long,
+    val root: Path
+)
 
 /**
  * The module's compile classpath, read from the lint model the Android Gradle plugin writes during a build.
@@ -186,6 +203,8 @@ data class Unbuilt(
  * @property generates the source set containing these sources, built or unbuilt, if annotation processing generates sources
  *     for it, or null otherwise. Applies to unit tests, test fixtures and source sets without a lint model
  * @property classes the contents of the class directories in [entries] when the classpath was read
+ * @property built other source sets in this build with classes in [entries] and known compilation times, including those in
+ *     this module and its dependencies
  */
 data class ModuleClasspath(
     val module: String,
@@ -211,6 +230,7 @@ data class ModuleClasspath(
     val stale: List<Path>,
     val generates: Unbuilt?,
     val classes: ClassListing,
+    val built: List<Built>,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

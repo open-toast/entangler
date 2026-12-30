@@ -4,7 +4,7 @@ Runs detekt on one Kotlin file using the settings from the project’s detekt ta
 
 | Half | Sources | Runs in |
 |---|---|---|
-| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
+| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `Behind`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
 | Settings: `DetektSettings` | `src`, package `settings` | The worker's class loader, shared with the tool half |
 | Tool: `DetektTool`, `CompilerPlugins` | `tool`, built as `analyzer-detekt-tool.jar` | A class loader over the detekt jars the build resolved |
 
@@ -28,11 +28,26 @@ With type resolution:
 - The compiler session resolves only packages on its classpath. A file that imports a package declared only in the supplied sources stays `DEGRADED`.
 - If unresolved names come from a source set listed as [unbuilt](../worker/README.md#workspace-workspace) in the classpath model, the file’s result is `DEGRADED`. The verdict lists those source sets and reports no errors. Its note starts `not built here:` and names each source set and its Gradle compile task.
 - For an unbuilt source set with annotation-processed sources, the verdict also lists the source set if the file has an unresolved name with no matching file at the expected location in the classpath’s source directories. A generated Dagger component is one example. A typo in such a file also produces a not-built result. The named task’s output distinguishes missing generated code from a typo.
-- A file in a built source set with generated sources keeps its result. If an unresolved name has no matching source file and belongs to the module, the note and the first reported error for such a name explain that no source file declares it and identify the task that would generate it. This applies to unqualified names from the file’s package and imports from packages present in the module’s sources.
+- A file in a built source set with generated sources keeps its result. If an unresolved name has no matching source file and belongs to the module, the note and the first reported error for such a name explain that no source file declares it and identify the task that would generate it. This applies to unqualified names from the file’s package and imports from packages present in the module’s sources. It does not apply to a name that a Kotlin file declares at the top level in a source directory of the module or of any source set on the classpath, built or not, in a package the file would find it in.
+- If an unresolved name is declared in a source file of another source set whose classes are [behind that file](#classes-behind-their-sources), the file's result is `DEGRADED` with no compiler errors, reported or kept. Its note starts `not analyzed yet:` and names the source set, the file, the name and the Gradle task that compiles the source set.
 - A file with compiler errors is `DEGRADED`. Its verdict retains every error for `check` to print. For unconfirmed errors, it explains why the build may not report them: uncertain compilation inputs, missing or changing classes, code the build may still need to generate, or referenced classes not built here. The analyzer confirms errors and reports them as `kotlin` findings when the synced build matches the checkout, a lint model covers the sources and the classpath stayed unchanged during the run. If the build may still need to generate code and the file has an unresolved reference, the analyzer reports no compiler findings for that file.
 - If a run fails or finds compiler errors while the classpath changes, it returns `FAILED`, marks the result unsettled and reports no results for the file. A changed classpath stamp or removed entry indicates that a build was rewriting classes. The file needs another check.
 - A run that ends well returns the same result if a class directory on its classpath [no longer holds](../worker/README.md#workspace-workspace) what it held when the classpath was read. A kept setup does not notice a class added, deleted or compiled again, so the next check uses a new setup.
 - If a file compiles for the usual variant but references a package containing a class only on that variant’s classpath, the analyzer also compiles it for each other variant built by a project lint-only task. Errors from those variants become `kotlin` findings naming the variant.
+
+### Classes behind their sources
+
+The compiler resolves another source set's declarations from its compiled classes: the module's main sources for a test, its test fixtures, and the main sources and test fixtures of the modules it uses. Those classes can be older than their sources, as when a file of both source sets changes in one turn. An unresolved name is then no error of the analyzed file.
+
+| Step | What is read |
+|---|---|
+| Candidate files | Kotlin files under the source directories of the [source sets the classpath lists as built](../worker/README.md#workspace-workspace) that declare at the top level a name the analyzed file uses: in its own package, in a package it imports whole, or along an import's path. Also the Kotlin files under those directories that git says the checkout has changed |
+| Declaration | A candidate declares the unresolved name outside every function body: at the top level, as a member of a class, object or interface, or as a constructor property |
+| Behind | The candidate was written after the source set's classes were compiled. For classes borrowed from another worktree, that worktree's copy of the file must also differ or be newer than the classes. Or, whenever it was written, the candidate declares the name at the top level in the package its directory is named for, and the analyzed file imports the name from that package |
+
+- The first candidate that passes for a source set gives the note its file and name. Each source set is named once.
+- The verdict holds none of the compiler errors. Errors on other lines can follow from the unresolved name, and no rule here tells those apart from the file's own, so the file's own errors are reported once the classes are compiled and the file is checked again.
+- Candidate files are found by reading only the directories along the packages the analyzed file names, and only when the compiler reports an unresolved name. The files git says have changed are part of the result cache key, so a later edit to one of them analyzes the file again.
 
 ## Tool half
 
@@ -70,6 +85,8 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 
 ## Limits
 
+- A member whose declaring file the analyzed file does not name at the top level, and that git does not report as changed, is not found as a candidate, as after pulling commits without building. Its unresolved reference is reported as a compiler error of the file. The same holds for a name declared in a file that was not written after its classes, unless the analyzed file imports it by name.
+- A declaration is read from the file's text a line at a time: one that does not start its line is not seen.
 - The compile check for other variants relies on package references in the file. It misses dependencies on the usual variant that do not reference one of its packages, such as a member of a type accessed through another library. It covers only variants built by lint-only tasks. For dependency modules, every variant uses the classes built for the dependency’s usual variant.
 
 See the [worker](../worker/README.md#limits) for limits that type resolution shares with lint.
