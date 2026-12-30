@@ -16,7 +16,6 @@
 package com.toasttab.entangler.log
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /**
@@ -62,8 +61,6 @@ data class CheckTimings(
         fun read(text: String): CheckTimings? =
             try {
                 TIMINGS.decodeFromString(serializer(), text)
-            } catch (_: SerializationException) {
-                null
             } catch (_: IllegalArgumentException) {
                 null
             }
