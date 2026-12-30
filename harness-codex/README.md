@@ -1,6 +1,6 @@
 # Codex harness
 
-`Codex` implements [Harness](../harness-api/README.md) through `HookHarness` and registers through `META-INF/services`.
+`Codex` implements [Harness](../harness-api/README.md) through `HookHarness`.
 
 | Event | Transport | Timeout |
 |---|---|---|

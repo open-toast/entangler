@@ -1,6 +1,6 @@
 # Build conventions
 
-Convention plugins configure the modules. The root build enables configuration cache and isolated projects. No module publishes artifacts.
+The root build enables configuration cache and isolated projects. No module publishes artifacts.
 
 | Plugin | Configuration |
 |---|---|
@@ -44,8 +44,6 @@ The annotation is kept in class files and is not needed at run time, so modules 
 
 Run test tasks by name, for example `./gradlew :worker:test :sync:test`. Test JVM options and worker fixture arguments also reach mutation-test JVMs.
 
-Kotlin modules expose an independent `mutate` task, described under [Mutation testing](#mutation-testing). `check` does not run it.
-
 ## Mutation testing
 
 `mutate` runs [PIT](https://pitest.org) at the [catalog version](../gradle/libs.versions.toml): it changes a module's compiled main code a little at a time and runs the tests that reach each change. A change no test fails on is a survivor. The task has no threshold, and nothing depends on it.
@@ -73,7 +71,7 @@ A module records accepted survivors in `mutation-survivors.tsv` in its directory
 | `./gradlew :sync:mutate -Pmutate.strict` | The same, and fails when a survivor is not on the list. An `open` entry does not fail it |
 | `./gradlew :sync:mutate -Pmutate.record` | Writes the list from the run. An entry whose change still survives keeps its reason, a new survivor gets `open`, and an entry whose change a test now catches is gone |
 
-- The list is a sorted, tab-separated file with one decision per line, so a decision reads as one line of a diff. Each line contains five fields describing a change (class, method, descriptor, mutator, description), followed by the survivor count and reason. Position is left out on purpose: editing a file above a change should not make it look like a new one.
+- The list is a sorted, tab-separated file with one decision per line: class, method, descriptor, mutator, description, survivor count and reason. Position is omitted so edits above a change do not make it look new.
 - To accept a survivor, record the run and write a reason in place of `open`. To refuse one, write a test that fails on it, or delete the code it shows is dead, and record again.
 - More survivors of a change than its entry counts are printed as not on the list.
 - A run with `-Pmutate.classes` records those classes and preserves entries for the others.
@@ -156,7 +154,7 @@ Reports are under each module's `build/reports/detekt`.
 | `InvalidPackageDeclaration` | A stand-in for another plugin's class declares that class's package |
 | `AbstractClassCanBeInterface`, `AbstractClassCanBeConcreteClass`, `SerialVersionUIDInSerializableClass`, `FunctionOnlyReturningConstant` | Each reported only stand-ins and fixtures that have the shape of the class they stand for |
 
-These rules were tried and remain off because they reported only valid code:
+These rules remain off because they reported only valid code:
 
 | Rule | What it reported |
 |---|---|

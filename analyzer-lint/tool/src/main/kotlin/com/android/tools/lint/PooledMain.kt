@@ -87,8 +87,6 @@ import java.nio.file.Path
  * (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both phases and reads the first phase's output
  * from the project's partial results directory during the second.
  *
- * This class must be in lint's package because the client it extends is package-private.
- *
  * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
  * @param file on-disk path of the file under analysis, as listed in the lint project

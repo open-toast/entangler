@@ -68,14 +68,12 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles requests
- * concurrently without type resolution and one at a time with type resolution.
+ * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
+ * requests concurrently without type resolution and one at a time with type resolution.
  *
- * A function can appear twice if another source file in the request defines it and the classpath contains a compiled copy. If the file fails
- * to compile with the other sources, the analyzer retries it against the classpath alone and uses that result if it compiles.
- *
- * The request environment identifies a setup by its configuration, plugins and classpath. The first request loads the rules and creates the
- * compiler session. Later requests add only their files. Detekt handles rule execution, suppression, path filters and baseline matching.
+ * A function can appear twice if another source file in the request defines it and the classpath contains a compiled copy. If
+ * the file fails to compile with the other sources, the analyzer retries it against the classpath alone and uses that result if
+ * it compiles.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  */
@@ -266,8 +264,8 @@ class DetektTool internal constructor(
 }
 
 /**
- * Update [users] only inside the map's `compute` or `computeIfPresent` for [name]. Otherwise the last release can remove a loader while another
- * setup acquires it.
+ * Change [users] only inside the map's `compute` or `computeIfPresent` for [name]. Otherwise the last user can
+ * remove the loader while another setup acquires it.
  */
 private class PluginLoader(
     val name: String,

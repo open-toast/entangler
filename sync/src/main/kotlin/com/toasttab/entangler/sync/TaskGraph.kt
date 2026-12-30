@@ -119,7 +119,7 @@ class TaskGraph(
         return seen
     }
 
-    /** Returns the analyzer tasks reachable from [name], including the task itself if it runs an analyzer. */
+    /** Returns the analyzer tasks reachable from [name], including [name] if it runs an analyzer. */
     fun leaves(name: String): Set<String> =
         reachable(name).filterTo(linkedSetOf()) { it in analysis }
 

@@ -35,13 +35,12 @@ open class Place(
 }
 
 /**
- * A cache of places indexed by key. When the cache exceeds its limit, it disposes of idle places in order of least recent use.
- *
- * Both acquiring a place and removing it happen inside the map's `compute` call for that key. Once an idle place is removed, no
- * caller can acquire it again.
+ * A cache of places indexed by key. When the cache exceeds its limit, it disposes of idle places in order of least
+ * recent use.
  *
  * @param clock the clock used to timestamp each use of a place
- * @param dispose releases a place's resources exactly once, after the place has been removed and its last user has left.
+ * @param dispose releases a place's resources exactly once, after the place has been removed and its last user has
+ *     left.
  */
 class Places<P : Place>(
     private val clock: InstantSource,

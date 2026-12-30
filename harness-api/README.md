@@ -10,7 +10,7 @@
 | `Answer` | Agent advice, stop hold and a notice for the person using the harness |
 | `Setup`, `Hook`, `Layout`, `Server` | Settings location and layout, event handlers with the harness's name for each event, timeouts, optional MCP registration, and the content of a file that is installed whole |
 
-`HookHarness` turns a `HookPayload` into an `Event`. A subclass implements `call(tool, input)`, which decodes the tool's input with `decode` and a `@Serializable` class of its own, or with `shell`, `read`, `write`, `edit` and `multiEdit` for inputs shaped like Claude Code's. The input is a `JsonObject` that the harness passes along and decodes, which needs no `@Suppress`: [`NoRawJson`](../buildSrc/README.md#json-trees) reports reading into the tree, not carrying it. A payload with a field of the wrong type produces no event. A tool input of the wrong shape is treated as a call that changes nothing. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
+`HookHarness` turns a `HookPayload` into an `Event`. A subclass implements `call(tool, input)`, which decodes the tool's input with `decode` and a `@Serializable` class of its own, or with `shell`, `read`, `write`, `edit` and `multiEdit` for inputs shaped like Claude Code's. Passing and decoding the `JsonObject` input needs no [`NoRawJson`](../buildSrc/README.md#json-trees) suppression. A payload with a field of the wrong type produces no event. A tool input of the wrong shape is treated as a call that changes nothing. `agent_id` identifies a subagent; `background_tasks` identifies running subagents. Replies use `hookSpecificOutput.additionalContext`; holds use `decision: block` unless `holdsWithContext` is enabled. `NOTHING` is `{}`.
 
 To add a harness:
 
@@ -18,7 +18,7 @@ To add a harness:
 2. Register the class in `META-INF/services/com.toasttab.entangler.harness.Harness`.
 3. Add the module to the worker's `runtimeOnly` dependencies, or put its jar in the installation's [`extensions/`](../extensions/README.md).
 
-A harness may run command hooks from another harness's settings alongside its own. `Setup.given` lists the environment variables it passes to hooks, taken from its `Command` handlers. At startup, the worker writes these variables and their harness names to `given` beside its socket. When one is set, the launcher skips hooks for other harnesses. Only the harness running the session reports it to the worker, without installed hooks referring to other harnesses. A harness started by another harness's shell command does not inherit those variables and reports a separate session.
+A harness may run command hooks from another harness's settings alongside its own. `Setup.given` lists the environment variables it passes to hooks, taken from its `Command` handlers. At startup, the worker writes these variables and their harness names to `given` beside its socket. When one is set, the launcher skips hooks for other harnesses. A harness started by another harness's shell command does not inherit those variables and reports a separate session.
 
 `Setup.layout` determines how a harness is installed:
 

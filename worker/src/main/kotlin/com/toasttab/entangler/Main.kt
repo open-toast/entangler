@@ -205,7 +205,6 @@ internal class Worker(
         return ended.join()
     }
 
-    /** The worker sends the reply after this method returns. Exiting immediately can leave the launcher without an answer. */
     private fun command(words: List<String>): String {
         val reply = commands.run(words)
         reply.exit?.let { status -> deadlines.after(STOP_DELAY) { ended.complete(status) } }

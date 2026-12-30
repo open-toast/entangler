@@ -14,9 +14,7 @@ See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) 
 
 The task that covers the file supplies its configs, baseline, default-config choice and JVM target through [sync](../sync/README.md#which-detekt-task-answers-for-a-file). The baseline is a [slice](../worker/README.md#baselines-and-git) of the task's baseline containing ids with the same file name.
 
-| Kept | Key |
-|---|---|
-| detekt setup | Mode, rule jars, configs, default-config choice, classpath, JVM target, and with type resolution the compiler arguments, plugins and plugin options |
+Setups are cached by mode, rule jars, configs, default-config choice, classpath and JVM target. With type resolution, the key also includes compiler arguments, plugins and plugin options.
 
 A setup belongs to one configuration and classpath, not to one worktree, so worktrees with equal rules and build outputs share it.
 
@@ -53,7 +51,7 @@ With type resolution:
 detekt's own task loads no compiler plugins and runs its rules regardless of compiler errors. The tool half loads them so that its compiler errors match those of the compile task.
 
 - Plugin jars load in a class loader of their own beside the compiler detekt runs on. Each `CompilerPluginRegistrar` they name registers its extensions for the setup's analysis session, after each `CommandLineProcessor` has taken its options.
-- `kotlin.scripting` and `androidx.compose.compiler.plugins.kotlin` are not loaded. Scripting does nothing for a Kotlin source file. Compose declares nothing a source needs, and with it loaded a call to a composable function of the file is ambiguous with the function's compiled copy on the classpath. The errors only the Compose plugin reports, such as a composable call outside a composable function, are not returned.
+- `kotlin.scripting` and `androidx.compose.compiler.plugins.kotlin` are not loaded. Scripting does nothing for a Kotlin source file. Compose declares nothing a source needs, and with it loaded a call to a composable function of the file is ambiguous with the function's compiled copy on the classpath. Errors reported only by the Compose plugin, such as a composable call outside a composable function, are not returned.
 - A plugin a build tool loads names the libraries the compiler bundles under the compiler's package, such as `org.jetbrains.kotlin.com.intellij`. Where detekt's compiler has such a library under its own name, the plugin's classes are loaded naming that.
 - A plugin is built for one compiler version. One that fails to register is left out. A request that fails with plugins loaded closes the setup and is answered by one built without them, which is kept. If that fails too, the failure is the request's.
 - Errors that an omitted plugin may explain are excluded, and the rules run.
@@ -71,7 +69,6 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 
 ## Limits
 
-- The Compose compiler plugin is not loaded, so the errors only it reports, such as a composable call outside a composable function, are not reported.
 - The compile check for another variant goes by what the file names. It misses a use of something only the usual variant has that names no package of it, such as a member of a type reached through another library, and it covers no variant that no lint-only task builds. A module the project depends on stands for every variant as its usual variant built it.
 
 See the [worker](../worker/README.md#limits) for limits that type resolution shares with lint.

@@ -23,8 +23,8 @@ import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 /**
- * A rule that flags companion objects unless they contain a `@JvmStatic` declaration, which needs the companion object to
- * expose a static member on the enclosing class. It checks only the test sources selected by `includes`.
+ * A rule that flags companion objects unless they contain a `@JvmStatic` declaration. It checks only the test sources
+ * selected by `includes`.
  */
 class NoCompanionInTest(
     config: Config

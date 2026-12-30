@@ -42,10 +42,6 @@ import org.jetbrains.uast.kotlin.getContainingLightClass
 import org.jetbrains.uast.kotlin.getMaybeLightElement
 import org.jetbrains.uast.kotlin.psi.UastFakeSourceLightMethod
 
-/**
- * UAST converts Kotlin declarations to their Java equivalents only in source modules. An in-memory file has its own module, so
- * checks expecting Java can get Kotlin declarations instead.
- */
 internal class InMemoryResolution(
     private val stock: FirKotlinUastResolveProviderService
 ) : FirKotlinUastResolveProviderService by stock {

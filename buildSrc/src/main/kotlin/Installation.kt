@@ -18,7 +18,7 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.attributes.Usage
 import org.gradle.kotlin.dsl.named
 
-/** The Gradle usage that makes the worker's installation archive available to projects that run the worker. */
+/** The Gradle usage for the worker's installation archive. */
 const val INSTALLATION = "entangler-installation"
 
 /** Creates a configuration named [name] that resolves to the worker's distribution archive. */
@@ -33,11 +33,8 @@ fun Project.installationArchive(name: String): Configuration {
 }
 
 /**
- * Creates a configuration named [name] that resolves to the llmposter executable archive for this platform at the version
- * in the catalog. It resolves to nothing on unsupported platforms.
- *
- * In the regression suite, llmposter answers the harness in place of a model. It has its own license and is never bundled
- * with entangler.
+ * Creates a configuration named [name] that resolves to the llmposter executable archive for this platform at the
+ * version in the catalog. It resolves to nothing on unsupported platforms.
  */
 fun Project.llmposterArchive(name: String): Configuration {
     val platform = if (System.getProperty("os.name").startsWith("Mac")) "darwin" else "linux"

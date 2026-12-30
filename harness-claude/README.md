@@ -1,6 +1,6 @@
 # Claude Code harness
 
-`ClaudeCode` implements [Harness](../harness-api/README.md) through `HookHarness` and registers through `META-INF/services`.
+`ClaudeCode` implements [Harness](../harness-api/README.md) through `HookHarness`.
 
 | Event | Transport | Timeout |
 |---|---|---|

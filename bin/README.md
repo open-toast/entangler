@@ -10,7 +10,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 |---|---|
 | `install [claude] [codex] [devin] [agy] [pi] [opencode]` | Builds entangler on first use and installs user-level hooks for the named harnesses, all by default |
 | `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
-| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) says that it is updated by installing a newer release in its place. Neither removes jars from [`extensions/`](../extensions/README.md) |
+| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) reports that it must be replaced with a newer release. Neither removes jars from [`extensions/`](../extensions/README.md) |
 | `reinstall` | Rewrites the installed hooks to match this build |
 | `build` | In a source checkout, builds into `build/install/worker.next`, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/install/worker.next`. A distribution has nothing to build and says so |
 | `start` | Starts the worker if it is not running |
@@ -18,8 +18,8 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 | `ping` | Prints the worker's pid |
 | `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
-| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the files under it that the branch changes and an analyzer covers, so `check .` at a checkout's root checks the whole change. The last line says how the check ended, and [the exit value](#what-check-and-format-say-and-how-they-exit) says the same |
-| `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. A directory stands for the same files as it does for `check`, with a formatter in place of an analyzer, so `format .` at a checkout's root formats the whole change. The last line says how it ended, and [the exit value](#what-check-and-format-say-and-how-they-exit) says the same |
+| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the files under it that the branch changes and an analyzer covers, so `check .` at a checkout's root checks the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
+| `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. A directory stands for the same files as it does for `check`, with a formatter in place of an analyzer, so `format .` at a checkout's root formats the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
 | `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
@@ -47,9 +47,9 @@ The last line counts the files checked, findings printed, files not analyzed and
 | 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed, 5 compiler errors. Next: run :app:generateDebugAndroidTestLintModel with Gradle, then run it again.` | A file was not analyzed: an analyzer that covers it answered `SKIPPED`, `DEGRADED` or `FAILED`, as when it has compiler errors or classes it needs are not built here, or its build is not synced as the checkout is now, which adds a `not synced` line under the file |
 | 0 | `entangler: check passed: 2 files, 0 findings, 0 files not analyzed` | Every analyzer that covers a file answered `OK` and none has a finding. A file no analyzer covers has nothing to fail, and neither has a directory the branch changes no such file under |
 
-A file with compiler errors is not analyzed, since the rules did not run on it, and its errors are counted beside the findings, not among them.
+Compiler errors are counted separately from findings.
 
-A last line that says `failed` or `incomplete` includes the next steps identified in the output, so the reader need only read that line. No steps are added if the output names none.
+A last line that says `failed` or `incomplete` includes any next steps identified in the output.
 
 | Next | From |
 |---|---|

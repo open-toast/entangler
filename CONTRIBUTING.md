@@ -26,13 +26,13 @@ See the [worker README](worker/README.md) for current behavior and limits.
 
 ## Evidence for a change
 
-Describe what was observed and what is observed after the change. Every change to the information an agent receives needs:
+For every change to the information an agent receives, describe the behavior before and after, with:
 
 1. A test that fails on the old code and passes on the new code. Run it against the old code and report that result.
 2. A reproduction on a real project: identify the file, each analyzer's answer before and after, and the Gradle task's answer for that file. Use [against-gradle](regression/README.md#checking-the-answers-against-gradle) for the comparison.
 3. A plain list of what was not verified. For example: `Instrumented-test sources were not checked.`
 
-Report failures as they occur. Name skipped checks as skipped.
+Report failures as they occur and name skipped checks.
 
 ## Validation before proposing a change
 

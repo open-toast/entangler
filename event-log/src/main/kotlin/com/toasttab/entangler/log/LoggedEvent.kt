@@ -22,8 +22,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /**
- * A log entry for one hook event and how the worker handled it. It includes file paths and analyzer results but never
- * file contents.
+ * A log entry for one hook event and how the worker handled it. It includes file paths and analyzer results but
+ * never file contents.
  *
  * @property at time the worker handled the event, in milliseconds since the epoch
  * @property session ID of the session that produced the event
@@ -38,7 +38,8 @@ import kotlinx.serialization.json.Json
  * @property blocked whether the reply prevented a turn or subagent from ending
  * @property unresolved number of findings introduced by the session that remained at the end of the turn
  * @property resolved number of previously reported findings that were gone by the end of the turn
- * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the turn
+ * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the
+ *     turn
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command

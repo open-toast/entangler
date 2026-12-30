@@ -19,8 +19,6 @@ The wrapper is invoked as:
   --no-scan --no-build-cache --console=plain -q --offline
 ```
 
-It disables Gradle's build cache because another build on the machine can hold the cache lock for its entire run.
-
 `<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve analyzer jars, rule jars, Spotless dependencies and buf inputs without compiling project sources. The online attempt can download dependencies. Configuration can compile included build logic. Each attempt has a 20-minute limit.
 
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). Configuration failures are reported once to sessions that changed an affected file.
@@ -31,7 +29,7 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 
 The sync's own reader reports information shared by analyzers: the project's path, directory, build script, source sets, included builds, tasks, published jars, class output directories, and compile classpath information from the Android Gradle plugin's lint model tasks.
 
-Each analyzer's part is read by a `SectionReader`:
+Each `SectionReader` reads one analyzer:
 
 | Member | Contract |
 |---|---|

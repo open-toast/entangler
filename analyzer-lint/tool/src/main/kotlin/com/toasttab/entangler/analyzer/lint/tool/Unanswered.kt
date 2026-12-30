@@ -23,10 +23,6 @@ import com.android.tools.lint.detector.api.Detector
 import com.android.tools.lint.detector.api.Issue
 import com.android.tools.lint.detector.api.Scope
 
-/**
- * In a build, the check skips resources whose files it never received. With a Kotlin file alone, it gets no resource files
- * and can report a problem just because a repository lookup returned nothing.
- */
 internal class Unanswered {
     private data class Asked(
         val detector: Class<*>,

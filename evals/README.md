@@ -71,7 +71,7 @@ evals project report --project <project.json>
 
 `steps` goes breadth first: a task without entangler on every stream at once, then the same task with it, then the next task. `--first` and `--last` pick a range of steps.
 
-A step's sessions run concurrently. Grading starts after the last session ends, and the next step starts after grading ends. Nothing else should use Gradle on the machine during these sessions: the report compares steps by the load their sessions create.
+Grading starts after the last session ends, and the next step starts after grading ends. Nothing else should use Gradle on the machine during these sessions: the report compares steps by the load their sessions create.
 
 To stop a matrix, run `evals project stop --project <project.json>`. Ending `steps` alone leaves its agent sessions running in the checkouts, where they would overlap the next run's sessions.
 

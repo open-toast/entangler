@@ -18,8 +18,8 @@ package com.toasttab.entangler.harness
 import java.nio.file.Path
 
 /**
- * An adapter that parses hook events, formats replies and configures the harness to reach the worker. The worker receives an
- * [Event] and replies with an [Answer]. Register the implementation in `META-INF/services` so `ServiceLoader` can find it.
+ * An adapter that parses hook events, formats replies and configures the harness to reach the worker. Register the
+ * implementation in `META-INF/services` so `ServiceLoader` can find it.
  */
 interface Harness {
     /** The harness name used by the launcher's `hook` command, HTTP path and event log. */
@@ -132,7 +132,6 @@ data class Answer(
  *     aren't written separately.
  * @param server the MCP server entry that registers the worker when the harness's hooks call its MCP tool
  * @param changed the message to display after changing the hooks
- * @param layout how [file] stores hooks
  * @param content the contents of [file] when [layout] is [Layout.WHOLE]. The first line must be a comment identifying
  *     entangler as the owner and must stay the same across versions.
  */
@@ -147,9 +146,8 @@ class Setup(
     val content: String? = null,
 ) {
     /**
-     * The environment variables the harness passes to its hooks. A harness may also run command hooks from another harness's
-     * settings. When any of these variables is set, the launcher skips other harnesses' command hooks so only this harness
-     * reports the session.
+     * The environment variables the harness passes to its hooks. When any of these variables is set, the launcher skips hooks
+     * for other harnesses.
      */
     val given: Set<String> = hooks.mapNotNullTo(sortedSetOf()) { (it.handler as? Command)?.directory }
 
@@ -197,8 +195,8 @@ sealed interface Handler {
 /**
  * A hook handler that runs the launcher. The launcher starts the worker if it isn't running.
  *
- * @property directory the name of the environment variable that supplies the session's directory when events may omit it,
- *     or null to use the hook's working directory
+ * @property directory the name of the environment variable containing the session's directory, or null to use the hook's
+ *     working directory
  */
 class Command(
     override val timeout: Int,

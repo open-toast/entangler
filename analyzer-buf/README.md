@@ -17,4 +17,4 @@ A run's fingerprint names the executable, the workspace file, the arguments, whe
 
 ## Sync half
 
-`analyzer-buf/sync` holds `BufReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports the executable, the configuration and the workspace the plugin makes; see [what the model holds](../sync/README.md#buf). `BufSections` reads the section back into this module's wiring types.
+`analyzer-buf/sync` holds `BufReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports the executable, the configuration and the generated workspace; see [what the model holds](../sync/README.md#buf). `BufSections` reads the section back into this module's wiring types.

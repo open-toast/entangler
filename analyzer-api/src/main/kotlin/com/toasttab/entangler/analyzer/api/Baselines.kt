@@ -31,6 +31,10 @@ class BaselineIndex(
     val spans: Map<String, List<LongRange>>
 )
 
+/**
+ * A per-file baseline extractor that copies entries byte for byte from the repository-wide
+ * baseline.
+ */
 interface Baselines {
     /**
      * Returns a separate file containing only the entries in [baseline] listed under [key]. Calls [index] once per

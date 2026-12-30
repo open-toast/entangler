@@ -67,6 +67,7 @@ class ProjectReader(
     /** Task type names keyed by task name. */
     val types: Map<String, String> = classes.mapValues { it.value.name }
 
+    /** The analyzer for each task that runs exactly one analyzer and does no other work, keyed by task name. */
     val analysis: MutableMap<String, String> = linkedMapOf()
 
     internal val owned: List<String> = READERS.flatMap { it.owns }

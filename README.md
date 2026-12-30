@@ -83,7 +83,7 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 
 - Faster: 11% to 62% less time per session. Sessions with entangler spent less time in Gradle for every model.
 - Cheaper: 38% and 56% less for the two GPT models, and within 4% either way for the Claude models.
-- Fewer CI loops: 0 of 83 sessions with entangler ended with a change that fails Spotless, detekt, detekt with type resolution, Android lint or compilation, against 24 of 74 without it. Each of those is a failed CI run, then another agent turn and another run.
+- Fewer CI loops: 0 of 83 sessions with entangler ended with a change that fails Spotless, detekt, detekt with type resolution, Android lint or compilation, against 24 of 74 without it.
 - Same result: a [blind judge](evals/README.md#quality) scored the final changes as equivalent with and without entangler.
 
 ## How it works
@@ -102,8 +102,6 @@ This repository's static analysis reports problems your changes introduced. Fix 
 - Where the harness tells subagents apart, a subagent's findings go to that subagent, then to its parent after it stops. Otherwise they go to the session.
 
 ## Performance
-
-What each hook does and how fast it replies:
 
 | Hook | What entangler does | Response time (p50 / p90) |
 |---|---|---|
@@ -170,7 +168,7 @@ Hooks talk to one background process per installation, the worker. Each harness 
 
 ## Contributing
 
-Contributions are welcome. See the [contribution guidelines](CONTRIBUTING.md) and the project [code of conduct](CODE-OF-CONDUCT.md).
+See the [contribution guidelines](CONTRIBUTING.md) and the project [code of conduct](CODE-OF-CONDUCT.md).
 
 ## License
 

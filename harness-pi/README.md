@@ -1,6 +1,6 @@
 # pi harness
 
-`Pi` implements [Harness](../harness-api/README.md) through `HookHarness` for [pi](https://pi.dev), the terminal coding agent, and registers through `META-INF/services`. pi loads extensions rather than configured hooks. The installed extension, [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/pi/entangler.ts), runs the launcher for each event below with a payload in the hook format and passes its output to the model.
+`Pi` implements [Harness](../harness-api/README.md) through `HookHarness` for [pi](https://pi.dev), the terminal coding agent. pi loads extensions rather than configured hooks. The installed extension, [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/pi/entangler.ts), runs the launcher for each event below with a payload in the hook format and passes its output to the model.
 
 | pi event | Moment | Transport | Timeout |
 |---|---|---|---|

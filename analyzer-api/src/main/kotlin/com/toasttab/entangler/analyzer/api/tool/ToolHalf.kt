@@ -61,10 +61,7 @@ class ToolRequest<S>(
     val settings: S,
 )
 
-/**
- * The tool's assessment of how reliable its reply is. The three values use a class because an enum's generated methods would prevent
- * sharing them across class loaders.
- */
+/** The tool's assessment of how reliable its reply is. */
 class ToolOutcome private constructor(
     private val name: String
 ) {

@@ -1,6 +1,6 @@
 # OpenCode harness
 
-`OpenCode` implements [Harness](../harness-api/README.md) through `HookHarness` for [OpenCode](https://opencode.ai), the coding agent, and registers through `META-INF/services`. OpenCode loads plugins rather than configured hooks. The installed plugin, [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/opencode/entangler.ts), runs the launcher for each hook below with a payload in the hook format and passes its output to the model.
+`OpenCode` implements [Harness](../harness-api/README.md) through `HookHarness` for [OpenCode](https://opencode.ai), the coding agent. OpenCode loads plugins rather than configured hooks. The installed plugin, [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/opencode/entangler.ts), runs the launcher for each hook below with a payload in the hook format and passes its output to the model.
 
 | OpenCode hook | Moment | Transport | Timeout |
 |---|---|---|---|

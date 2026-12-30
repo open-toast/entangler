@@ -480,10 +480,6 @@ private const val UNREPORTED = "the build was synced before a sync reported lint
 
 private val ABOUT_THE_RUN = setOf("LintBaseline", "LintBaselineFixed", "ObsoleteLintCustomCheck")
 
-/**
- * Lint marks `MissingClass` as a single-resource check but looks up classes in compiled output. Passing module sources to
- * lint would index them in the compiler environment shared by every file on that classpath.
- */
 private const val MISSING_CLASS = "MissingClass"
 private val CLASS_NAME = Regex("`([\\w.$]+)`")
 private val SOURCE_DIRECTORIES = listOf("java", "kotlin")

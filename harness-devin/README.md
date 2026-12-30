@@ -1,6 +1,6 @@
 # Devin harness
 
-`Devin` implements [Harness](../harness-api/README.md) through `HookHarness` and registers through `META-INF/services`.
+`Devin` implements [Harness](../harness-api/README.md) through `HookHarness`.
 
 | Event | Transport | Timeout |
 |---|---|---|

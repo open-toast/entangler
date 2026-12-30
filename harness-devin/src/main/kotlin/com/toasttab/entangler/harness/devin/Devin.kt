@@ -27,17 +27,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/**
- * Devin's hook harness. Devin supports only command and prompt hooks, so every hook runs through the launcher.
- *
- * The local CLI and Desktop read user hooks from `~/.config/devin/config.json`. Cloud sessions read the same definitions from
- * a plugin's `hooks.json`.
- *
- * To block a stop, the harness returns `decision: block` with a reason.
- *
- * Installing the same hooks at both the user and plugin levels delivers each event twice. The harness tags each event with its
- * tool call or prompt to identify duplicates.
- */
+/** Devin's hook harness. It tags events to detect duplicates from user hooks and plugins. */
 class Devin : HookHarness() {
     override val name = "devin"
     override val title = "Devin"

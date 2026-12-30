@@ -20,12 +20,9 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 
 /**
- * Returns Kotlin files in [sources] other than [own] that declare a top-level name used in [content]. The result starts with
- * files that declare explicitly imported names in the corresponding package directories, in import order. Next come files in
- * the current package and wildcard-imported packages that declare a name matching a word in [content].
- *
- * Class files omit details an analyzer can read from source, including function bodies, initializers of non-constant
- * properties and annotations the compiler discards.
+ * Returns Kotlin files in [sources] other than [own] that declare a top-level name used in [content]. The result starts
+ * with files that declare explicitly imported names in the corresponding package directories, in import order. Next come
+ * files in the current package and wildcard-imported packages that declare a name matching a word in [content].
  *
  * The search misses declarations whose directories don't match their packages. It also misses member references that use no
  * top-level name declared in the member's file.

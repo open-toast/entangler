@@ -1,6 +1,6 @@
 # Spotless analyzer
 
-Runs Spotless as the build runs it: the steps of each format that covers the file, as the build configured them. Registered as the analyzer `spotless`, the cheapest to run, and the first asked to format a file.
+Runs the build's configured Spotless steps for each format that covers the file. Registered as the analyzer `spotless`, the cheapest to run, and the first asked to format a file.
 
 | Half | Sources | Runs in |
 |---|---|---|
@@ -14,7 +14,7 @@ See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) 
 
 The nearest project with a format that covers the file supplies the formats. Spotless is skipped with a note when the last sync could not read a format's steps, when a format uses an encoding other than UTF-8, or when a jar the steps need is gone.
 
-A run is identified by its steps, the files they reference and every `.editorconfig` from the file's directory up to the top of the file system, present or not. A change to any of these inputs identifies a new run. The tool half makes its formatters [read them again](#settings-files) while keeping its class loader loaded.
+A run is identified by its steps, the files they reference and every `.editorconfig` from the file's directory up to the top of the file system, present or not. The tool half makes its formatters [read them again](#settings-files) while keeping its class loader loaded.
 
 - Each format that covers the file is one request. A format with a step that reads the supplied file gets a copy containing the content.
 - A lint is a finding under the step's code. A file a format would rewrite has a `format` finding at the first line that differs, which names the steps.

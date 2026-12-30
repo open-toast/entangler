@@ -64,7 +64,7 @@ The supplied content is served from memory in a module of its own, together with
 | `DirectoryReaders` | Names the checks to leave out because they list the module's files |
 | `AnsweredFolders` | Supplies lint's project with the module's test and test-fixture source folders |
 
-The project's manifest is the one the planning half decided a build would merge, and lint reads it as the merged manifest. When the request says it may be out of date, `MANIFEST` is taken out of the scope.
+When the request says the manifest may be out of date, `MANIFEST` is removed from the scope.
 
 For a Kotlin file the settings also carry what the build's lint task gives lint beside the classpath:
 
@@ -84,7 +84,7 @@ Lint's `Project` answers for those three kinds of folders with an empty list unl
 
 `InMemoryClasses` is a class finder registered ahead of the project's own. A supertype or an expression's type is resolved by qualified name, so without it a class of those files is found as the build last compiled it, or not at all in a new file, and a check keyed on a superclass stops at a base class declared in the same file. The names concerned are removed from the facade's record of found classes when the files are set and cleared. That record is reached by field name; a version without the field is reported once in `worker.out` and its entries stay.
 
-`DirectoryReaders` reads each detector's code with ASM. A check is left out of the run when its detector's class, or a class nested in it, both asks the project for its directory or its source directories and lists or walks a directory. The project a run describes holds one file of the module, so such a check would conclude from a module that is all but empty. The reply does not name the left-out issues. Detectors that list files through another class are not recognized. Detectors that list only resource or asset directories are not counted.
+`DirectoryReaders` reads each detector's code with ASM. A check is left out of the run when its detector's class, or a class nested in it, both asks the project for its directory or its source directories and lists or walks a directory. The reply does not name the left-out issues. Detectors that list files through another class are not recognized. Detectors that list only resource or asset directories are not counted.
 
 See [shared helpers](../tool-shared/README.md) for compiler state.
 

@@ -12,4 +12,4 @@ The format of a line in the worker's event log, `events.jsonl`, recording the ha
 
 `LoggedEvent.read` returns null for a line that is not an event. Missing fields read as absent; unknown fields are ignored. A line never holds a file's content.
 
-`CheckTimings` is not a line of the log. It is here because the worker that prints it and [bench](../bench/README.md), which reads it, both depend on this module.
+`CheckTimings` is not a line of the log.

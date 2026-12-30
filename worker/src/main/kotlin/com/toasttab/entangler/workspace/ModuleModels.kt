@@ -181,10 +181,6 @@ internal class ModuleModels(
     private val offers = Fresh<String, Offered>(fresh)
     private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
-    /**
-     * Retry a missing model because a build removes its models while rewriting them. Caching that miss would leave
-     * [sources] unchecked until the next request.
-     */
     fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? =
         find(worktree, module, sources, null)
 

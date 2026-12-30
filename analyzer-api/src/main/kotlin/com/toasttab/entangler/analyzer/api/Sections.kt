@@ -26,8 +26,8 @@ interface SectionParser {
     val id: String
 
     /**
-     * Decodes a project's section with [reported] into the type returned by [ProjectWiring.section]. The analyzer defines
-     * this type because the worker doesn't know the section's structure.
+     * Decodes a project's section with [reported] into the type returned by
+     * [ProjectWiring.section].
      */
     fun project(section: JsonObject, sharing: Sharing): Any
 
@@ -40,10 +40,7 @@ interface SectionParser {
         entry
 }
 
-/**
- * A cache that lets parsers reuse the same object for equal values within one build's model. Most projects in a build
- * report the same values.
- */
+/** A cache that lets parsers reuse the same object for equal values within one build's model. */
 interface Sharing {
     /** Returns the same string instance for equal values of [text]. */
     fun text(text: String): String

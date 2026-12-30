@@ -79,7 +79,7 @@ class Worker(
 
     /**
      * Returns the session ID for the last event the worker logged for [harness] at or after [since] (milliseconds since
-     * the epoch), or null if none matched. Use this when the harness doesn't print a session ID.
+     * the epoch), or null if none matched.
      */
     fun latest(harness: String, since: Long): String? {
         if (!installation.events.exists()) {

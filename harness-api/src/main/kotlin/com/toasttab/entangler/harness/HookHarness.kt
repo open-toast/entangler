@@ -24,8 +24,8 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 
 /**
- * A base class for harnesses that use Claude Code's hook format. Codex also uses this format. Each payload identifies the
- * event, session, session directory and tool call. Hooks print JSON objects. Subclasses describe what each tool does.
+ * A base class for harnesses that use Claude Code's hook format. Subclasses describe what each tool
+ * does.
  */
 abstract class HookHarness : Harness {
     protected abstract fun call(tool: String, input: JsonObject): ToolCall

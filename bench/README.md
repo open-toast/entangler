@@ -1,6 +1,6 @@
 # Performance record
 
-Measurements and optimization history, with the `bench` commands used to collect them under [Tools](#tools).
+Measurements and optimization history. See [Tools](#tools) for the `bench` commands.
 
 ## Current numbers
 
@@ -214,8 +214,6 @@ One session rotating through 12 files, by share of the samples on analysis threa
 | Type resolution | 10.5%, compiler diagnostics 51% | K2 body resolution 35% of detekt with type resolution, compiler checkers 20%, rules 44% (`NestedScopeFunctions` about 10%). |
 
 ### Ktlint
-
-This is the ktlint analyzer that Spotless has since replaced.
 
 | Own share | Work on the profiled build |
 |---|---|

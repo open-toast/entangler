@@ -22,10 +22,7 @@ import dev.detekt.api.Rule
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 
-/**
- * A rule that flags an `if` without an `else` when its body lacks braces. For an `if` with an `else`, detekt's
- * `BracesOnIfStatements` allows single-line expressions without braces and requires braces for multiline expressions.
- */
+/** A rule that flags an `if` without an `else` when its body lacks braces. */
 class NoBracelessIf(
     config: Config
 ) : Rule(config, "An if without an else has its body in braces.") {

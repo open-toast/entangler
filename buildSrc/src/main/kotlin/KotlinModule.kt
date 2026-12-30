@@ -87,8 +87,8 @@ fun Project.sharedSources(directory: String) {
 }
 
 /**
- * Gives the Kotlin compiler and detekt access to internal declarations in jars on [classpath] whose names start with
- * [prefix]. The detekt tasks receive the jar paths, which are available before the jars are built.
+ * Gives the Kotlin compiler and detekt access to internal declarations in jars on [classpath] whose names start
+ * with [prefix].
  */
 fun Project.friendOf(classpath: Configuration, prefix: String) {
     configure<KotlinJvmProjectExtension> {

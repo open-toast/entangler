@@ -24,10 +24,6 @@ import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
 
-/**
- * The jar file system shares each jar's entry list across all environments in the class loader. Even a new environment can miss
- * classes added by a rebuild.
- */
 internal object RebuiltJars {
     private val checking = ReentrantLock()
     private val building = ReentrantReadWriteLock()
@@ -35,7 +31,8 @@ internal object RebuiltJars {
     private var reported = false
 
     /**
-     * Do not call this from [build]. Clearing the shared jar cache waits for all active builds to finish, including the caller.
+     * Do not call this from [build]. Clearing the shared jar cache waits for all active builds to finish, including
+     * the caller.
      */
     fun <T> fresh(classpath: Collection<String>, build: () -> T): T {
         checking.withLock {

@@ -1,6 +1,6 @@
 # Regression commands
 
-The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. The app compiles with the parcelize compiler plugin and an opt-in for the whole module. The app's debug classpath includes `debugtools`. No classpath includes `labels` until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. The regression commands are separate from the modules' test tasks. `todo` has its own Gradle build outside entangler's.
+The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, each with a baseline where the tool has one. The app compiles with the parcelize compiler plugin and an opt-in for the whole module. The app's debug classpath includes `debugtools`. No classpath includes `labels` until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. `todo` has its own Gradle build outside entangler's.
 
 `./gradlew check` runs every command but the unscripted `agent-session`, as the JUnit suite `:regression:regressionTest`:
 
@@ -59,8 +59,6 @@ The session passes if it passes the unscripted session's checks and receives at 
 - llmposter is a separate program under AGPL-3.0. The command starts its executable and talks to it over HTTP. It is not part of entangler and is not distributed with it.
 
 ## Checking the answers against Gradle
-
-`against-gradle` runs Gradle's analysis tasks to compare their answers with entangler's:
 
 | Analyzer | Gradle task | Compared |
 |---|---|---|

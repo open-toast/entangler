@@ -1,6 +1,6 @@
 # Antigravity harness
 
-`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`, which uses its own format for hook payloads and the hooks file. It registers through `META-INF/services`.
+`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`, which uses its own format for hook payloads and the hooks file.
 
 | Antigravity event | Moment | Transport | Timeout |
 |---|---|---|---|
