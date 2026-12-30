@@ -19,6 +19,7 @@ import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.log.LoggedAnalysis
 import com.toasttab.entangler.log.LoggedEvent
+import com.toasttab.entangler.log.StopSteps
 import com.toasttab.entangler.log.TasksAsked
 import com.toasttab.entangler.log.ToldFinding
 import com.toasttab.entangler.monotonic
@@ -50,6 +51,8 @@ internal class Record {
     var passed = 0
 
     val unfinished = mutableSetOf<FileState>()
+
+    var steps: StopSteps? = null
 
     val released = mutableListOf<String>()
 
@@ -93,6 +96,7 @@ internal class Record {
             unread = unread.takeIf { unresolved >= 0 },
             replanned = replanned.takeIf { unresolved >= 0 },
             unfinished = passed.takeIf { unresolved >= 0 },
+            steps = steps,
             listed = event.listed.ifEmpty { null },
             released = released.toList().ifEmpty { null },
             tasks = tasks,

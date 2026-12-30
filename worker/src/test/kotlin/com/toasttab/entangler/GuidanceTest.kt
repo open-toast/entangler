@@ -2502,6 +2502,19 @@ class GuidanceTest {
     }
 
     @Test
+    fun `logs step durations and file count at turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        hook("Stop")
+
+        val steps = Regex(""""steps":\{"scans":\d+,"wiring":\d+,"planning":\d+,"sync":\d+,"gather":\d+,"files":1}""")
+        assertThat(steps.containsMatchIn(events.file.readLines().last())).isTrue()
+    }
+
+    @Test
     fun `sends no guidance and records nothing when the mode is off`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)

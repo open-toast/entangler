@@ -43,6 +43,7 @@ import kotlinx.serialization.json.Json
  * @property replanned number of files in the session for which the worker planned analysis again at the end of the turn
  * @property unfinished number of files the worker let through at the end of the turn with planning or analysis still
  *     pending because it had flagged them at the end of an earlier turn
+ * @property steps time spent on each step at the end of the turn
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command
@@ -70,6 +71,7 @@ data class LoggedEvent(
     val unread: Int? = null,
     val replanned: Int? = null,
     val unfinished: Int? = null,
+    val steps: StopSteps? = null,
     val listed: List<String>? = null,
     val released: List<String>? = null,
     val tasks: TasksAsked? = null,
@@ -126,6 +128,27 @@ data class ToldFinding(
     @EncodeDefault val analyzer: String = "",
     @EncodeDefault val rule: String = "",
     @EncodeDefault val line: Int = 0,
+)
+
+/**
+ * Time spent on each step at the end of a turn, in microseconds, and the number of files covered.
+ *
+ * @property scans time spent waiting for scans of the session's checkouts
+ * @property wiring time spent reading build wiring for checkouts where the session changed a file
+ * @property planning time spent waiting for plans for the session's files
+ * @property sync time spent waiting for syncs
+ * @property gather time spent waiting for analyses and collecting findings
+ * @property files number of session files covered by the end-of-turn response
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class StopSteps(
+    @EncodeDefault val scans: Long = 0,
+    @EncodeDefault val wiring: Long = 0,
+    @EncodeDefault val planning: Long = 0,
+    @EncodeDefault val sync: Long = 0,
+    @EncodeDefault val gather: Long = 0,
+    @EncodeDefault val files: Int = 0,
 )
 
 /**

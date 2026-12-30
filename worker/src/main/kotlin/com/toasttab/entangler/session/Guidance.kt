@@ -31,7 +31,9 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment
+import com.toasttab.entangler.log.StopSteps
 import com.toasttab.entangler.monotonic
+import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Wirings
@@ -413,8 +415,18 @@ internal class Guidance(
         rewire(session, mine(), second)
         val known = { mine().filter { it.worktree in second } }
         fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
-        stats.record("gather at stop µs", monotonic() - synced)
+        val gathered = monotonic()
+        stats.record("gather at stop µs", gathered - synced)
         val edited = known()
+        record.steps =
+            StopSteps(
+                scans = (looked - asked).toMicros(),
+                wiring = (rewired - looked).toMicros(),
+                planning = (planned - rewired).toMicros(),
+                sync = (synced - planned).toMicros(),
+                gather = (gathered - synced).toMicros(),
+                files = edited.size,
+            )
         val replanning = edited.filter { !it.upkeep.isDone }
         if (replanning.isNotEmpty()) {
             record.pending += replanning.size
