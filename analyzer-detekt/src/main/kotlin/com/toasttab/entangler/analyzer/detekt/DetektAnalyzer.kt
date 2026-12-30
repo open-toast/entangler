@@ -400,6 +400,22 @@ internal class DetektAnalyzer(
                 against = against,
             )
         }
+        val stale = resourcesBehind(target.checkout.root, messages, classpath?.resources.orEmpty())
+        if (stale.isNotEmpty()) {
+            val sets =
+                stale.joinToString(", ") { set ->
+                    "${set.named} is behind ${set.behind}" +
+                        set.builder?.let { " ($it generates it)" }.orEmpty()
+                }
+            return Verdict(
+                Outcome.DEGRADED,
+                findings,
+                "not analyzed yet: $sets. Check again once it is generated.",
+                !reply.reused,
+                unbuilt = stale,
+                against = against,
+            )
+        }
         val steady = classpath != null && host.steady(target, classpath)
         val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         val certain = told.size == all.size || reply.errors.all { it.kind == CompileError.SYNTAX }

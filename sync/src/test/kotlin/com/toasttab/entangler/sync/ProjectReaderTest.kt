@@ -19,6 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import com.google.devtools.ksp.gradle.KspAATask
 import org.gradle.jvm.tasks.Jar
 import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
+import org.jetbrains.kotlin.gradle.tasks.FriendlessCompile
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -38,10 +40,12 @@ class ProjectReaderTest {
             "compile", null,
             "sections", emptyMap<String, Any>(),
             "offers", emptyList<Any>(),
+            "fixtures", emptyList<Any>(),
             "classes", emptyList<String>(),
             "tasks", emptyMap<String, Any>(),
             "umbrellas", emptyList<String>(),
             "compiles", emptyList<String>(),
+            "friends", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
         )
@@ -55,6 +59,23 @@ class ProjectReaderTest {
         }
 
         assertThat(checkout.reported()["compiles"]).isEqualTo(listOf("compileDebugUnitTestJavaWithJavac", "compileJava", "compileTestKotlin"))
+    }
+
+    @Test
+    fun `reports friend paths for each Kotlin compile task`() {
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java)
+        project.tasks.register("compileDebugUnitTestKotlin", KotlinCompile::class.java) {
+            it.friendPaths.from(project.layout.buildDirectory.file("jars/debug/classes.jar"), "/elsewhere/fixtures.jar")
+        }
+        project.tasks.register("compileDebugJavaWithJavac")
+        project.tasks.register("compileOldKotlin", FriendlessCompile::class.java)
+
+        assertThat(checkout.reported()["friends"]).isEqualTo(
+            mapOf(
+                "compileDebugKotlin" to emptyList<String>(),
+                "compileDebugUnitTestKotlin" to listOf("build/jars/debug/classes.jar", "/elsewhere/fixtures.jar")
+            )
+        )
     }
 
     @Test
@@ -108,6 +129,17 @@ class ProjectReaderTest {
         assertThat(reported["offers"]).isEqualTo(listOf(listOf("build/libs/fixture.jar")))
         assertThat(reported["builders"]).isEqualTo(mapOf("build/libs/fixture.jar" to ":jar"))
         assertThat(reported["classes"]).isEqualTo(listOf("build/classes/java/main"))
+    }
+
+    @Test
+    fun `reports separate jars for test fixtures and main classes`() {
+        project.pluginManager.apply("java-library")
+        project.pluginManager.apply("java-test-fixtures")
+
+        val reported = checkout.reported()
+
+        assertThat(reported["fixtures"]).isEqualTo(listOf(listOf("build/libs/fixture-test-fixtures.jar")))
+        assertThat(reported["offers"]).isEqualTo(listOf(listOf("build/libs/fixture.jar")))
     }
 
     @Test

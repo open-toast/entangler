@@ -26,6 +26,11 @@ import org.gradle.api.provider.Provider
 import java.io.File
 
 private const val LINT_TASKS = "com.android.build.gradle.internal.lint."
+private val RESOURCE_CLASSES =
+    listOf(
+        "com.android.build.gradle.internal.res.GenerateLibraryRFileTask",
+        "com.android.build.gradle.internal.res.LinkApplicationAndroidResourcesTask"
+    )
 private const val ANALYSIS = "lintAnalyze"
 
 /**
@@ -77,9 +82,29 @@ internal fun ProjectReader.compilation(): Compilation {
             "models" to directories,
             "writers" to models.filter { it.kind == 0 }.sortedWith(compareBy({ it.unusual }, { it.task })).map { it.task },
             "libraries" to libraries(variants, kinds(variants), directories),
-            "apart" to apart(variants, lintTypes)
+            "apart" to apart(variants, lintTypes),
+            "resources" to resources()
         )
     )
+}
+
+private fun ProjectReader.resources(): Entry? {
+    val reported = entry()
+    classes.filterValues { type -> RESOURCE_CLASSES.any { implements(type, it) } }.keys.sorted().forEach { name ->
+        try {
+            val task = task(name)
+            val jar = task.read<Provider<FileSystemLocation>>("rClassOutputJar").orNull?.asFile ?: return@forEach
+            reported[rel(jar)] =
+                entry(
+                    "task" to name,
+                    "variant" to task.read<String>("variantName"),
+                    "transitive" to (task.readOrNull<Provider<Boolean>>("nonTransitiveRClass")?.orNull == false)
+                )
+        } catch (_: Exception) {
+            return@forEach
+        }
+    }
+    return reported.takeIf { it.isNotEmpty() }
 }
 
 private class LintModel(
@@ -249,7 +274,7 @@ private fun only(configuration: Configuration, components: Set<String>): List<St
 private const val COMPILE_CLASSPATH = "CompileClasspath"
 private const val PROJECT = "project:"
 private const val FIXTURES = "fixtures:"
-private const val TEST_FIXTURES = "-test-fixtures"
+internal const val TEST_FIXTURES = "-test-fixtures"
 private const val LIBRARY = "library:"
 private const val ANDROID_CLASSES = "android-classes-jar"
 

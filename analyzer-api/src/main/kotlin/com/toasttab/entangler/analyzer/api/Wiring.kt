@@ -103,6 +103,19 @@ class VariantsApart(
 }
 
 /**
+ * A project task that generates a resource class.
+ *
+ * @property task the task name
+ * @property variant the build's name for the variant whose resource class the task generates
+ * @property transitive whether the class includes resources from the project's dependencies
+ */
+class ResourceTask(
+    val task: String,
+    val variant: String,
+    val transitive: Boolean
+)
+
+/**
  * The project's compile classpaths.
  *
  * @property models lint model output paths relative to the checkout, with the default variant first
@@ -112,12 +125,15 @@ class VariantsApart(
  * @property apart differences between variants' compile classpaths, or null if the sync found none
  * @property writers names of tasks that write lint models, with the default variant's tasks first. Empty if the sync omitted
  *     them.
+ * @property resources task that generates each resource class, keyed by the output jar's path relative to the checkout. Empty
+ *     if the sync omitted these tasks.
  */
 class CompileWiring(
     val models: List<String>,
     val libraries: Map<String, List<String>>,
     val apart: VariantsApart?,
     val writers: List<String>,
+    val resources: Map<String, ResourceTask> = emptyMap(),
 ) {
     /**
      * Returns the task that writes the lint model for [sources], a project-relative source set directory such as
@@ -168,6 +184,10 @@ private const val LINT_MODEL = "LintModel"
  * @property generates names of tasks that use annotation processing to generate sources for a source set. Empty if the sync
  *     omitted them.
  * @property builders task path for each jar the project offers, keyed by jar. Empty if the sync omitted these paths.
+ * @property friends files whose internal declarations are visible to each Kotlin compile task, keyed by task name. Paths inside
+ *     the checkout are relative to its root. Null if the sync omitted this information.
+ * @property fixtures test fixture jars for other projects, grouped by variant with the default variant first. Empty if the sync
+ *     omitted them.
  */
 class ProjectWiring(
     val build: String,
@@ -187,6 +207,8 @@ class ProjectWiring(
     val compiles: List<String>,
     val generates: List<String>,
     val builders: Map<String, String> = emptyMap(),
+    val friends: Map<String, List<String>>? = null,
+    val fixtures: List<List<String>> = emptyList(),
 ) {
     /** The suffix that identifies the build in task descriptions, or an empty string for the checkout's own build. */
     val elsewhere: String = if (build.isEmpty()) "" else " in the build at $build"

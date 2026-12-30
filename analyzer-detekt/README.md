@@ -4,7 +4,7 @@ Runs detekt on one Kotlin file using the settings from the project’s detekt ta
 
 | Half | Sources | Runs in |
 |---|---|---|
-| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `Behind`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
+| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `Behind`, `Resources`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
 | Settings: `DetektSettings` | `src`, package `settings` | The worker's class loader, shared with the tool half |
 | Tool: `DetektTool`, `CompilerPlugins` | `tool`, built as `analyzer-detekt-tool.jar` | A class loader over the detekt jars the build resolved |
 
@@ -21,6 +21,7 @@ Worktrees with the same rules and build outputs share a setup because setups bel
 With type resolution:
 
 - The file uses the compiler settings of the Kotlin compile task for its sources: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins.
+- The file may use the internal declarations of the classes the worker [found to be its compile task's friends](../worker/README.md#workspace-workspace), passed as `-Xfriend-paths`.
 - Up to 96 Kotlin files are supplied as source, a limit set by [what a supplied file costs](../bench/README.md#sources-read-beside-a-file). Only the files supplied are read. They are taken in this order:
   1. Files the classes may be behind (those of 3 and 4, and the Kotlin files git says the checkout has changed in the other source sets on the classpath) that declare at the top level a name the target file uses, in a package it would find the name in.
   2. Files in the module that the target file references by name.
@@ -52,6 +53,25 @@ The compiler resolves another source set's declarations from its compiled classe
 - The verdict holds none of the compiler errors. Errors on other lines can follow from the unresolved name, and no rule here tells those apart from the file's own, so the file's own errors are reported once the classes are compiled and the file is checked again.
 - Candidate files are found by reading only the directories along the packages the analyzed file names, and only when the compiler reports an unresolved name. The files git says have changed are part of the result cache key, so a later edit to one of them analyzes the file again.
 - The first error of the declaring file is asked of the tool half with that file as the one analyzed, beside the same sources.
+
+### Resource classes behind their resources
+
+The compiler resolves `R.string.name` from the resource class a build generated, which no source file can stand in for. A variant's class can be older than a resource file, as when only another variant was built since. The result is then `DEGRADED` with no compiler errors, reported or kept. Its note starts `not analyzed yet:` and names the resource class, the file, the name and the task that generates the class.
+
+| Step | What is read |
+|---|---|
+| Resource classes | Each jar on the classpath that a [sync](../sync/README.md#what-the-model-holds) named the generating task of: the module's own and those of the modules it uses |
+| Field | The jar has no field of the unresolved name in a class named `R$<type>` |
+| Resource directories | Those the lint model of the class's variant lists for the module's main sources, or `src/main/res` without such a model. A class that also holds the resources of what its module depends on is read against the directories of the other resource classes on the classpath too |
+| Behind | A file under those directories was written after the jar and declares the name |
+
+A file declares these names, with every character a field's name cannot have as an underscore:
+
+- In a `values` directory: each `name` attribute, and for an attribute of a styleable `<styleable>_<attribute>`.
+- In any other directory: the file's name before its first dot.
+- In any XML file: each id after `@+id/`.
+
+The classpath stamp includes when each resource class jar was written, so a class generated again is analyzed in a new compiler session.
 
 ## Tool half
 
@@ -90,6 +110,8 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 ## Limits
 
 - A member whose declaring file the analyzed file does not name at the top level, and that git does not report as changed, is not found as a candidate, as after pulling commits without building. Its unresolved reference is reported as a compiler error of the file. The same holds for a name declared in a file that was not written after its classes, unless the analyzed file imports it by name.
+- A resource class is only known to be behind a file written after its jar. After a checkout that keeps older file times, or for a class a sync named no task of, an unresolved resource name is reported as a compiler error of the file.
+- A resource declared only in a directory the build generates resources into is not looked for.
 - A declaration is read from the file's text a line at a time: one that does not start its line is not seen.
 - The compile check for other variants relies on package references in the file. It misses dependencies on the usual variant that do not reference one of its packages, such as a member of a type accessed through another library. It covers only variants built by lint-only tasks. For dependency modules, every variant uses the classes built for the dependency’s usual variant.
 

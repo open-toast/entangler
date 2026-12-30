@@ -21,6 +21,7 @@ import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
@@ -79,7 +80,8 @@ class ProjectReader(
     fun read(): Model {
         val sections = READERS.mapNotNull { reader -> reader.read(this)?.let { reader.id to it } }
         val graph = TaskGraph(this)
-        val offers = offers(compilation.usual)
+        val offers = offers(compilation.usual, false)
+        val compiles = types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted()
         val reported =
             entry(
                 "path" to project.path,
@@ -90,10 +92,12 @@ class ProjectReader(
                 "compile" to compilation.entry,
                 "sections" to sections.associateTo(linkedMapOf()) { (id, section) -> id to section.entry(graph) },
                 "offers" to offers,
+                "fixtures" to offers(compilation.usual, true),
                 "classes" to classes(),
                 "tasks" to graph.tasks,
                 "umbrellas" to graph.umbrellas,
-                "compiles" to types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted(),
+                "compiles" to compiles,
+                "friends" to friends(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
             )
@@ -135,11 +139,11 @@ class ProjectReader(
         return failure.toString().lineSequence().first().take(UNABLE_LENGTH)
     }
 
-    private fun offers(usual: List<String>): List<List<String>> =
+    private fun offers(usual: List<String>, fixtures: Boolean): List<List<String>> =
         project.configurations.names
             .filter { it == "apiElements" || it.endsWith("ApiElements") }
             .map(project.configurations::getByName)
-            .filter { it.isCanBeConsumed && !it.isCanBeResolved && it.outgoing.capabilities.isEmpty() }
+            .filter { it.isCanBeConsumed && !it.isCanBeResolved && offered(it, fixtures) }
             .map { elements ->
                 val byType =
                     (
@@ -156,6 +160,11 @@ class ProjectReader(
             .sortedWith(compareBy({ (name, _) -> if (usual.any { name.lowercase().startsWith(it.lowercase()) }) 0 else 1 }, { it.first }))
             .map { it.second }
 
+    private fun offered(elements: Configuration, fixtures: Boolean): Boolean {
+        val capabilities = elements.outgoing.capabilities
+        return if (fixtures) capabilities.any { it.name.endsWith(TEST_FIXTURES) } else capabilities.isEmpty()
+    }
+
     private fun builders(offered: Set<String>): Map<String, String> =
         classes
             .filterValues { offered.isNotEmpty() && implements(it, JAR_TASK) }
@@ -164,6 +173,18 @@ class ProjectReader(
                 try {
                     val jar = task(name) as AbstractArchiveTask
                     rel(jar.archiveFile.get().asFile).takeIf { it in offered }?.let { it to jar.path }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .toMap(sortedMapOf())
+
+    private fun friends(compiles: List<String>): Map<String, List<String>> =
+        compiles
+            .filter { implements(classes[it], KOTLIN_COMPILE) }
+            .mapNotNull { name ->
+                try {
+                    name to task(name).read<FileCollection>("friendPaths").files.map(::rel)
                 } catch (_: Exception) {
                     null
                 }
@@ -194,6 +215,7 @@ fun sha256(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 private const val JAR_TASK = "org.gradle.jvm.tasks.Jar"
+private const val KOTLIN_COMPILE = "org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile"
 
 private val COMPILERS = listOf("Kotlin", "JavaWithJavac", "Java")
 

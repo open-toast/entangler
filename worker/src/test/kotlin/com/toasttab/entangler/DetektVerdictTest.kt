@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.ResourceClass
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.tool.CompileError
@@ -485,6 +486,34 @@ class DetektVerdictTest {
         val own = detekt.tools.requests.last()
         assertThat(own.settings.errorsOnly).isTrue()
         assertThat(own.settings.beside.map { it.relPath }).containsExactly(SOURCE)
+    }
+
+    @Test
+    fun `defers analysis when a file newer than the resource class declares an unresolved resource`() {
+        val detekt = TypedDetekt()
+        val jar = detekt.root.resolve("app/build/r/release/R.jar").also { it.parent.createDirectories() }
+        jar.writeText("")
+        Files.setLastModifiedTime(jar, FileTime.fromMillis(COMPILED))
+        val strings = "app/src/main/res/values/strings.xml"
+        detekt.root.resolve(strings).also {
+            it.parent.createDirectories()
+        }.writeText("""<resources><string name="sent">Sent</string></resources>""")
+        val set = Unbuilt("app", "release resource class", listOf(detekt.root.resolve("app/src/main/res")), ":app:generateReleaseRFile", "")
+        detekt.build.usual = detekt.compiled.copy(resources = listOf(ResourceClass(set, jar)))
+        detekt.tools.reply = { erring(CompileError(3, 30, "Unresolved reference 'sent'.", "UNRESOLVED_REFERENCE")) }
+
+        val verdict = detekt.run("package app\n\nfun text(): Int = R.string.sent\n")
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the release resource class of app is behind $strings, which declares sent " +
+                    "(:app:generateReleaseRFile generates it). Check again once it is generated."
+            )
+        assertThat(verdict.unbuilt).containsExactly(set.copy(behind = "$strings, which declares sent"))
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler).isEmpty()
+        assertThat(verdict.doubt).isNull()
     }
 
     @Test

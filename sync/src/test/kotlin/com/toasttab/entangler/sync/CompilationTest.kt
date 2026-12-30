@@ -18,6 +18,8 @@ package com.toasttab.entangler.sync
 import com.android.build.gradle.internal.lint.AndroidLintAnalysisTask
 import com.android.build.gradle.internal.lint.AndroidLintTask
 import com.android.build.gradle.internal.lint.LintModelWriterTask
+import com.android.build.gradle.internal.res.GenerateLibraryRFileTask
+import com.android.build.gradle.internal.res.LinkApplicationAndroidResourcesTask
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.Usage
@@ -37,7 +39,39 @@ class CompilationTest {
                 "models" to listOf("build/intermediates/lint_model/Release", "build/intermediates/lint_model/Debug"),
                 "writers" to listOf("generateReleaseLintModel", "generateDebugLintModel"),
                 "libraries" to null,
-                "apart" to null
+                "apart" to null,
+                "resources" to null
+            )
+        )
+    }
+
+    @Test
+    fun `indexes resource generation tasks by output jar and records the variant and transitivity`() {
+        androidLint(project)
+        project.tasks.register("generateDebugRFile", GenerateLibraryRFileTask::class.java) {
+            it.rClassOutputJar.set(project.layout.buildDirectory.file("r/debug/R.jar"))
+            it.nonTransitiveRClass.set(true)
+            it.variantName = "debug"
+        }
+        project.tasks.register("generateReleaseRFile", GenerateLibraryRFileTask::class.java) {
+            it.rClassOutputJar.set(project.layout.buildDirectory.file("r/release/R.jar"))
+            it.nonTransitiveRClass.set(false)
+            it.variantName = "release"
+        }
+        project.tasks.register("processDebugResources", LinkApplicationAndroidResourcesTask::class.java) {
+            it.rClassOutputJar.set(project.layout.buildDirectory.file("linked/debug/R.jar"))
+            it.variantName = "debug"
+        }
+        project.tasks.register("processReleaseResources", LinkApplicationAndroidResourcesTask::class.java) { it.variantName = "release" }
+        project.tasks.register("generateBrokenRFile", GenerateLibraryRFileTask::class.java) {
+            it.rClassOutputJar.set(project.layout.buildDirectory.file("r/broken/R.jar"))
+        }
+
+        assertThat(checkout.reported().at("compile")["resources"]).isEqualTo(
+            mapOf(
+                "build/r/debug/R.jar" to mapOf("task" to "generateDebugRFile", "variant" to "debug", "transitive" to false),
+                "build/r/release/R.jar" to mapOf("task" to "generateReleaseRFile", "variant" to "release", "transitive" to true),
+                "build/linked/debug/R.jar" to mapOf("task" to "processDebugResources", "variant" to "debug", "transitive" to false)
             )
         )
     }

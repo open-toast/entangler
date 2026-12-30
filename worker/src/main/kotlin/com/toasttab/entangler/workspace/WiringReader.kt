@@ -19,6 +19,7 @@ import com.toasttab.entangler.analyzer.api.Apart
 import com.toasttab.entangler.analyzer.api.CompileWiring
 import com.toasttab.entangler.analyzer.api.Patterns
 import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.ResourceTask
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.Sharing
 import com.toasttab.entangler.analyzer.api.Tree
@@ -79,7 +80,11 @@ internal class WiringReader(
             sets = report.sets?.let(::texts),
             synced = Instant.ofEpochMilli(report.synced),
             included = report.included,
-            compile = report.compile?.let { CompileWiring(it.models, it.libraries, it.apart?.let(::apart), it.writers) },
+            compile =
+            report.compile?.let { compile ->
+                val resources = compile.resources.mapValues { (_, task) -> ResourceTask(task.task, task.variant, task.transitive) }
+                CompileWiring(compile.models, compile.libraries, compile.apart?.let(::apart), compile.writers, resources)
+            },
             sections = sections(report.sections),
             offers = report.offers,
             classes = report.classes,
@@ -88,6 +93,8 @@ internal class WiringReader(
             compiles = report.compiles,
             generates = report.generates,
             builders = report.builders,
+            friends = report.friends,
+            fixtures = report.fixtures,
         )
 
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
@@ -222,6 +229,9 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
     val generates: List<String> = emptyList()
     val builders: Map<String, String> = emptyMap()
 
+    val friends: Map<String, List<String>>? = null
+    val fixtures: List<List<String>> = emptyList()
+
     companion object {
         fun of(project: JsonObject): ProjectReport =
             STORED.decodeFromJsonElement<ProjectReport>(project)
@@ -235,6 +245,14 @@ internal class CompileReport @SkippedByGeneratedSerializer constructor() {
     val writers: List<String> = emptyList()
 
     val apart: JsonObject? = null
+    val resources: Map<String, ResourceReport> = emptyMap()
+}
+
+@Serializable
+internal class ResourceReport @SkippedByGeneratedSerializer constructor() {
+    val task: String = ""
+    val variant: String = ""
+    val transitive: Boolean = false
 }
 
 @Suppress("NoRawJson")

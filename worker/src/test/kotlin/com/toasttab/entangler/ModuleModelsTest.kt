@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.REBUILDING
+import com.toasttab.entangler.analyzer.api.ResourceClass
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
@@ -65,7 +66,9 @@ private class Checkout(
     libraries: String = "",
     compiles: String = "",
     generates: String = "",
-    lib: String = ""
+    lib: String = "",
+    more: String = "",
+    used: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root, Unwatched))
@@ -74,8 +77,8 @@ private class Checkout(
     val model =
         MODEL
             .replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""")
-            .replace(""""compileDebugUnitTestKotlin"]""", """"compileDebugUnitTestKotlin"$compiles], "generates": [$generates]""")
-            .replace(""""compile": {"models": ["lib/""", """$lib"compile": {"models": ["lib/""")
+            .replace(""""compileDebugUnitTestKotlin"]""", """"compileDebugUnitTestKotlin"$compiles], "generates": [$generates]$more""")
+            .replace(""""compile": {"models": ["lib/""", """$lib"compile": {$used"models": ["lib/""")
             .replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
@@ -260,6 +263,94 @@ class ModuleModelsTest {
         assertThat(after.unbuilt).isEmpty()
         assertThat(after.entries.filter { it.startsWith(checkout.root.resolve("app/build/out")) }).containsExactly(classes)
         assertThat(checkout.find().unbuilt).isEmpty()
+    }
+
+    @Test
+    fun `uses compile task friends for internal access when no lint model covers the source set`() {
+        fun friends(more: String): List<String> {
+            val checkout = Checkout(""""libraries": {"behaviorTest": ["fixtures::app"]}, """, more = more)
+            checkout.tested()
+            checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
+            return checkout.find("src/behaviorTest")!!.friends.map { checkout.root.relativize(it).toString() }
+        }
+        val offered = """, "fixtures": [["app/build/jar/debugTestFixtures/fixtures.jar"]]"""
+        val main = "app/build/jar/debug/classes.jar"
+        val fixtures = "app/build/jar/debugTestFixtures/fixtures.jar"
+
+        val both = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["$main", "$fixtures"]}$offered""")
+        val mainOnly = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["$main"]}$offered""")
+        val fixturesOnly = friends(""", "friends": {"compileDebugBehaviorTestKotlin": ["app/build/out/debugTestFixtures/classes"]}""")
+        val neither = friends(""", "friends": {"compileDebugBehaviorTestKotlin": [], "compileDebugUnitTestKotlin": ["$main"]}$offered""")
+        val unsynced = friends(offered)
+
+        assertThat(both).containsExactly("app/build/classes", "app/build/out/debugTestFixtures/classes").inOrder()
+        assertThat(mainOnly).containsExactly("app/build/classes")
+        assertThat(fixturesOnly).containsExactly("app/build/out/debugTestFixtures/classes")
+        assertThat(neither).isEmpty()
+        assertThat(unsynced).containsExactly("app/build/classes")
+    }
+
+    @Test
+    fun `unit tests can access internal test fixtures when the compile task lists them as friends`() {
+        val named = """, "friends": {"compileDebugUnitTestKotlin": ["app/build/classes", "app/build/out/debugTestFixtures/classes"]}"""
+        val checkout = Checkout(more = named)
+        checkout.tested(FIXTURES)
+        val fixtures = checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED).parent
+        val before = Checkout()
+        before.tested(FIXTURES)
+        before.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
+
+        val friends = checkout.find("src/test")!!.friends
+
+        assertThat(friends).containsExactly(checkout.root.resolve("app/build/classes"), fixtures).inOrder()
+        assertThat(before.find("src/test")!!.friends).containsExactly(before.root.resolve("app/build/classes"))
+        assertThat(checkout.find("src/test")!!.identity).isNotEqualTo(before.find("src/test")!!.identity)
+    }
+
+    @Test
+    fun `uses module resource roots for synced resource tasks and adds dependency roots for transitive ones`() {
+        fun resources(transitive: Boolean): List<ResourceClass> {
+            val task = """"task": "generateDebugRFile", "variant": "debug""""
+            val own = """"resources": {"app/build/r/debug/R.jar": {$task, "transitive": $transitive}}, """
+            val used = """"resources": {"lib/build/jar/debug/R.jar": {$task}}, """
+            val checkout = Checkout(own, used = used)
+            checkout.model(
+                "debug",
+                """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin" resDirectories="src/main/res:src/debug/res"/></sourceProviders>
+                   <artifact classOutputs="build/classes:build/r/debug/R.jar" type="MAIN"/>""",
+            )
+            checkout.file("app/build/r/debug/R.jar", COMPILED)
+            checkout.root.resolve("app/src/main/res").createDirectories()
+            checkout.root.resolve("lib/src/main/res").createDirectories()
+            return checkout.find().resources.map { generated ->
+                val sources = generated.set.sources.map { Path.of(checkout.root.relativize(it).toString()) }
+                generated.copy(set = generated.set.copy(sources = sources), jar = checkout.root.relativize(generated.jar))
+            }
+        }
+        val app = Unbuilt("app", "debug resource class", listOf(Path.of("app/src/main/res")), ":app:generateDebugRFile", "")
+        val lib = Unbuilt("lib", "debug resource class", listOf(Path.of("lib/src/main/res")), ":lib:generateDebugRFile", "")
+        val used = ResourceClass(lib, Path.of("lib/build/jar/debug/R.jar"))
+
+        assertThat(resources(false)).containsExactly(used, ResourceClass(app, Path.of("app/build/r/debug/R.jar")))
+        assertThat(resources(true))
+            .containsExactly(used, ResourceClass(app.copy(sources = lib.sources + app.sources), Path.of("app/build/r/debug/R.jar")))
+    }
+
+    @Test
+    fun `rebuilding a resource class changes the compiler session key`() {
+        val checkout = Checkout(""""resources": {"app/build/r/debug/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}, """)
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/classes:build/r/debug/R.jar" type="MAIN"/>""",
+        )
+        checkout.file("app/build/r/debug/R.jar", COMPILED)
+
+        val before = checkout.find()
+        checkout.file("app/build/r/debug/R.jar", COMPILED + 5_000)
+        val after = checkout.find()
+
+        assertThat(after.identity).isNotEqualTo(before.identity)
     }
 
     @Test

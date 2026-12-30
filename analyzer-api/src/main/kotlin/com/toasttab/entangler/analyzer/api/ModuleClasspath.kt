@@ -172,6 +172,18 @@ data class Built(
 )
 
 /**
+ * A class on the classpath that the build generates from a module's resources.
+ *
+ * @property set the class name used in messages, such as `release resource class`, the existing resource directories
+ *     it draws from, and the task that generates it
+ * @property jar the classpath jar containing the class
+ */
+data class ResourceClass(
+    val set: Unbuilt,
+    val jar: Path
+)
+
+/**
  * The module's compile classpath, read from the lint model the Android Gradle plugin writes during a build.
  *
  * @property module the module directory relative to the checkout
@@ -179,7 +191,9 @@ data class Built(
  * @property android whether the Android Gradle plugin builds the module for Android rather than as a plain JVM library
  * @property boot the platform jars these sources compile against
  * @property entries dependency classes and the module's own compiled classes, in classpath order
- * @property friends the module's compiled classes whose internal declarations these sources can access
+ * @property friends classpath entries whose internal declarations these sources can access. These include the source set's own
+ *     classes and classes from other source sets in this module that the Kotlin compile task lists as friends. If sync didn't
+ *     read the friend list, the default is the module's main classes and the source set's own classes
  * @property compileTarget the Android SDK the module compiles against, as named in the lint model, or an empty string if
  *     unspecified
  * @property manifest manifest information lint needs, or null if the model provides none
@@ -205,6 +219,8 @@ data class Built(
  * @property classes the contents of the class directories in [entries] when the classpath was read
  * @property built other source sets in this build with classes in [entries] and known compilation times, including those in
  *     this module and its dependencies
+ * @property resources resource classes in [entries] from this module and its dependencies for which sync identified the
+ *     generating task
  */
 data class ModuleClasspath(
     val module: String,
@@ -231,6 +247,7 @@ data class ModuleClasspath(
     val generates: Unbuilt?,
     val classes: ClassListing,
     val built: List<Built>,
+    val resources: List<ResourceClass>,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

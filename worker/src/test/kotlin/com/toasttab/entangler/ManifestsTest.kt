@@ -99,6 +99,7 @@ private class Manifests(
                 generates = null,
                 classes = ClassListing.of(emptyList(), Instant.EPOCH),
                 built = emptyList(),
+                resources = emptyList(),
             )
         return lintManifest(root, classpath, disk, seen)
     }

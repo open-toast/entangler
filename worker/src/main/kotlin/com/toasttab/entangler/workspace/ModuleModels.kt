@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
 import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.ResourceClass
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
@@ -472,6 +473,7 @@ internal class ModuleModels(
                 else -> emptyList()
             }
         val own = (mainClasses + outputs.filter { it.exists() } + testClasses).distinct()
+        val self = if (beyond == null && place.kind != SourceKind.MAIN) outputs.filter { it.exists() } + testClasses else testClasses
         val builds =
             listOf(
                 compiled("$ownRoot|$module", declaredOutputs(worktree, ownRoot, module)),
@@ -491,12 +493,12 @@ internal class ModuleModels(
         known += stood.keys.mapNotNull { library -> library.gone?.takeIf { !it.fixtures }?.module }
         val added = projects.mapNotNull(::directory).filter { it !in known && it != module }.distinct()
         val modeled = model.libraries.filterIsInstance<Jars>().mapNotNull { library -> library.local?.takeIf { it.fixtures }?.module }
-        val lending =
+        val lenders =
             fixtures
                 .map { it.removePrefix(FIXTURES).trim(':').replace(':', '/') }
                 .filter { if (it == module) beyond != null else it !in modeled }
                 .distinct()
-                .map { stand(worktree, place.root, Local(it, variant.takeIf { _ -> varies(worktree, it) }, true), variant) }
+        val lending = lenders.map { stand(worktree, place.root, Local(it, variant.takeIf { _ -> varies(worktree, it) }, true), variant) }
         val lent = lending.flatMap { it.entries }
         val joined = added.map { stand(worktree, worktree.root, Local(it, null, false), variant) }
         val newer = joined.flatMap { it.entries } + lent + jars.map(Path::of).filter { it.exists() }
@@ -557,9 +559,40 @@ internal class ModuleModels(
             entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: checkNotNull(offer).entries
         }
         entries += own
+        val fixed =
+            lending.filterIndexed { index, _ -> lenders[index] == module }.flatMap { it.entries } +
+                model.libraries
+                    .filterIsInstance<Jars>()
+                    .filter { it.local?.fixtures == true && it.local.module == module }
+                    .flatMap { it.paths + stood[it]?.entries.orEmpty() }
+        val friendly = friendly(project, kind, variant, suite)
+        val friends =
+            when {
+                friendly == null -> own
+
+                kind == SourceKind.MAIN -> own
+
+                else ->
+                    befriended(worktree, friendly, own - self.toSet(), project?.offers.orEmpty()) +
+                        self +
+                        befriended(worktree, friendly, fixed, project?.fixtures.orEmpty())
+            }
         val classes = ClassListing.of(entries.toList(), clock.instant())
+        val generated = generated(worktree, entries)
         val stamp =
-            listOf(place.stamp, written, borrowed, newer.hashCode(), beyond?.directory, checks.hashCode(), standing.hashCode(), classes.contents)
+            listOf(
+                place.stamp,
+                written,
+                borrowed,
+                newer.hashCode(),
+                beyond?.directory,
+                checks.hashCode(),
+                standing.hashCode(),
+                classes.contents,
+                generated.hashCode(),
+                generated.map { it.jar.toFile().lastModified() }.hashCode(),
+                friends.hashCode()
+            )
                 .joinToString("|")
         val modelled = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
         val resources =
@@ -591,7 +624,7 @@ internal class ModuleModels(
             model.android,
             model.boot,
             entries.toList(),
-            own,
+            friends.distinct(),
             model.compileTarget,
             model.manifest,
             model.lint,
@@ -610,7 +643,60 @@ internal class ModuleModels(
             generates,
             classes,
             built,
+            generated,
         )
+    }
+
+    private fun generated(worktree: Worktree, entries: Collection<Path>): List<ResourceClass> {
+        val wired = wiring(worktree)
+        val roots = worktree.buildRoots()
+        val found =
+            entries.mapNotNull { entry ->
+                val root = roots.firstOrNull(entry::startsWith) ?: return@mapNotNull null
+                val jar = root.relativize(entry).toString()
+                val project = wired.owner(jar) ?: return@mapNotNull null
+                val task = project.compile?.resources?.get(jar) ?: return@mapNotNull null
+                val directories =
+                    resourceDirectories(root, project, task.variant).map(worktree.root.resolve(project.dir)::resolve).filter { it.isDirectory() }
+                val set =
+                    Unbuilt(
+                        project.dir,
+                        "${task.variant} resource class",
+                        directories,
+                        project.named(task.task).removeSuffix(project.elsewhere),
+                        project.build
+                    )
+                ResourceClass(set, entry) to task.transitive
+            }
+        val every = found.flatMap { (generated, _) -> generated.set.sources }.distinct()
+        return found.map { (generated, transitive) -> if (transitive) generated.copy(set = generated.set.copy(sources = every)) else generated }
+    }
+
+    private fun resourceDirectories(root: Path, project: ProjectWiring, variant: String): List<String> =
+        project.compile
+            ?.models
+            .orEmpty()
+            .firstNotNullOfOrNull { location -> coverage(root.resolve(location))?.takeIf { it.main.isNotEmpty() && it.variant == variant } }
+            ?.resources
+            ?.filter { !it.startsWith("/") }
+            ?: RESOURCE_DIRECTORIES
+
+    private fun friendly(project: ProjectWiring?, kind: SourceKind, variant: String, suite: String?): List<String>? {
+        val classes =
+            when (kind) {
+                SourceKind.MAIN -> Classes.MAIN
+                SourceKind.UNIT_TESTS -> Classes.TESTS
+                SourceKind.TEST_FIXTURES -> Classes.FIXTURES
+                SourceKind.INSTRUMENTATION_TESTS, SourceKind.UNKNOWN_TEST -> null
+            }
+        val middle = suite ?: classes?.let { if (variant.isEmpty() || variant == JVM_MAIN) it.jvm else variant + it.android } ?: return null
+        return project?.friends?.entries?.firstOrNull { it.key.equals("compile${middle}Kotlin", ignoreCase = true) }?.value
+    }
+
+    private fun befriended(worktree: Worktree, friendly: List<String>, classes: List<Path>, offers: List<List<String>>): List<Path> {
+        val roots = worktree.buildRoots()
+        val named = classes.flatMap { entry -> roots.filter(entry::startsWith).map { it.relativize(entry).toString() } } + offers.flatten()
+        return if (named.any(friendly::contains)) classes else emptyList()
     }
 
     private fun built(
@@ -928,6 +1014,8 @@ private fun renamed(path: String, from: String, to: String): String =
 
 private val MAIN_DIRECTORIES = listOf("src/main/java", "src/main/kotlin")
 private val FIXTURE_DIRECTORIES = listOf("src/testFixtures/java", "src/testFixtures/kotlin")
+
+private val RESOURCE_DIRECTORIES = listOf("src/main/res")
 
 /** Keep both Java suffixes after Kotlin. Mixed source sets search in reverse because Java compiles last. */
 private val COMPILERS = listOf("Kotlin", "Java", "JavaWithJavac")
