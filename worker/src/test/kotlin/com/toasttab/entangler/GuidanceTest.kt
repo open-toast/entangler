@@ -821,6 +821,68 @@ class GuidanceTest {
     }
 
     @Test
+    fun `reanalyzes the restored file as soon as it detects that a shell command reverted it`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        val planned = marked.plans.size
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(marked.plans.drop(planned).map { it.first }).contains(synced.main.resolve(SOURCE))
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `the next shell command waits for the previous edit to be checked and gets its findings`() {
+        val patient =
+            Guidance(
+                Worktrees(Unwatched),
+                wirings,
+                scheduler,
+                builtIn,
+                sessions,
+                events,
+                Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "120000")),
+                stats,
+                home.launcher,
+                Duration.ofHours(1),
+                clock,
+            )
+        sync()
+        hook("SessionStart", guidance = patient)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL, guidance = patient)
+
+        val told = hook("PreToolUse", SHELL, guidance = patient)
+
+        assertThat(said(told)).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    @Timeout(60)
+    fun `skips findings for files deleted before reporting`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val edited = hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+        synced.main.resolve(SOURCE).deleteExisting()
+        gate.countDown()
+        settle()
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `skips reporting results if the file changed after analysis`() {
         sync()
         hook("SessionStart")
