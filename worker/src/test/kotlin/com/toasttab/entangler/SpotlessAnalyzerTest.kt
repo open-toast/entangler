@@ -35,6 +35,8 @@ import java.nio.file.Path
 import java.time.Year
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private val LONG_LINE = "val text = \"${"a".repeat(60)}\"\n"
@@ -209,6 +211,22 @@ class SpotlessAnalyzerTest {
         val reason = skipReason(there, steps, """{"bytes": "", "local": [".editorconfig", "rules/build/libs/rules.jar"], "fetched": []}""")
 
         assertThat(reason).isEqualTo("no worktree has built rules/build/libs/rules.jar")
+    }
+
+    @Test
+    fun `reports an incomplete local rule jar as the reason Spotless skipped the run`() {
+        val steps = format(""""steps": [{"name": "ktlint", "state": "held"}]""")
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val engine = synced(there, steps, """{"bytes": "", "local": ["rules/build/libs/rules.jar"], "fetched": []}""")
+        val jar = jarOf(engine.synced.main.resolve("rules/build/libs/rules.jar").also { it.parent.createDirectories() }, "a rule")
+
+        val whole = SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n"))
+        jar.writeBytes(jar.readBytes().let { it.copyOf(it.size / 2) })
+        val partial = SpotlessAnalyzer(engine.host).plan(engine.target("src/A.kt", "class A\n")) as Plan.Skip
+
+        assertThat(whole).isInstanceOf(Plan.Run::class.java)
+        assertThat(partial.reason)
+            .isEqualTo("rules/build/libs/rules.jar is not a whole jar, as while its build writes it: check the file again once it is built")
     }
 
     @Test

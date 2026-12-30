@@ -37,6 +37,7 @@ import com.toasttab.entangler.analyzer.api.Scratch
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.ToolHalves
 import com.toasttab.entangler.analyzer.api.ToolPool
+import com.toasttab.entangler.analyzer.api.WholeJars
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
@@ -67,6 +68,7 @@ internal class AnalyzerHost(
     private val differing = Fresh<Path, List<String>>(FRESH)
     private val written = Fresh<Path, Long>(FRESH)
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
+    private val whole = WholeJars(disk, home.scratch.resolve("jars"))
 
     override val files: FileFacts = disk
     override val build: Build = this
@@ -110,10 +112,16 @@ internal class AnalyzerHost(
     override fun built(checkout: Checkout, relPath: String): Path? =
         toolchain.built(worktree(checkout), relPath)
 
+    override fun whole(jar: Path): Path? =
+        whole.of(jar)
+
     override fun jars(checkout: Checkout, paths: List<String>): Jars =
         reported.get(worktree(checkout) to paths) { (worktree, _) ->
-            val files = paths.map { if (it.startsWith('/')) Path.of(it) else toolchain.built(worktree, it) ?: worktree.root.resolve(it) }
-            Jars(files, disk.stamp(files), paths.zip(files).firstOrNull { (_, file) -> !disk.exists(file) }?.first)
+            val found = paths.map { if (it.startsWith('/')) Path.of(it) else toolchain.built(worktree, it) ?: worktree.root.resolve(it) }
+            val missing = paths.zip(found).firstOrNull { (_, file) -> !disk.exists(file) }?.first
+            val copies = paths.zip(found).map { (path, file) -> if (path.startsWith('/') || !disk.exists(file)) file else whole.of(file) }
+            val files = copies.zip(found).map { (copy, file) -> copy ?: file }
+            Jars(files, disk.stamp(files), missing, paths.zip(copies).firstOrNull { (_, copy) -> copy == null }?.first)
         }
 
     override fun differing(checkout: Checkout): List<String> =

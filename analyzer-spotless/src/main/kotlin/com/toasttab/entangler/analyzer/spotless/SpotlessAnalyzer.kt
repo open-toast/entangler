@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
+import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
@@ -43,7 +44,8 @@ internal class SpotlessAnalyzer(
         val name: String,
         val id: String,
         val state: StepState,
-        val local: Map<String, Path>
+        val local: Map<String, Path>,
+        val partial: String?,
     )
 
     private class Format(
@@ -124,6 +126,7 @@ internal class SpotlessAnalyzer(
             }
         val steps = formats.flatMap { it.steps }
         steps.flatMap { it.state.fetched }.distinct().firstOrNull { !disk.exists(Path.of(it)) }?.let { otherwise(gone(it)) }
+        steps.firstNotNullOfOrNull { it.partial }?.let { otherwise(Plan.Skip("rules", partial(it))) }
         steps.flatMap { it.local.entries }.firstOrNull { (inside, file) -> inside.endsWith(JAR) && !disk.exists(file) }?.let {
             otherwise(Plan.Skip("rules", "no worktree has built ${it.key}"))
         }
@@ -143,11 +146,11 @@ internal class SpotlessAnalyzer(
     private fun step(target: Target, wiring: Synced, name: String, id: String): Step? {
         val state = wiring.state(id) ?: return null
         val root = target.checkout.root
-        val local =
-            state.local.associateWith { inside ->
-                (if (inside.endsWith(JAR)) host.build.built(target.checkout, inside) else null) ?: root.resolve(inside)
-            }
-        return Step(name, id, state, local)
+        val jars = state.local.filter { it.endsWith(JAR) }
+        val built = jars.mapNotNull { inside -> host.build.built(target.checkout, inside)?.let { inside to it } }
+        val copies = built.associate { (inside, jar) -> inside to host.build.whole(jar) }
+        val local = state.local.associateWith { inside -> copies[inside] ?: root.resolve(inside) }
+        return Step(name, id, state, local, copies.entries.firstOrNull { it.value == null }?.key)
     }
 
     private fun run(setup: Setup, format: Format, target: Target, content: String): Result =

@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
@@ -39,9 +41,20 @@ private fun app(configs: String, resolved: String = """"classpath": ["$CLI"]""")
     ]}}}"""
 
 class DetektAnalyzerTest {
-    private fun plan(configs: String, present: List<String>, resolved: String = """"classpath": ["$CLI"]"""): Plan {
+    private fun plan(
+        configs: String,
+        present: List<String>,
+        resolved: String = """"classpath": ["$CLI"]""",
+        jars: Map<String, Boolean> = emptyMap(),
+    ): Plan {
         val engine = SyncedEngine(ROOT_PROJECT, app(configs, resolved))
         present.forEach { engine.synced.main.resolve(it).also { file -> file.parent.createDirectories() }.writeText("") }
+        jars.forEach { (jar, whole) ->
+            val built = jarOf(engine.synced.main.resolve(jar).also { it.parent.createDirectories() }, "a rule")
+            if (!whole) {
+                built.writeBytes(built.readBytes().let { it.copyOf(it.size / 2) })
+            }
+        }
         val tools = Loaders(DetektSettings::class.java)
         return DetektAnalyzer(false, engine.host, tools).plan(engine.target(SOURCE, "class A\n"))
     }
@@ -62,11 +75,20 @@ class DetektAnalyzerTest {
     fun `runs detekt from build-resolved jars and rules from worktree builds or Gradle downloads`() {
         val resolved = """"classpath": ["$CLI"], "pluginClasspath": ["$RULE_JAR", "$CLI"]"""
 
-        val built = plan("", listOf(RULE_JAR), resolved)
+        val built = plan("", emptyList(), resolved, mapOf(RULE_JAR to true))
         val unbuilt = plan("", emptyList(), resolved) as Plan.Skip
 
         assertThat(built).isInstanceOf(Plan.Run::class.java)
         assertThat(unbuilt.reason).isEqualTo("no worktree has built $RULE_JAR")
+    }
+
+    @Test
+    fun `skips detekt and names the incomplete locally built jar for detekt or its rules`() {
+        val rules = plan("", emptyList(), """"classpath": ["$CLI"], "pluginClasspath": ["$RULE_JAR"]""", mapOf(RULE_JAR to false)) as Plan.Skip
+        val tool = plan("", emptyList(), """"classpath": ["$CLI", "$RULE_JAR"]""", mapOf(RULE_JAR to false)) as Plan.Skip
+
+        assertThat(rules.reason).isEqualTo("$RULE_JAR is not a whole jar, as while its build writes it: check the file again once it is built")
+        assertThat(rules.reason).isEqualTo(tool.reason)
     }
 
     @Test

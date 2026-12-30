@@ -34,6 +34,7 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.named
+import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.sourcesOf
@@ -92,11 +93,13 @@ internal class DetektAnalyzer(
         }
         val tool = host.build.jars(checkout, detekt.classpath)
         tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of detekt: sync again") }
+        tool.partial?.let { return Plan.Skip("tool", partial(it)) }
         val rules = host.build.jars(checkout, detekt.pluginClasspath)
         rules.missing?.let { gone ->
             val fetched = gone.startsWith('/')
             return Plan.Skip("rules", if (fetched) "$gone is gone, a jar of detekt's rules: sync again" else "no worktree has built $gone")
         }
+        rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
         val classpath = if (full) host.classpath(target) { return it } else null
         val configs = task.configs.map { checkout.root.resolve(it) }
@@ -178,7 +181,7 @@ internal class DetektAnalyzer(
             arguments = reported.arguments,
             plugins = jars.files.map(Path::toString),
             pluginOptions = reported.pluginOptions.map { it.replace(CompilerSettings.CHECKOUT, "${checkout.root}/") },
-            pluginsWhole = reported.unable == null && jars.missing == null,
+            pluginsWhole = reported.unable == null && jars.missing == null && jars.partial == null,
         )
     }
 

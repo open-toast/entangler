@@ -93,14 +93,20 @@ interface FileFacts {
  *
  * @property files paths to the jars
  * @property stamp an identifier for the current state of the files
- * @property missing the first missing jar's path as reported by the sync, or null if all jars are
- *     present
+ * @property missing the first missing jar's path as reported by the sync, or null if all jars are present
+ * @property partial the path reported by the sync for the first incomplete jar built by the repository, or null if all
+ *     such jars are complete
  */
 class Jars(
     val files: List<Path>,
     val stamp: String,
-    val missing: String?
+    val missing: String?,
+    val partial: String?,
 )
+
+/** Returns the skip message for an incomplete [jar] built by the repository. */
+fun partial(jar: String): String =
+    "$jar is not a whole jar, as while its build writes it: check the file again once it is built"
 
 /** Build information from the checkout's sync and build outputs. */
 interface Build {
@@ -140,8 +146,14 @@ interface Build {
     fun built(checkout: Checkout, relPath: String): Path?
 
     /**
-     * Resolves the jar [paths] reported by the sync of [checkout]. Uses Gradle's cache for downloaded jars and [built] for
-     * jars built in the repository.
+     * Returns an immutable snapshot of the build output [jar], or null if [jar] is incomplete. Tools can keep the copy open
+     * without reading a partially written jar or seeing its contents change on the next build.
+     */
+    fun whole(jar: Path): Path?
+
+    /**
+     * Resolves the jar [paths] reported by the sync of [checkout]. Uses Gradle's cache for downloaded jars and [whole] to
+     * copy each jar that [built] finds in the repository.
      */
     fun jars(checkout: Checkout, paths: List<String>): Jars
 

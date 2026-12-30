@@ -31,10 +31,10 @@ import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Verdict
-import com.toasttab.entangler.analyzer.api.WholeJars
 import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.analyzer.api.named
+import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
@@ -60,7 +60,6 @@ internal class LintAnalyzer(
     override val restsOn = setOf(Ground.SOURCE, Ground.COMPILES)
     override val standIn = LintStandIn
     override val tooling = LintTooling
-    private val whole = WholeJars(host.files, host.scratch.temporary.resolve("lint-checks"))
 
     private class Inputs(
         val target: Target,
@@ -110,13 +109,14 @@ internal class LintAnalyzer(
         }
         val tool = host.build.jars(checkout, lint.classpath)
         tool.missing?.let { return Plan.Skip("tool", "$it is gone, a jar of lint: sync again") }
+        tool.partial?.let { return Plan.Skip("tool", partial(it)) }
         val checks =
             lint.checks.map { check ->
                 if (!check.endsWith(".jar")) {
                     return Plan.Skip("rules", "lint check $check is not one this tool fetches")
                 }
                 val built = host.build.built(checkout, check) ?: return Plan.Skip("rules", "no worktree has built $check")
-                whole.of(built) ?: return Plan.Skip("rules", "$check $PARTIAL")
+                host.build.whole(built) ?: return Plan.Skip("rules", partial(check))
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
         val classpaths =
@@ -444,7 +444,6 @@ internal fun declaredInSources(module: Path, message: String, exists: (Path) -> 
 }
 
 private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", "--warning" to "WARNING", "--info" to "INFORMATIONAL")
-private const val PARTIAL = "is not a whole jar, as while its build writes it: check the file again once it is built"
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
 internal const val XML = ".xml"
