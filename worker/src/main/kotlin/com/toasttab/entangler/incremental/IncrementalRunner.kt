@@ -32,8 +32,7 @@ import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 /**
- * Gradle 9.9.4 can reuse a stale model after a build script changes just before sync, so check the model against the
- * script.
+ * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`.
  */
 internal class IncrementalRunner(
     private val task: SyncRunner,
@@ -47,6 +46,7 @@ internal class IncrementalRunner(
     private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
     private val behind = ConcurrentHashMap<Path, Int>()
     private val counted = ConcurrentHashMap<Path, String>()
+    private val suspect = ConcurrentHashMap<Path, Int>()
 
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
@@ -101,6 +101,7 @@ internal class IncrementalRunner(
 
     override fun unsatisfied(build: Path) {
         if (ran[build]?.startsWith(TOOLING_ROUTE) == true) {
+            suspect(build)
             route.once(build)
             log("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
         }
@@ -114,7 +115,7 @@ internal class IncrementalRunner(
         val daemon = if (own) OWN_DAEMON else SHARED_DAEMONS
         underWay[asked.build] = "$TOOLING_ROUTE on $daemon" to clock()
         log("sync of ${asked.build} is asked of the Tooling API, on $daemon")
-        val failure = fetch(asked, output, limit, stop, own)
+        val failure = fetch(asked, afresh(asked), output, limit, stop, own)
         return when {
             failure == null -> {
                 behind.remove(asked.build)
@@ -123,6 +124,7 @@ internal class IncrementalRunner(
             }
 
             stop.isDone -> {
+                suspect(asked.build)
                 log("sync of ${asked.build} through the Tooling API was stopped")
                 Answer.STOPPED
             }
@@ -133,6 +135,7 @@ internal class IncrementalRunner(
             }
 
             failure.startsWith(BEHIND) && again(asked.build) < BEHIND_LIMIT -> {
+                suspect(asked.build)
                 log("sync of ${asked.build} through the Tooling API is thrown away, so the task runs this once: $failure")
                 Answer.FAILED
             }
@@ -147,6 +150,15 @@ internal class IncrementalRunner(
         }
     }
 
+    private fun suspect(build: Path) {
+        suspect.merge(build, 1) { before, one -> before + one }
+    }
+
+    private fun afresh(asked: Asked): List<String> {
+        val times = suspect[asked.build] ?: return asked.arguments
+        return asked.arguments.map { if (it.startsWith(STAMP)) "$it+$times" else it }
+    }
+
     private fun again(build: Path): Int =
         ((behind[build] ?: 0) + 1).also { behind[build] = it }
 
@@ -159,14 +171,21 @@ internal class IncrementalRunner(
     private enum class Answer { YES, NO, FAILED, STOPPED }
 
     @OptIn(ExperimentalPathApi::class)
-    private fun fetch(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>, own: Boolean): String? =
+    private fun fetch(
+        asked: Asked,
+        arguments: List<String>,
+        output: Path,
+        limit: Duration,
+        stop: CompletableFuture<Unit>,
+        own: Boolean,
+    ): String? =
         try {
             val started = clock()
-            val fetched = models.fetch(asked.build, asked.arguments, output, limit, stop, own)
+            val fetched = models.fetch(asked.build, arguments, output, limit, stop, own)
             val answered = clock()
             val stale = stale(fetched, asked.root, started)
             if (stale == null) {
-                write(fetched.mapValues { (key, json) -> if (key.startsWith(PROJECT)) listed(json, asked.root) else json }, asked.out)
+                write(fetched, asked.out)
                 told(asked.build, fetched, output, started, answered)
             }
             stale
@@ -178,12 +197,25 @@ internal class IncrementalRunner(
 
     private fun stale(fetched: Map<String, String>, root: Path, started: Instant): String? =
         fetched.entries.filter { it.key.startsWith(PROJECT) }.firstNotNullOfOrNull { (key, json) ->
-            val read = SCRIPT.find(json.take(SCRIPT_WITHIN))
-            val script = read?.let { root.resolve(STRINGS.decodeFromString<String>("\"${it.groupValues[1]}\"")) }
-            val changed =
-                script != null && sha256(script.readBytes()) != read.groupValues[2] && script.getLastModifiedTime().toInstant() <= started
-            "$BEHIND${key.removePrefix(PROJECT)} from before $script changed".takeIf { changed }
+            val head = json.take(SCRIPT_WITHIN)
+            (scriptChanged(head, root, started) ?: listingChanged(head, root))?.let { "$BEHIND${key.removePrefix(PROJECT)} from before $it" }
         }
+
+    private fun scriptChanged(head: String, root: Path, started: Instant): String? {
+        val read = SCRIPT.find(head) ?: return null
+        val script = root.resolve(STRINGS.decodeFromString<String>("\"${read.groupValues[1]}\""))
+        val changed = sha256(script.readBytes()) != read.groupValues[2] && script.getLastModifiedTime().toInstant() <= started
+        return "$script changed".takeIf { changed }
+    }
+
+    private fun listingChanged(head: String, root: Path): String? {
+        val dir = DIR.find(head) ?: return null
+        val sets = SETS.find(head) ?: return null
+        val src = root.resolve(STRINGS.decodeFromString<String>("\"${dir.groupValues[1]}\"")).resolve("src")
+        val now = src.toFile().list().orEmpty().sorted()
+        val listed = STRINGS.decodeFromString<List<String>>(sets.value.substringAfter(':'))
+        return "$src changed: it lists $listed and the checkout has $now".takeIf { listed != now }
+    }
 
     private fun told(build: Path, fetched: Map<String, String>, output: Path, started: Instant, answered: Instant) {
         val built = fetched.filterKeys { it.startsWith(BUILT) }.values.map(String::toLong)
@@ -198,25 +230,6 @@ internal class IncrementalRunner(
                 "returned ${built.size - again} from its cache; the models were written in " +
                 "${Duration.between(answered, clock()).toMillis()} ms; Gradle said: ${said.ifEmpty { "nothing of its cache" }}"
         )
-    }
-
-    /**
-     * Adding or removing a directory under `src` doesn't invalidate Gradle's cached model, so read the listing from [root] on
-     * every sync.
-     */
-    private fun listed(json: String, root: Path): String {
-        val head = json.take(SCRIPT_WITHIN)
-        val dir = DIR.find(head) ?: return json
-        val sets = SETS.find(head) ?: return json
-        val now =
-            root
-                .resolve(STRINGS.decodeFromString<String>("\"${dir.groupValues[1]}\""))
-                .resolve("src")
-                .toFile()
-                .list()
-                .orEmpty()
-                .sorted()
-        return json.replaceRange(sets.range, "\"sets\":${STRINGS.encodeToString(now)}")
     }
 
     private fun write(fetched: Map<String, String>, out: Path) {
@@ -264,6 +277,8 @@ internal class Asked(
 private const val OUT = "-Dentangler.out="
 private const val ROOT = "-Dentangler.root="
 private const val TASK = "entanglerModel"
+
+private const val STAMP = "-Dentangler.stamp="
 private const val FAILURE_LENGTH = 600
 
 private const val CACHE = "onfiguration cache"

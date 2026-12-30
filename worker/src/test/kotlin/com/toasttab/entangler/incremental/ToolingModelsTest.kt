@@ -178,6 +178,28 @@ class ToolingModelsTest {
     }
 
     @Test
+    fun `runs the task once after an ineffective sync, then has Gradle reread every project`() {
+        val build = Build(isolated = true)
+        build.synced(build.runner)
+        build.synced(build.runner)
+        build.synced(build.runner)
+        val reused = build.logged.last { "answered in" in it }
+
+        build.runner.unsatisfied(build.root)
+        build.synced(build.runner)
+        val byTask = build.tasks
+        build.synced(build.runner)
+        val afresh = build.logged.last { "answered in" in it }
+        build.synced(build.runner)
+
+        assertThat(reused).contains("having read 0 of 3 projects again")
+        assertThat(byTask).isEqualTo(2)
+        assertThat(afresh).contains("having read 3 of 3 projects again")
+        assertThat(build.logged.last { "answered in" in it }).contains("having read 0 of 3 projects again")
+        assertThat(build.tasks).isEqualTo(2)
+    }
+
+    @Test
     fun `starts a daemon with the agent if the build's daemons lack it`() {
         val build = Build(isolated = true, marked = false)
 

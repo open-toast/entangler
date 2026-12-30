@@ -49,6 +49,7 @@ class IncrementalRunnerTest {
             "entanglerModel",
             "-Dentangler.out=$out",
             "-Dentangler.root=$build",
+            "-Dentangler.stamp=s",
             "-q",
         )
     private val logged = mutableListOf<String>()
@@ -99,7 +100,9 @@ class IncrementalRunnerTest {
         assertThat(run(runner(route))).isEqualTo(0)
 
         assertThat(ran).isEqualTo(0)
-        assertThat(asked.single()).containsExactly("-I", "model.init.gradle", "-Dentangler.out=$out", "-Dentangler.root=$build", "-q").inOrder()
+        assertThat(
+            asked.single()
+        ).containsExactly("-I", "model.init.gradle", "-Dentangler.out=$out", "-Dentangler.root=$build", "-Dentangler.stamp=s", "-q").inOrder()
         assertThat(own).containsExactly(false)
         assertThat(out.resolve("%.json").readText()).isEqualTo(root("9.9.4", true))
         assertThat(out.resolve("%app.json").readText()).isEqualTo("{}")
@@ -385,24 +388,55 @@ class IncrementalRunnerTest {
     }
 
     @Test
-    fun `lists source directories from the checkout even when Gradle's model disagrees`() {
-        val runner = runner(places.eligible())
+    fun `drops the model and runs the task if source directories differ from disk`() {
+        val route = places.eligible()
+        val runner = runner(route)
         build.resolve("lib/src/main").createDirectories()
         build.resolve("lib/src/test \"x\"").createDirectories()
-        fetch = {
-            mapOf(
-                "project :lib" to """{"path":":lib","dir":"lib","script":null,"read":null,"sets":["gone","old"],"included":[]}""",
-                "project :bare" to """{"path":":bare","dir":"bare","script":null,"read":null,"sets":["was"],"included":[]}""",
-                "project :odd" to """{"path":":odd"}""",
-            )
+        val model = { sets: String ->
+            mapOf("project :lib" to """{"path":":lib","dir":"lib","script":null,"read":null,"sets":[$sets],"included":[]}""")
         }
+        fetch = { model(""""main"""") }
 
         assertThat(run(runner)).isEqualTo(0)
 
-        assertThat(out.resolve("%lib.json").readText())
-            .isEqualTo("""{"path":":lib","dir":"lib","script":null,"read":null,"sets":["main","test \"x\""],"included":[]}""")
-        assertThat(out.resolve("%bare.json").readText()).contains(""""sets":[],""")
-        assertThat(out.resolve("%odd.json").readText()).isEqualTo("""{"path":":odd"}""")
+        assertThat(ran).isEqualTo(1)
+        assertThat(out.resolve("%lib.json").exists()).isFalse()
+        assertThat(logged.last())
+            .isEqualTo(
+                "sync of $build through the Tooling API is thrown away, so the task runs this once: Gradle returned the model of " +
+                    ":lib from before $build/lib/src changed: it lists [main] and the checkout has [main, test \"x\"]"
+            )
+
+        fetch = { model(""""main","test \"x\""""") + mapOf("project :odd" to """{"path":":odd"}""", "project :bare" to """{"dir":"bare"}""") }
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(out.resolve("%lib.json").exists()).isTrue()
+        assertThat(route.declined(build)).isNull()
+    }
+
+    @Test
+    fun `changes the Gradle stamp after a discarded, stopped or ineffective sync`() {
+        val runner = runner(places.eligible())
+        val stamps = { asked.map { arguments -> arguments.single { it.startsWith("-Dentangler.stamp=") }.substringAfter('=') } }
+        written("lib/build.gradle.kts", "plugins { java }", Duration.ofSeconds(1))
+        val current = fetch
+
+        run(runner)
+        fetch = { lib("lib/build.gradle.kts", "") }
+        run(runner)
+        fetch = current
+        run(runner)
+        runner.unsatisfied(build)
+        run(runner)
+        run(runner)
+        fetch = { throw StoppedException("stopped") }
+        run(runner, CompletableFuture.completedFuture(Unit))
+        fetch = current
+        run(runner)
+
+        assertThat(stamps()).containsExactly("s", "s", "s+1", "s+2", "s+2", "s+3").inOrder()
     }
 
     @Test

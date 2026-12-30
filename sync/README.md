@@ -59,14 +59,22 @@ How a sync goes:
 | Runs the task instead when one of the build's own daemons answers without the marker of the worker's agent | Gradle's cache of models is not sound without the agent. The request fails before Gradle stores anything. The task sync then says what the daemons are marked with now, and the next sync goes by that |
 | Runs the task while the build's daemons are marked by another revision of the agent than the worker ships, and never starts a second daemon for such a build | This happens after an update replaces the jar while daemons started with the earlier one live on. Their rewrites are not the ones this worker was built with. The argument is on the daemons' JVM arguments already, so a daemon started since loads the new jar, and the first task sync it answers turns the route back on |
 | Runs the task instead when a sync through the Tooling API fails, and keeps that build to the task until it restarts | A build that fails this way would otherwise pay for two syncs each time. The worker's log has the cause |
-| Throws a sync away when a model in it was made from another build script than the checkout has, and runs the task. A second such sync in a row for a build keeps it to the task | Each model names the SHA-256 of its build script as Gradle read it. Gradle 9.9.4 now and then returns the cached model of a project whose script changed just before the sync |
+| Checks every project's model against the checkout before storing any: what its build script held when Gradle read it, and the directories of its `src`. When one disagrees it throws the sync away, logs the project and the fact, and runs the task. A second such sync in a row for a build keeps it to the task | Gradle 9.9.4 now and then keeps a project's model from before a change and goes on reusing it. This was seen for a build script changed just before a sync, and for a directory added to `src` while syncs were under way |
+| Asks Gradle with another value of the sync's stamp after a sync that was thrown away, was stopped because a build file changed, or left what it was asked for as it was | Every project reads the stamp as it is configured, so Gradle configures every project again once and reuses nothing it kept from before. That sync costs as much as the first one. The worker removes nothing under the build's `.gradle` |
 | Runs the task for half an hour, and no longer, after a sync through the Tooling API passed the 20-minute limit | Gradle may have been waiting for a lock on one of its caches, which the task waits for as well. The worker cannot tell that from a request that hangs |
-| Lists the directories of each project's `src` itself, in place of the list in the model Gradle returned | The task lists them at every sync, and a model from Gradle's cache holds the list from when the project was last read |
 | Runs the task for the next sync of a build when a sync through the Tooling API stored a model that still gives the file it was asked for a reason to sync | A sync that does not settle what it was asked for would otherwise be asked for again without end. The task's sync has the build back on the Tooling API |
 | Lets a sync run to its end when a build file changes meanwhile, then stores nothing | Cancelling a Tooling API request ends the daemon of Gradle 9.9.4 ten seconds later. A sync that ends leaves what it made in Gradle's cache for the next one |
 | Runs the task when a `gradle.properties` of the build or of Gradle's user home, or the wrapper's properties, changed since the report | Those can turn Isolated Projects off or change the Gradle version |
 
 The worker never turns Isolated Projects on, and never gives the agent or the internal options to a build that has not reported it active.
+
+What the check above cannot see, when deciding whether to turn the setting on:
+
+- The worker can verify only what it can read from the checkout itself: each project's build script and the directories of its `src`.
+- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars, class output directories, included builds, and what each analyzer's reader reports for lint, detekt, Spotless and buf.
+- If Gradle keeps a model from before a change to something else, such as a script plugin, a file a plugin reads or a version catalog, and goes on reusing it, the worker stores that model without knowing. The task sync has not been shown to be free of this either: both use Gradle's configuration cache.
+- A change the worker notices during a sync has it ask Gradle afresh the next time, as the table says. A change it does not notice is not covered.
+
 
 What to read:
 
