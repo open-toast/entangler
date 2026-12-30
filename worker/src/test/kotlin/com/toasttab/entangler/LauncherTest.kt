@@ -25,6 +25,7 @@ import com.toasttab.entangler.transport.Fronts
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.io.InputStream
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -188,7 +189,10 @@ class LauncherTest {
             builder.environment() += mapOf("HOME" to user.toString(), "XDG_RUNTIME_DIR" to runtime.toString())
             builder.environment() += environment
             val process = builder.start()
-            process.outputStream.use { it.write(input.toByteArray()) }
+            try {
+                process.outputStream.use { it.write(input.toByteArray()) }
+            } catch (_: IOException) {
+            }
             val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
             val errors = process.errorStream.readAllBytes().toString(Charsets.UTF_8)
             val exit = process.waitFor()
