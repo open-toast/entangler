@@ -797,7 +797,9 @@ class GuidanceTest {
         repeat(45) { synced.main.resolve("app/src/Many$it.kt").writeText(MARKED) }
 
         hook("PostToolUse", SHELL)
+        looked()
         hook("Stop")
+        settle()
         val stopped = holding(hook("Stop"))
 
         assertThat(guidance.left("s")).hasSize(45)
@@ -814,7 +816,9 @@ class GuidanceTest {
         synced.git("commit", "--quiet", "-m", "many")
 
         hook("PostToolUse", SHELL)
+        looked()
         hook("Stop")
+        settle()
         val stopped = holding(hook("Stop"))
 
         assertThat(guidance.left("s")).hasSize(45)
@@ -1243,9 +1247,12 @@ class GuidanceTest {
         synced.main.resolve(LATER).writeText(MARKED)
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
+        settle()
 
         val afterAnEdit = held()
         hook("PostToolUse", SEARCH)
+        hook("Stop")
+        settle()
         val afterASearch = held()
 
         assertThat(afterAnEdit).contains(OTHER)
@@ -1283,6 +1290,8 @@ class GuidanceTest {
         looked()
         assertThat(hook("PreToolUse", SHELL, CODEX)).contains(OTHER)
         synced.main.resolve(LATER).writeText(MARKED)
+        hook("Stop", harness = CODEX)
+        settle()
 
         assertThat(held(harness = CODEX)).contains(LATER)
     }
