@@ -131,6 +131,7 @@ class ProjectReader(
                 "path" to project.path,
                 "dir" to rel(project.projectDir),
                 "script" to project.buildFile.takeIf { it.exists() }?.let(::rel),
+                "read" to project.buildFile.takeIf { it.exists() }?.let { sha256(it.readBytes()) },
                 "sets" to File(project.projectDir, "src").list().orEmpty().sorted(),
                 "included" to if (project.path == ":") project.gradle.includedBuilds.map { rel(it.projectDir) } else emptyList(),
                 "compile" to compilation.entry,
@@ -157,7 +158,15 @@ class ProjectReader(
     }
 
     private fun gradle(): Entry? =
-        if (project.path == ":") entry("version" to project.gradle.gradleVersion, "isolated" to isolated(BUILD_FEATURES)) else null
+        if (project.path == ":") {
+            entry(
+                "version" to project.gradle.gradleVersion,
+                "isolated" to isolated(BUILD_FEATURES),
+                "agent" to project.providers.systemProperty(AGENT_MARKER).orNull,
+            )
+        } else {
+            null
+        }
 
     internal fun isolated(features: String): Boolean =
         try {
@@ -348,6 +357,8 @@ private fun unfetched(failure: Throwable, depth: Int): Boolean =
             failure.message.orEmpty().contains(OFFLINE) ||
                 (failure.readOrNull<List<Throwable>>("causes") ?: listOfNotNull(failure.cause)).any { unfetched(it, depth + 1) }
             )
+
+internal const val AGENT_MARKER = "entangler.gradle.agent"
 
 private val READERS: List<SectionReader> =
     ServiceLoader.load(SectionReader::class.java, SectionReader::class.java.classLoader).sortedBy { it.id }

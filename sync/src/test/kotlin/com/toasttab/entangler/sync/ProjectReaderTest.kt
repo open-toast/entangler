@@ -40,6 +40,7 @@ class ProjectReaderTest {
             "path", ":",
             "dir", "",
             "script", null,
+            "read", null,
             "sets", emptyList<String>(),
             "included", emptyList<String>(),
             "compile", null,
@@ -59,9 +60,26 @@ class ProjectReaderTest {
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>(),
-            "gradle", mapOf("version" to GradleVersion.current().version, "isolated" to false)
+            "gradle", mapOf("version" to GradleVersion.current().version, "isolated" to false, "agent" to null)
         )
         assertThat(checkout.reader().read().shared).isEmpty()
+    }
+
+    @Test
+    fun `reports the hash of the build script as read`() {
+        checkout.file("build.gradle", "// a script")
+
+        assertThat(checkout.reported()["read"]).isEqualTo(sha256("// a script".toByteArray()))
+    }
+
+    @Test
+    fun `the root project reports the agent's daemon marker`() {
+        System.setProperty(AGENT_MARKER, "7")
+        try {
+            assertThat(checkout.reported().at("gradle")["agent"]).isEqualTo("7")
+        } finally {
+            System.clearProperty(AGENT_MARKER)
+        }
     }
 
     @Test
