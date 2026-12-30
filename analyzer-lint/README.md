@@ -21,12 +21,13 @@ The planning half creates a one-module project for the file in a directory tree 
 
 | Kept | Key |
 |---|---|
-| Lint environment | Classpath, including lint-model and build-output timestamps |
+| Lint environment | Classpath, including lint-model and build-output timestamps and the path, size and modification time of every file under its class directories |
 | Lint's view of a module's resources | The file names in the module's resource directories and the contents of the XML files |
 
 The planning half converts replies to verdicts:
 
 - A report with lint's own `LintError` is `FAILED`, as is a run without a report.
+- A Kotlin or resource file's run is `FAILED` and unsettled if a class directory on its classpath [no longer holds](../worker/README.md#workspace-workspace) what it held when the classpath was read. A kept environment does not notice a class added, deleted or compiled again, so the file needs another check, which uses a new environment.
 - An `UNSURE` reply is `DEGRADED`: the file's lint findings are withheld until a build merges the manifests again.
 - Otherwise, it reports `Error` and `Fatal` issues with a line number in the file. It excludes issues about the baseline or loaded checks. It also excludes a `MissingClass` issue in a resource file if a source file in the module has the missing class’s name.
 

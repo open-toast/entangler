@@ -266,6 +266,9 @@ internal class LintAnalyzer(
                 }
                 throw failure
             }
+        if (rewritten(inputs)) {
+            return REBUILDING
+        }
         if (reply.outcome == ToolOutcome.UNABLE) {
             return if (steady(inputs)) Verdict(Outcome.FAILED, emptyList(), reply.note) else REBUILDING
         }
@@ -287,6 +290,14 @@ internal class LintAnalyzer(
                 }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
         return Verdict(Outcome.OK, findings, reply.note, cold)
+    }
+
+    private fun rewritten(inputs: Inputs): Boolean {
+        if (inputs.kind == Kind.SCRIPT || inputs.classpath.classes.current()) {
+            return false
+        }
+        host.reread(inputs.target, inputs.classpath)
+        return true
     }
 
     private fun steady(inputs: Inputs): Boolean {

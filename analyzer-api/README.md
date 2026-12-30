@@ -44,7 +44,7 @@ Analyzers access the worker only through `Host`.
 | `Limits` | How many compiler sessions to keep |
 | `Memo` | A short-lived cache of facts another program can change |
 
-Sync reports wiring as data: `ProjectWiring` contains general project information, `CompileWiring` locates the project’s compile classpath description, and `ModuleClasspath` describes a source set from a lint model. `ProjectWiring.section(id)` returns the section parsed by the analyzer's `SectionParser`; each analyzer module defines its own wiring types and accessor. The worker reads the model from the [sync](../sync/README.md#what-the-model-holds) and from build outputs.
+Sync reports wiring as data: `ProjectWiring` contains general project information, `CompileWiring` locates the project’s compile classpath description, and `ModuleClasspath` describes a source set from a lint model. Its `ClassListing` names every file under the classpath's class directories and says whether they still hold what was listed. `ProjectWiring.section(id)` returns the section parsed by the analyzer's `SectionParser`; each analyzer module defines its own wiring types and accessor. The worker reads the model from the [sync](../sync/README.md#what-the-model-holds) and from build outputs.
 
 Analyzers that read Kotlin or Android sources share these helpers: `named` and `topLevelNames` find module files referenced by name in a file, and `isResource`, `configurations` and `sourcesOf` identify a file’s role in a module.
 

@@ -273,6 +273,9 @@ internal class DetektAnalyzer(
                 }
                 throw failure
             }
+        if (others.any { rewritten(inputs.target, checkNotNull(it.inputs.classpath)) }) {
+            return REBUILDING
+        }
         val failing =
             elsewhere
                 .filter { (other, reply) ->
@@ -296,6 +299,9 @@ internal class DetektAnalyzer(
                 }
                 throw failure
             }
+        if (classpath != null && rewritten(target, classpath)) {
+            return REBUILDING
+        }
         val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
         if (reply.errors.isEmpty()) {
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
@@ -383,6 +389,14 @@ internal class DetektAnalyzer(
                 named(own, target.content, set.sources, names).any { names(it).any(unresolved::contains) } ||
                 generated(set, own, target.content, inputs.classpath?.sources.orEmpty(), unresolved)
         }
+    }
+
+    private fun rewritten(target: Target, classpath: ModuleClasspath): Boolean {
+        if (classpath.classes.current()) {
+            return false
+        }
+        host.reread(target, classpath)
+        return true
     }
 
     private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Boolean {

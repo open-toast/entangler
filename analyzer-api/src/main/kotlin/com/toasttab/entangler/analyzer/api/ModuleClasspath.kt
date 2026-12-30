@@ -168,7 +168,8 @@ data class Unbuilt(
  * @property manifest manifest information lint needs, or null if the model provides none
  * @property lint the lint settings the build wrote to the model
  * @property origin the directory the lint model was read from
- * @property stamp a value that changes when the lint model changes or a module from this repository on the classpath is rebuilt
+ * @property stamp a value that changes when the lint model changes, a module from this repository on the classpath is rebuilt,
+ *     or a file in a class directory in [entries] is added, removed or rewritten
  * @property sources the module's source directories whose declarations these sources can access
  * @property compiled the last compilation time of the module's own classes in epoch milliseconds, or 0 if they've never been
  *     compiled
@@ -180,10 +181,11 @@ data class Unbuilt(
  * @property library whether the build treats the module as a library rather than an application or a module built into one
  * @property facts other inputs the Gradle lint task passes to lint for these sources, as recorded in the lint model
  * @property unbuilt source sets these sources compile against whose classes are missing from [entries]
- * @property stale Kotlin test fixture files newer than the classes in [entries] that replace a missing jar. For classes built in
- *     another worktree, only files that differ from that worktree's copy qualify
- * @property generates the source set containing these sources, built or unbuilt, if annotation processing generates sources for
- *     it, or null otherwise. Applies to unit tests, test fixtures and source sets without a lint model
+ * @property stale Kotlin test fixture files newer than the classes in [entries] that replace a missing jar. For classes built
+ *     in another worktree, only files that differ from that worktree's copy qualify
+ * @property generates the source set containing these sources, built or unbuilt, if annotation processing generates sources
+ *     for it, or null otherwise. Applies to unit tests, test fixtures and source sets without a lint model
+ * @property classes the contents of the class directories in [entries] when the classpath was read
  */
 data class ModuleClasspath(
     val module: String,
@@ -208,6 +210,7 @@ data class ModuleClasspath(
     val unbuilt: List<Unbuilt>,
     val stale: List<Path>,
     val generates: Unbuilt?,
+    val classes: ClassListing,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and
@@ -220,8 +223,17 @@ data class ModuleClasspath(
     /** A hash of all inputs to the compiler session for this classpath. Worktrees that share build outputs have the same hash. */
     val identity: String = sha256(listOf(stamp, module, test, android, compileTarget, boot, entries, friends).joinToString("|"))
 
-    fun of(variant: String, entries: List<Path>): ModuleClasspath =
-        copy(variant = variant, entries = entries, stamp = "$stamp|$variant|${entries.hashCode()}")
+    /**
+     * Returns a copy of this classpath for [variant], which compiles against [entries]. The [gained] listing covers the
+     * class directories in [entries] missing from this classpath.
+     */
+    fun of(variant: String, entries: List<Path>, gained: ClassListing): ModuleClasspath =
+        copy(
+            variant = variant,
+            entries = entries,
+            stamp = "$stamp|$variant|${entries.hashCode()}|${gained.contents}",
+            classes = classes + gained
+        )
 }
 
 private const val STAMP_SHOWN = 8

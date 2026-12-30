@@ -20,8 +20,10 @@ import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.workspace.ModuleModels
@@ -687,6 +689,90 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `deleting, rewriting or adding a class in a module package changes the compiler session key`() {
+        val checkout = Checkout()
+        val gone = checkout.file("app/build/classes/app/deep/Gone.class", COMPILED)
+        checkout.file("app/build/classes/app/deep/Kept.class", COMPILED)
+        val compiled = checkout.find()
+
+        Files.delete(gone)
+        val deleted = checkout.find()
+        checkout.file("app/build/classes/app/deep/Kept.class", COMPILED + 9_000)
+        val rewritten = checkout.find()
+        checkout.file("app/build/classes/app/deep/Added.class", COMPILED)
+        val added = checkout.find()
+
+        assertThat(listOf(compiled, deleted, rewritten, added).map { it.identity }.distinct()).hasSize(4)
+        assertThat(listOf(compiled, deleted, rewritten, added).map { it.entries }.distinct()).hasSize(1)
+        assertThat(checkout.find()).isSameInstanceAs(added)
+        assertThat(added.classes.current()).isTrue()
+        assertThat(compiled.classes.current()).isFalse()
+    }
+
+    @Test
+    fun `rereading a classpath long after its class directories were written keeps the session key`() {
+        val checkout = Checkout()
+        val written = checkout.find()
+
+        checkout.time = Instant.now().plusSeconds(60)
+        val settled = checkout.find()
+
+        assertThat(settled.identity).isEqualTo(written.identity)
+        assertThat(settled.classes).isNotEqualTo(written.classes)
+        assertThat(settled.classes.current()).isTrue()
+        assertThat(checkout.find()).isSameInstanceAs(settled)
+    }
+
+    @Test
+    fun `rebuilding a source set without two classes changes the session key even without a lint model`() {
+        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
+        checkout.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+               <artifact classOutputs="build/kotlinc/debug/compileDebugKotlin/classes" type="MAIN"/>""",
+        )
+        checkout.file("app/build/kotlinc/debug/compileDebugKotlin/classes/META-INF/app.kotlin_module", COMPILED)
+        val suite = "app/build/kotlinc/debugBehaviorTest/compileDebugBehaviorTestKotlin/classes"
+        checkout.file("$suite/META-INF/app_debugBehaviorTest.kotlin_module", COMPILED + 1_000)
+        checkout.file("$suite/app/age/KeptTestKt.class", COMPILED + 1_000)
+        val workflow = checkout.file("$suite/app/age/CameraWorkflowTestKt.class", COMPILED + 1_000)
+        val scan = checkout.file("$suite/app/age/ScanTestKt.class", COMPILED + 1_000)
+        val before = checkout.find("src/behaviorTest")!!
+
+        Files.delete(workflow)
+        Files.delete(scan)
+        checkout.file("$suite/META-INF/app_debugBehaviorTest.kotlin_module", COMPILED + 9_000)
+        val after = checkout.find("src/behaviorTest")!!
+
+        assertThat(before.entries).contains(checkout.root.resolve(suite))
+        assertThat(after.entries).isEqualTo(before.entries)
+        assertThat(after.identity).isNotEqualTo(before.identity)
+    }
+
+    @Test
+    fun `deleting a dependency module's class changes the compiler session key for each variant`() {
+        val checkout = Checkout(""""apart": {"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::extra"]}}}, """)
+        Files.delete(checkout.root.resolve("lib/build/jar/debug/classes.jar"))
+        Files.delete(checkout.root.resolve("extra/build/libs/extra.jar"))
+        val offered = checkout.file("lib/build/classes/lib/deep/Gone.class", COMPILED)
+        val gained = checkout.file("extra/build/classes/extra/deep/Gone.class", COMPILED)
+        val usual = checkout.find()
+        val release = checkout.models.of(checkout.worktree, "app", "src/main", "release")!!
+
+        Files.delete(offered)
+        val without = checkout.find()
+        val still = checkout.models.of(checkout.worktree, "app", "src/main", "release")!!
+        Files.delete(gained)
+        val last = checkout.models.of(checkout.worktree, "app", "src/main", "release")!!
+
+        assertThat(usual.entries).contains(checkout.root.resolve("lib/build/classes"))
+        assertThat(release.entries).contains(checkout.root.resolve("extra/build/classes"))
+        assertThat(without.identity).isNotEqualTo(usual.identity)
+        assertThat(listOf(release, still, last).map { it.identity }.distinct()).hasSize(3)
+        assertThat(checkout.find()).isSameInstanceAs(without)
+    }
+
+    @Test
     fun `lints sources for each requested variant using its lint model when available`() {
         val checkout = Checkout()
         val models = checkout.root.resolve("app/build/model")
@@ -1036,38 +1122,65 @@ class ModuleModelsTest {
     @Test
     fun `a tool failure after a jar rebuild triggers a recheck regardless of when the classpath was read`() {
         val notes =
-            listOf<(MutableList<Runnable>) -> Executor>({ _ -> Executor(Runnable::run) }, { queued -> Executor(queued::add) }).map { refresher ->
-                val built = Checkout()
-                val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), InstantSource.system(), { emptyList() }) { built.wiring }
-                val cli = Files.createTempFile("detekt-cli", ".jar")
-                val app =
-                    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},
-                        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
-                        {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
-                val engine = SyncedEngine("""{"path": ":", "dir": "", "script": "build.gradle"}""", app)
-                val steered =
-                    object : Build by engine.host.build {
-                        override fun classpath(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
-                            models.find(built.worktree, module, sources)
-
-                        override fun reread(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
-                            models.reread(built.worktree, module, sources)
-                    }
-                val host =
-                    object : Host by engine.host {
-                        override val build = steered
-                    }
-                val tools = ScriptedTools<DetektSettings>(kept = 0)
-                tools.reply = {
-                    built.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
+            REFRESHERS.map { refresher ->
+                val typed = TypedModule(refresher)
+                typed.tools.reply = {
+                    typed.built.file("lib/build/jar/debug/R.jar", COMPILED + 9_000)
                     error("a class changed while it was read")
                 }
-                val plan = DetektAnalyzer(true, host, tools).plan(engine.target("app/src/main/kotlin/app/A.kt", "package app\n\nclass A\n"))
-                runCatching { (plan as Plan.Run).body().note }.getOrElse { "thrown: ${it.message}" }
+                runCatching { typed.run().note }.getOrElse { "thrown: ${it.message}" }
             }
 
-        assertThat(
-            notes.distinct()
-        ).containsExactly("a build was rewriting the classes this file compiles against: check again once the build has ended")
+        assertThat(notes.distinct()).containsExactly(REBUILDING.note)
     }
+
+    @Test
+    fun `rechecks in a new session after a module class is deleted regardless of the last classpath read`() {
+        val checked =
+            REFRESHERS.map { refresher ->
+                val typed = TypedModule(refresher)
+                val gone = typed.built.file("app/build/classes/app/deep/Gone.class", COMPILED)
+                typed.built.file("app/build/classes/app/deep/Kept.class", COMPILED)
+                typed.tools.reply = {
+                    Files.deleteIfExists(gone)
+                    told()
+                }
+                listOf(typed.run(), typed.run(), typed.run()).map { it.note ?: it.outcome.name } +
+                    typed.tools.requests.map { it.environment }.distinct().size
+            }
+
+        assertThat(checked.distinct()).containsExactly(listOf(REBUILDING.note, "OK", "OK", 2))
+    }
+}
+
+private val REFRESHERS = listOf<(MutableList<Runnable>) -> Executor>({ _ -> Executor(Runnable::run) }, { queued -> Executor(queued::add) })
+
+private class TypedModule(
+    refresher: (MutableList<Runnable>) -> Executor
+) {
+    val built = Checkout()
+    val tools = ScriptedTools<DetektSettings>(kept = 0)
+    private val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), InstantSource.system(), { emptyList() }) { built.wiring }
+    private val cli = Files.createTempFile("detekt-cli", ".jar")
+    private val app =
+        """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},
+            "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
+    private val engine = SyncedEngine("""{"path": ":", "dir": "", "script": "build.gradle"}""", app)
+    private val steered =
+        object : Build by engine.host.build {
+            override fun classpath(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
+                models.find(built.worktree, module, sources)
+
+            override fun reread(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
+                models.reread(built.worktree, module, sources)
+        }
+    private val host =
+        object : Host by engine.host {
+            override val build = steered
+        }
+    private val analyzer = DetektAnalyzer(true, host, tools)
+
+    fun run(): Verdict =
+        (analyzer.plan(engine.target("app/src/main/kotlin/app/A.kt", "package app\n\nclass A\n")) as Plan.Run).body()
 }

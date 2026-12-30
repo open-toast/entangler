@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.LintOptions
 import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
@@ -32,6 +33,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -95,6 +97,7 @@ private class Manifests(
                 unbuilt = emptyList(),
                 stale = emptyList(),
                 generates = null,
+                classes = ClassListing.of(emptyList(), Instant.EPOCH),
             )
         return lintManifest(root, classpath, disk, seen)
     }

@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
 import com.toasttab.entangler.UNUSED
+import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
 import com.toasttab.entangler.analyzer.api.MAIN_MANIFEST
@@ -225,7 +226,8 @@ internal class ModuleModels(
             return null
         }
         val gained = difference.has.mapNotNull(::directory).flatMap { offer(worktree, worktree.root, it).entries } + jars
-        return usual.of(variant, (gained + usual.entries.filter { it !in removed }).distinct())
+        val listed = ClassListing.of(gained - usual.entries.toSet(), clock.instant())
+        return usual.of(variant, (gained + usual.entries.filter { it !in removed }).distinct(), listed)
     }
 
     private fun jar(reported: String): Path? =
@@ -519,13 +521,21 @@ internal class ModuleModels(
         val standing =
             (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt +
                 listOfNotNull(generates)
-        val stamp = "${place.stamp}|$written|$borrowed|${newer.hashCode()}|${beyond?.directory}|${checks.hashCode()}|${standing.hashCode()}"
+        val entries = newer.toMutableSet()
+        model.libraries.zip(offered).forEach { (library, offer) ->
+            entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: checkNotNull(offer).entries
+        }
+        entries += own
+        val classes = ClassListing.of(entries.toList(), clock.instant())
+        val stamp =
+            listOf(place.stamp, written, borrowed, newer.hashCode(), beyond?.directory, checks.hashCode(), standing.hashCode(), classes.contents)
+                .joinToString("|")
         val modelled = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
         val resources =
             modelled?.resources.orEmpty().map(worktree.root.resolve(module)::resolve) +
                 modelled?.generated.orEmpty().map(ownRoot.resolve(module)::resolve)
         if (last?.stamp == stamp) {
-            return last
+            return if (last.classes == classes) last else last.copy(classes = classes)
         }
         val directory = worktree.root.resolve(module)
         val folders =
@@ -534,11 +544,6 @@ internal class ModuleModels(
                 place.coverage.instrumented.map(directory::resolve),
                 place.coverage.fixtures.map(directory::resolve),
             )
-        val entries = newer.toMutableSet()
-        model.libraries.zip(offered).forEach { (library, offer) ->
-            entries += (library as? Jars)?.let { it.paths + stood[it]?.entries.orEmpty() } ?: checkNotNull(offer).entries
-        }
-        entries += own
         val listed = if (place.coverage.main.isEmpty()) outputs else emptyList()
         val named = model.libraries.filterIsInstance<Jars>().filter { directory(it.key) == module }.flatMap { it.paths }
         val itself =
@@ -572,6 +577,7 @@ internal class ModuleModels(
             unbuilt,
             stale,
             generates,
+            classes,
         )
     }
 

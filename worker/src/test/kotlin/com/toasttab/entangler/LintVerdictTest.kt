@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
@@ -267,6 +268,46 @@ class LintVerdictTest {
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.findings.map { it.rule }).containsExactly("NewApi")
+    }
+
+    @Test
+    fun `rechecks after a class is deleted, rewritten or added during a successful run and reports lint findings on retry`() {
+        val verdicts =
+            RECOMPILES.map { recompile ->
+                val lint = Linted()
+                val classes = lint.root.resolve("app/build/classes")
+                val nested = compiledPackage(classes)
+                lint.compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
+                lint.tools.reply = { request ->
+                    recompile(nested)
+                    told(listOf(finding("NewApi", 3, "Error", request.path)))
+                }
+                val during = lint.run()
+                lint.compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
+                lint.tools.reply = { request -> told(listOf(finding("NewApi", 3, "Error", request.path))) }
+                during to lint.run()
+            }
+
+        assertThat(verdicts.map { (during, _) -> during }.distinct()).containsExactly(REBUILDING)
+        assertThat(verdicts.map { (_, after) -> after.outcome }.distinct()).containsExactly(Outcome.OK)
+        assertThat(verdicts.flatMap { (_, after) -> after.findings.map { it.rule } }.distinct()).containsExactly("NewApi")
+    }
+
+    @Test
+    fun `rechecks resources after a mid-run rebuild but reports lint findings for build scripts`() {
+        val lint = Linted(""", "groovy": ["$GROOVY_JAR"]""")
+        val classes = lint.root.resolve("app/build/classes")
+        val nested = compiledPackage(classes)
+        lint.build.usual = compiledAgainst(lint.root, "app", listOf(classes), "first")
+        val resource = lint.plan("app/src/main/res/values/strings.xml") as Plan.Run
+        val script = lint.plan("app/build.gradle") as Plan.Run
+        lint.tools.reply = {
+            RECOMPILES[lint.tools.requests.size - 1](nested)
+            told()
+        }
+
+        assertThat(resource.body()).isEqualTo(REBUILDING)
+        assertThat(script.body().outcome).isEqualTo(Outcome.OK)
     }
 
     @Test

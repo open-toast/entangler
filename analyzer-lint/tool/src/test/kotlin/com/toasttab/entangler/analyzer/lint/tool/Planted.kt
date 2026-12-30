@@ -90,15 +90,19 @@ internal fun ToolHalf<LintSettings>.lintMain(
     others: List<Path> = emptyList(),
     manifestUnsure: String? = null,
     reported: Boolean = true,
+    classes: List<Path> = emptyList(),
+    environment: String = "app",
 ): ToolReply {
     val report = root.resolve("report.xml")
     val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
+    val compiled = classes.joinToString("\n") { "<classpath jar=\"$it\"/>" }
     val descriptor =
         """
         <project incomplete="true">
         <root dir="$root"/>
         <module name="app" android="false" library="false" compute_source_roots="false" desugar="full">
         $sources
+        $compiled
         <lint-checks jar="$checks"/>
         </module>
         </project>
@@ -125,7 +129,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
             backported = backported.map { it.toString() },
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
         )
-    return analyze(ToolRequest(file.toString(), content, root.toString(), "app", 2, settings))
+    return analyze(ToolRequest(file.toString(), content, root.toString(), environment, 2, settings))
 }
 
 internal fun told(reply: ToolReply, rule: String): List<String> =
