@@ -1,6 +1,6 @@
 # Antigravity harness
 
-`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`, whose hook payloads and hooks file are in a format of their own. It registers through `META-INF/services`.
+`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`, which uses its own format for hook payloads and the hooks file. It registers through `META-INF/services`.
 
 | Antigravity event | Moment | Transport | Timeout |
 |---|---|---|---|
@@ -10,9 +10,9 @@
 | `PostToolUse` for every tool | After a tool call | Launcher | 5 s |
 | `Stop` with `terminationReason` `NO_TOOL_CALL` | Stop, or subagent stop in a subagent's conversation | Launcher | 60 s |
 
-Other events, later model calls of a run, and a stop for another reason (a cancelled or failed run) are no event.
+Other events, later model calls within a run, and stops for cancelled or failed runs produce no worker event.
 
-A subagent runs in a conversation of its own, whose hooks fire as the parent's do. Its tool calls and its end are the subagent's, so what it is told goes to it and a held end continues it. The parent's run ends while a subagent is still at work (`Stop` with `fullyIdle` false) and begins again when the subagent reports back.
+A subagent runs in a separate conversation with the same hooks as its parent. The worker attributes its tool calls and stop to the subagent, so replies reach the subagent and a held stop continues it. The parent's run ends while a subagent is still at work (`Stop` with `fullyIdle` false) and begins again when the subagent reports back.
 
 | Payload field | Use |
 |---|---|
@@ -25,10 +25,10 @@ A subagent runs in a conversation of its own, whose hooks fire as the parent's d
 | Moment | Reply |
 |---|---|
 | Session start, prompt | `injectSteps` with one `systemMessage` |
-| Before a tool call | `{}`. Antigravity can allow or refuse a call there and gives the model nothing else to read, so the worker tells nothing then and tells it after the call |
-| After a tool call | `overwriteResult`: what the tool printed, a blank line, and what the worker tells |
+| Before a tool call | `{}`. Antigravity can only allow or refuse the call here, so the worker defers its response until after the call |
+| After a tool call | `overwriteResult`: the tool output, a blank line, and the worker response |
 | Stop | `decision: continue` with the hold as `reason`, else `decision: stop` |
 
-A notice for the person alone is not shown: Antigravity has no place for one. A `write_file` that appends, and an `edit_file` without a target and replacement, change a file in a way that is not known before the call.
+Notices intended only for the person are not shown because Antigravity has no place for them. A `write_file` that appends, and an `edit_file` without a target and replacement, change a file in a way that is not known before the call.
 
 Hooks are installed as the set named `entangler` in `~/.gemini/config/hooks.json`. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).

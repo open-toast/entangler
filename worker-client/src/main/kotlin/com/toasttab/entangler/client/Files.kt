@@ -42,8 +42,8 @@ fun deleteTree(directory: Path) {
 }
 
 /**
- * Returns the Android SDK path specified by [environment], or Android Studio's default SDK path under the user's [home] if none
- * is specified.
+ * Returns the Android SDK path specified by [environment], or Android Studio's default SDK path under the user's [home]
+ * if none is specified.
  */
 fun androidSdk(environment: Map<String, String>, home: String): String =
     listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").firstNotNullOfOrNull { name -> environment[name]?.takeIf { it.isNotEmpty() } }

@@ -50,6 +50,7 @@ enum class Outcome {
 
 /** A fact about the content that one analyzer establishes and others rely on for their findings. */
 enum class Ground {
+    /** Source free of conflict markers and partial rewrites left by commands. */
     SOURCE {
         override fun holds(outcome: Outcome): Boolean =
             outcome != Outcome.FAILED
@@ -245,4 +246,5 @@ class Verdict(
 /** The maximum number of characters to keep in a run's failure note. */
 const val NOTE_LENGTH = 300
 
+/** The analyzer name used to report compiler errors. */
 const val COMPILER = "kotlin"

@@ -21,7 +21,7 @@ import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Storage for a value shared across requests. [key] identifies the inputs used to build it. */
+/** A value shared across requests. [key] identifies the inputs used to build it. */
 open class Place(
     val key: String
 ) {

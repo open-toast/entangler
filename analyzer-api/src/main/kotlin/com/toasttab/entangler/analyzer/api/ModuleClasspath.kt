@@ -55,6 +55,7 @@ class LintOptions(
     val ignoreTestFixtures: Boolean,
 )
 
+/** The kind of source code in a source set, using lint's terminology. */
 enum class SourceKind {
     /** The module's main sources. */
     MAIN,

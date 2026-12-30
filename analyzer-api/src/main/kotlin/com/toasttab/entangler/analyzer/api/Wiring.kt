@@ -87,6 +87,13 @@ class Apart(
     val has: List<String>
 )
 
+/**
+ * Differences between the compile classpaths of a project's variants.
+ *
+ * @property from the baseline variant, named as in the build's configurations
+ * @property kinds classpath differences for main sources (`main`) and unit tests (`test`), keyed by variant name
+ *     within each group. Each group includes only variants whose classpath differs from the baseline.
+ */
 class VariantsApart(
     val from: String,
     val kinds: Map<String, Map<String, Apart>>

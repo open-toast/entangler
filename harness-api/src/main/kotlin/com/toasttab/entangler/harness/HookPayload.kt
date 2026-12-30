@@ -75,7 +75,8 @@ data class HookPayload(
 }
 
 /**
- * A background task identified by its [id] and harness-defined [type]. A task with no [status] is treated as running.
+ * A background task identified by its [id] and harness-defined [type]. A task with no [status] is treated as
+ * running.
  */
 @Serializable
 data class BackgroundTask(

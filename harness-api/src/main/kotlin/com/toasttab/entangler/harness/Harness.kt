@@ -22,15 +22,18 @@ import java.nio.file.Path
  * [Event] and replies with an [Answer]. Register the implementation in `META-INF/services` so `ServiceLoader` can find it.
  */
 interface Harness {
+    /** The harness name used by the launcher's `hook` command, HTTP path and event log. */
     val name: String
 
+    /** The harness name shown to the user. */
     val title: String
 
+    /** Installation settings that connect the harness to the worker. */
     val setup: Setup
 
     /**
-     * Whether the agent reads hook output before a tool call. If it doesn't, the worker saves its response for the next reply
-     * the agent reads.
+     * Whether the agent reads hook output before a tool call. If it doesn't, the worker saves its response for the next
+     * reply the agent reads.
      */
     val hearsBeforeTools: Boolean
         get() = true
@@ -38,6 +41,7 @@ interface Harness {
     /** Returns the event described by the hook payload, or null if the worker ignores it. */
     fun event(payload: HookPayload): Event?
 
+    /** Formats [answer] as hook output for [event]. */
     fun reply(event: Event, answer: Answer): String
 }
 
@@ -117,8 +121,8 @@ data class Answer(
 )
 
 /**
- * Installation settings for connecting a harness to the worker through JSON hook handlers or a file that entangler owns and the
- * harness loads.
+ * Installation settings for connecting a harness to the worker through JSON hook handlers or a file that entangler owns and
+ * the harness loads.
  *
  * @param directory the name of the settings directory under the user's home directory. An installation may append a suffix to
  *     this name.
@@ -129,8 +133,8 @@ data class Answer(
  * @param server the MCP server entry that registers the worker when the harness's hooks call its MCP tool
  * @param changed the message to display after changing the hooks
  * @param layout how [file] stores hooks
- * @param content the contents of [file] when [layout] is [Layout.WHOLE]. The first line must be a comment identifying entangler
- *     as the owner and must stay the same across versions.
+ * @param content the contents of [file] when [layout] is [Layout.WHOLE]. The first line must be a comment identifying
+ *     entangler as the owner and must stay the same across versions.
  */
 class Setup(
     val directory: String,
@@ -149,6 +153,7 @@ class Setup(
      */
     val given: Set<String> = hooks.mapNotNullTo(sortedSetOf()) { (it.handler as? Command)?.directory }
 
+    /** Whether the harness reports every tool call without filtering by tool name. */
     val tellsEveryCall = hooks.any { it.moment == Moment.AFTER_TOOL && it.matcher == null }
 }
 
@@ -164,8 +169,8 @@ enum class Layout {
     BY_NAME,
 
     /**
-     * Keep the first line of [Setup.content] stable. Changing it makes entangler treat files it installed earlier as
-     * someone else's.
+     * Keep the first line of [Setup.content] stable. Changing it makes entangler treat files it installed earlier as someone
+     * else's.
      */
     WHOLE,
 }

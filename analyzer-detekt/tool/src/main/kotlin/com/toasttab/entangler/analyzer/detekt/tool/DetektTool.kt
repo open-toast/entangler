@@ -372,8 +372,8 @@ private class Setup(
         kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content })
 
     /**
-     * Call only between requests on a setup that serves one request at a time. Clearing its caches also
-     * affects any other request still running.
+     * Call this only after the request finishes on a setup that handles one request at a time.
+     * Cleanup clears files for the whole project, including those of any concurrent request.
      */
     fun forget() {
         Leftovers.clear(module.project)

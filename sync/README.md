@@ -19,7 +19,7 @@ The wrapper is invoked as:
   --no-scan --no-build-cache --console=plain -q --offline
 ```
 
-It runs without Gradle's build cache, whose lock another build on the machine can hold for as long as it runs.
+It disables Gradle's build cache because another build on the machine can hold the cache lock for its entire run.
 
 `<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve analyzer jars, rule jars, Spotless dependencies and buf inputs without compiling project sources. The online attempt can download dependencies. Configuration can compile included build logic. Each attempt has a 20-minute limit.
 
@@ -29,7 +29,7 @@ Nothing is stored if build logic, a project's build script or a version catalog 
 
 ## Readers
 
-The sync's own reader reports what is not one analyzer's: the project's path, directory, build script, source sets, included builds, tasks, the jars it offers its dependents, where its classes are compiled to, and the compile classpath facts read from the Android Gradle plugin's lint model tasks.
+The sync's own reader reports information shared by analyzers: the project's path, directory, build script, source sets, included builds, tasks, published jars, class output directories, and compile classpath information from the Android Gradle plugin's lint model tasks.
 
 Each analyzer's part is read by a `SectionReader`:
 
@@ -39,7 +39,7 @@ Each analyzer's part is read by a `SectionReader`:
 | `owns` | Prefixes of the task types its plugin registers, which the sync never creates |
 | `read(ProjectReader)` | A `Section`, or null when the project does not wire the analyzer. It notes in `analysis` each task that only runs the analyzer |
 | `Section.entry(TaskGraph)` | The section's JSON, once the task graph is known |
-| `Section.shared` | JSON by id that sections of many projects name, written once per build |
+| `Section.shared` | JSON keyed by id and shared by sections across projects, written once per build |
 
 A reader is named in `META-INF/services/com.toasttab.entangler.sync.SectionReader` of a jar on the sync's classpath. It runs inside the synced build's Gradle and can use the Gradle API and this module's public helpers: `ProjectReader`, `TaskGraph`, `trees`, and reflection by name (`read`, `field`, `call`), since a build's plugins are loaded by class loaders the sync cannot see. The sync's classpath is every jar in the distribution's `sync/` and in [`extensions/`](../extensions/README.md). The built-in readers are the `sync` projects nested in `analyzer-lint`, `analyzer-detekt`, `analyzer-spotless` and `analyzer-buf`. In the worker, the analyzer's `SectionParser` reads the section back.
 
@@ -54,7 +54,7 @@ A reader is named in `META-INF/services/com.toasttab.entangler.sync.SectionReade
 | Lint version, config, baseline, custom checks, lint-model locations and whether it also lints the projects it depends on | Android lint tasks, DSL (`checkDependencies` among it) and `lintChecks` |
 | The jars lint runs from | `lintTool.classpath` of the project's first task that runs lint, which the Android Gradle plugin fills from its `androidLintTool` configuration (`com.android.tools.lint:lint-gradle`). Without such a task, that configuration |
 | Libraries and the lint checks they ship, for a build script newer than the lint model. A project of the build is named, and named again as `fixtures:<path>` when the sources use its test fixtures, as the project itself is when they use its own | The compile classpaths |
-| What an Android project's usual variant compiles against and another variant it lints does not, and the reverse, for main sources and unit tests | Both variants' compile classpaths, resolved only when the configurations behind them declare different dependencies. A variant Gradle cannot resolve whole is left out |
+| What an Android project's usual variant compiles against and another variant it lints does not, and the reverse, for main sources and unit tests | Both variants' compile classpaths, resolved only when the configurations behind them declare different dependencies. A variant whose classpath Gradle cannot fully resolve is omitted |
 | Spotless formats, encoding, line endings, targets, exclusions, steps and libraries | Spotless's extension and format tasks |
 | buf executable, config, formatting requirement and generated workspace | `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` |
 | Published jars and main class directories | API-element configurations and the `main` source set |
@@ -131,15 +131,15 @@ A build is outdated when its logic lacks a matching model or the project's scrip
 
 Background syncs run one at a time across all checkouts. A build of a worktree is synced at most once every 30 minutes, or an hour after failure. A change to what the sync would read (build logic, the module's build script, the settings script or the module's source sets) permits an earlier one. A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
 
-Of one build of one worktree at most one sync runs and at most one waits:
+For each build in a worktree, at most one sync runs and one waits:
 
 | A request arrives while | What happens |
 |---|---|
 | A sync of the build waits | Nothing: the waiting sync reads the files as they are when it starts |
-| A sync of the build runs on inputs that are as they were | The request is remembered, once. When the sync ends it is asked again, and queues a sync only if the build is still outdated for its file |
+| A sync of the build runs with unchanged inputs | The request is remembered, once. When the sync ends, the request is retried and queues a sync only if the build is still outdated for its file |
 | A sync of the build runs and its inputs have changed | The sync is stopped: Gradle and the processes it started are killed and nothing is stored. The remembered request then queues the one sync that follows, which reads the current files |
 
-A running sync's inputs have changed when a file of the build logic is gone, when a file of the build logic, a version catalog, the settings script or the build script of the request's module was written after the sync started, or when that module's scripts or source sets are not what the sync was asked for. Whoever waits for a build waits through the sync that follows a stopped one.
+A running sync's inputs have changed when a file of the build logic is gone, when a file of the build logic, a version catalog, the settings script or the build script of the request's module was written after the sync started, or when that module's scripts or source sets are not what the sync was asked for. Requests waiting for a build also wait for the sync that replaces a stopped one.
 
 ## Changing the plugin
 
@@ -155,7 +155,7 @@ Tests run on the wrapper's Gradle only.
 ## Limits
 
 - detekt 1.x tasks are not recognized.
-- A rule jar a project of the build makes is used as a worktree built it; until one has, analysis is skipped with a note.
+- A rule jar produced by a project in the build is used as built in a worktree. Until a worktree builds it, analysis is skipped with a note.
 - Lint classpath discovery depends on private Android Gradle plugin task properties and the `androidLintTool` configuration.
 - Spotless supports UTF-8 here. Git-derived line endings become `\n`, and `ratchetFrom` is ignored.
 - With the protobuf plugin, buf before 1.32.0 has an unsupported workspace layout.

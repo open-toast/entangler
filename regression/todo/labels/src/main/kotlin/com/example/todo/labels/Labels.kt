@@ -15,8 +15,8 @@
 
 package com.example.todo.labels
 
-/** What the app does not compile against until its build script says so. */
+/** A dependency unavailable to the app until its build script adds it. */
 object Labels {
-    /** What comes before a name that is shown. */
+    /** The prefix for a displayed name. */
     const val PREFIX = "to-do "
 }

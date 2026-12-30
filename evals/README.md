@@ -2,7 +2,7 @@
 
 Runs agent tasks in an external Gradle project with and without entangler. Reports session time, cost, Gradle usage and check results. A project file names the checkouts, tasks and grading commands.
 
-Sessions cost model usage. No session starts once the dollars in the project file's `cap` (default 1000) are recorded in the results.
+Sessions incur model usage costs. No session starts once the recorded cost reaches the project file's `cap` (default 1000 dollars).
 
 ## What is compared
 
@@ -13,7 +13,7 @@ Sessions cost model usage. No session starts once the dollars in the project fil
 | Repository | Its own agent instructions and rules | The same |
 | How a session learns of a static-analysis failure | By running the Gradle task | From entangler, as it edits and before its turn ends |
 
-Both arms receive the same closing text. Entangler adds guidance about repeated analyzer tasks; commands run unchanged.
+Entangler adds guidance about repeated analyzer tasks; commands run unchanged.
 
 Codex sessions with entangler copy hook trust from the stream's home.
 
@@ -25,7 +25,7 @@ Codex sessions with entangler copy hook trust from the stream's home.
 4. Run `evals project homes --project <project.json>` to give each stream its own Gradle user home.
 5. Check that the unchanged commit passes: `evals project run --project <project.json> --stream <name> --grade-only`, one stream at a time.
 
-`evals` is `evals/build/install/evals/bin/evals`, which `./gradlew :evals:installDist` makes. `--help` on a command describes it.
+Build `evals/build/install/evals/bin/evals` with `./gradlew :evals:installDist`. Use `--help` on a command for its description.
 
 For a stream's `command`, name the harness's own executable. A wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` would put the session back in a real home, and the run stops when it sees that.
 
@@ -71,7 +71,7 @@ evals project report --project <project.json>
 
 `steps` goes breadth first: a task without entangler on every stream at once, then the same task with it, then the next task. `--first` and `--last` pick a range of steps.
 
-A step's sessions run side by side. Grading starts when the last of them has ended, and the next step when grading has. Nothing else should use Gradle on the machine while a step's sessions run: the report compares steps by the load their own sessions make.
+A step's sessions run concurrently. Grading starts after the last session ends, and the next step starts after grading ends. Nothing else should use Gradle on the machine during these sessions: the report compares steps by the load their sessions create.
 
 To stop a matrix, run `evals project stop --project <project.json>`. Ending `steps` alone leaves its agent sessions running in the checkouts, where they would overlap the next run's sessions.
 
@@ -135,6 +135,6 @@ The rubric scores five dimensions from 1 to 5, and an overall score that need no
 
 Quality maps the mean dimension score from 1–5 to 0–100. Reports group scores, overall grades and suppression counts by model and arm.
 
-Grades go to `quality.jsonl` beside the results, one line a change. A session already graded in a pass is skipped, so the command can be repeated. `--pass 2` grades every session a second time, and the report then says how far the two passes are apart: the mean absolute difference in the quality score over the sessions graded twice. The table itself uses the first pass only.
+Grades go to `quality.jsonl` beside the results, one line per change. The command skips sessions already graded in a pass, so it can be repeated. `--pass 2` grades every session a second time. The report then shows the mean absolute difference in quality score over sessions graded twice. The table uses the first pass only.
 
 Limits: judge diffs are truncated at 400,000 characters. Grades are model judgments; repeated passes measure disagreement.

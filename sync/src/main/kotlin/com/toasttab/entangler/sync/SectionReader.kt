@@ -24,8 +24,8 @@ interface SectionReader {
     val id: String
 
     /**
-     * The prefixes of task type names registered by the analyzer plugin. Sync skips creating these tasks to inspect their
-     * dependencies because they perform build work.
+     * The prefixes of task type names registered by the analyzer plugin. Sync skips creating these tasks to inspect
+     * their dependencies because they perform build work.
      */
     val owns: List<String>
         get() = emptyList()

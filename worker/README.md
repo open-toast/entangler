@@ -20,7 +20,7 @@ CMD <words>\n
 CHECK <content length in bytes> <absolute path>\n<content>
 ```
 
-`ASK ` before any of these ends the reply with a line that holds the byte 0x1E alone. The launcher asks this way and takes a reply without that line as no answer.
+Prefixing any request with `ASK ` ends the reply with a line containing only the byte 0x1E. The launcher uses this prefix and treats a reply without that line as no answer.
 
 A first byte of `{` starts an MCP connection. `CMD` words are separated by spaces before the first tab and by tabs afterwards. `CHECK` analyzes supplied content without changing the file and returns JSON with timings. A socket hook with an unknown or absent harness name gets `{}`. An unrecognized event gets `{}` and no event-log entry; hook exceptions also get `{}`.
 
@@ -32,7 +32,7 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 
 | Event | What happens |
 |---|---|
-| First event in a checkout | Record its commit and the time the session first had to do with it |
+| First event in a checkout | Record its commit and the time the session first accessed it |
 | Read | Start analysis in case an edit follows |
 | Before an edit | Establish the baseline if needed and analyze the proposed content when the harness can supply it. A refused or failed edit does not replace the file's current state |
 | After an edit | Request any needed sync, analyze the file on disk and wait up to `ENTANGLER_EDIT_WAIT_MS` for findings |
@@ -53,10 +53,10 @@ At a Claude Code stop, another scan is needed only after a tool call other than 
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.
 
 - A file belongs to the actor that last edited it. A file a checkout scan finds changed belongs to the subagent whose shell command started last, while that subagent runs and no scan of that checkout after the command's end has been taken in. A command counts for the checkouts it names and for the session's other checkouts that no other subagent's command has claimed. With no such subagent, a file new to the session belongs to its own agent and any other keeps its owner.
-- Findings on a file are told to its owner on that actor's later tool calls.
+- Findings on a file are reported to its owner on that actor's later tool calls.
 - A subagent's stop is held once for its own files. A subagent has stopped when its stop is not held, or when a stop of the session lists background tasks and it is not among those running.
 - The session's stop is not held for a file of a subagent that has not stopped.
-- When a subagent has stopped, its files pass to the session's own agent and the record of what the subagent was told about them is cleared. Findings that remain are told at that agent's next tool call or hold its stop.
+- When a subagent has stopped, its files pass to the session's own agent and the record of what the subagent was told about them is cleared. Remaining findings are reported at that agent's next tool call or hold its stop.
 
 Codex's hooks carry no subagent id, so every file is the session's.
 
@@ -72,13 +72,13 @@ A checkout scan finds a changed file without seeing who changed it. Each session
 - A file a session edits itself is that session's, over any scan, for as long as the session sent an event in the last five minutes.
 - A session is not told about a file that has become another session's.
 - A command whose end was never reported counts as running until the session's next prompt or the end of its turn.
-- The latest 64 spans per session and checkout are kept apart, and earlier ones as one span.
+- The latest 64 spans per session and checkout are stored separately; earlier spans are combined into one.
 
 ### Findings
 
 - An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.
 - A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
-- A reply after a tool call holds 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest go out with later replies.
+- A reply after a tool call includes up to 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest appear in later replies.
 - An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
 - Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
 - Type-resolution detekt compiles a file with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins, as the [sync](../sync/README.md#what-the-model-holds) reports them. A compiler error that a plugin [detekt's tool half could not load](../analyzer-detekt/README.md#compiler-plugins) may account for is no error: it is not told, and neither detekt's findings nor lint's are withheld for it.
@@ -87,7 +87,7 @@ A checkout scan finds a changed file without seeing who changed it. Each session
 - While a sync that a changed Kotlin file waits on is under way, what type-resolution detekt says of the file is withheld as pending. The agent is told once that Gradle is being asked how the build is set up, how long that has run and took the last time, and the `check` command that waits for it. Once the sync ends the file is analyzed again and its findings go out with the next reply. A stop waits for the sync within `ENTANGLER_STOP_WAIT_MS`, and holds once with the same line when the sync outlasts that. A later stop of the session does not wait for the same sync again.
 - A held stop says one line: how many files have findings, and `check` with up to five of them, named from the session's directory. Past five it names the first five and gives `check` the checkouts. Up to 15 findings it had not told count as reported. It holds only once, by the harness's `stop_hook_active`. Findings gone at a later stop are forgotten, so they can be reported if they return.
 - A stop with no findings left and no sync awaited is held once for each file, as it is then, that an analyzer answered `DEGRADED` or `FAILED` for. The line names up to five files, what the first analyzer said went wrong, and the Gradle tasks that run those analyzers. A file whose analyzer says its verdict is unsettled, because a build was rewriting the classes the file compiles against, gets a line of its own that says to run `check` on it once the build has ended, in place of the Gradle tasks. Such a verdict is `FAILED`, so it is not kept and the file is analyzed again at the next request. The stop's line in the event log counts the files as `unanalyzed`.
-- A stop is not held for a file that is gone when the reply is decided, and says nothing of it: a command can delete a file while the stop waits for its analysis. Each of the agent's files costs one existence check then.
+- A stop ignores files deleted before the reply is decided, including files a command deletes while the stop waits for analysis. Each of the agent's files is checked once for existence at that point.
 - A stop is not held for a `DEGRADED` or `FAILED` file while a git command holds the index of the file's checkout, as a checkout, reset, merge or stash does while it rewrites the working tree. The lock is `index.lock` in the checkout's git directory, which for a linked worktree is the directory its `.git` file names. The stop's line in the event log still counts the file as `unanalyzed`. The file stays the session's, and the session's files in that checkout are read and planned again at its first event after the lock is gone. A file is spared this way once as it is, so a lock left behind by a command that died holds the next stop.
 - A file that type-resolution detekt could not compile because it names declarations of a source set no worktree has built is told with the reply to the edit, or the first reply after its analysis ends: the files, the source sets, such as `the debug test fixtures of <module>`, and the Gradle task that compiles each, as the sync named it. It is told once for a file and what it lacks, and again when that changes. A file told so does not hold the stop as unanalyzed while it stays as it is.
 - Claude Code gets the line as `hookSpecificOutput.additionalContext`, which continues the turn without showing the person an error. Codex gets it as the `reason` of `decision: block`. Antigravity gets it as the `reason` of `decision: continue`. pi's extension gets it as the `reason` of `decision: block` and continues the run on it, and OpenCode's plugin continues the session on it the same way.
@@ -117,7 +117,7 @@ The standing advice at a session's start and the advice that a command's Gradle 
 A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's root checks the whole change. It exits non-zero when something is wrong, and format takes the same arguments.
 ```
 
-The standing advice gives `format` with the launcher's path. A held stop and the message that files wait on a sync name the files to check and say no more of the command, since they are told again and again. The exit values are in [bin](../bin/README.md#what-check-and-format-say-and-how-they-exit).
+The standing advice gives `format` with the launcher's path. Held-stop and sync-wait messages name the files to check without repeating the command's behavior. The exit values are in [bin](../bin/README.md#what-check-and-format-say-and-how-they-exit).
 
 ### Gradle tasks
 
@@ -130,7 +130,7 @@ Standing advice names the analyzer tasks to skip, says not to run them as a last
 
 #### Which tasks a command asks for
 
-`gradleAsked` follows the command as the shell would run it, as far as that is certain, and a Gradle invocation is a command whose first word is `gradle`, `gradlew` or a path that ends in one. What it takes for certain:
+`gradleAsked` follows the command as the shell would run it, as far as that is certain, and a Gradle invocation is a command whose first word is `gradle`, `gradlew` or a path that ends in one. It recognizes these forms:
 
 | Form | Example | Taken as |
 |---|---|---|
@@ -146,7 +146,7 @@ Standing advice names the analyzer tasks to skip, says not to run them as a last
 
 A script is followed the same way, with no variables from the command that runs it, and of a script only the Gradle that runs whatever its conditions come to is taken: not one after `then`, `else` or a loop's `do`, in a `case` or after `||`. In the command itself such a Gradle is taken, as it was before scripts were read. A relative path is resolved from the directory the command is in then: the session's, or the one a `cd` to a plain path led to. Every script that asks for a task has to run in the command's checkout, by the same reading of its `cd`s as [the command's](#guidance-session).
 
-What it does not take, so that the advice says nothing of those tasks:
+Advice omits tasks in these forms:
 
 | Not taken | Example |
 |---|---|
@@ -223,9 +223,9 @@ The Kotlin files of the fixtures that were written after the classes taken, and 
 
 Test fixtures a sync found the sources to use, which no model names, are taken the same way. A source set no lint model covers may use its own module's. Such a source set also compiles against its own classes where a build compiled them, which hold what annotation processing generates for it, and is listed as unbuilt without them when a sync named a task that compiles it. An unbuilt source set of this kind, unbuilt unit tests and unbuilt test fixtures are marked as generated for when a sync found a task that generates their sources: one of the project's [`generates`](../sync/README.md#what-the-model-holds) named as a task that compiles the source set is, but for the first word of its name. A classpath names the source set of this kind that holds its sources as generated for, built or not. A project a sync found the sources to use, which the model does not name, is what it offers in this worktree, and is listed as unbuilt when it offers nothing. Test fixtures have what a sync found for them as well as for main sources.
 
-Of the models that cover a source set in other worktrees, one whose library jars are all there is taken before any that names a jar that is gone.
+When models in other worktrees cover a source set, models with all library jars present take priority over models with missing jars.
 
-A test source set also sees the source directories of its module's test fixtures, which the unit-test model does not list.
+A test source set also includes its module's test-fixture source directories, which the unit-test model does not list.
 
 A lint model identifies source directories and their kind: main sources, unit tests, instrumented tests, other tests or test fixtures. Lint is told the kind, as the build's lint task tells it. Test fixtures compile like main sources and count as test sources for lint's checks. The model also names the module's kind, which lint is told: a library, or an application or another module built into one, and what else that task gives lint:
 
@@ -275,7 +275,7 @@ Nothing in the worker wakes on an interval. `Timers` keeps every deadline on one
 | An agent session's rest after `ENTANGLER_AGENT_IDLE_MINUTES` | At the session's first event | Moved by each of its events, cancelled when the session is forgotten |
 | Closing compiler sessions and kept trees unused for `ENTANGLER_SESSION_IDLE_MINUTES` | That long after each hook event and each run's end, rounded up to half a minute | Events within one half minute share a deadline |
 
-Done when something happens, with no deadline:
+Event-driven work with no deadline:
 
 | Work | When |
 |---|---|
@@ -284,14 +284,14 @@ Done when something happens, with no deadline:
 | Sweep the scratch directory and the [stored models](../bin/README.md#state-on-disk) of repositories that are gone or unused | At start, and after compiler sessions and kept trees are closed when the last sweep is an hour old |
 | Look for a newer version | At start, and at a session start or prompt when the last look is an hour old |
 
-Still measured in time, each because it bounds a wait or a rate that no event ends:
+Time limits for waits and rates that no event ends:
 
 | What | Why |
 |---|---|
 | Limits on a hook reply, a git command and a tool process | A bounded wait for something that may never answer |
 | A build of a worktree syncs at most once in 30 minutes, an hour after a failure | A rate limit on Gradle. [Changed inputs](../sync/README.md#when-a-sync-runs) permit an earlier sync |
 | The one-second reuse of file attributes and source-set classpaths | Read only at a request, so no time passes without one |
-| Unused cached values, sessions and results are dropped after their retention time | Memory is given back when nothing asks |
+| Unused cached values, sessions and results are dropped after their retention time | Release memory after the retention time |
 
 detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
 
@@ -299,7 +299,7 @@ Lint models are read with an XML parser that refuses a document type.
 
 ## Stats
 
-`Stats` records in memory and writes new values at a hook event when the last writing is ten minutes old, and at shutdown, to [JSON-lines logs](../bin/README.md#state-on-disk). A series joins its name and dimensions with `|`:
+`Stats` records values in memory and writes them to [JSON-lines logs](../bin/README.md#state-on-disk) at shutdown and at a hook event when the last write was at least ten minutes ago. A series joins its name and dimensions with `|`.
 
 Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `highest` and an encoded HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
 
@@ -312,7 +312,7 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 | `sessions built` by analyzer and reason | `first use`, `inputs changed`, `closed idle` or `evicted` |
 | `edit replies\|complete`, `edit replies\|late\|<analyzers>` | Whether analysis finished within the edit reply |
 | `gap before a check µs`, `jobs under way at a check` | Idle time and concurrency |
-| `sessions active within a minute`, `content bytes` | Load. The bytes are the analyzed content's as UTF-8 |
+| `sessions active within a minute`, `content bytes` | Load and analyzed content size in UTF-8 bytes |
 | `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
 | `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
 | `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
@@ -324,7 +324,7 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 - Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
 - A Kotlin file sees the other files of its module as the classes the build last compiled, which hold no function bodies, no initializers of properties that are not constants and none of the annotations the compiler drops. Lint and type-resolution detekt are therefore given, as source, up to 24 of the module's Kotlin files that declare at the top level something the file names: first those an import names, then those of its own package and of packages it imports whole. Type-resolution detekt takes those first, then each unbuilt source set the file names something of that is Kotlin alone and fits in the rest whole, the files newer than classes taken from another variant or worktree, and the files its module's classes may be behind, and tries the file alone when it does not compile beside the others. Still read as classes: Java files, a declaration in a directory not named after its package, a member reached without naming anything its file declares at the top level, what those files use of further files, and files beyond the 24. The cache key of a result includes the contents of the files given.
 - A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
-- What a harness sends over the MCP bridge in the instant its worker is going away can be lost: the bridge's connection is still open and takes it. The bridge sends what comes after it has seen the connection end to the next worker.
+- Requests a harness sends over the MCP bridge while its worker exits can be lost because the connection still accepts them. After the bridge detects the closed connection, it sends subsequent requests to the next worker.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 
 See [lint](../analyzer-lint/README.md#limits) and [detekt](../analyzer-detekt/README.md#limits) for what each leaves out, and [sync limits](../sync/README.md#limits) for unsupported wiring.

@@ -25,6 +25,11 @@ import org.gradle.api.tasks.util.PatternSet
 import java.io.File
 import java.nio.file.Path
 
+/**
+ * Returns the files, directories and filter patterns in a task or extension's file collection. Describes each file tree by
+ * its root and patterns without walking it. If a predicate or two include lists apply to the same tree, the result marks it
+ * as `inexact` and includes the patterns it can read.
+ */
 fun ProjectReader.trees(held: Any?): List<Entry> {
     val found = mutableListOf<Entry>()
 

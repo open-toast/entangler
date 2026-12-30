@@ -16,11 +16,11 @@
 package com.toasttab.entangler.serialization
 
 /**
- * A marker for a no-argument constructor that the generated serializer skips because it calls its own constructor. Apply it
- * only to serializable classes that declare their properties in the class body.
+ * A marker for a no-argument constructor that the generated serializer skips because it calls its own constructor. Apply
+ * it only to serializable classes that declare their properties in the class body.
  *
- * JaCoCo excludes the marked constructor from coverage because it treats any annotation whose name contains `Generated` as a
- * marker for generated code.
+ * JaCoCo excludes the marked constructor from coverage because it treats any annotation whose name contains `Generated`
+ * as a marker for generated code.
  */
 @Retention(AnnotationRetention.BINARY)
 @Target(AnnotationTarget.CONSTRUCTOR)

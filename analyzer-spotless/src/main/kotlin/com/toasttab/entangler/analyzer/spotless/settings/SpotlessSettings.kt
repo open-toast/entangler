@@ -20,7 +20,8 @@ package com.toasttab.entangler.analyzer.spotless.settings
  *
  * @property ending the line ending to use in the formatted file
  * @property steps the formatting steps in execution order
- * @property configs additional settings files the steps may read for this file, mapped to identifiers for their current contents
+ * @property configs additional settings files the steps may read for this file, mapped to identifiers for their
+ *     current contents
  */
 class SpotlessSettings(
     val ending: String,

@@ -32,7 +32,7 @@ import kotlin.io.path.readText
 fun lacking(environment: Map<String, String>, home: String, llmposter: Path?): List<String> =
     listOfNotNull(lackingSdk(environment, home)) + lackingScripted(environment, home, llmposter)
 
-/** Returns a message if the Android SDK required by every regression command is missing, or null if it is available. */
+/** Returns a message if the Android SDK is missing, or null if it is available. */
 fun lackingSdk(environment: Map<String, String>, home: String): String? {
     val sdk = androidSdk(environment, home)
     return if (Path.of(sdk).isDirectory()) null else "no Android SDK at $sdk: set ANDROID_HOME to one"

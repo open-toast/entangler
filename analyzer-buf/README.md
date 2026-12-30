@@ -1,19 +1,19 @@
 # buf analyzer
 
-Runs buf as the build's buf plugin runs it: the build's own executable lints the workspace the plugin gives it, and checks how the file is formatted when the build has it do that. Registered as the analyzer `buf`. It has no tool half: buf is a process, started once per run.
+Runs the build's buf executable on the plugin's workspace and checks formatting when the build requires it. Registered as the analyzer `buf`. It has no tool half: buf is a process, started once per run.
 
-`BufAnalyzer` sends buf the workspace as an archive on its input, with the content under analysis in place of the file, so the content is never written to disk. Which files make up the workspace is in [sync](../sync/README.md#buf).
+`BufAnalyzer` sends buf the workspace as an archive on its input, with the content under analysis in place of the file, so the content is never written to disk. See [sync](../sync/README.md#buf) for the workspace contents.
 
 | Run | Result |
 |---|---|
 | `buf lint` reports violations in the file | A finding for each, under buf's rule |
-| The file does not compile and a directory of the workspace that a build makes is in no worktree | `DEGRADED`, naming the directories |
+| The file does not compile and a generated workspace directory is missing from every worktree | `DEGRADED`, naming the directories |
 | The build enforces formatting and the file compiles | `buf format` on the file alone, and a `format` finding at the first line that differs |
 | buf cannot run, or does not finish in 60 s | `FAILED`, with the first line buf wrote |
 
-A run's fingerprint names the executable, the workspace file, the arguments, whether the build formats, and the names and contents of the other files of the workspace.
+A run's fingerprint names the executable, the workspace file, the arguments, whether the build formats, and the names and contents of the other workspace files.
 
-`format` rewrites the file with `buf format` when the build has buf check formatting, for a file Spotless does not cover.
+`format` rewrites the file with `buf format` when the build checks formatting with buf and Spotless does not cover the file.
 
 ## Sync half
 

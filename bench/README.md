@@ -1,6 +1,6 @@
 # Performance record
 
-Measurements and optimization history. The `bench` commands that took them are listed under [Tools](#tools).
+Measurements and optimization history, with the `bench` commands used to collect them under [Tools](#tools).
 
 ## Current numbers
 
@@ -8,7 +8,7 @@ Measured on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.
 
 ### Hooks as Claude Code sends them
 
-`bench hooks <worktree> --harness claude` plays 24 sessions that each edit one file, and measures the last 12, so that each measured session comes to a module the worker has seen. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
+`bench hooks <worktree> --harness claude` plays 24 sessions that each edit one file and measures the last 12, each in a module the worker has already seen. Every event follows a 2 s pause, except the reply after an edit, which comes right after the edit. Session start and prompt run the launcher in a shell, as Claude Code does, and the other events are HTTP requests.
 
 | Hook | Response time (p50 / p90) | Inside the worker (p50) |
 |---|---|---|
@@ -26,7 +26,7 @@ Measured on an Apple M5 Max, 18 cores, 128 GB, wall power, Amazon Corretto 27.0.
 
 A session ends its turn twice. The first stop follows a shell command, after which the worker has already looked through the checkout. The second follows a tool call the worker cannot follow, here a search, so the worker looks through the checkout again: one `git status`.
 
-With `--skip 1`, each measured session comes to a module for the first time. The read took 34.6 / 51.1 ms and the reply after an edit 103.5 / 218.9 ms, because the worker reads the module's classpath at the read and builds its compiler sessions.
+With `--skip 1`, each measured session uses a module the worker has not seen. The read took 34.6 / 51.1 ms and the reply after an edit 103.5 / 218.9 ms, because the worker reads the module's classpath at the read and builds its compiler sessions.
 
 In a session outside any checkout, where the worker has nothing to do, session start took 74.3 ms, prompt 69.5 ms and an HTTP hook 1.3 to 3.4 ms. That is the transport alone.
 
@@ -524,7 +524,7 @@ The `bench` module holds the commands. Run one with `./gradlew -q :bench:run --a
 
 In this record `bench` is that program, and `--help` on a command describes it. `profile.sh` and `jvm.sh` run the installed program.
 
-Most commands send content over the worker's socket without editing files. `bench hooks` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `tmp/` in the worker's [cache directory](../bin/README.md#state-on-disk), where one that is a day old is deleted.
+Most commands send content over the worker's socket without editing files. `bench hooks` edits and restores files: use a clean worktree and mode `on`. `jvm.sh` restarts the worker with each setting. JFR recordings go under `tmp/` in the worker's [cache directory](../bin/README.md#state-on-disk) and are deleted when they are a day old.
 
 | Command | Answers |
 |---|---|

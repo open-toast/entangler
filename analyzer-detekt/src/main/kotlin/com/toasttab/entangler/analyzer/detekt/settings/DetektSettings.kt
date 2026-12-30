@@ -49,14 +49,16 @@ class DetektSettings(
 )
 
 /**
- * Kotlin compiler settings for a source set, excluding the classpath and JVM target.
+ * Compiler settings from a source set's Kotlin compile task, excluding the classpath and JVM
+ * target.
  *
- * @property languageVersion the language version, or null to use the compiler default. The same applies to
- *     [apiVersion].
+ * @property languageVersion the Kotlin language version. A null value here or in [apiVersion]
+ *     selects the corresponding compiler default.
  * @property arguments compiler arguments, including opt-ins and explicit API mode
- * @property plugins compiler plugin jars
+ * @property plugins compiler plugin JARs
  * @property pluginOptions plugin options in the form `plugin:<plugin id>:<key>=<value>`
- * @property pluginsWhole whether all plugin jars are available. If any are missing, no plugins are loaded.
+ * @property pluginsWhole whether all plugin JARs are present. If any are missing, no plugins are
+ *     loaded.
  */
 class DetektCompiler(
     val languageVersion: String?,
@@ -67,7 +69,7 @@ class DetektCompiler(
     val pluginsWhole: Boolean,
 ) {
     companion object {
-        /** Compiler defaults without any settings from a compile task. */
+        /** The compiler defaults without any settings from a compile task. */
         val PLAIN = DetektCompiler(null, null, emptyList(), emptyList(), emptyList(), true)
     }
 }

@@ -115,10 +115,6 @@ internal class Shadows(
             .removalListener<String, Shadow> { _, shadow, _ -> shadow?.discard() }
             .build<String, Shadow>()
 
-    /**
-     * Writes [content] to [relPath] in a temporary tree, calls [block] with the file's path and returns its result. Deletes
-     * the tree afterward.
-     */
     @OptIn(ExperimentalPathApi::class)
     fun <T> copy(relPath: String, content: String, block: (Path) -> T): T {
         val root = base.resolve("shadow/${ProcessHandle.current().pid()}-${counter.incrementAndGet()}")
@@ -132,11 +128,6 @@ internal class Shadows(
         }
     }
 
-    /**
-     * Calls [block] with exclusive access to the tree for [key] and returns its result. The tree contains [content] at
-     * [relPath]. Unchanged files aren't rewritten. Only the file under analysis is removed afterward, leaving the rest of the
-     * tree for reuse.
-     */
     fun <T> kept(key: String, relPath: String, content: String, block: (Shadow) -> T): T {
         val shadow = kept.get(key) { Shadow(base.resolve("shadow/${ProcessHandle.current().pid()}-${sha256(key).take(16)}"), disk) }
         return shadow.turn.withLock {

@@ -1,6 +1,6 @@
 # Worker client
 
-Shared utilities for [bench](../bench/README.md), [evals](../evals/README.md) and [regression](../regression/README.md). Of the repository's modules it depends only on [event-log](../event-log/README.md).
+Shared utilities for [bench](../bench/README.md), [evals](../evals/README.md) and [regression](../regression/README.md). Its only dependency on another repository module is [event-log](../event-log/README.md).
 
 | API | Contract |
 |---|---|

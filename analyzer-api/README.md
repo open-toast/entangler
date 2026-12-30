@@ -6,7 +6,7 @@ The contract between the worker and the analyzers it hosts, and between the two 
 
 | Type | Contract |
 |---|---|
-| `AnalyzerProvider` | What a module registers in `META-INF/services`. It is handed the `Host` and returns the module's analyzers, and names the module's `SectionParser`s |
+| `AnalyzerProvider` | What a module registers in `META-INF/services`. Receives the `Host`, returns the module's analyzers and provides the module's `SectionParser`s |
 | `SectionParser` | Reads the section a module's [sync reader](../sync/README.md#readers) reported for a project, and what its sections share, into the module's own types. The section arrives as a `JsonObject`, since the worker cannot know its shape, and the parser decodes it into a `@Serializable` class of its own with `reported()`, which needs no `@Suppress`; a section of another shape is left out. Parsed once per synced model |
 | `Analyzer` | An id, a cost, a `Plan` for a `Target`, and optionally formatting, trimming, releasing and a count of what it keeps. It also says what its findings rest on, how it stands in for its Gradle tasks and what a build resolves for it |
 | `Ground` | A fact about content that one analyzer's verdict establishes and other analyzers' findings rest on: that it is source, or that it compiles. The worker believes a finding when every analyzer that ran on the content and establishes a ground it rests on says the ground holds |
@@ -14,7 +14,7 @@ The contract between the worker and the analyzers it hosts, and between the two 
 | `Tooling` | What a build resolved for an analyzer: its tools and jars, the rule jars built in the repository, and the versions a catalog may pin |
 | `Target` | A checkout, a path relative to it and the content to analyze, which is never read from disk |
 | `Plan` | `NotApplicable`, `Skip` with a counted code and a reason, or `Run` with a fingerprint, the compiler session it keeps and a body |
-| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, the compiler errors it vouches for, every compiler error with why a build may not report them, the Gradle tasks its note names and whether a sync is what it lacked, and whether what it read was changing under it |
+| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, the compiler errors it vouches for, every compiler error with why a build may not report them, the Gradle tasks its note names and whether a sync is what it lacked, and whether its inputs changed during the run |
 | `Formatting` | `NotCovered`, `Unable` with a reason, or `Done` with the rewritten content and what could not be corrected |
 
 The worker starts the costliest analyzer first and caches a result by the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint names everything besides the content that decides the result.
@@ -34,17 +34,17 @@ An analyzer reaches the worker through `Host` and nothing else.
 
 | Interface | Gives |
 |---|---|
-| `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file stays as it is |
-| `Build` | The checkout's synced wiring, module classpaths, jars the build resolved, artifacts a worktree built, and what git says differs |
+| `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file remains unchanged |
+| `Build` | The checkout's synced wiring, module classpaths, jars the build resolved, artifacts a worktree built, and files git reports as changed |
 | `Synced` | One sync's answer for a checkout: the nearest project that holds a file, and what a reader's sections share |
 | `ToolHalves`, `ToolPool` | The directory of tool-half jars, and isolated class loaders that make and keep tool halves |
 | `Scratch`, `KeptTree` | The cache and temporary directories, an empty directory, one-off copies and trees kept per key |
-| `Baselines` | A per-file slice of a baseline, given a function that says where the baseline's entries are |
+| `Baselines` | A per-file slice of a baseline, given a function that locates the baseline's entries |
 | `Processes` | Commands and git, each with a time limit |
 | `Limits` | How many compiler sessions to keep |
-| `Memo` | A short-lived memory for facts another program can change |
+| `Memo` | A short-lived cache of facts another program can change |
 
-The wiring a sync reports is data here: `ProjectWiring` with the generic facts, `CompileWiring` with where a project's compile classpath is described, and `ModuleClasspath` with what a lint model says of a source set. `ProjectWiring.section(id)` returns what the analyzer's `SectionParser` made of its section; each analyzer module defines its own wiring types and accessor. The worker reads the model from the [sync](../sync/README.md#what-the-model-holds) and from build outputs.
+The wiring a sync reports is data here: `ProjectWiring` with the generic facts, `CompileWiring` with where a project's compile classpath is described, and `ModuleClasspath` with a lint model's description of a source set. `ProjectWiring.section(id)` returns the section parsed by the analyzer's `SectionParser`; each analyzer module defines its own wiring types and accessor. The worker reads the model from the [sync](../sync/README.md#what-the-model-holds) and from build outputs.
 
 Shared by analyzers that read Kotlin or Android sources: `named` and `topLevelNames` find the files of a module that a file names, and `isResource`, `configurations` and `sourcesOf` say where a file is in a module.
 

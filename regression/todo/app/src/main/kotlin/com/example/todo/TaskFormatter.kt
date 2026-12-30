@@ -18,7 +18,7 @@ package com.example.todo
 import com.example.todo.core.Task
 import java.time.LocalDate
 
-/** Words a task and the list's heading for the screen. */
+/** Formats tasks and the list heading for display. */
 class TaskFormatter {
     /** The line the list shows for [task]. */
     fun line(task: Task): String = if (task.done) "[x] ${task.title}" else "[ ] ${task.title}"

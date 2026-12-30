@@ -30,9 +30,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Harness for pi, the terminal coding agent. pi has no configurable hooks. Installs an extension that runs the launcher
- * for each event with a hook-format payload and passes its output to the model. pi cannot give the model context before a
- * tool call. If the launcher refuses to stop, the extension uses the reason it returns to continue the run.
+ * Harness for pi, the terminal coding agent. Installs an extension that runs the launcher for each event with a hook-format
+ * payload and passes its output to the model. pi cannot give the model context before a tool call. If the launcher refuses to
+ * stop, the extension uses the reason it returns to continue the run.
  */
 class Pi : HookHarness() {
     override val name = "pi"

@@ -164,7 +164,7 @@ enum class Pass(
     REPORT(listOf("--report-only")),
 }
 
-/** A slot for a compiler environment that only one run can use at a time. */
+/** A slot for one compiler environment that only one run can use at a time. */
 class Seat internal constructor(
     key: String
 ) : Place(key) {
@@ -180,7 +180,7 @@ class Seat internal constructor(
     @Volatile
     internal var backported: Pair<List<File>, DesugaredMethodLookup>? = null
 
-    /** Disposes of the compiler environment if a run left one behind. */
+    /** Releases the compiler environment if a run left one behind. */
     fun dispose() {
         environment?.dispose()
         environment = null

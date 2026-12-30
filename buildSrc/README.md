@@ -22,7 +22,7 @@ Spotless enforces the [Apache 2.0](../LICENSE) license header: `spotlessCheck` f
 | Kotlin sources and scripts, `sync/*.gradle`, Kotlin under `regression/todo` | [`gradle/license-header-c-style`](../gradle/license-header-c-style) | The first line that is not blank |
 | `bin/entangle*`, `bench/*.sh`, the version catalog, `gradle.properties`, `config/detekt.yml`, `regression/todo`'s `gradle.properties` and detekt configuration | [`gradle/license-header-hash-style`](../gradle/license-header-hash-style) | The first line that is not blank, after any `#!` line |
 
-A file keeps the year its header has. The todo app's own Spotless does not ask for the header, so the outer build puts it on that app's files.
+Each file keeps its existing header year. The todo app's own Spotless does not require the header, so the outer build adds it to that app's files.
 
 ## Serializable classes and coverage
 
@@ -65,7 +65,7 @@ Kotlin modules expose an independent `mutate` task, described under [Mutation te
 
 ### Accepted survivors
 
-A module keeps the survivors it accepts in `mutation-survivors.tsv` in its directory. A run sets its survivors against that list and prints the rest, so a repeat run shows only what is new or still to be judged.
+A module records accepted survivors in `mutation-survivors.tsv` in its directory. Each run compares its survivors with that list and prints new survivors and entries awaiting a decision.
 
 | Command | Does |
 |---|---|
@@ -73,10 +73,10 @@ A module keeps the survivors it accepts in `mutation-survivors.tsv` in its direc
 | `./gradlew :sync:mutate -Pmutate.strict` | The same, and fails when a survivor is not on the list. An `open` entry does not fail it |
 | `./gradlew :sync:mutate -Pmutate.record` | Writes the list from the run. An entry whose change still survives keeps its reason, a new survivor gets `open`, and an entry whose change a test now catches is gone |
 
-- The list is a sorted, tab-separated file with one decision per line, so a decision reads as one line of a diff. A line holds the five things PIT says about a change apart from where it is (class, method, descriptor, mutator, description), then how many such changes survive, then the reason. Position is left out on purpose: editing a file above a change should not make it look like a new one.
+- The list is a sorted, tab-separated file with one decision per line, so a decision reads as one line of a diff. Each line contains five fields describing a change (class, method, descriptor, mutator, description), followed by the survivor count and reason. Position is left out on purpose: editing a file above a change should not make it look like a new one.
 - To accept a survivor, record the run and write a reason in place of `open`. To refuse one, write a test that fails on it, or delete the code it shows is dead, and record again.
 - More survivors of a change than its entry counts are printed as not on the list.
-- A run with `-Pmutate.classes` records those classes and leaves the entries of the others.
+- A run with `-Pmutate.classes` records those classes and preserves entries for the others.
 - A run with `-Pmutate.of` reads and writes the list of the project whose code it changes. `analyzer-api` and the analyzers keep the list of their run under the worker's tests.
 - `./gradlew -p buildSrc test` tests the reading of a report and of a list, the comparison and the recording. `check` does not run it, and nothing tests the task itself.
 
@@ -156,7 +156,7 @@ Reports are under each module's `build/reports/detekt`.
 | `InvalidPackageDeclaration` | A stand-in for another plugin's class declares that class's package |
 | `AbstractClassCanBeInterface`, `AbstractClassCanBeConcreteClass`, `SerialVersionUIDInSerializableClass`, `FunctionOnlyReturningConstant` | Each reported only stand-ins and fixtures that have the shape of the class they stand for |
 
-Of the rules detekt has off by default that were tried, these stay off, since each reported only code that is right:
+These rules were tried and remain off because they reported only valid code:
 
 | Rule | What it reported |
 |---|---|
@@ -165,11 +165,11 @@ Of the rules detekt has off by default that were tried, these stay off, since ea
 | `PropertyUsedBeforeDeclaration` | Properties wired in a circle, each read by a lambda of the other |
 | `RedundantVisibilityModifier` | A fixture whose modifiers are what its test reads |
 
-A rule that earns only marks is turned off, and its marks go with it.
+A rule whose findings are all marked is turned off, and its marks are removed.
 
 ### Permitted uses
 
-A rule has no allowlist of files and no module has a baseline: the build reads none, and a `detekt-baseline-<source set>.xml` beside a build script changes nothing. A use that is what the code is for is marked where it is.
+A rule has no allowlist of files and no module has a baseline: the build reads none, and a `detekt-baseline-<source set>.xml` beside a build script changes nothing. When the reported use is the code's purpose, mark its declaration.
 
 | Mechanism | Where | Use it for |
 |---|---|---|
@@ -197,4 +197,4 @@ A rule has no allowlist of files and no module has a baseline: the build reads n
 
 ### What detekt does not see
 
-detekt at this version analyzes without a module's compiler plugins. In a module that uses the Kotlin serialization plugin, a call to a generated `serializer()` is an unresolved reference to it, and its task prints that compiler errors were found during analysis. A rule that asks the compiler about such an expression gets no answer, or a wrong one: detekt takes the code after `decode(Told.serializer(), it) ?: return null` to be unreachable. `UnreachableCode` is off for that reason. No other rule reported anything false in those modules when the rules were turned on. When one does, fix nothing and mark nothing: turn the rule off here and say so in the table above.
+detekt at this version analyzes without a module's compiler plugins. In a module that uses the Kotlin serialization plugin, detekt cannot resolve a call to a generated `serializer()`, and its task prints that compiler errors were found during analysis. A rule that asks the compiler about such an expression gets no answer, or a wrong one: detekt takes the code after `decode(Told.serializer(), it) ?: return null` to be unreachable. `UnreachableCode` is off for that reason. No other rule reported anything false in those modules when the rules were turned on. If one does, leave the code unchanged: turn the rule off here and record it in the table above.

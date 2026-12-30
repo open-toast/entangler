@@ -37,11 +37,10 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 
 /**
- * A harness for the Antigravity CLI (`agy`). All hooks are commands that run through the launcher. Antigravity has its
- * own hooks file and payload formats. Before a tool call, a hook can only allow or deny the call. The agent receives no
- * message at that point. After the call, Antigravity appends the hook's reply to the tool output. If a hook blocks a
- * stop, the turn continues with the reason as a message. Antigravity has no separate channel for the user, so the harness
- * skips user-only notices.
+ * A harness for the Antigravity CLI (`agy`). All hooks run through the launcher and use Antigravity's settings and payload
+ * formats. Before a tool call, a hook can only allow or deny the call. After the call, Antigravity appends the hook's reply
+ * to the tool output. If a hook blocks a stop, the turn continues with the reason as a message. The harness skips user-only
+ * notices.
  */
 class Antigravity : Harness {
     override val name = "agy"

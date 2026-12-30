@@ -1,6 +1,6 @@
 # pi harness
 
-`Pi` implements [Harness](../harness-api/README.md) through `HookHarness` for [pi](https://pi.dev), the terminal coding agent, and registers through `META-INF/services`. pi has no hooks to configure. It loads extensions, so what is installed is the extension [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/pi/entangler.ts), which runs the launcher for each event below with a payload in the hook format and gives the model what the launcher prints.
+`Pi` implements [Harness](../harness-api/README.md) through `HookHarness` for [pi](https://pi.dev), the terminal coding agent, and registers through `META-INF/services`. pi loads extensions rather than configured hooks. The installed extension, [`entangler.ts`](src/main/resources/com/toasttab/entangler/harness/pi/entangler.ts), runs the launcher for each event below with a payload in the hook format and passes its output to the model.
 
 | pi event | Moment | Transport | Timeout |
 |---|---|---|---|
@@ -10,7 +10,7 @@
 | `tool_result` for every tool | After a tool call | Launcher | 5 s |
 | `agent_before_settle` with `outcome` `completed` | Stop | Launcher | 60 s |
 
-A run that failed tells no stop, and pi fires no `agent_before_settle` for one the person cancelled. A launcher that is missing, fails, prints no JSON object or outlasts its timeout is an empty reply, and pi goes on as it would without the extension. A launcher that outlasts its timeout is ended with the processes it started.
+Failed runs report no stop, and pi fires no `agent_before_settle` for cancelled runs. If the launcher is missing, fails, prints no JSON object or exceeds its timeout, pi treats the reply as empty and continues as it would without the extension. On timeout, the launcher and the processes it started are terminated.
 
 | Payload field | From |
 |---|---|
@@ -18,26 +18,26 @@ A run that failed tells no stop, and pi fires no `agent_before_settle` for one t
 | `session_id` | `ctx.sessionManager.getSessionId()` |
 | `cwd` | `ctx.cwd` |
 | `tool_name`, `tool_input` | `toolName` and `input`: `bash` reads `command`; `read` reads `path`; `write` reads `path`, `content`; `edit` reads `path` and `edits`, each an `oldText` and a `newText` |
-| `tool_use_id` | `toolCallId`, which marks a tool call so that one told twice, as by an extension loaded from two places, is answered once |
+| `tool_use_id` | `toolCallId`, which identifies duplicate tool calls, such as those reported by an extension loaded from two places, so the worker answers once |
 | `stop_hook_active` | Whether the extension already continued the run since the last prompt |
 
 | Moment | What the extension does with the reply |
 |---|---|
 | Session start | Keeps `additionalContext` for the next prompt |
 | Prompt | Returns what it kept and `additionalContext` as one `message` of the type `entangler`, which the model reads and the person is not shown |
-| Before a tool call | Nothing. pi can block a call there and gives the model nothing else to read, so the worker tells nothing then and tells it after the call |
+| Before a tool call | Nothing. pi can only block the call here, so the worker defers its response until after the call |
 | After a tool call | Adds `additionalContext` to the result's `content` as a text part, and keeps its `structuredContent` |
 | Stop | On `decision: block`, appends the `reason` as a `custom_message` entry and returns `continue: true`, once for a prompt |
 | Any | Shows `systemMessage` to the person with `ctx.ui.notify` where pi has a UI. Print and JSON modes have none |
 
-An `edit` is taken to make its replacements in order, each where its `oldText` is in the file. pi also matches text that differs in line endings, trailing spaces or typographic quotes and dashes: such an edit is not analyzed before it happens, and the file is read once it has.
+The worker predicts an `edit` by applying replacements in order, matching each `oldText` in the file. pi also matches text that differs in line endings, trailing spaces or typographic quotes and dashes. Those edits are not analyzed before they run; the worker reads the file afterward.
 
 ## Subagents
 
-pi 1.12.0 has no subagents of its own. An extension can add them, and the `subagent` example that ships with pi starts each as a separate `pi --mode json -p --no-session` process. That process loads this extension too, with a session id of its own, and nothing in its events or environment names the session that started it. So a subagent of that kind is a session of its own: its files are its own, what the worker tells after its tool calls goes to it, and its end is held for its files. The session that started it tells the worker of a call of the `subagent` tool, which reads and writes nothing the worker follows.
+pi 1.12.0 has no subagents of its own. An extension can add them, and the `subagent` example that ships with pi starts each as a separate `pi --mode json -p --no-session` process. That process also loads this extension with its own session id. Its events and environment do not identify the parent session, so the worker treats it as a separate session. It owns its files, receives replies after its tool calls, and can be held at stop for its files. The parent reports the `subagent` tool call, which reads and writes no files the worker tracks.
 
 ## Installation
 
-`install` writes the extension to `~/.pi/agent/extensions/entangler.ts`, where pi finds it for every project. The file's first line marks it as entangler's. One at that path with another first line is left alone, and `install` says so. A pi whose agent directory is elsewhere (`PI_CODING_AGENT_DIR` or `--agent-dir`) loads the extension once it is copied or linked into that directory's `extensions/`. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
+`install` writes the extension to `~/.pi/agent/extensions/entangler.ts`, where pi finds it for every project. The file's first line marks it as entangler's. If a file at that path has a different first line, `install` leaves it untouched and reports this. A pi whose agent directory is elsewhere (`PI_CODING_AGENT_DIR` or `--agent-dir`) loads the extension once it is copied or linked into that directory's `extensions/`. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
 
 Checked against pi 1.12.0.

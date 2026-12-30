@@ -2,9 +2,9 @@
 
 `bin/entangle <command>` talks to the worker over its Unix socket. Commands that need the worker start it if necessary. File and directory arguments can be relative and contain spaces; tabs and line breaks are refused.
 
-A command whose worker goes away before it has answered prints nothing on standard output, says so in one line on standard error and exits with 1. An unfinished answer is not printed.
+If the worker exits before answering, the command prints nothing on standard output, reports the exit in one line on standard error and exits with 1.
 
-Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0. `bin/entangle-mcp` keeps one connection for a harness's whole session: when the worker is replaced under it, as by `update`, it connects to the next one, and the request that was under way is the only one lost.
+Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0. `bin/entangle-mcp` keeps one connection for a harness's whole session: when the worker is replaced, as by `update`, it reconnects and loses only the request in progress.
 
 | Command | What it does |
 |---|---|
@@ -27,9 +27,9 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 
 ## What check and format say and how they exit
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file named twice, or named and under a directory that is named, is checked once.
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file is checked once, even if it is named twice or included in a named directory.
 
-A file that does not compile has every compiler error under the line of the analyzer that resolves types, in the form of a finding, where the note names only the first three. When a build may not report them as they are here, the line ends with why:
+For a file that does not compile, each compiler error appears as a finding under the analyzer that resolves types. The note lists only the first three errors. If a build may report different errors, the line ends with the reason:
 
 ```text
 app/src/main/kotlin/app/Screen.kt
@@ -38,7 +38,7 @@ app/src/main/kotlin/app/Screen.kt
     14:5 RETURN_TYPE_MISMATCH: Return type mismatch: expected 'Int'.
 ```
 
-The last line counts the files checked, every finding printed, the files not analyzed and the compiler errors, and the command exits with the value the line stands for. The first row that applies decides:
+The last line counts the files checked, findings printed, files not analyzed and compiler errors. The command exits with the corresponding value from the first applicable row:
 
 | Exit | Last line | When |
 |---|---|---|
@@ -49,7 +49,7 @@ The last line counts the files checked, every finding printed, the files not ana
 
 A file with compiler errors is not analyzed, since the rules did not run on it, and its errors are counted beside the findings, not among them.
 
-A last line that says `failed` or `incomplete` ends with what to do before the command is run again, as far as what was printed says, so that it is enough to read the last line. Nothing is added when no line names a step.
+A last line that says `failed` or `incomplete` includes the next steps identified in the output, so the reader need only read that line. No steps are added if the output names none.
 
 | Next | From |
 |---|---|
@@ -61,7 +61,7 @@ A last line that says `failed` or `incomplete` ends with what to do before the c
 
 A path with a tab or a line break in it exits with 2 before anything is checked.
 
-A directory's files are the ones the branch changes since it left `origin`'s default branch, with what is uncommitted, that an analyzer covers. Each analyzer says so itself from what the sync read of the build, whatever kind of file it is: a shell script or a Markdown file that the build's Spotless formats is checked and formatted with the Kotlin. A changed file no analyzer covers is not printed and not counted, and a directory with none says `<directory>: the branch changes no file here that an analyzer covers`. For `format` the same goes with a formatter. A file that is named is always printed and counted. Two limits: a changed file under `build/` is never read, and one over 1,000,000 bytes is read only when it is of a kind the worker takes in after a shell command (`.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle`, a source set's XML resources). Where git names no such branch (`refs/remotes/origin/HEAD` is not set), only the uncommitted changes are checked, a line says so, and the check fails. It also fails where the checkout has more files in new directories than git lists.
+For a directory, the command selects files the branch has changed since diverging from `origin`'s default branch, including uncommitted changes, if an analyzer covers them. Each analyzer determines its coverage from the synced build model, regardless of file type: shell scripts and Markdown files that the build's Spotless formats are checked and formatted alongside Kotlin. A changed file no analyzer covers is not printed and not counted, and a directory with none says `<directory>: the branch changes no file here that an analyzer covers`. For `format` the same goes with a formatter. A file that is named is always printed and counted. Two limits: a changed file under `build/` is never read, and one over 1,000,000 bytes is read only when it is of a kind the worker takes in after a shell command (`.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle`, a source set's XML resources). Where git names no such branch (`refs/remotes/origin/HEAD` is not set), only the uncommitted changes are checked, a line says so, and the check fails. It also fails where the checkout has more files in new directories than git lists.
 
 The launcher reads the exit value from the last line. A launcher from before this, or a worker from before it, exits with 0 unless a path does not exist, as both did.
 
@@ -69,8 +69,8 @@ The launcher reads the exit value from the last line. A launcher from before thi
 
 | Exit | Last line | When |
 |---|---|---|
-| 1 | `entangler: format failed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached` | A path could not be formatted: it is in no git checkout with a Gradle wrapper or cannot be read, which a path that does not exist cannot be, or it is a directory whose changes git cannot list in full. Also when the worker goes away |
-| 3 | `entangler: format found problems: 2 files, 2 rewritten, 1 with problems left, 0 not formatted` | A file holds something formatting cannot correct |
+| 1 | `entangler: format failed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached` | A path could not be formatted: it is outside a git checkout with a Gradle wrapper, cannot be read (including because it does not exist), or is a directory whose changes git cannot list in full. Also when the worker goes away |
+| 3 | `entangler: format found problems: 2 files, 2 rewritten, 1 with problems left, 0 not formatted` | A file has a problem formatting cannot correct |
 | 4 | `entangler: format incomplete: 2 files, 1 rewritten, 0 with problems left, 1 not formatted` | A formatter that covers a file could not work on it, or the file changed while it was being formatted |
 | 0 | `entangler: format passed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted` | Every file a formatter covers is now as the formatter leaves it. A file no formatter covers has nothing to fail |
 
@@ -154,7 +154,7 @@ The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run o
 
 ## The two shapes of an installation
 
-The launcher and the worker tell the two apart by what is beside the launcher's directory.
+The launcher and worker identify the installation type from the contents beside the launcher's directory.
 
 | Shape | Layout | Built and updated |
 |---|---|---|
@@ -165,7 +165,7 @@ In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is se
 
 ## State on disk
 
-Default directories are scoped by port. Directory overrides use the supplied path unchanged. A worker cleans only its own port's directories. Those of a port no worker runs on any more stay until they are removed by hand: they are the `<port>` directories beside the ones in use.
+Default directories are scoped by port. Directory overrides use the supplied path unchanged. A worker cleans only its own port's directories. Directories for ports no longer in use remain until manually removed: they are the `<port>` directories beside the ones in use.
 
 | What | macOS | Linux and others |
 |---|---|---|
@@ -174,7 +174,7 @@ Default directories are scoped by port. Directory overrides use the supplied pat
 | Settings | `~/Library/Application Support/entangler/<port>/` | `${XDG_CONFIG_HOME:-~/.config}/entangler/<port>/` |
 | Runtime | `$XDG_RUNTIME_DIR/entangler/<port>/` if set, otherwise `${TMPDIR:-/tmp}/entangler-<uid>/<port>/` | Same |
 
-The runtime directory is created for the person alone. A Unix socket's path is limited to 103 bytes. When the temporary directory makes the path longer, the runtime directory is `/tmp/entangler-<uid>/<port>/` instead. A directory named in `ENTANGLER_RUNTIME` that makes the path longer is refused.
+The runtime directory is created for the current user alone. A Unix socket's path is limited to 103 bytes. When the temporary directory makes the path longer, the runtime directory is `/tmp/entangler-<uid>/<port>/` instead. A directory named in `ENTANGLER_RUNTIME` that makes the path longer is refused.
 
 | Directory | File | What it holds |
 |---|---|---|

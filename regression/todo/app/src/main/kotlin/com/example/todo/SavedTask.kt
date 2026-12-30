@@ -29,7 +29,7 @@ data class SavedTask(
     fun marked(): String = if (done) "$title (done)" else title
 }
 
-/** Whether [task] is there and still to do. */
+/** Whether [task] exists and is incomplete. */
 fun open(task: SavedTask?): Boolean {
     contract { returns(true) implies (task != null) }
     return task != null && !task.done

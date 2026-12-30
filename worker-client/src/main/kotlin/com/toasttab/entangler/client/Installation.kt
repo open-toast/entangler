@@ -19,8 +19,8 @@ import java.nio.file.Path
 import kotlin.io.path.isExecutable
 
 /**
- * An entangler installation from a source checkout or a distribution. The launcher is under [home]. The worker writes its
- * files elsewhere.
+ * An entangler installation from a source checkout or a distribution. The launcher is under [home]. The worker writes
+ * its files elsewhere.
  *
  * @property socket the worker's socket
  * @property events the worker's event log

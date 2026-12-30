@@ -24,9 +24,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
- * A directory in the project's buf workspace, with checkout-relative path [dir] and workspace name [name].
+ * A directory in the project's buf workspace, with checkout-relative path [dir] and workspace name
+ * [name].
  *
- * @property linted whether the project's lint task checks the directory itself instead of using it only for imports
+ * @property linted whether the project's lint task checks the directory itself instead of using it only
+ *     for imports
  */
 class BufModule(
     val dir: String,
@@ -34,6 +36,21 @@ class BufModule(
     val linted: Boolean
 )
 
+/**
+ * The project's buf settings from the Gradle buf plugin.
+ *
+ * @property dir the project directory relative to the checkout
+ * @property exe the buf executable Gradle downloaded
+ * @property config the configuration file path, relative to the checkout or absolute if Gradle downloaded it, or null if the build
+ *     uses buf's defaults
+ * @property configHash the hash of [config]'s contents at sync time
+ * @property formats whether the build also checks formatting with buf
+ * @property workspaceFile whether the project directory contains a workspace file for buf to discover on its own
+ * @property modules the directories in the workspace the buf plugin creates when the project uses the protobuf plugin, or an empty
+ *     list otherwise
+ * @property workspace the `buf.yaml` the buf plugin writes for that workspace, or null without the protobuf plugin
+ * @property unable the reason sync couldn't read the build's buf settings, or null on success
+ */
 class BufWiring(
     val dir: String,
     val exe: String?,

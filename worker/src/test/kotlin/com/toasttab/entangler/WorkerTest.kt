@@ -44,8 +44,8 @@ private val IDLE = Duration.ofMinutes(120)
 private val SESSION_IDLE = Duration.ofMinutes(30)
 
 /**
- * The default temporary directory can make the worker's Unix socket path too long. Use `/tmp` to keep it short. Give each worker its own
- * port because it keeps listening until the test JVM exits.
+ * The default temporary directory can make the worker's Unix socket path too long. Use `/tmp` to keep it short. Give
+ * each worker its own port because it keeps listening until the test JVM exits.
  */
 @Timeout(120)
 class WorkerTest {

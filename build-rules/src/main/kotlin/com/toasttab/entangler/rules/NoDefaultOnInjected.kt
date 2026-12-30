@@ -25,8 +25,8 @@ import org.jetbrains.kotlin.psi.KtNullableType
 import org.jetbrains.kotlin.psi.KtTypeElement
 
 /**
- * A rule that flags default values on function-typed constructor parameters. Callers must supply the probe, clock or reader.
- * The rule ignores parameters of other types.
+ * A rule that flags default values on function-typed constructor parameters. Callers must supply the probe, clock or
+ * reader. The rule ignores parameters of other types.
  */
 class NoDefaultOnInjected(
     config: Config

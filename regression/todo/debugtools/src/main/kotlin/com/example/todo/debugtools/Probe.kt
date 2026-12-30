@@ -15,7 +15,7 @@
 
 package com.example.todo.debugtools
 
-/** What only a debug build of the app has. */
+/** A class available only in debug builds of the app. */
 object Probe {
     /** The name a debug build shows. */
     const val NAME = "debug"

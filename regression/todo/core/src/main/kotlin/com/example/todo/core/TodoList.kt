@@ -20,7 +20,7 @@ class TodoList {
     private val tasks = mutableListOf<Task>()
     private var next = 1
 
-    /** Adds a task that says [title], and returns it. A title of nothing but spaces adds none. */
+    /** Adds and returns a task with [title]. A title containing only spaces adds no task. */
     fun add(title: String): Task? {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) {
@@ -39,7 +39,7 @@ class TodoList {
         return true
     }
 
-    /** Takes the tasks that are done off the list, and returns how many there were. */
+    /** Removes completed tasks and returns the number removed. */
     fun clearDone(): Int {
         val before = tasks.size
         tasks.removeAll { it.done }

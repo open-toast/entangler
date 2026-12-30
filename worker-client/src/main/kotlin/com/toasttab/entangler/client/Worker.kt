@@ -31,8 +31,8 @@ class Worker(
     private val installation: Installation
 ) {
     /**
-     * Sends [request] over the worker's socket and reads only through the reply's end marker. Returns the reply or throws
-     * if the connection closes before the marker arrives.
+     * Sends [request] over the worker's socket and reads only through the reply's end marker. Returns the reply or throws if
+     * the connection closes before the marker arrives.
      */
     fun ask(request: String): String =
         SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->

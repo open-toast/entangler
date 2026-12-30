@@ -30,10 +30,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Harness for OpenCode, the coding agent. OpenCode has no configurable hooks. Installs a plugin that runs the launcher for
- * each hook with a hook-format payload and passes its output to the model. OpenCode cannot give the model context before a
- * tool call. If the launcher refuses to stop, the plugin uses the reason it returns to continue the session. The plugin
- * reports each nested session as a subagent of the session that started it.
+ * Harness for OpenCode, the coding agent. Installs a plugin that runs the launcher for each hook with a hook-format
+ * payload and passes its output to the model. OpenCode cannot give the model context before a tool call. If the launcher
+ * refuses to stop, the plugin uses the reason it returns to continue the session. The plugin reports each nested session
+ * as a subagent of the session that started it.
  */
 class OpenCode : HookHarness() {
     override val name = "opencode"

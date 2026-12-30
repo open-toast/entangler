@@ -36,8 +36,8 @@ import kotlinx.serialization.json.JsonObject
  * @property baseline the baseline whose findings the task excludes, or null if there's no baseline
  * @property buildUponDefaultConfig whether the task extends detekt's default configuration
  * @property jvmTarget the JVM target for type resolution, or null for detekt's default
- * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't report
- *     them
+ * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the
+ *     sync didn't report them
  */
 class DetektTask(
     val name: String,
@@ -55,6 +55,7 @@ class DetektTask(
     fun covers(relPath: String): Boolean =
         sources.any { tree -> tree.inside(relPath)?.let(patterns::allow) == true }
 
+    /** Returns true if this task and [other] have the same settings, ignoring their inputs. */
     fun configuredLike(other: DetektTask): Boolean =
         configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
 }
@@ -79,6 +80,7 @@ data class CompilerSettings(
     val unable: String?,
 ) {
     companion object {
+        /** A placeholder in plugin options for the checkout directory, including the trailing separator. */
         const val CHECKOUT = "<checkout>/"
     }
 }

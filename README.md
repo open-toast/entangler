@@ -29,7 +29,7 @@ bin/entangle uninstall
 bin/entangle stop
 ```
 
-Logs, caches and settings are outside the installation: [bin](bin/README.md#state-on-disk) says where, and what to delete.
+Logs, caches and settings are outside the installation: see [bin](bin/README.md#state-on-disk) for their locations and what to delete.
 
 ## Updating
 
@@ -45,7 +45,7 @@ If an update changes the hooks, Codex asks you to trust them again.
 
 These excerpts are from an agent session in this repository that was splitting the harness code out of the worker. Each shows what a hook told the agent and what the agent did next.
 
-The agent gives a file a different name from its one class and renames it seven seconds later:
+The agent names a file differently from its only class and renames it seven seconds later:
 
 ```text
 20:36:31  the agent writes Hooks.kt, which holds the class HookHarness
@@ -88,7 +88,7 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 
 ## How it works
 
-When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), not even as a last check of its work: `entangle check .` checks every file the branch changes that an analyzer covers, in seconds, and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong, and `entangle format .` formats it. After that, hooks report the findings the session's changes introduce:
+At session start, entangler tells the agent that static analysis runs as it works and to skip the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), including final checks. `entangle check .` checks every file the branch changes that an analyzer covers, in seconds, and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong. `entangle format .` formats those files. Hooks then report findings the session's changes introduce:
 
 ```text
 This repository's static analysis reports problems your changes introduced. Fix them now.

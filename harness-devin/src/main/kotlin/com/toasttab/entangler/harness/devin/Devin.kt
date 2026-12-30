@@ -30,8 +30,8 @@ import kotlinx.serialization.json.JsonObject
 /**
  * Devin's hook harness. Devin supports only command and prompt hooks, so every hook runs through the launcher.
  *
- * The local CLI and Desktop read user hooks from `~/.config/devin/config.json`. Cloud sessions read the same definitions from a
- * plugin's `hooks.json`.
+ * The local CLI and Desktop read user hooks from `~/.config/devin/config.json`. Cloud sessions read the same definitions from
+ * a plugin's `hooks.json`.
  *
  * To block a stop, the harness returns `decision: block` with a reason.
  *

@@ -28,7 +28,7 @@ class Reminders {
         shown++
     }
 
-    /** Forgets the count, for a test to start from none. */
+    /** Resets the count to zero for a test. */
     @VisibleForTesting
     fun reset() {
         shown = 0
