@@ -13,7 +13,7 @@ The root build enables configuration cache and isolated projects. No module publ
 | `entangler.sync-half` | `entangler.gradle-logic` for a project nested in an analyzer module: a jar named after both, compiled against `sync` without packaging it, and tested with `sync`'s test fixtures |
 | `entangler.gradle-logic` | `entangler.kotlin`, Gradle API, JVM 17, Kotlin API 2.3 and a 95% JaCoCo line-coverage floor enforced by `check` |
 | `entangler.benchmarks` | A `benchmarks` source set with kotlinx-benchmark, run as `./gradlew :worker:benchmark` |
-| `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, the license header on the files no module formats, and two JaCoCo line-coverage floors for the whole build enforced by `check`: 97.3% line coverage from module tests, and 99% including coverage from the [regression suite](../regression/README.md) and its worker |
+| `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, the license header on the files no module formats, and two JaCoCo line-coverage floors for the whole build enforced by `check`: 99.5% of the lines run by the modules' tests, and 99.5% with what the [regression suite](../regression/README.md) runs in its own JVM and in the worker it starts |
 
 Spotless enforces the [Apache 2.0](../LICENSE) license header: `spotlessCheck` fails on a covered file without it and `spotlessApply` adds it.
 
