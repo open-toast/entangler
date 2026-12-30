@@ -82,6 +82,9 @@ internal fun git(root: Path, args: List<String>) {
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
 }
 
+internal fun gitOutput(root: Path, arguments: List<String>): String? =
+    com.toasttab.entangler.workspace.git(root, arguments)
+
 internal fun corrupt(root: Path, content: String) {
     val blob = "blob ${content.length}\u0000$content".toByteArray()
     val id = MessageDigest.getInstance("SHA-1").digest(blob).joinToString("") { "%02x".format(it) }
@@ -150,6 +153,8 @@ internal class SyncedRepository {
 
     var watching: Watching = Unwatched
 
+    var asked: (Path, List<String>) -> String? = ::gitOutput
+
     fun wirings(): Wirings =
         wirings(GradleProcess, Instant::now) {}
 
@@ -165,6 +170,7 @@ internal class SyncedRepository {
             clock,
             builtIn,
             log,
+            asked,
         )
 
     fun runs(root: Path): Int =

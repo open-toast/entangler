@@ -708,6 +708,27 @@ class WiringsTest {
     }
 
     @Test
+    fun `skips the git build logic lookup when there is no cached model`() {
+        val synced = SyncedRepository()
+        synced.wirings().sync(synced.worktree)
+        val nested = (1..3).map { "samples/sample$it" }
+        nested.forEach { synced.main.resolve(it).createDirectories().resolve("settings.gradle").writeText("") }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "nested")
+        val asked = CopyOnWriteArrayList<List<String>>()
+        synced.asked = { root, arguments -> gitOutput(root, arguments.also { asked += it }) }
+        val wirings = synced.wirings()
+
+        val wiring = wirings.of(synced.worktree)
+        val described = wirings.describe(synced.worktree)
+
+        assertThat(wiring.unsynced).containsExactlyElementsIn(nested)
+        assertThat(described.filter { it.startsWith("samples/") }).containsExactlyElementsIn(nested.map { "$it: not synced" })
+        assertThat(asked.filter { "--others" in it }).isNotEmpty()
+        assertThat(asked.filter { "--others" in it }.flatten().filter { it.startsWith("samples/") }).isEmpty()
+    }
+
+    @Test
     fun `skips nested builds with their own wrapper`() {
         val synced = SyncedRepository()
         val nested = synced.main.resolve("other").createDirectories()

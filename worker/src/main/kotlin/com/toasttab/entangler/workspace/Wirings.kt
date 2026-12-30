@@ -72,6 +72,7 @@ internal class Wirings(
     private val clock: () -> Instant,
     private val roster: Roster,
     private val log: (String) -> Unit,
+    private val git: (root: Path, arguments: List<String>) -> String?,
 ) {
     private class Attempt(
         val at: Instant,
@@ -112,12 +113,15 @@ internal class Wirings(
     )
 
     private class Found(
-        val exact: BuildModel?,
         val newest: BuildModel?,
-        val logic: String?,
-        val files: List<String>?
+        exact: Lazy<BuildModel?>,
+        logic: Lazy<String?>,
+        files: Lazy<List<String>?>,
     ) {
-        val model = exact ?: newest
+        val exact by exact
+        val logic by logic
+        val files by files
+        val model by lazy { this.exact ?: newest }
     }
 
     private class Loaded(
@@ -367,9 +371,10 @@ internal class Wirings(
             used(directory.parent, worktree.repo.main)
         }
         val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
-        val logicFiles = logicFiles(worktree.root, build, newest?.included.orEmpty())
-        val logic = logicFiles?.let { logic(worktree.root, it, newest?.follows.orEmpty()) }
-        return Found(logic?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) }, newest, logic, logicFiles)
+        val logicFiles = lazy { logicFiles(worktree.root, build, newest?.included.orEmpty()) }
+        val logic = lazy { logicFiles.value?.let { logic(worktree.root, it, newest?.follows.orEmpty()) } }
+        val stored = lazy { logic.value?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) } }
+        return Found(newest, if (files.isEmpty()) lazyOf(null) else stored, logic, logicFiles)
     }
 
     private fun used(repository: Path, main: Path) {

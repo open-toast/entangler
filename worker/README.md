@@ -217,6 +217,7 @@ Type-aware runs take turns within a retained compiler session; syntax-only and f
 - `BaselineSlices` copies a file's baseline entries from the analyzer's index into a reusable slice. Files with no entries share an empty slice.
 - Git status requests whole untracked directories, then the worker lists their files. The worker reads committed content through one `git cat-file --batch` process per batch.
 - Every git command has a ten-second limit, including output handling. On timeout, the worker also ends any processes the command started.
+- Reading a checkout's wiring lists its builds with one git command and lists the build logic of each build that has a stored model with one more. A build with no stored model is unsynced whatever its build logic is, so git is not asked for it until a sync of that build is requested.
 - Git returns the same response for an unreadable object and a path absent from the commit. The worker checks those paths in the commit's tree, provided the clone has that tree.
 
 ## Workspace: `workspace`

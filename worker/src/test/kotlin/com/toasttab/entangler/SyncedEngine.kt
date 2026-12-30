@@ -42,7 +42,19 @@ internal fun hostOver(home: Home, worktree: Worktree): AnalyzerHost {
     val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
     val toolchain = Toolchain(Duration.ZERO)
     val wirings =
-        Wirings(home, disk, toolchain, Runnable::run, Unwatched, CacheScheduler.disabledScheduler(), GradleProcess, Instant::now, builtIn) {}
+        Wirings(
+            home,
+            disk,
+            toolchain,
+            Runnable::run,
+            Unwatched,
+            CacheScheduler.disabledScheduler(),
+            GradleProcess,
+            Instant::now,
+            builtIn,
+            {},
+            ::gitOutput,
+        )
     wirings.sync(worktree)
     return AnalyzerHost(
         home,

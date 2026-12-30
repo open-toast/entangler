@@ -40,6 +40,7 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.gitDirectory
 import java.io.IOException
 import java.lang.management.ManagementFactory
@@ -105,7 +106,7 @@ internal class Worker(
             InstantSource.system()::instant,
             roster,
             log::line,
-        )
+        ) { root, arguments -> git(root, arguments) }
     private val models =
         ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, InstantSource.system(), wirings::preferred, wirings::of)
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
