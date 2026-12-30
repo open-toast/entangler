@@ -23,7 +23,14 @@ See [the cost of the second](../sync/README.md#through-the-tooling-api). The wor
 
 ## The marker
 
-In a daemon where it is at work, the agent sets the system property `entangler.gradle.agent` to its revision, a number that changes whenever the rewrites change. The task sync reports the property, which tells the worker whether the build's own daemons have the agent. A sync through the Tooling API reads it again in the daemon it lands on and asks for nothing unless it is the revision of the worker's own agent jar.
+In a daemon where it is at work, the agent sets the system property `entangler.gradle.agent` to its revision, a number that changes whenever the rewrites change. The task sync writes the property beside its reports, which tells the worker whether the build's own daemons have the agent. A sync through the Tooling API reads it again in the daemon it lands on and asks for nothing unless it is the revision of the worker's own agent jar.
+
+| The daemon that answered the last task sync | The next sync |
+|---|---|
+| Is marked with the revision of the worker's jar | Goes through the Tooling API in the build's own daemons |
+| Is not marked | Goes through the Tooling API in a daemon the worker starts with the agent |
+| Is marked with another revision | Runs the task. An update replaced the jar while that daemon was running. A daemon started since loads the new jar, and the first task sync it answers turns the route back on |
+
 
 ## What it changes
 

@@ -42,11 +42,12 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 - The worker keeps the jar in its [settings directory](../bin/README.md#state-on-disk), which a rebuild or `bin/entangle update` leaves alone. It replaces the jar by writing a new file beside it and moving that into place, and never removes it. A JVM that is named a missing agent jar does not start.
 - The agent does nothing in a JVM that is not a daemon of a Gradle version it lists. See [what it refuses to touch](../gradle-agent/README.md#what-it-refuses-to-touch).
 - Start the worker once before adding the argument, so that the jar is there.
+- The worker reads the setting from its environment when it starts, and a worker is started by whatever first needs one: `bin/entangle start`, `build` or `update` from a shell, or a hook or the MCP bridge of an agent session when no worker is running. It then has that process's environment. For the setting to hold whichever of them starts the worker, export `ENTANGLER_INCREMENTAL_SYNC=on` where shells and agent sessions get their environment, such as a shell profile. A session opened before that does not have it. `bin/entangle status` says whether the running worker has the setting on.
 - Daemons already running keep the arguments they started with. Gradle starts new ones for the changed arguments.
 
 How a sync goes:
 
-1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build, whether Isolated Projects is active, and whether the daemon has the agent.
+1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build and whether Isolated Projects is active. The root project's task also writes what the agent marked its daemon with into `daemon-agent` beside the reports. That file is not part of the model, so both routes store the same model whichever daemon answered.
 2. A later sync asks every project for the Tooling API model `com.toasttab.entangler.incremental.ProjectModel`, with the task sync's arguments but for the task, the task sync's environment and its JVM. `model.init.gradle` registers the model's builder beside the task, and both read the project with `ProjectReader`, so both report the same.
 3. The request checks inside the daemon that the agent is at work there before it asks for anything.
 4. The worker writes the models where the task would have, and stores them as in step 4 above.
@@ -55,8 +56,8 @@ How a sync goes:
 |---|---|
 | Keeps one connection per build for as long as it runs | Gradle keys its cache by the class loader the request came from, so a new process starts over |
 | Passes the two internal options that turn the cache on as system properties of the one request | They change neither which daemon the request can use nor the configuration cache entries of task runs |
-| Runs the task instead when one of the build's own daemons answers without the agent, and asks a daemon of its own from then on | Gradle's cache of models is not sound without the agent. The request fails before Gradle stores anything |
-| Counts a daemon marked by another revision of the agent as one without it | Its rewrites are not the ones this worker was built with |
+| Runs the task instead when one of the build's own daemons answers without the marker of the worker's agent | Gradle's cache of models is not sound without the agent. The request fails before Gradle stores anything. The task sync then says what the daemons are marked with now, and the next sync goes by that |
+| Runs the task while the build's daemons are marked by another revision of the agent than the worker ships, and never starts a second daemon for such a build | This happens after an update replaces the jar while daemons started with the earlier one live on. Their rewrites are not the ones this worker was built with. The argument is on the daemons' JVM arguments already, so a daemon started since loads the new jar, and the first task sync it answers turns the route back on |
 | Runs the task instead when a sync through the Tooling API fails, and keeps that build to the task until it restarts | A build that fails this way would otherwise pay for two syncs each time. The worker's log has the cause |
 | Treats a model made from another build script than the checkout has as a failure | Each model names the SHA-256 of its build script as Gradle read it |
 | Lets a sync run to its end when a build file changes meanwhile, then stores nothing | Cancelling a Tooling API request ends the daemon of Gradle 9.9.4 ten seconds later. A sync that ends leaves what it made in Gradle's cache for the next one |
@@ -68,8 +69,8 @@ What to read:
 
 | Where | What |
 |---|---|
-| `bin/entangle status` | The argument to add, and for each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task |
-| `worker.log` | Each sync's line ends with how it was done: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The line before that one says why |
+| `bin/entangle status` | The argument to add. For each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task. For each sync under way: how it is being done, in which daemon and for how long |
+| `worker.log` | A line when a sync is asked of the Tooling API, naming the daemon. Each sync's line ends with how it was done: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The line before that one says why |
 | [Stats](../worker/README.md#stats) | `sync µs` by the same three names |
 
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). The worker reports each configuration failure once to sessions that changed an affected file.
@@ -129,7 +130,7 @@ Model contracts:
 - A project's `awaited` maps the name of a Kotlin compile task to the file a build has yet to write before the sync can read the task: one that Gradle transforms into another file, which it cannot name until the file is there. The task is in `unread` too, and the worker syncs again when it analyzes a file of the task and the awaited file is there.
 - A project's `outputs` maps each compile task's name, Kotlin or Java, to the directory the task compiles into.
 - Under `compile`, `resources` maps the jar of each resource class to its `task`, `variant` and whether it is `transitive`. A [resource class behind its resources](../analyzer-detekt/README.md#resource-classes-behind-their-resources) names that task.
-- The root project's `gradle` holds the `version` of the Gradle that runs the build, whether Isolated Projects is active, as `isolated`, and as `agent` what the [Java agent](../gradle-agent/README.md) marked the daemon with, which is null in a daemon without it. `BuildFeatures` tells of Isolated Projects from Gradle 8.5; an earlier Gradle reports false.
+- The root project's `gradle` holds the `version` of the Gradle that runs the build and whether Isolated Projects is active, as `isolated`.
 - A project's `read` is the SHA-256 of its build script as Gradle read it. A worker compares it with the file to tell a model Gradle made before the script changed.
 - A project's `generates` lists annotation-processing tasks that generate sources for a source set. The sync identifies them by type: `com.google.devtools.ksp.gradle.KspAATask` from KSP's Gradle plugin 2.3.14, and subclasses of `org.jetbrains.kotlin.gradle.internal.KaptTask` from the Kotlin Gradle plugin 2.5.0. Each task's name matches its source set's Kotlin compile task name, with `ksp` or `kapt` replacing `compile`.
 
