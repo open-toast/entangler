@@ -1051,6 +1051,35 @@ class WiringsTest {
     }
 
     @Test
+    fun `shows a sync queued behind another build's sync only until it starts`() {
+        val first = SyncedRepository()
+        val second = SyncedRepository()
+        val begun = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val held =
+            SyncRunner { command, directory, output, limit, stop ->
+                begun.countDown()
+                release.await()
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        val wirings = first.wirings(held, Instant::now) {}
+        wirings.of(first.worktree)
+        wirings.of(second.worktree)
+
+        wirings.need(first.worktree, SOURCE)
+        begun.await()
+        wirings.need(second.worktree, SOURCE)
+        val waiting = wirings.routes()
+        release.countDown()
+        wirings.settle(first.worktree, SOURCE, SYNC_LIMIT)
+        wirings.settle(second.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(waiting.single()).startsWith("sync of ${second.main} .: asked for at ")
+        assertThat(waiting.single()).endsWith(", waiting behind the sync of ${first.main} .")
+        assertThat(wirings.routes()).isEmpty()
+    }
+
+    @Test
     fun `concurrent requests for relevant files share one sync`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()

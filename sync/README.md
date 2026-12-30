@@ -70,7 +70,7 @@ What to read:
 
 | Where | What |
 |---|---|
-| `bin/entangle status` | The argument to add. For each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task. For each sync under way: how it is being done, in which daemon and for how long |
+| `bin/entangle status` | The argument to add. For each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task. For each sync under way: how it is being done, in which daemon and for how long. For each sync asked for and not begun: since when, and the sync it waits behind, since the worker runs one sync at a time |
 | `worker.log` | A line when a sync is asked of the Tooling API, naming the daemon. Each sync's line ends with how it was done: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The line before that one says why |
 | [Stats](../worker/README.md#stats) | `sync µs` by the same three names |
 

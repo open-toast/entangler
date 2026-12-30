@@ -23,6 +23,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
+import java.time.InstantSource
 
 class ModelPluginTest {
     private val checkout = Checkout()
@@ -93,13 +95,13 @@ class ModelPluginTest {
         val model = builder.buildAll(MODEL, checkout.project) as ReportedModel
 
         assertThat(model.json).isEqualTo(task.model.get())
-        val before = System.currentTimeMillis()
-        val again = builder.buildAll(MODEL, checkout.project) as ReportedModel
+        val at = Instant.parse("2026-01-02T03:04:05Z")
+        val timed = ModelBuilder(InstantSource.fixed(at)).buildAll(MODEL, checkout.project) as ReportedModel
 
         assertThat(model.shared).isEqualTo(task.shared.get())
-        assertThat(again.built).isAtLeast(before)
-        assertThat(model.built).isAtMost(before)
-        assertThat(ModelBuilder().canBuild("another.Model")).isFalse()
+        assertThat(timed.built).isEqualTo(at.toEpochMilli())
+        assertThat(timed.json).isEqualTo(model.json)
+        assertThat(ModelBuilder(InstantSource.system()).canBuild("another.Model")).isFalse()
     }
 
     @Test

@@ -31,6 +31,7 @@ import org.gradle.tooling.provider.model.ToolingModelBuilder
 import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import java.io.File
 import java.io.Serializable
+import java.time.InstantSource
 import javax.inject.Inject
 
 internal const val TASK = "entanglerModel"
@@ -60,7 +61,7 @@ internal class Register : IsolatedAction<Project> {
     override fun execute(project: Project) {
         // Gradle tracks this read even though the value is unused. Changing the plugin version invalidates the configuration cache.
         project.providers.systemProperty("entangler.stamp").orNull
-        project.objects.newInstance(Builders::class.java).registry.register(ModelBuilder())
+        project.objects.newInstance(Builders::class.java).registry.register(ModelBuilder(InstantSource.system()))
         project.tasks.register(TASK, ModelTask::class.java) { task ->
             val root = project.providers.systemProperty("entangler.root").get()
             val read = lazy { ProjectReader(project, root).read() }
@@ -82,7 +83,9 @@ constructor(
     val registry: ToolingModelBuilderRegistry
 )
 
-internal class ModelBuilder : ToolingModelBuilder {
+internal class ModelBuilder(
+    private val clock: InstantSource
+) : ToolingModelBuilder {
     override fun canBuild(modelName: String): Boolean =
         modelName == MODEL
 
@@ -95,7 +98,7 @@ internal class ModelBuilder : ToolingModelBuilder {
                     held.map { (id, json) -> "$section/$id" to json }
                 }.toMap()
             ),
-            System.currentTimeMillis(),
+            clock.millis(),
         )
     }
 }

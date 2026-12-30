@@ -125,7 +125,7 @@ internal class IncrementalRunner(
                 Answer.FAILED
             }
 
-            failure.startsWith(BEHIND) && behind.merge(asked.build, 1) { before, one -> before + one }!! < BEHIND_LIMIT -> {
+            failure.startsWith(BEHIND) && again(asked.build) < BEHIND_LIMIT -> {
                 log("sync of ${asked.build} through the Tooling API is thrown away, so the task runs this once: $failure")
                 Answer.FAILED
             }
@@ -139,6 +139,9 @@ internal class IncrementalRunner(
             else -> failed(asked, failure)
         }
     }
+
+    private fun again(build: Path): Int =
+        ((behind[build] ?: 0) + 1).also { behind[build] = it }
 
     private fun failed(asked: Asked, failure: String): Answer {
         route.failed(asked.build, failure)

@@ -547,7 +547,30 @@ internal class Wirings(
         }
 
     fun routes(): List<String> =
-        runner.routes()
+        runner.routes() + queued()
+
+    private fun queued(): List<String> {
+        val states =
+            lines.entries.map { (key, line) ->
+                Triple(
+                    key,
+                    synchronized(line) { line.waiting },
+                    synchronized(line) {
+                        line.running !=
+                            null
+                    }
+                )
+            }
+        val running = states.firstOrNull { it.third }?.first
+        val behind = running?.let { "the sync of ${built(it)}" } ?: "a sync that is about to begin"
+        return states
+            .filter { it.second }
+            .map { (key, _, _) -> "sync of ${built(key)}: asked for at ${attempts[key]?.at}, waiting behind $behind" }
+            .sorted()
+    }
+
+    private fun built(key: String): String =
+        "${key.substringBeforeLast('|')} ${shown(key.substringAfterLast('|'))}"
 
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
         val builds = builds(worktree.root)
