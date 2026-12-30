@@ -189,7 +189,7 @@ class IncrementalRunnerTest {
         places.agent("9.9.4")
         places.reported("9.9.4", isolated = true)
         var readable = true
-        val route = Route(true, places.agent, places.userHome, { check(readable).let { "" } }) { NOW }
+        val route = Route(true, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
         route.learn(build, out, TASK_ROUTE, byTask = true)
         val runner = runner(route)
         readable = false

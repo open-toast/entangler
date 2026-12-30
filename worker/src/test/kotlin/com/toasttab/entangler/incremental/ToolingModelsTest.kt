@@ -150,12 +150,13 @@ class ToolingModelsTest {
     fun `starts a daemon with the agent if the build's daemons lack it`() {
         val build = Build(isolated = true, marked = false)
 
-        val first = build.synced(build.runner)
+        build.synced(build.runner)
+        val marked = build.marker
         build.root.file("lib/build.gradle.kts", "plugins {\n    `java-library`\n}\n")
         val second = build.synced(build.runner)
         val byTask = build.synced(GradleProcess)
 
-        assertThat(build.marker).isEmpty()
+        assertThat(marked).isEmpty()
         assertThat(second).isEqualTo(byTask)
         assertThat(build.tasks).isEqualTo(1)
         assertThat(build.fetches).containsExactly(true)

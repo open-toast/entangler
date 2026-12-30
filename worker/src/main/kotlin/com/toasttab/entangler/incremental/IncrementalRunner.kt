@@ -65,7 +65,7 @@ internal class IncrementalRunner(
 
                     Answer.STOPPED -> TIMED_OUT
 
-                    else -> {
+                    Answer.NO, Answer.FAILED -> {
                         underWay[asked.build] = how to started
                         task.run(command, directory, output, limit, stop)
                     }
