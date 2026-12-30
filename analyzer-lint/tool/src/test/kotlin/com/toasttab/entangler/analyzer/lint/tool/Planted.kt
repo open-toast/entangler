@@ -88,6 +88,8 @@ internal fun ToolHalf<LintSettings>.lintMain(
     arguments: List<String> = emptyList(),
     backported: List<Path> = emptyList(),
     others: List<Path> = emptyList(),
+    manifestUnsure: String? = null,
+    reported: Boolean = true,
 ): ToolReply {
     val report = root.resolve("report.xml")
     val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
@@ -105,7 +107,8 @@ internal fun ToolHalf<LintSettings>.lintMain(
     file.parent.createDirectories()
     file.writeText(content)
     val cache = root.resolve("cache").createDirectories()
-    val own = listOf("--project", "$project", "--xml", "$report", "--quiet", "--offline", "--fullpath", "--cache-dir", "$cache")
+    val written = if (reported) listOf("--xml", "$report") else emptyList()
+    val own = listOf("--project", "$project") + written + listOf("--quiet", "--offline", "--fullpath", "--cache-dir", "$cache")
     val settings =
         LintSettings(
             args = own + arguments,
@@ -114,7 +117,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
             beside = emptyList(),
             checkTestSources = true,
             everyResource = false,
-            manifestUnsure = null,
+            manifestUnsure = manifestUnsure,
             sourceSet = "MAIN",
             resources = emptyList(),
             resourcesStamp = "",
