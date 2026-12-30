@@ -958,6 +958,9 @@ internal class Wirings(
             took[key] = Duration.between(started, ended)
         }
         views.changed()
+        if (!failed && result != null && relPath != null && outdated(worktree, relPath).any { it.first == build }) {
+            runner.unsatisfied(root.resolve(build))
+        }
         val told =
             result ?: if (running.stop.isDone) {
                 "a build file changed, so the sync was stopped and nothing was stored"
@@ -1189,6 +1192,9 @@ internal fun interface SyncRunner {
 
     fun last(build: Path): String? =
         null
+
+    fun unsatisfied(build: Path) {
+    }
 }
 
 internal object GradleProcess : SyncRunner {

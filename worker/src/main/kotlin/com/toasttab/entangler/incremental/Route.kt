@@ -47,6 +47,7 @@ internal class Route(
     private val facts = ConcurrentHashMap<Path, Facts>()
     private val failures = ConcurrentHashMap<Path, String>()
     private val slow = ConcurrentHashMap<Path, Instant>()
+    private val once = ConcurrentHashMap.newKeySet<Path>()
     private val last = ConcurrentHashMap<Path, String>()
 
     private val known: List<String> by lazy { listed(VERSIONS) }
@@ -59,6 +60,8 @@ internal class Route(
         val reported = facts[build]
         return when {
             !enabled -> "ENTANGLER_INCREMENTAL_SYNC is not on"
+
+            build in once -> "the last sync through the Tooling API left what it was asked for as it was, so the task runs once"
 
             failures[build] != null -> "${failures[build]}, so the task runs until the worker restarts"
 
@@ -99,6 +102,9 @@ internal class Route(
         } else {
             facts[build] = learned
         }
+        if (byTask) {
+            once.remove(build)
+        }
         last[build] = "$route at ${clock()}"
     }
 
@@ -108,6 +114,10 @@ internal class Route(
 
     fun slow(build: Path, period: Duration) {
         slow[build] = clock() + period
+    }
+
+    fun once(build: Path) {
+        once.add(build)
     }
 
     fun describe(): List<String> =

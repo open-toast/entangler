@@ -385,6 +385,50 @@ class IncrementalRunnerTest {
     }
 
     @Test
+    fun `lists source directories from the checkout even when Gradle's model disagrees`() {
+        val runner = runner(places.eligible())
+        build.resolve("lib/src/main").createDirectories()
+        build.resolve("lib/src/test \"x\"").createDirectories()
+        fetch = {
+            mapOf(
+                "project :lib" to """{"path":":lib","dir":"lib","script":null,"read":null,"sets":["gone","old"],"included":[]}""",
+                "project :bare" to """{"path":":bare","dir":"bare","script":null,"read":null,"sets":["was"],"included":[]}""",
+                "project :odd" to """{"path":":odd"}""",
+            )
+        }
+
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(out.resolve("%lib.json").readText())
+            .isEqualTo("""{"path":":lib","dir":"lib","script":null,"read":null,"sets":["main","test \"x\""],"included":[]}""")
+        assertThat(out.resolve("%bare.json").readText()).contains(""""sets":[],""")
+        assertThat(out.resolve("%odd.json").readText()).isEqualTo("""{"path":":odd"}""")
+    }
+
+    @Test
+    fun `runs the task once if the Tooling API leaves the file unchanged, then resumes the Tooling API`() {
+        val route = places.eligible()
+        val runner = runner(route)
+
+        runner.unsatisfied(build)
+        assertThat(route.declined(build)).isNull()
+        assertThat(run(runner)).isEqualTo(0)
+        runner.unsatisfied(build)
+
+        assertThat(route.declined(build))
+            .isEqualTo("the last sync through the Tooling API left what it was asked for as it was, so the task runs once")
+        assertThat(logged.last()).isEqualTo("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
+        assertThat(run(runner)).isEqualTo(0)
+        runner.unsatisfied(build)
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(asked).hasSize(2)
+        assertThat(route.declined(build)).isNull()
+        assertThat(task.unsatisfied(build)).isEqualTo(Unit)
+    }
+
+    @Test
     fun `a stopped sync neither fails nor falls back to the task`() {
         val route = places.eligible()
         val runner = runner(route)

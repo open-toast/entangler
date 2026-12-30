@@ -99,6 +99,13 @@ internal class IncrementalRunner(
     override fun last(build: Path): String? =
         ran[build]
 
+    override fun unsatisfied(build: Path) {
+        if (ran[build]?.startsWith(TOOLING_ROUTE) == true) {
+            route.once(build)
+            log("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
+        }
+    }
+
     private fun tooling(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Answer {
         if (route.declined(asked.build) != null) {
             return Answer.NO
@@ -159,7 +166,7 @@ internal class IncrementalRunner(
             val answered = clock()
             val stale = stale(fetched, asked.root, started)
             if (stale == null) {
-                write(fetched, asked.out)
+                write(fetched.mapValues { (key, json) -> if (key.startsWith(PROJECT)) listed(json, asked.root) else json }, asked.out)
                 told(asked.build, fetched, output, started, answered)
             }
             stale
@@ -191,6 +198,25 @@ internal class IncrementalRunner(
                 "returned ${built.size - again} from its cache; the models were written in " +
                 "${Duration.between(answered, clock()).toMillis()} ms; Gradle said: ${said.ifEmpty { "nothing of its cache" }}"
         )
+    }
+
+    /**
+     * Adding or removing a directory under `src` doesn't invalidate Gradle's cached model, so read the listing from [root] on
+     * every sync.
+     */
+    private fun listed(json: String, root: Path): String {
+        val head = json.take(SCRIPT_WITHIN)
+        val dir = DIR.find(head) ?: return json
+        val sets = SETS.find(head) ?: return json
+        val now =
+            root
+                .resolve(STRINGS.decodeFromString<String>("\"${dir.groupValues[1]}\""))
+                .resolve("src")
+                .toFile()
+                .list()
+                .orEmpty()
+                .sorted()
+        return json.replaceRange(sets.range, "\"sets\":${STRINGS.encodeToString(now)}")
     }
 
     private fun write(fetched: Map<String, String>, out: Path) {
@@ -251,5 +277,9 @@ private const val OWN_DAEMON = "a Gradle daemon of its own"
 private const val SHARED_DAEMONS = "the build's Gradle daemons"
 
 private val SCRIPT = Regex(""""script":"((?:[^"\\]|\\.)*)","read":"([0-9a-f]+)"""")
+
+private val DIR = Regex(""""dir":"((?:[^"\\]|\\.)*)"""")
+
+private val SETS = Regex(""""sets":\[(?:"(?:[^"\\]|\\.)*"(?:,"(?:[^"\\]|\\.)*")*)?]""")
 private const val SCRIPT_WITHIN = 4_096
 private val STRINGS = kotlinx.serialization.json.Json

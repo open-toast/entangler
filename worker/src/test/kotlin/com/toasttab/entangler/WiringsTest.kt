@@ -27,6 +27,7 @@ import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -1077,6 +1078,40 @@ class WiringsTest {
         assertThat(waiting.single()).startsWith("sync of ${second.main} .: asked for at ")
         assertThat(waiting.single()).endsWith(", waiting behind the sync of ${first.main} .")
         assertThat(wirings.routes()).isEmpty()
+    }
+
+    @Test
+    fun `notifies the runner only if the requested file still needs a sync`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        val app = { sets: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets], "sections": {}}""" }
+        synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
+        val added = "app/src/extra/kotlin/B.kt"
+        synced.main.resolve(added).also { it.parent.createDirectories() }.writeText("class B")
+        val told = mutableListOf<Path>()
+        val runner =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    GradleProcess.run(command, directory, output, limit, stop)
+
+                override fun unsatisfied(build: Path) {
+                    told.add(build)
+                }
+            }
+        val wirings = synced.wirings(runner, Instant::now) {}
+        wirings.sync(synced.worktree)
+
+        wirings.need(synced.worktree, added)
+        wirings.settle(synced.worktree, added, SYNC_LIMIT)
+        val after = told.toList()
+        synced.report(synced.main, rootProject, app("\"extra\", \"main\""), emptyMap())
+        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, added)
+        wirings.settle(synced.worktree, added, SYNC_LIMIT)
+
+        assertThat(after).containsExactly(synced.main)
+        assertThat(told).containsExactly(synced.main)
+        assertThat(wirings.outdated(synced.worktree, added)).isEmpty()
     }
 
     @Test

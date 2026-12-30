@@ -154,6 +154,30 @@ class ToolingModelsTest {
     }
 
     @Test
+    fun `both routes agree at each sync as two projects add source directories one at a time`() {
+        val build = Build(isolated = true)
+        build.root.resolve("app/src/main").createDirectories()
+        build.root.resolve("lib/src/main").createDirectories()
+        build.synced(build.runner)
+        build.synced(build.runner)
+
+        build.root.resolve("app/src/testFixtures").createDirectories()
+        val first = build.synced(build.runner)
+        build.root.resolve("lib/src/testFixtures").createDirectories()
+        val second = build.synced(build.runner)
+        val third = build.synced(build.runner)
+        val byTask = build.synced(GradleProcess)
+
+        assertThat(first.getValue("%app.json")).contains("\"sets\":[\"main\",\"testFixtures\"]")
+        assertThat(first.getValue("%lib.json")).contains("\"sets\":[\"main\"]")
+        assertThat(second.getValue("%app.json")).contains("\"sets\":[\"main\",\"testFixtures\"]")
+        assertThat(second.getValue("%lib.json")).contains("\"sets\":[\"main\",\"testFixtures\"]")
+        assertThat(third).isEqualTo(second)
+        assertThat(third).isEqualTo(byTask)
+        assertThat(build.tasks).isEqualTo(1)
+    }
+
+    @Test
     fun `starts a daemon with the agent if the build's daemons lack it`() {
         val build = Build(isolated = true, marked = false)
 
