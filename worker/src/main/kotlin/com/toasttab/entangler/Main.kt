@@ -40,11 +40,13 @@ import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.Moment
 
 import com.toasttab.entangler.incremental.AGENT_RECORD
+
 import com.toasttab.entangler.incremental.CANCEL_GRACE
 import com.toasttab.entangler.incremental.IncrementalRunner
 import com.toasttab.entangler.incremental.Route
 import com.toasttab.entangler.incremental.ToolingModels
 import com.toasttab.entangler.incremental.gradleUserHome
+import com.toasttab.entangler.incremental.installAgent
 import com.toasttab.entangler.session.DELAYED
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
@@ -115,6 +117,12 @@ internal class Worker(
     private val extensions = home.extensionJars.map { it.name }
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
+    init {
+        installAgent(home.shippedAgent, home.agent)?.let(log::line)
+    }
+
+    private val route =
+        Route(settings.incrementalSync, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
     private val wirings =
         Wirings(
             home,
@@ -125,15 +133,9 @@ internal class Worker(
             CacheScheduler.systemScheduler(),
             IncrementalRunner(
                 GradleProcess,
-                Route(
-                    settings.incrementalSync,
-                    home.agent,
-                    home.logs.resolve(AGENT_RECORD),
-                    gradleUserHome(environment),
-                    disk::identity,
-                    InstantSource.system()::instant
-                ),
-                ToolingModels(home.agent, home.logs.resolve(AGENT_RECORD), settings.syncDaemonHeap, settings.syncDaemonIdle, CANCEL_GRACE),
+                route,
+                ToolingModels(home.agent, route.revision, settings.syncDaemonIdle, CANCEL_GRACE),
+                InstantSource.system()::instant,
                 log::line,
             ),
             InstantSource.system()::instant,

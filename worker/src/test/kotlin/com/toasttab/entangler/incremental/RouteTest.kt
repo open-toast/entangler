@@ -17,9 +17,12 @@ package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 class RouteTest {
@@ -32,12 +35,49 @@ class RouteTest {
     }
 
     @Test
-    fun `disabling the Tooling API forces the task regardless of the build report`() {
+    fun `uses the build's daemons when their agent revision matches this installation`() {
+        assertThat(places.eligible(marker = "1").shared(build)).isTrue()
+    }
+
+    @Test
+    fun `uses a dedicated daemon if the build's daemons lack the agent or have an older revision`() {
+        val without = places.eligible(marker = null)
+        val earlier = places.eligible(marker = "0")
+
+        assertThat(without.declined(build)).isNull()
+        assertThat(without.shared(build)).isFalse()
+        assertThat(earlier.shared(build)).isFalse()
+        assertThat(places.route().shared(build)).isFalse()
+    }
+
+    @Test
+    fun `a worker daemon sync reveals nothing about the build's daemons`() {
+        val route = places.eligible(marker = null)
+        places.reported("9.9.4", isolated = true, marker = "1")
+
+        route.learn(build, places.out, TOOLING_ROUTE, own = true)
+
+        assertThat(route.shared(build)).isFalse()
+    }
+
+    @Test
+    fun `an unmarked reply clears the build daemon's agent status`() {
+        val route = places.eligible(marker = "1")
+
+        route.unmarked(build)
+        route.learn(build, places.out, TASK_ROUTE, own = false)
+
+        assertThat(route.shared(build)).isFalse()
+        assertThat(route.declined(build)).isNull()
+    }
+
+    @Test
+    fun `leaving the setting off forces the task regardless of the report`() {
         places.eligible()
         val off = places.route(enabled = false)
-        off.learn(build, places.out, TASK_ROUTE)
+        off.learn(build, places.out, TASK_ROUTE, own = false)
 
-        assertThat(off.declined(build)).isEqualTo("setting off")
+        assertThat(off.declined(build)).isEqualTo("ENTANGLER_INCREMENTAL_SYNC is not on")
     }
 
     @Test
@@ -52,7 +92,7 @@ class RouteTest {
         places.agent("9.9.4")
         places.reported("9.9.4", isolated = false)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE)
+        route.learn(build, places.out, TASK_ROUTE, own = false)
 
         assertThat(route.declined(build)).isEqualTo("Isolated Projects is not active in the build")
     }
@@ -62,18 +102,18 @@ class RouteTest {
         places.agent("9.9.4", "9.9.5")
         places.reported("9.9.6", isolated = true)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE)
+        route.learn(build, places.out, TASK_ROUTE, own = false)
 
         assertThat(route.declined(build)).isEqualTo("Gradle 9.9.6 is not a version the agent knows")
     }
 
     @Test
-    fun `uses the task if the agent is missing`() {
+    fun `runs the task if the worker lacks the agent jar`() {
         places.reported("9.9.4", isolated = true)
         val route = places.route()
-        route.learn(build, places.out, TASK_ROUTE)
+        route.learn(build, places.out, TASK_ROUTE, own = false)
 
-        assertThat(route.declined(build)).isEqualTo("the installation has no ${places.agent}")
+        assertThat(route.declined(build)).isEqualTo("there is no ${places.agent}")
     }
 
     @Test
@@ -82,7 +122,7 @@ class RouteTest {
             listOf(
                 build.resolve("gradle.properties"),
                 places.userHome.resolve("gradle.properties"),
-                build.resolve("gradle/wrapper/gradle-wrapper.properties")
+                build.resolve("gradle/wrapper/gradle-wrapper.properties"),
             )
 
         changed.forEach { file ->
@@ -91,7 +131,7 @@ class RouteTest {
             file.writeText("org.gradle.unsafe.isolated-projects=false")
 
             assertThat(route.declined(build)).isEqualTo("a Gradle properties file changed since Isolated Projects was reported active")
-            route.learn(build, places.out, TASK_ROUTE)
+            route.learn(build, places.out, TASK_ROUTE, own = false)
             assertThat(route.declined(build)).isNull()
             file.deleteExisting()
         }
@@ -109,56 +149,86 @@ class RouteTest {
     }
 
     @Test
-    fun `uses the task if the report omits the Gradle version`() {
+    fun `uses the task if the report is missing or omits Gradle`() {
         val route = places.eligible()
         places.out.resolve("%.json").writeText("""{"path":":"}""")
 
-        route.learn(build, places.out, TASK_ROUTE)
-
+        route.learn(build, places.out, TASK_ROUTE, own = false)
         assertThat(route.declined(build)).startsWith("no sync of this build")
+
+        places.eligible().also { it.learn(build, places.base.resolve("nowhere"), TASK_ROUTE, own = false) }.let {
+            assertThat(it.declined(build)).startsWith("no sync of this build")
+        }
     }
 
     @Test
-    fun `uses the task if the root project report is missing`() {
-        val route = places.eligible()
-
-        route.learn(build, places.base.resolve("nowhere"), TASK_ROUTE)
-
-        assertThat(route.declined(build)).startsWith("no sync of this build")
-    }
-
-    @Test
-    fun `the agent is active if it supports the newest daemon and skipped no classes`() {
-        val route = places.route()
-        places.record.writeText("5 inactive: Gradle 9.9.3 is not a version this agent knows\n7 active: Gradle 9.9.4\n7 changed a/B\n")
-
-        assertThat(route.agentFailure()).isNull()
-    }
-
-    @Test
-    fun `the agent is inactive with no record, a rejected daemon or a skipped class`() {
-        val route = places.route()
-
-        assertThat(route.agentFailure()).isEqualTo("the agent recorded nothing in ${places.record}")
-        places.record.writeText("7 active: Gradle 9.9.4\n8 inactive: this JVM is not a Gradle daemon\n")
-        assertThat(route.agentFailure()).isEqualTo("the agent recorded: inactive: this JVM is not a Gradle daemon")
-        places.record.writeText("7 active: Gradle 9.9.4\n7 changed a/B\n7 unchanged a/C: its bytes are 1, not the known 2\n")
-        assertThat(route.agentFailure()).isEqualTo("the agent recorded: unchanged a/C: its bytes are 1, not the known 2")
-    }
-
-    @Test
-    fun `reports each synced build's last and next sync methods`() {
-        val route = places.eligible()
+    fun `shows each build's last sync route, next route and daemon`() {
+        val route = places.eligible(marker = "1")
+        val own = build.resolveSibling("own")
         val other = build.resolveSibling("other")
+        places.reported("9.9.4", isolated = true, marker = null)
+        route.learn(own, places.out, TASK_ROUTE, own = false)
         places.reported("9.9.4", isolated = false)
-        route.learn(other, places.out, TOOLING_ROUTE)
+        route.learn(other, places.out, TOOLING_ROUTE, own = false)
+        val argument = "-javaagent:${places.agent}"
 
         assertThat(route.describe())
             .containsExactly(
-                "$build: last synced by the task at $NOW, next by the Tooling API",
-                "$other: last synced by the Tooling API at $NOW, next by the task (Isolated Projects is not active in the build)",
+                "the agent: add $argument to org.gradle.jvmargs in ${places.userHome}/gradle.properties for a build's own Gradle daemons to load it",
+                "sync of $build: last synced by the task at $NOW, next by the Tooling API on the build's Gradle daemons",
+                "sync of $other: last synced by the Tooling API at $NOW, next by the task (Isolated Projects is not active in the build)",
+                "sync of $own: last synced by the task at $NOW, next by the Tooling API on its own Gradle daemon, beside the build's: " +
+                    "add $argument to org.gradle.jvmargs to share them",
             )
             .inOrder()
+    }
+
+    @Test
+    fun `quotes the agent argument when its directory contains a space`() {
+        val spaced = places.base.resolve("Application Support").createDirectories().resolve("gradle-agent.jar")
+        val route = Route(true, spaced, places.userHome, { "" }) { NOW }
+
+        assertThat(route.argument).isEqualTo("\"-javaagent:$spaced\"")
+        assertThat(places.route().argument).isEqualTo("-javaagent:${places.agent}")
+    }
+
+    @Test
+    fun `reads the agent revision from its jar`() {
+        places.agent("9.9.4", revision = "12")
+
+        assertThat(places.route().revision).isEqualTo("12")
+    }
+
+    @Test
+    fun `installs the agent jar for daemons only if it's missing or different`() {
+        val shipped = places.base.resolve("shipped.jar")
+        val stable = places.base.resolve("kept/in place/gradle-agent.jar")
+        places.agent("9.9.4", jar = shipped)
+
+        assertThat(installAgent(shipped, stable)).isNull()
+        val first = stable.getLastModifiedTime()
+        assertThat(Files.mismatch(shipped, stable)).isEqualTo(-1L)
+        assertThat(installAgent(shipped, stable)).isNull()
+        assertThat(stable.getLastModifiedTime()).isEqualTo(first)
+
+        places.agent("9.9.4", "9.9.5", jar = shipped)
+        assertThat(installAgent(shipped, stable)).isNull()
+        assertThat(Files.mismatch(shipped, stable)).isEqualTo(-1L)
+        assertThat(Files.list(stable.parent).use { it.count() }).isEqualTo(1)
+    }
+
+    @Test
+    fun `leaves the installed jar alone if the source jar is missing or the destination is unwritable`() {
+        val shipped = places.base.resolve("shipped.jar")
+        val stable = places.base.resolve("kept/gradle-agent.jar")
+
+        assertThat(installAgent(shipped, stable)).isNull()
+        assertThat(Files.exists(stable)).isFalse()
+
+        places.agent("9.9.4", jar = shipped)
+        places.base.resolve("kept").writeText("a file where the directory would be")
+        assertThat(installAgent(shipped, stable)).startsWith("the agent's jar could not be put at $stable: ")
+        assertThat(places.base.resolve("kept").readText()).isEqualTo("a file where the directory would be")
     }
 
     @Test

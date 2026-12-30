@@ -16,38 +16,49 @@
 package com.toasttab.entangler.incremental
 
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.SyncRunner
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
 internal class IncrementalRunner(
     private val task: SyncRunner,
     private val route: Route,
     private val models: ModelSource,
+    private val clock: () -> Instant,
     private val log: (String) -> Unit,
 ) : SyncRunner {
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
         if (route.declined(asked.build) == null) {
-            val failure = fetch(asked, output, limit, stop)
+            val own = !route.shared(asked.build)
+            val failure = fetch(asked, output, limit, stop, own)
             if (failure == null) {
-                route.learn(asked.build, asked.out, TOOLING_ROUTE)
+                route.learn(asked.build, asked.out, TOOLING_ROUTE, own)
                 return 0
             }
             if (stop.isDone) {
                 return TIMED_OUT
             }
-            route.failed(asked.build, failure)
-            log("sync of ${asked.build} through the Tooling API failed, so the task runs: $failure")
+            if (UNMARKED in failure && !own) {
+                route.unmarked(asked.build)
+                log("the Gradle daemon that answered for ${asked.build} does not have the agent, so the task runs")
+            } else {
+                route.failed(asked.build, failure)
+                log("sync of ${asked.build} through the Tooling API failed, so the task runs: $failure")
+            }
         }
         val exit = task.run(command, directory, output, limit, stop)
         if (exit == 0) {
-            route.learn(asked.build, asked.out, TASK_ROUTE)
+            route.learn(asked.build, asked.out, TASK_ROUTE, own = false)
         }
         return exit
     }
@@ -56,18 +67,28 @@ internal class IncrementalRunner(
         route.describe()
 
     @OptIn(ExperimentalPathApi::class)
-    private fun fetch(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>): String? =
+    private fun fetch(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>, own: Boolean): String? =
         try {
-            val fetched = models.fetch(asked.build, asked.arguments, output, limit, stop)
-            val refused = route.agentFailure()
-            if (refused == null) {
+            val started = clock()
+            val fetched = models.fetch(asked.build, asked.arguments, output, limit, stop, own)
+            val stale = stale(fetched, asked.root, started)
+            if (stale == null) {
                 write(fetched, asked.out)
             }
-            refused
+            stale
         } catch (failure: Exception) {
             asked.out.deleteRecursively()
             asked.out.createDirectories()
             causes(failure)
+        }
+
+    private fun stale(fetched: Map<String, String>, root: Path, started: Instant): String? =
+        fetched.entries.firstNotNullOfOrNull { (key, json) ->
+            val read = SCRIPT.find(json.take(SCRIPT_WITHIN))
+            val script = read?.let { root.resolve(STRINGS.decodeFromString<String>("\"${it.groupValues[1]}\"")) }
+            val changed =
+                script != null && sha256(script.readBytes()) != read.groupValues[2] && script.getLastModifiedTime().toInstant() <= started
+            "Gradle returned the model of ${key.removePrefix(PROJECT)} from before $script changed".takeIf { changed }
         }
 
     private fun write(fetched: Map<String, String>, out: Path) {
@@ -94,24 +115,29 @@ internal class IncrementalRunner(
 internal class Asked(
     val build: Path,
     val out: Path,
+    val root: Path,
     val arguments: List<String>
 ) {
     companion object {
         fun of(command: List<String>): Asked? {
             val out = command.firstOrNull { it.startsWith(OUT) }?.removePrefix(OUT)
+            val root = command.firstOrNull { it.startsWith(ROOT) }?.removePrefix(ROOT)
             val project = command.indexOf("-p")
-            if (out == null || project < 0 || project + 1 >= command.size || TASK !in command) {
+            if (out == null || root == null || project < 0 || project + 1 >= command.size || TASK !in command) {
                 return null
             }
             val arguments =
-                command.filterIndexed { index, argument ->
-                    index != 0 && index != project && index != project + 1 && argument != TASK
-                }
-            return Asked(Path.of(command[project + 1]), Path.of(out), arguments)
+                command.filterIndexed { index, argument -> index != 0 && index != project && index != project + 1 && argument != TASK }
+            return Asked(Path.of(command[project + 1]), Path.of(out), Path.of(root), arguments)
         }
     }
 }
 
 private const val OUT = "-Dentangler.out="
+private const val ROOT = "-Dentangler.root="
 private const val TASK = "entanglerModel"
 private const val FAILURE_LENGTH = 600
+
+private val SCRIPT = Regex(""""script":"((?:[^"\\]|\\.)*)","read":"([0-9a-f]+)"""")
+private const val SCRIPT_WITHIN = 4_096
+private val STRINGS = kotlinx.serialization.json.Json

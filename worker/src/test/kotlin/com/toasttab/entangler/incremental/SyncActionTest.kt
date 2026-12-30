@@ -21,7 +21,10 @@ import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.gradle.tooling.model.internal.ImmutableDomainObjectSet
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.Proxy
 
 private inline fun <reified T> standIn(crossinline answer: (String, List<Any?>) -> Any?): T =
@@ -56,6 +59,22 @@ private fun controller(models: Map<String, ProjectModel>): BuildController {
 }
 
 class SyncActionTest {
+    private val before: String? = System.getProperty(AGENT_MARKER)
+
+    @BeforeEach
+    fun `set the daemon's agent marker`() {
+        System.setProperty(AGENT_MARKER, "1")
+    }
+
+    @AfterEach
+    fun `restore the original agent marker`() {
+        if (before == null) {
+            System.clearProperty(AGENT_MARKER)
+        } else {
+            System.setProperty(AGENT_MARKER, before)
+        }
+    }
+
     @Test
     fun `keys project models by path and returns shared sections once from the first project to report them`() {
         val models =
@@ -65,7 +84,7 @@ class SyncActionTest {
                 ":lib" to Reported("lib", emptyMap()),
             )
 
-        val result = SyncAction().execute(controller(models))
+        val result = SyncAction("1").execute(controller(models))
 
         assertThat(result)
             .containsExactly(
@@ -79,6 +98,18 @@ class SyncActionTest {
 
     @Test
     fun `a build with no projects returns no models`() {
-        assertThat(SyncAction().execute(controller(emptyMap()))).isEmpty()
+        assertThat(SyncAction("1").execute(controller(emptyMap()))).isEmpty()
+    }
+
+    @Test
+    fun `skips model requests if the daemon's agent marker is missing or mismatched`() {
+        val asked = controller(mapOf(":" to Reported("root", emptyMap())))
+
+        val other = assertThrows<IllegalStateException> { SyncAction("2").execute(asked) }
+        System.clearProperty(AGENT_MARKER)
+        val none = assertThrows<IllegalStateException> { SyncAction("1").execute(asked) }
+
+        assertThat(other).hasMessageThat().isEqualTo(UNMARKED + "1")
+        assertThat(none).hasMessageThat().isEqualTo(UNMARKED + "null")
     }
 }

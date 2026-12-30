@@ -18,18 +18,20 @@ package com.toasttab.entangler.incremental
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
-import kotlin.io.path.readLines
 import kotlin.io.path.readText
 
 internal class Route(
     private val enabled: Boolean,
     private val agent: Path,
-    private val record: Path,
     private val userHome: Path,
     private val identity: (List<Path>) -> String,
     private val clock: () -> Instant,
@@ -37,37 +39,44 @@ internal class Route(
     private class Facts(
         val version: String,
         val isolated: Boolean,
+        val marker: String?,
         val settings: String
     )
 
     private val facts = ConcurrentHashMap<Path, Facts>()
     private val failures = ConcurrentHashMap<Path, String>()
     private val last = ConcurrentHashMap<Path, String>()
+    private val unshared = ConcurrentHashMap.newKeySet<Path>()
 
-    private val known: List<String> by lazy {
-        JarFile(agent.toFile()).use { jar -> jar.getInputStream(jar.getEntry(VERSIONS)).reader().readLines().filter(String::isNotBlank) }
-    }
+    private val known: List<String> by lazy { listed(VERSIONS) }
+
+    val revision: String by lazy { listed(REVISION).firstOrNull().orEmpty() }
+
+    val argument: String = "-javaagent:$agent".let { if (' ' in it) "\"$it\"" else it }
 
     fun declined(build: Path): String? {
         val reported = facts[build]
         return when {
-            !enabled -> "setting off"
+            !enabled -> "ENTANGLER_INCREMENTAL_SYNC is not on"
             failures[build] != null -> "${failures[build]}, so the task runs until the worker restarts"
             reported == null -> "no sync of this build by this worker has said whether Isolated Projects is active"
             !reported.isolated -> "Isolated Projects is not active in the build"
-            !agent.exists() -> "the installation has no $agent"
+            !agent.exists() -> "there is no $agent"
             reported.version !in known -> "Gradle ${reported.version} is not a version the agent knows"
             reported.settings != settings(build) -> "a Gradle properties file changed since Isolated Projects was reported active"
             else -> null
         }
     }
 
-    fun learn(build: Path, out: Path, route: String) {
+    fun shared(build: Path): Boolean =
+        facts[build]?.marker == revision && build !in unshared
+
+    fun learn(build: Path, out: Path, route: String, own: Boolean) {
         val reported = runCatching { REPORT.decodeFromString<RootReport>(out.resolve(ROOT).readText()).gradle }.getOrNull()
         if (reported == null) {
             facts.remove(build)
         } else {
-            facts[build] = Facts(reported.version, reported.isolated, settings(build))
+            facts[build] = Facts(reported.version, reported.isolated, if (own) facts[build]?.marker else reported.agent, settings(build))
         }
         last[build] = "$route at ${clock()}"
     }
@@ -76,25 +85,49 @@ internal class Route(
         failures[build] = "a sync through the Tooling API failed at ${clock()} ($cause)"
     }
 
-    fun agentFailure(): String? {
-        val lines = runCatching { record.readLines() }.getOrDefault(emptyList()).map { it.substringAfter(' ') }
-        val started = lines.indexOfLast { it.startsWith(ACTIVE) || it.startsWith(INACTIVE) }
-        val refused = lines.drop(started.coerceAtLeast(0)).firstOrNull { it.startsWith(INACTIVE) || it.startsWith(UNCHANGED) }
-        return when {
-            started < 0 -> "the agent recorded nothing in $record"
-            refused != null -> "the agent recorded: $refused"
-            else -> null
-        }
+    fun unmarked(build: Path) {
+        unshared.add(build)
     }
 
     fun describe(): List<String> =
+        listOf("the agent: add $argument to org.gradle.jvmargs in ${userHome.resolve(PROPERTIES)} for a build's own Gradle daemons to load it") +
+            builds()
+
+    private fun builds(): List<String> =
         last.keys.sorted().map { build ->
-            "$build: last synced by ${last[build]}, next by ${declined(build)?.let { "$TASK_ROUTE ($it)" } ?: TOOLING_ROUTE}"
+            val declined = declined(build)
+            val next =
+                when {
+                    declined != null -> "$TASK_ROUTE ($declined)"
+                    shared(build) -> "$TOOLING_ROUTE on the build's Gradle daemons"
+                    else -> "$TOOLING_ROUTE on its own Gradle daemon, beside the build's: add $argument to org.gradle.jvmargs to share them"
+                }
+            "sync of $build: last synced by ${last[build]}, next by $next"
         }
 
     private fun settings(build: Path): String =
         identity(listOf(build.resolve(PROPERTIES), userHome.resolve(PROPERTIES), build.resolve(WRAPPER_PROPERTIES)))
+
+    private fun listed(name: String): List<String> =
+        JarFile(agent.toFile()).use { jar -> jar.getInputStream(jar.getEntry(name)).reader().readLines().filter(String::isNotBlank) }
 }
+
+/**
+ * Never delete [stable], even briefly. A Gradle daemon can start during a rebuild, and the JVM won't start if the agent jar
+ * is missing.
+ */
+internal fun installAgent(shipped: Path, stable: Path): String? =
+    try {
+        if (shipped.exists() && !(stable.exists() && Files.mismatch(shipped, stable) == -1L)) {
+            stable.parent.createDirectories()
+            val written = Files.createTempFile(stable.parent, stable.fileName.toString(), ".part")
+            Files.copy(shipped, written, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(written, stable, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
+        null
+    } catch (failure: IOException) {
+        "the agent's jar could not be put at $stable: $failure"
+    }
 
 internal fun gradleUserHome(environment: Map<String, String>): Path =
     environment["GRADLE_USER_HOME"]?.let(Path::of) ?: Path.of(System.getProperty("user.home"), ".gradle")
@@ -108,6 +141,7 @@ private class RootReport @SkippedByGeneratedSerializer constructor() {
 private class GradleReport @SkippedByGeneratedSerializer constructor() {
     val version: String = ""
     val isolated: Boolean = false
+    val agent: String? = null
 }
 
 private val REPORT = Json { ignoreUnknownKeys = true }
@@ -121,8 +155,5 @@ private const val PROPERTIES = "gradle.properties"
 private const val WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
 
 private const val VERSIONS = "com/toasttab/entangler/gradleagent/versions"
-private const val ACTIVE = "active:"
-private const val INACTIVE = "inactive:"
-private const val UNCHANGED = "unchanged "
 
-internal const val AGENT_RECORD = "gradle-agent.record"
+private const val REVISION = "com/toasttab/entangler/gradleagent/revision"

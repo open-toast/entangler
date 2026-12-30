@@ -17,15 +17,18 @@ package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.SyncRunner
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 
 private val LIMIT = Duration.ofMinutes(20)
@@ -49,26 +52,41 @@ class IncrementalRunnerTest {
         )
     private val logged = mutableListOf<String>()
     private val asked = mutableListOf<List<String>>()
+    private val own = mutableListOf<Boolean>()
     private var exit = 0
     private var ran = 0
-    private var fetch: () -> Map<String, String> = { mapOf("project :" to ROOT, "project :app" to "{}", "shared steps/one" to "[]") }
+    private var marker: String? = "1"
+    private var fetch: () -> Map<String, String> = {
+        mapOf(
+            "project :" to root("9.9.4", true, "1"),
+            "project :app" to "{}",
+            "shared steps/one" to "[]"
+        )
+    }
     private val task =
         SyncRunner { _, _, _, _, _ ->
             ran++
-            out.resolve("%.json").writeText(ROOT)
+            out.resolve("%.json").writeText(root("9.9.4", true, marker))
             exit
         }
     private val models =
-        ModelSource { _, arguments, _, _, _ ->
+        ModelSource { _, arguments, _, _, _, itsOwn ->
             asked += arguments
+            own += itsOwn
             fetch()
         }
 
     private fun runner(route: Route): IncrementalRunner =
-        IncrementalRunner(task, route, models, logged::add)
+        IncrementalRunner(task, route, models, { NOW }, logged::add)
 
     private fun run(runner: IncrementalRunner, stop: CompletableFuture<Unit> = CompletableFuture()): Int =
         runner.run(command, build, output, LIMIT, stop)
+
+    private fun lib(script: String, held: String): Map<String, String> =
+        mapOf("project :lib" to """{"path":":lib","dir":"lib","script":"$script","read":"${sha256(held.toByteArray())}","sets":[]}""")
+
+    private fun written(path: String, text: String, age: Duration): Path =
+        build.file(path, text).also { it.setLastModifiedTime(FileTime.from(NOW - age)) }
 
     @Test
     fun `eligible Tooling API syncs use the task's arguments and produce the same model layout`() {
@@ -78,16 +96,17 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(0)
         assertThat(asked.single()).containsExactly("-I", "model.init.gradle", "-Dentangler.out=$out", "-Dentangler.root=$build", "-q").inOrder()
-        assertThat(out.resolve("%.json").readText()).isEqualTo(ROOT)
+        assertThat(own).containsExactly(false)
+        assertThat(out.resolve("%.json").readText()).isEqualTo(root("9.9.4", true, "1"))
         assertThat(out.resolve("%app.json").readText()).isEqualTo("{}")
         assertThat(out.resolve("shared/steps/one.json").readText()).isEqualTo("[]")
-        assertThat(route.describe()).containsExactly("$build: last synced by the Tooling API at $NOW, next by the Tooling API")
+        assertThat(route.describe().last())
+            .isEqualTo("sync of $build: last synced by the Tooling API at $NOW, next by the Tooling API on the build's Gradle daemons")
     }
 
     @Test
-    fun `the first sync runs the task and its report determines how the next sync runs`() {
+    fun `the first sync runs the task and the next uses the build daemon if the task reported the agent`() {
         places.agent("9.9.4")
-        places.record.writeText("7 active: Gradle 9.9.4\n")
         val runner = runner(places.route())
 
         assertThat(run(runner)).isEqualTo(0)
@@ -95,8 +114,22 @@ class IncrementalRunnerTest {
         assertThat(run(runner)).isEqualTo(0)
 
         assertThat(ran).isEqualTo(1)
-        assertThat(asked).hasSize(1)
-        assertThat(runner.routes()).containsExactly("$build: last synced by the Tooling API at $NOW, next by the Tooling API")
+        assertThat(own).containsExactly(false)
+        assertThat(runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
+    }
+
+    @Test
+    fun `later syncs use the worker's own daemon when the build's daemons lack the agent`() {
+        places.agent("9.9.4")
+        marker = null
+        val runner = runner(places.route())
+
+        repeat(3) { assertThat(run(runner)).isEqualTo(0) }
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(own).containsExactly(true, true)
+        assertThat(logged).isEmpty()
+        assertThat(runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's: add -javaagent:")
     }
 
     @Test
@@ -107,7 +140,7 @@ class IncrementalRunnerTest {
 
         assertThat(run(runner)).isEqualTo(1)
 
-        assertThat(runner.routes()).isEmpty()
+        assertThat(runner.routes()).hasSize(1)
     }
 
     @Test
@@ -125,21 +158,69 @@ class IncrementalRunnerTest {
         assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json")
         val cause = "java.lang.IllegalStateException: could not run the action: java.lang.IllegalStateException: Class X is private"
         assertThat(logged).containsExactly("sync of $build through the Tooling API failed, so the task runs: $cause")
-        assertThat(
-            route.declined(build)
-        ).isEqualTo("a sync through the Tooling API failed at $NOW ($cause), so the task runs until the worker restarts")
+        assertThat(route.declined(build))
+            .isEqualTo("a sync through the Tooling API failed at $NOW ($cause), so the task runs until the worker restarts")
     }
 
     @Test
-    fun `discards models from a daemon with an inactive agent and runs the task`() {
+    fun `an unmarked build daemon triggers task fallback and later syncs use the worker's own daemon`() {
         val route = places.eligible()
-        places.record.writeText("7 active: Gradle 9.9.4\n7 unchanged a/B: its bytes are 1, not the known 2\n")
+        val runner = runner(route)
+        fetch = { throw IllegalStateException("The supplied build action failed", IllegalStateException(UNMARKED + "null")) }
+
+        assertThat(run(runner)).isEqualTo(0)
+        fetch = { mapOf("project :" to root("9.9.4", true, "1")) }
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(own).containsExactly(false, true).inOrder()
+        assertThat(logged).containsExactly("the Gradle daemon that answered for $build does not have the agent, so the task runs")
+        assertThat(route.declined(build)).isNull()
+    }
+
+    @Test
+    fun `sync fails if the worker's own daemon replies without the agent`() {
+        val route = places.eligible(marker = null)
+        fetch = { throw IllegalStateException(UNMARKED + "null") }
 
         assertThat(run(runner(route))).isEqualTo(0)
 
         assertThat(ran).isEqualTo(1)
-        assertThat(out.resolve("%app.json").exists()).isFalse()
-        assertThat(route.declined(build)).contains("the agent recorded: unchanged a/B")
+        assertThat(own).containsExactly(true)
+        assertThat(route.declined(build)).contains("so the task runs until the worker restarts")
+    }
+
+    @Test
+    fun `discards models with stale build scripts and sticks with the task`() {
+        val route = places.eligible()
+        val script = written("lib/build.gradle.kts", "plugins { java }", Duration.ofSeconds(1))
+        fetch = { lib("lib/build.gradle.kts", "") }
+
+        assertThat(run(runner(route))).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(1)
+        assertThat(out.resolve("%lib.json").exists()).isFalse()
+        val cause = "Gradle returned the model of :lib from before $script changed"
+        assertThat(logged).containsExactly("sync of $build through the Tooling API failed, so the task runs: $cause")
+        assertThat(route.declined(build)).contains(cause)
+    }
+
+    @Test
+    fun `keeps models if the script matches, was written since sync began or is unspecified`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        written("lib/build.gradle.kts", "plugins { java }", Duration.ofSeconds(1))
+        written("late/build \"it\".gradle.kts", "plugins { java }", Duration.ofSeconds(-1))
+        val kept =
+            lib("lib/build.gradle.kts", "plugins { java }") +
+                mapOf("project :late" to lib("late/build \\\"it\\\".gradle.kts", "").values.single())
+        fetch = { kept + mapOf("project :bare" to """{"path":":bare","script":null,"read":null}""") }
+
+        assertThat(run(runner)).isEqualTo(0)
+
+        assertThat(ran).isEqualTo(0)
+        assertThat(logged).isEmpty()
+        assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json", "%lib.json", "%late.json", "%bare.json")
     }
 
     @Test
@@ -163,8 +244,9 @@ class IncrementalRunnerTest {
             listOf(
                 command - "entanglerModel",
                 command - "-Dentangler.out=$out",
+                command - "-Dentangler.root=$build",
                 command - "-p",
-                listOf("gradlew", "entanglerModel", "-Dentangler.out=$out", "-p"),
+                listOf("gradlew", "entanglerModel", "-Dentangler.out=$out", "-Dentangler.root=$build", "-p"),
             )
 
         others.forEach { other -> assertThat(runner.run(other, build, output, LIMIT, CompletableFuture())).isEqualTo(0) }
@@ -178,8 +260,6 @@ class IncrementalRunnerTest {
         assertThat(task.routes()).isEmpty()
     }
 }
-
-private const val ROOT = """{"path":":","gradle":{"version":"9.9.4","isolated":true}}"""
 
 internal fun Path.file(path: String, text: String): Path =
     resolve(path).also {

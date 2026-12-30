@@ -19,6 +19,7 @@ import org.gradle.tooling.GradleConnectionException
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.ResultHandler
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -29,7 +30,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal fun interface ModelSource {
-    fun fetch(build: Path, arguments: List<String>, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Map<String, String>
+    fun fetch(
+        build: Path,
+        arguments: List<String>,
+        output: Path,
+        limit: Duration,
+        stop: CompletableFuture<Unit>,
+        own: Boolean
+    ): Map<String, String>
 }
 
 internal class StoppedException(
@@ -42,26 +50,38 @@ internal class StoppedException(
  */
 internal class ToolingModels(
     private val agent: Path,
-    private val record: Path,
-    private val heap: String,
+    private val revision: String,
     private val idle: Duration,
     private val grace: Duration,
 ) : ModelSource {
     private val connections = ConcurrentHashMap<Path, ProjectConnection>()
 
-    override fun fetch(build: Path, arguments: List<String>, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Map<String, String> {
+    override fun fetch(
+        build: Path,
+        arguments: List<String>,
+        output: Path,
+        limit: Duration,
+        stop: CompletableFuture<Unit>,
+        own: Boolean,
+    ): Map<String, String> {
         val connection = connections.computeIfAbsent(build) { GradleConnector.newConnector().forProjectDirectory(it.toFile()).connect() }
         val cancellation = GradleConnector.newCancellationTokenSource()
         val done = CompletableFuture<Map<String, String>>()
+        val environment = syncEnvironment(System.getenv())
         Files.newOutputStream(output).use { printed ->
-            connection
-                .action(SyncAction())
-                .withArguments(arguments + OPTIONS + "-Dorg.gradle.daemon.idletimeout=${idle.toMillis()}")
-                .addJvmArguments("-Xmx$heap", "-Xms$FLOOR", "-javaagent:$agent=$record")
-                .setStandardOutput(printed)
-                .setStandardError(printed)
-                .withCancellationToken(cancellation.token())
-                .run(Completing(done))
+            val action =
+                connection
+                    .action(SyncAction(revision))
+                    .withArguments(arguments + OPTIONS + if (own) listOf("-Dorg.gradle.daemon.idletimeout=${idle.toMillis()}") else emptyList())
+                    .setEnvironmentVariables(environment)
+                    .setJavaHome(File(environment.getValue(JAVA_HOME)))
+                    .setStandardOutput(printed)
+                    .setStandardError(printed)
+                    .withCancellationToken(cancellation.token())
+            if (own) {
+                action.addJvmArguments("-javaagent:$agent")
+            }
+            action.run(Completing(done))
             val ended = done.handle { _, _ -> }
             try {
                 ended.get(limit.toMillis(), TimeUnit.MILLISECONDS)
@@ -86,6 +106,9 @@ internal class ToolingModels(
     }
 }
 
+internal fun syncEnvironment(environment: Map<String, String>): Map<String, String> =
+    mapOf(JAVA_HOME to System.getProperty("java.home")) + environment
+
 private class Completing(
     private val done: CompletableFuture<Map<String, String>>
 ) : ResultHandler<Map<String, String>> {
@@ -104,10 +127,6 @@ private val OPTIONS =
         "-Dorg.gradle.internal.isolated-projects.configure-on-demand=tooling",
     )
 
-/**
- * Override the build's initial heap when setting the daemon's maximum. The JVM won't start if the inherited initial heap
- * exceeds that maximum.
- */
-private const val FLOOR = "256m"
+private const val JAVA_HOME = "JAVA_HOME"
 
 internal val CANCEL_GRACE: Duration = Duration.ofSeconds(30)

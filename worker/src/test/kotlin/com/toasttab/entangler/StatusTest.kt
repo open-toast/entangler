@@ -124,16 +124,18 @@ class StatusTest {
                     0
 
                 override fun routes(): List<String> =
-                    listOf("/a/build: last synced by the task at noon, next by the Tooling API")
+                    listOf("the agent: add -javaagent:/kept/agent.jar", "sync of /a/build: last synced by the task at noon")
             }
-        val off = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "off", "ENTANGLER_SYNC_DAEMON_HEAP" to "6g"))
+        val on = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "on"))
 
-        val said = status(off, synced.wirings(routed, Instant::now) {}).render().lines()
+        val said = status(on, synced.wirings(routed, Instant::now) {}).render().lines()
 
-        assertThat(status.render().lines()).contains("sync through the Tooling API on, its daemon's heap 8g")
+        assertThat(status.render().lines()).contains("sync through the Tooling API off")
         assertThat(status.render().lines().filter { it.startsWith("  sync of") }).isEmpty()
-        assertThat(said).contains("sync through the Tooling API off, its daemon's heap 6g")
-        assertThat(said).contains("  sync of /a/build: last synced by the task at noon, next by the Tooling API")
+        assertThat(said).contains("sync through the Tooling API on")
+        assertThat(
+            said
+        ).containsAtLeast("  the agent: add -javaagent:/kept/agent.jar", "  sync of /a/build: last synced by the task at noon").inOrder()
     }
 
     @Test

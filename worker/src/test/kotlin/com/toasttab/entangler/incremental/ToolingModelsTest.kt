@@ -44,40 +44,36 @@ private val repository: Path = Path.of(System.getProperty("entangler.launcher"))
 
 private val agent: Path = Path.of(System.getProperty("entangler.agent"))
 
-/** Keep the same record path across builds. It's part of the agent's JVM arguments, and Gradle only reuses a daemon whose arguments match. */
-private val record: Path = Files.createTempDirectory("incremental-record").toRealPath().resolve("record")
-
-private val daemon = ToolingModels(agent, record, "512m", Duration.ofMinutes(1), GRACE)
-
 private class Build(
-    isolated: Boolean
+    isolated: Boolean,
+    private val marked: Boolean = true
 ) {
     val root: Path = Files.createTempDirectory("incremental").toRealPath()
     val out: Path = root.resolveSibling("${root.fileName}-out")
     val output: Path = root.resolveSibling("${root.fileName}-printed")
     val logged = mutableListOf<String>()
     var tasks = 0
-    var fetches = 0
+    val fetches = mutableListOf<Boolean>()
     private val counted =
         SyncRunner { command, directory, output, limit, stop ->
             tasks++
             GradleProcess.run(command, directory, output, limit, stop)
         }
-    val models =
-        ModelSource { build, arguments, output, limit, stop ->
-            fetches++
-            daemon.fetch(build, arguments, output, limit, stop)
-        }
     val route =
         Route(
             enabled = true,
             agent,
-            record,
             root.resolveSibling("no-user-home"),
             { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } },
             Instant::now,
         )
-    val runner = IncrementalRunner(counted, route, models, logged::add)
+    private val daemon = ToolingModels(agent, route.revision, Duration.ofMinutes(1), GRACE)
+    val models =
+        ModelSource { build, arguments, output, limit, stop, own ->
+            fetches += own
+            daemon.fetch(build, arguments, output, limit, stop, own)
+        }
+    val runner = IncrementalRunner(counted, route, models, Instant::now, logged::add)
 
     init {
         listOf("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {
@@ -85,7 +81,7 @@ private class Build(
         }
         root.resolve("gradlew").toFile().setExecutable(true)
         root.file("settings.gradle.kts", "rootProject.name = \"fixture\"\ninclude(\"app\", \"lib\")\n")
-        root.file("gradle.properties", if (isolated) "org.gradle.unsafe.isolated-projects=true\n" else "\n")
+        root.file("gradle.properties", "org.gradle.unsafe.isolated-projects=$isolated\norg.gradle.daemon.idletimeout=60000\n")
         root.file("app/build.gradle.kts", "plugins {\n    java\n}\n")
         root.file("lib/build.gradle.kts", "\n")
     }
@@ -98,7 +94,14 @@ private class Build(
                 out,
                 root,
             ) +
-            listOf("--no-scan", "--no-build-cache", "--console=plain", "-q", "--offline")
+            listOf(
+                "--no-scan",
+                "--no-build-cache",
+                "--console=plain",
+                "-q",
+                "--offline",
+                "-Dorg.gradle.jvmargs=-Xmx512m -XX:MaxMetaspaceSize=384m${if (marked) " \"-javaagent:$agent\"" else ""}",
+            )
 
     @OptIn(ExperimentalPathApi::class)
     fun synced(runner: SyncRunner, stop: CompletableFuture<Unit> = CompletableFuture()): Map<String, String> {
@@ -114,7 +117,7 @@ private class Build(
 
 class ToolingModelsTest {
     @Test
-    fun `both sync methods agree before and after a build script edit with Isolated Projects enabled`() {
+    fun `both routes agree before and after a build script edit when the build's daemons have the agent`() {
         val build = Build(isolated = true)
 
         val first = build.synced(build.runner)
@@ -124,20 +127,49 @@ class ToolingModelsTest {
         val byTask = build.synced(GradleProcess)
 
         assertThat(first.keys).containsExactly("%.json", "%app.json", "%lib.json")
-        assertThat(first.getValue("%.json")).contains("\"isolated\":true")
+        assertThat(first.getValue("%.json")).contains("\"isolated\":true,\"agent\":\"${build.route.revision}\"")
         assertThat(second).isEqualTo(first)
         assertThat(third).isEqualTo(byTask)
         assertThat(third.getValue("%lib.json")).isNotEqualTo(first.getValue("%lib.json"))
         assertThat(third.getValue("%app.json")).isEqualTo(first.getValue("%app.json"))
         assertThat(build.tasks).isEqualTo(1)
+        assertThat(build.fetches).containsExactly(false, false)
         assertThat(build.logged).isEmpty()
-        assertThat(build.runner.routes().single()).endsWith("next by the Tooling API")
-        assertThat(build.route.agentFailure()).isNull()
+        assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
+    }
+
+    @Test
+    fun `starts a daemon with the agent if the build's daemons lack it`() {
+        val build = Build(isolated = true, marked = false)
+
+        val first = build.synced(build.runner)
+        build.root.file("lib/build.gradle.kts", "plugins {\n    `java-library`\n}\n")
+        val second = build.synced(build.runner)
+        val byTask = build.synced(GradleProcess)
+
+        assertThat(first.getValue("%.json")).contains("\"agent\":null")
+        assertThat(second - "%.json").isEqualTo(byTask - "%.json")
+        assertThat(build.tasks).isEqualTo(1)
+        assertThat(build.fetches).containsExactly(true)
+        assertThat(build.logged).isEmpty()
+        assertThat(build.runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's")
+    }
+
+    @Test
+    fun `reports a missing agent before requesting any models`() {
+        val build = Build(isolated = true, marked = false)
+
+        val failure =
+            assertThrows<GradleConnectionException> {
+                build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
+            }
+
+        assertThat(generateSequence<Throwable>(failure) { it.cause }.map { it.message }.toList()).contains(UNMARKED + "null")
     }
 
     @Test
     fun `without Isolated Projects every sync runs the task and Gradle never receives the agent`() {
-        val build = Build(isolated = false)
+        val build = Build(isolated = false, marked = false)
 
         val first = build.synced(build.runner)
         val second = build.synced(build.runner)
@@ -145,8 +177,8 @@ class ToolingModelsTest {
         assertThat(first.getValue("%.json")).contains("\"isolated\":false")
         assertThat(second).isEqualTo(first)
         assertThat(build.tasks).isEqualTo(2)
-        assertThat(build.fetches).isEqualTo(0)
-        assertThat(build.runner.routes().single()).endsWith("next by the task (Isolated Projects is not active in the build)")
+        assertThat(build.fetches).isEmpty()
+        assertThat(build.runner.routes().last()).endsWith("next by the task (Isolated Projects is not active in the build)")
     }
 
     @Test
@@ -154,13 +186,15 @@ class ToolingModelsTest {
         val build = Build(isolated = true)
 
         val ended =
-            assertThrows<StoppedException> { build.models.fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture()) }
+            assertThrows<StoppedException> {
+                build.models.fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture(), false)
+            }
         val dropped =
             assertThrows<StoppedException> {
-                ToolingModels(agent, record, "512m", Duration.ofMinutes(1), Duration.ZERO)
-                    .fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture())
+                ToolingModels(agent, build.route.revision, Duration.ofMinutes(1), Duration.ZERO)
+                    .fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture(), false)
             }
-        val fetched = build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture())
+        val fetched = build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
 
         assertThat(ended).hasMessageThat().isEqualTo("took longer than 0 s")
         assertThat(dropped).hasMessageThat().isEqualTo("took longer than 0 s")
@@ -185,7 +219,6 @@ class ToolingModelsTest {
         build.synced(build.runner)
         build.root.file("lib/build.gradle.kts", "error(\"this build is broken\")\n")
 
-        assertThrows<GradleConnectionException> { build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture()) }
         val exit = build.runner.run(build.command, build.root, build.output, LIMIT, CompletableFuture())
 
         assertThat(exit).isNotEqualTo(0)

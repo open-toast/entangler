@@ -50,7 +50,13 @@ internal class Home(
     val syncScript: Path = distribution.resolve("sync/model.init.gradle")
     val syncLogic: Path = distribution.resolve("sync")
 
-    val agent: Path = distribution.resolve("agent/gradle-agent.jar")
+    val shippedAgent: Path = distribution.resolve("agent/gradle-agent.jar")
+
+    /**
+     * Keep the agent jar outside the installation. A rebuild can remove it while a Gradle daemon is starting, and the
+     * JVM won't start without it.
+     */
+    val agent: Path = directories.config.resolve("gradle-agent.jar")
 
     val extensions: Path = root.resolve("extensions")
     val tools: Path = distribution.resolve("tools")

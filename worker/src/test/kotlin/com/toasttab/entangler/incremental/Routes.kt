@@ -32,27 +32,30 @@ internal class Places {
     val build: Path = base.resolve("checkout").createDirectories()
     val out: Path = base.resolve("out").createDirectories()
     val agent: Path = base.resolve("gradle-agent.jar")
-    val record: Path = base.resolve("record")
     val userHome: Path = base.resolve("home").createDirectories()
 
-    fun agent(vararg versions: String) {
-        JarOutputStream(Files.newOutputStream(agent)).use { jar ->
-            jar.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/versions"))
-            jar.write(versions.joinToString("\n", postfix = "\n").toByteArray())
+    fun agent(vararg versions: String, revision: String = "1", jar: Path = agent) {
+        JarOutputStream(Files.newOutputStream(jar)).use { held ->
+            held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/versions"))
+            held.write(versions.joinToString("\n", postfix = "\n").toByteArray())
+            held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/revision"))
+            held.write("$revision\n".toByteArray())
         }
     }
 
-    fun reported(version: String, isolated: Boolean) {
-        out.resolve("%.json").writeText("""{"path":":","gradle":{"version":"$version","isolated":$isolated}}""")
+    fun reported(version: String, isolated: Boolean, marker: String? = "1") {
+        out.resolve("%.json").writeText(root(version, isolated, marker))
     }
 
     fun route(enabled: Boolean = true): Route =
-        Route(enabled, agent, record, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
+        Route(enabled, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
 
-    fun eligible(): Route {
+    fun eligible(marker: String? = "1"): Route {
         agent("9.9.4")
-        reported("9.9.4", isolated = true)
-        record.writeText("7 active: Gradle 9.9.4\n")
-        return route().also { it.learn(build, out, TASK_ROUTE) }
+        reported("9.9.4", isolated = true, marker)
+        return route().also { it.learn(build, out, TASK_ROUTE, own = false) }
     }
 }
+
+internal fun root(version: String, isolated: Boolean, marker: String?): String =
+    """{"path":":","gradle":{"version":"$version","isolated":$isolated,"agent":${marker?.let { "\"$it\"" }}}}"""

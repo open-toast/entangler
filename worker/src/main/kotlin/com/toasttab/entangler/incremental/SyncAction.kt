@@ -29,8 +29,20 @@ internal const val PROJECT = "project "
 
 internal const val SHARED = "shared "
 
-internal class SyncAction : BuildAction<HashMap<String, String>> {
+internal const val AGENT_MARKER = "entangler.gradle.agent"
+
+internal const val UNMARKED = "entangler: this Gradle daemon's agent marker is not the one expected, it is: "
+
+/**
+ * Check the daemon's marker against [agent] before requesting any models. Gradle can cache incorrect models without the
+ * expected agent, and a failed action stores nothing.
+ */
+internal class SyncAction(
+    private val agent: String
+) : BuildAction<HashMap<String, String>> {
     override fun execute(controller: BuildController): HashMap<String, String> {
+        val marker = System.getProperty(AGENT_MARKER)
+        check(marker == agent) { UNMARKED + marker }
         val fetches = ArrayList<FetchAction>()
         for (project in controller.buildModel.projects) {
             fetches.add(FetchAction(project))

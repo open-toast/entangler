@@ -75,8 +75,10 @@ class HomeTest {
         assertThat(distribution.tools).isEqualTo(unpacked.resolve("tools"))
         assertThat(distribution.syncScript).isEqualTo(unpacked.resolve("sync/model.init.gradle"))
         assertThat(distribution.syncLogic).isEqualTo(unpacked.resolve("sync"))
-        assertThat(checkout.agent).isEqualTo(root.resolve("checkout/build/install/worker/agent/gradle-agent.jar"))
-        assertThat(distribution.agent).isEqualTo(unpacked.resolve("agent/gradle-agent.jar"))
+        assertThat(checkout.shippedAgent).isEqualTo(root.resolve("checkout/build/install/worker/agent/gradle-agent.jar"))
+        assertThat(distribution.shippedAgent).isEqualTo(unpacked.resolve("agent/gradle-agent.jar"))
+        assertThat(checkout.agent).isEqualTo(checkout.mode.resolveSibling("gradle-agent.jar"))
+        assertThat(distribution.agent).isEqualTo(checkout.agent)
     }
 
     @Test
