@@ -51,6 +51,7 @@ class IncrementalRunnerTest {
             "-q",
         )
     private val logged = mutableListOf<String>()
+    private val shared = "sync of $build is asked of the Tooling API, on the build's Gradle daemons"
     private val asked = mutableListOf<List<String>>()
     private val own = mutableListOf<Boolean>()
     private val measured = mutableListOf<String>()
@@ -132,7 +133,7 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(1)
         assertThat(own).containsExactly(true, true)
-        assertThat(logged).isEmpty()
+        assertThat(logged.toSet()).containsExactly("sync of $build is asked of the Tooling API, on a Gradle daemon of its own")
         assertThat(runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's: add -javaagent:")
     }
 
@@ -161,7 +162,7 @@ class IncrementalRunnerTest {
         assertThat(asked).hasSize(1)
         assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json")
         val cause = "java.lang.IllegalStateException: could not run the action: java.lang.IllegalStateException: Class X is private"
-        assertThat(logged).containsExactly("sync of $build through the Tooling API failed, so the task runs: $cause")
+        assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API failed, so the task runs: $cause")
         assertThat(route.declined(build))
             .isEqualTo("a sync through the Tooling API failed at $NOW ($cause), so the task runs until the worker restarts")
         assertThat(measured).containsExactly("sync µs|the task after the Tooling API", "sync µs|the task").inOrder()
@@ -225,7 +226,13 @@ class IncrementalRunnerTest {
 
         assertThat(ran).isEqualTo(1)
         assertThat(own).containsExactly(false, true).inOrder()
-        assertThat(logged).containsExactly("the Gradle daemon that answered for $build does not have the agent, so the task runs")
+        assertThat(logged)
+            .containsExactly(
+                shared,
+                "the Gradle daemon that answered for $build does not have the agent, so the task runs",
+                "sync of $build is asked of the Tooling API, on a Gradle daemon of its own",
+            )
+            .inOrder()
         assertThat(route.declined(build)).isNull()
     }
 
@@ -252,7 +259,7 @@ class IncrementalRunnerTest {
         assertThat(ran).isEqualTo(1)
         assertThat(out.resolve("%lib.json").exists()).isFalse()
         val cause = "Gradle returned the model of :lib from before $script changed"
-        assertThat(logged).containsExactly("sync of $build through the Tooling API failed, so the task runs: $cause")
+        assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API failed, so the task runs: $cause")
         assertThat(route.declined(build)).contains(cause)
     }
 
@@ -270,7 +277,7 @@ class IncrementalRunnerTest {
         assertThat(run(runner)).isEqualTo(0)
 
         assertThat(ran).isEqualTo(0)
-        assertThat(logged).isEmpty()
+        assertThat(logged).containsExactly(shared)
         assertThat(out.listDirectoryEntries().map { it.fileName.toString() }).containsExactly("%.json", "%lib.json", "%late.json", "%bare.json")
     }
 
@@ -283,7 +290,7 @@ class IncrementalRunnerTest {
         assertThat(run(runner, CompletableFuture.completedFuture(Unit))).isEqualTo(TIMED_OUT)
 
         assertThat(ran).isEqualTo(0)
-        assertThat(logged).isEmpty()
+        assertThat(logged).containsExactly(shared, "sync of $build through the Tooling API was stopped").inOrder()
         assertThat(route.declined(build)).isNull()
         assertThat(out.listDirectoryEntries()).isEmpty()
     }

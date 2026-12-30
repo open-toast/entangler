@@ -134,7 +134,7 @@ class ToolingModelsTest {
         assertThat(third.getValue("%app.json")).isEqualTo(first.getValue("%app.json"))
         assertThat(build.tasks).isEqualTo(1)
         assertThat(build.fetches).containsExactly(false, false)
-        assertThat(build.logged).isEmpty()
+        assertThat(build.logged.toSet()).containsExactly("sync of ${build.root} is asked of the Tooling API, on the build's Gradle daemons")
         assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on the build's Gradle daemons")
     }
 
@@ -151,7 +151,7 @@ class ToolingModelsTest {
         assertThat(second - "%.json").isEqualTo(byTask - "%.json")
         assertThat(build.tasks).isEqualTo(1)
         assertThat(build.fetches).containsExactly(true)
-        assertThat(build.logged).isEmpty()
+        assertThat(build.logged).containsExactly("sync of ${build.root} is asked of the Tooling API, on a Gradle daemon of its own")
         assertThat(build.runner.routes().last()).contains("next by the Tooling API on its own Gradle daemon, beside the build's")
     }
 
@@ -223,7 +223,7 @@ class ToolingModelsTest {
 
         assertThat(exit).isNotEqualTo(0)
         assertThat(build.tasks).isEqualTo(2)
-        assertThat(build.logged.single()).contains("this build is broken")
+        assertThat(build.logged.last()).contains("this build is broken")
         assertThat(build.route.declined(build.root)).contains("so the task runs until the worker restarts")
     }
 }

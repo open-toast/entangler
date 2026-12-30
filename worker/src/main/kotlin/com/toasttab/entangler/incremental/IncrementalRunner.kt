@@ -84,6 +84,7 @@ internal class IncrementalRunner(
             return Answer.NO
         }
         val own = !route.shared(asked.build)
+        log("sync of ${asked.build} is asked of the Tooling API, on ${if (own) OWN_DAEMON else SHARED_DAEMONS}")
         val failure = fetch(asked, output, limit, stop, own)
         return when {
             failure == null -> {
@@ -91,7 +92,10 @@ internal class IncrementalRunner(
                 Answer.YES
             }
 
-            stop.isDone -> Answer.STOPPED
+            stop.isDone -> {
+                log("sync of ${asked.build} through the Tooling API was stopped")
+                Answer.STOPPED
+            }
 
             UNMARKED in failure && !own -> {
                 route.unmarked(asked.build)
@@ -182,6 +186,8 @@ private const val OUT = "-Dentangler.out="
 private const val ROOT = "-Dentangler.root="
 private const val TASK = "entanglerModel"
 private const val FAILURE_LENGTH = 600
+private const val OWN_DAEMON = "a Gradle daemon of its own"
+private const val SHARED_DAEMONS = "the build's Gradle daemons"
 
 private val SCRIPT = Regex(""""script":"((?:[^"\\]|\\.)*)","read":"([0-9a-f]+)"""")
 private const val SCRIPT_WITHIN = 4_096
