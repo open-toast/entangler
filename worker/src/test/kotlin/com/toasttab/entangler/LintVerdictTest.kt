@@ -17,10 +17,13 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.LintOptions
+import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
+import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
@@ -44,6 +47,20 @@ import kotlin.io.path.writeText
 private const val SOURCE = "app/src/main/kotlin/app/A.kt"
 private const val CONTENT = "package app\n\nclass A\n"
 private const val CHECKS = "rules/build/libs/checks.jar"
+private const val BASE = "app/src/main/kotlin/app/Base.kt"
+private const val BASE_CONTENT = "package app\n\nopen class Base\n"
+private const val MISSING_CLASS = "Class referenced in the layout file, `%s`, was not found in the project or the libraries"
+private const val BASELINE =
+    """<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 8.13.0">
+    <issue id="NewApi" message="in A">
+        <location file="src/main/kotlin/app/A.kt" line="3"/>
+    </issue>
+    <issue id="NewApi" message="in B">
+        <location file="src/main/kotlin/app/B.kt" line="3"/>
+    </issue>
+</issues>
+"""
 
 private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
 private val LINT_JAR = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
@@ -344,6 +361,101 @@ class LintVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(config).isEqualTo("<lint/>\n")
         assertThat(args.joinToString(" ")).contains("--disable Typos,StopShip --fatal NewApi --warning Range -Werror")
+    }
+
+    @Test
+    fun `passes lint the Android SDK, classpath, manifest, file baseline entries and test status`() {
+        val lint = Linted(""", "baseline": "app/lint-baseline.xml"""")
+        lint.root.resolve("app/lint-baseline.xml").writeText(BASELINE)
+        val sdk = fetched.resolve("sdk")
+        val manifest = ManifestFacts("com.example.app", "26", "36", null, lint.root, emptyList())
+        lint.build.usual =
+            lint.compiled.copy(
+                android = true,
+                library = true,
+                test = true,
+                boot = listOf(sdk.resolve("platforms/android-36/android.jar")),
+                compileTarget = "android-36",
+                manifest = manifest,
+            )
+        var project = ""
+        var given = ""
+        var slice = ""
+        lint.tools.reply = { request ->
+            val args = request.settings.args
+            project = Path.of(args[args.indexOf("--project") + 1]).readText()
+            given = Path.of(project.substringAfter("<merged-manifest file=\"").substringBefore('"')).readText()
+            slice = Path.of(args[args.indexOf("--baseline") + 1]).readText()
+            told()
+        }
+
+        val verdict = (lint.plan(SOURCE) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(project).contains("<sdk dir=\"$sdk\"/>")
+        assertThat(project).contains("<module name=\"app\" android=\"true\" library=\"true\" compute_source_roots=\"false\"")
+        assertThat(project).contains(" compile-sdk-version=\"android-36\">\n<src file=")
+        assertThat(project).containsMatch("<src file=\"[^\"]*/$SOURCE\" test=\"true\"/>")
+        assertThat(project.substringAfter("<manifest file=\"").substringBefore('"')).endsWith("app/AndroidManifest.xml")
+        assertThat(given).contains("package=\"com.example.app\"")
+        assertThat(given).contains("android:minSdkVersion=\"26\"")
+        assertThat(slice).contains("message=\"in A\"")
+        assertThat(slice).doesNotContain("message=\"in B\"")
+    }
+
+    @Test
+    fun `lint sees sibling resources and resolves classes declared in module sources`() {
+        val lint = Linted()
+        val layout = "app/src/main/res/layout/screen.xml"
+        listOf(layout, "app/src/main/res/values/ids.xml", "app/src/main/kotlin/com/example/Dial.kt").forEach {
+            lint.root.resolve(it).apply { parent.createDirectories() }.writeText("<merge/>\n")
+        }
+        lint.build.usual = lint.compiled
+        var project = ""
+        var every = false
+        lint.tools.reply = { request ->
+            project = request.settings.args.let { Path.of(it[it.indexOf("--project") + 1]).readText() }
+            every = request.settings.everyResource
+            told(
+                listOf(
+                    ToolFinding("MissingClass", MISSING_CLASS.format("com.example.Dial"), request.path, 2, 5, "Error"),
+                    ToolFinding("MissingClass", MISSING_CLASS.format("com.example.Gone"), request.path, 3, 5, "Error"),
+                )
+            )
+        }
+
+        val verdict = (lint.plan(layout) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.findings.map { it.message }).containsExactly(MISSING_CLASS.format("com.example.Gone"))
+        assertThat(Regex("<resource file=\"[^\"]*/(app/[^\"]*)\"/>").findAll(project).map { it.groupValues[1] }.toList())
+            .containsExactly(layout, "app/src/main/res/values/ids.xml")
+            .inOrder()
+        assertThat(project).doesNotContain("<src file=")
+        assertThat(every).isTrue()
+    }
+
+    @Test
+    fun `lint gets referenced module files and a fingerprint of XML resources with the Kotlin file`() {
+        fun given(strings: String): LintSettings {
+            val lint = Linted()
+            val resources = lint.root.resolve("app/src/main/res")
+            resources.resolve("values/strings.xml").apply { parent.createDirectories() }.writeText(strings)
+            lint.root.resolve(BASE).apply { parent.createDirectories() }.writeText(BASE_CONTENT)
+            val facts = SourceFacts(SourceKind.MAIN, listOf(resources), emptyList(), null, emptyList(), TestFolders.NONE, emptyList())
+            lint.build.usual = lint.compiled.copy(facts = facts)
+            val verdict = (lint.analyzer.plan(lint.engine.target(SOURCE, "package app\n\nclass A : Base()\n")) as Plan.Run).body()
+            assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+            return lint.tools.requests.single().settings
+        }
+
+        val empty = given("<resources/>\n")
+        val titled = given("<resources><string name=\"title\">Title</string></resources>\n")
+
+        assertThat(empty.beside.map { it.path.substringAfter("/repo/") to it.content }).containsExactly(BASE to BASE_CONTENT)
+        assertThat(empty.resources.single()).endsWith("app/src/main/res")
+        assertThat(empty.resourcesStamp).isNotEmpty()
+        assertThat(titled.resourcesStamp).isNotEqualTo(empty.resourcesStamp)
     }
 
     @Test

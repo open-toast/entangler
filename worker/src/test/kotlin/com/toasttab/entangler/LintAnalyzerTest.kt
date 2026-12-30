@@ -66,6 +66,22 @@ class LintAnalyzerTest {
     }
 
     @Test
+    fun `skips lint and requests a resync if the module lacks a classpath and its build script changed since sync`() {
+        val jar = root.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
+        val app =
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
+                "sections": {"lint": {"agp": "9.5.1", "classpath": ["$jar"]}}}"""
+        val engine = SyncedEngine(ROOT_PROJECT, app)
+        engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
+
+        val skipped = LintAnalyzer(engine.host).plan(engine.target("app/src/main/kotlin/A.kt", "class A\n")) as Plan.Skip
+
+        assertThat(skipped.reason)
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(skipped.sync).isTrue()
+    }
+
+    @Test
     fun `passes the other XML resources from the file's source set and main to lint`() {
         resources(root, "layout/screen.xml", "layout-land/screen.xml", "values/ids.xml", "menu/actions.xml", "drawable/icon.png")
         resources(root, "../../debug/res/layout/probe.xml", "../../debug/res/values/ids.xml", "../../release/res/values/ids.xml")

@@ -34,6 +34,7 @@ import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
@@ -52,14 +53,30 @@ private const val TYPED_APP =
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
+private const val COMPILING =
+    """"baseline": "app/detekt-baseline.xml", "compiler": {"languageVersion": "2.3", "apiVersion": "2.2", "arguments": ["-Xcontext-parameters"],
+        "optIn": ["kotlin.RequiresOptIn"], "explicitApi": "strict", "plugins": ["%s"], "pluginOptions": ["plugin:parcelize:out=<checkout>/app/build"]}, """
+private const val BASELINE =
+    """<?xml version="1.0" ?>
+<SmellBaseline>
+<ManuallySuppressedIssues></ManuallySuppressedIssues>
+<CurrentIssues>
+<ID>MagicNumber:A.kt:${'$'}7</ID>
+<ID>MagicNumber:B.kt:${'$'}9</ID>
+</CurrentIssues>
+</SmellBaseline>
+"""
+
 private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNRESOLVED_REFERENCE")
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
 private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
 
-private class TypedDetekt {
-    val engine = SyncedEngine(ROOT_PROJECT, TYPED_APP.format(CLI))
+private class TypedDetekt(
+    app: String = TYPED_APP.format(CLI)
+) {
+    val engine = SyncedEngine(ROOT_PROJECT, app)
     val root: Path = engine.synced.main
     val classes: Path = root.resolve("app/build/classes").createDirectories()
     val compiled: ModuleClasspath = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE)
@@ -418,6 +435,34 @@ class DetektVerdictTest {
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false)
+    }
+
+    @Test
+    fun `passes detekt the source compile task's classpath and the file's baseline entries`() {
+        val plugin = fetched.resolve("parcelize.jar").also { it.writeText("") }
+        val gone = fetched.resolve("gone.jar")
+        val compiling = { jar: Path -> TYPED_APP.format(CLI).replace(""""sources":""", COMPILING.format(jar) + """"sources":""") }
+        val detekt = TypedDetekt(compiling(plugin))
+        val lacking = TypedDetekt(compiling(gone))
+        detekt.root.resolve("app/detekt-baseline.xml").writeText(BASELINE)
+
+        val verdicts = listOf(detekt.run(), lacking.run())
+
+        val settings = detekt.tools.requests.single().settings
+        val compiler = settings.compiler
+        val slice = Path.of(checkNotNull(settings.baseline)).readText()
+        assertThat(verdicts.map { it.outcome }).containsExactly(Outcome.OK, Outcome.OK)
+        assertThat(compiler.languageVersion to compiler.apiVersion).isEqualTo("2.3" to "2.2")
+        assertThat(compiler.arguments)
+            .containsExactly("-Xcontext-parameters", "-opt-in", "kotlin.RequiresOptIn", "-Xexplicit-api=strict")
+            .inOrder()
+        assertThat(compiler.plugins).containsExactly(plugin.toString())
+        assertThat(compiler.pluginOptions).containsExactly("plugin:parcelize:out=${detekt.root}/app/build")
+        assertThat(compiler.pluginsWhole).isTrue()
+        assertThat(lacking.tools.requests.single().settings.compiler.pluginsWhole).isFalse()
+        assertThat(slice).contains("<ID>MagicNumber:A.kt:$7</ID>")
+        assertThat(slice).doesNotContain("B.kt")
+        assertThat(lacking.tools.requests.single().settings.baseline).isNull()
     }
 
     @Test
