@@ -1,0 +1,2 @@
+com.toasttab.entangler.harness.pi.Pi	getHearsBeforeTools	()Z	BooleanFalseReturnValsMutator	replaced boolean return with false for com/toasttab/entangler/harness/pi/Pi::getHearsBeforeTools	1	unobservable: the line returns that value already
+com.toasttab.entangler.harness.pi.Pi	getTitle	()Ljava/lang/String;	EmptyObjectReturnValsMutator	replaced return value with "" for com/toasttab/entangler/harness/pi/Pi::getTitle	1	generated: getter of a stored property

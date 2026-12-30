@@ -1,0 +1,2 @@
+com.toasttab.entangler.harness.claude.ClaudeCode	getHoldsWithContext	()Z	BooleanTrueReturnValsMutator	replaced boolean return with true for com/toasttab/entangler/harness/claude/ClaudeCode::getHoldsWithContext	1	unobservable: the line returns that value already
+com.toasttab.entangler.harness.claude.ClaudeCode	getTitle	()Ljava/lang/String;	EmptyObjectReturnValsMutator	replaced return value with "" for com/toasttab/entangler/harness/claude/ClaudeCode::getTitle	1	generated: getter of a stored property
