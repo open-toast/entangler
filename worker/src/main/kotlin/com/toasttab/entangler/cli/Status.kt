@@ -79,6 +79,10 @@ internal class Status(
                 }
                 val worktree = worktrees.at(repo.main) ?: continue
                 wirings.describe(worktree).forEach { append("  build $it\n") }
+                wirings
+                    .failed()
+                    .filter { it.root != repo.main && it.root in repo.checkouts() }
+                    .forEach { append("  build ${it.build} of ${it.root}: last sync ${it.told}\n") }
                 val wiring = wirings.of(worktree)
                 wiring.tools().forEach { tool ->
                     val missing =

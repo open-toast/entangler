@@ -16,6 +16,9 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Checkout
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
 import org.junit.jupiter.api.Test
@@ -117,6 +120,34 @@ class HostTest {
             .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
         assertThat(skip()?.sync).isTrue()
         assertThat(skip()?.tasks).isEmpty()
+    }
+
+    @Test
+    fun `reports the failed sync time, cause and next retry when the module build script has since changed`() {
+        val app =
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
+                "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val engine = SyncedEngine(ROOT, app)
+        engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
+        val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
+        val failed = "failed at 2030-01-01T00:00:00Z (Timeout waiting to lock) and is tried again at 2030-01-01T00:00:15Z"
+        val build =
+            object : Build by engine.host.build {
+                override fun failedSync(checkout: Checkout, relPath: String): String? =
+                    failed.takeIf { relPath == target.relPath }
+            }
+        val host =
+            object : Host by engine.host {
+                override val build = build
+            }
+
+        val reason = run { host.classpath(target) { return@run it.reason } }.toString()
+
+        assertThat(reason)
+            .isEqualTo(
+                "a build script changed since the build was synced, and the sync of it $failed: " +
+                    "what app/src/main compiles against is known once a sync goes through"
+            )
     }
 
     @Test

@@ -117,6 +117,13 @@ interface Build {
     fun outdated(checkout: Checkout, relPath: String): Boolean
 
     /**
+     * Returns a sentence fragment to follow the name of the sync for the build containing [relPath]. It gives the time of
+     * the last failure, the first line of Gradle's error and the retry time. Returns null if the last sync didn't fail, its
+     * inputs have changed or another sync is running or queued.
+     */
+    fun failedSync(checkout: Checkout, relPath: String): String?
+
+    /**
      * Returns true if the build script for the project containing [relPath] has changed since sync and the lint model at
      * [origin] either predates the script or comes from a checkout with a different script.
      */

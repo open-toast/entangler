@@ -159,13 +159,16 @@ internal class SyncedRepository {
         wirings(GradleProcess, Instant::now) {}
 
     fun wirings(runner: SyncRunner, clock: () -> Instant, log: (String) -> Unit): Wirings =
+        wirings(runner, clock, CacheScheduler.disabledScheduler(), log)
+
+    fun wirings(runner: SyncRunner, clock: () -> Instant, scheduler: CacheScheduler, log: (String) -> Unit): Wirings =
         Wirings(
             home,
             Disk(Duration.ZERO, UNUSED, ::monotonic),
             Toolchain(Duration.ZERO),
             Runnable::run,
             watching,
-            CacheScheduler.disabledScheduler(),
+            scheduler,
             runner,
             clock,
             builtIn,

@@ -97,6 +97,9 @@ internal class AnalyzerHost(
     override fun outdated(checkout: Checkout, relPath: String): Boolean =
         wirings.outdated(worktree(checkout), relPath).isNotEmpty()
 
+    override fun failedSync(checkout: Checkout, relPath: String): String? =
+        wirings.failed(worktree(checkout), relPath)?.told
+
     override fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean =
         wirings.rescripted(worktree(checkout), relPath, origin)
 

@@ -28,7 +28,14 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     if (found != null && !build.rescripted(checkout, target.relPath, found.origin)) {
         return found
     }
-    val rescripted = "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
+    val failed = build.failedSync(checkout, target.relPath)
+    val rescripted =
+        if (failed == null) {
+            "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
+        } else {
+            "a build script changed since the build was synced, and the sync of it $failed: " +
+                "what $module/$sources compiles against is known once a sync goes through"
+        }
     val missing =
         when {
             found != null -> rescripted

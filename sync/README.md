@@ -133,7 +133,23 @@ The worker uses the matching model, or the newest model if none matches. Each mo
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 
-Background syncs run one at a time across all checkouts. A build of a worktree is synced at most once every 30 minutes, or an hour after failure. Changes to sync inputs (build logic, the module's build script, the settings script or the module's source sets) allow an earlier sync. A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
+Background syncs run one at a time across all checkouts. A build of a worktree is synced at most once every 30 minutes. After a sync that failed, [the worker tries again by itself](#after-a-sync-that-failed). Changes to sync inputs (build logic, the module's build script, the settings script or the module's source sets) allow an earlier sync. A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
+
+### After a sync that failed
+
+A sync fails when Gradle exits with an error or cannot be run. While its inputs stay as they were, the build is left to rest before it is synced again, longer with each failure in a row:
+
+| Failures in a row | Rest after the sync ended | Who syncs again |
+|---|---|---|
+| 1, when Gradle said `Timeout waiting to lock`, as Gradle 9.9.4 does of a lock another of its processes held | 15 seconds | The worker, when the rest ends, if the file the sync was asked for still needs one |
+| 1 | 1 minute | The worker |
+| 2 | 5 minutes | The worker |
+| 3 | 20 minutes | The worker |
+| 4 or more | 1 hour | A changed file, `check` or `format` after the rest |
+
+- A change to the sync's inputs allows a sync at once, as after any sync.
+- A sync from `bin/entangle sync` that fails is not tried again by the worker.
+- Until a sync goes through, a file that waits on it is [told](../worker/README.md#what-an-analyzer-says-when-it-cannot-answer) when the sync failed, the first line of what Gradle said and when it is tried again. `bin/entangle status` shows the same for each build of the repository's worktrees.
 
 For each build in a worktree, at most one sync runs and one waits:
 

@@ -43,10 +43,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -67,7 +69,7 @@ internal class Wirings(
     private val toolchain: Toolchain,
     private val refresher: Executor,
     private val watching: Watching,
-    expiry: Scheduler,
+    private val expiry: Scheduler,
     private val runner: SyncRunner,
     private val clock: () -> Instant,
     private val roster: Roster,
@@ -79,10 +81,37 @@ internal class Wirings(
         val running: Boolean,
         val failed: Boolean,
         val asked: Asked,
-        val said: String?
+        val said: String?,
+        val failures: Int,
+        val ended: Instant,
     ) {
         fun saidFor(asked: Asked): String? =
             said.takeIf { this.asked == asked }
+
+        fun failuresFor(asked: Asked): Int =
+            if (this.asked == asked) failures else 0
+
+        fun running(at: Instant, asked: Asked): Attempt =
+            Attempt(at, running = true, failed = false, asked, saidFor(asked), failuresFor(asked), at)
+
+        fun rest(): Duration =
+            if (failures == 1 && said?.contains(LOCK_TIMEOUT) == true) LOCKED_REST else FAILED_RESTS[minOf(failures, FAILED_RESTS.size) - 1]
+
+        val retried: Boolean = failed && failures < FAILED_RESTS.size
+    }
+
+    class Failed(
+        val root: Path,
+        val build: String,
+        val at: Instant,
+        val why: String?,
+        val next: Instant,
+        val retried: Boolean
+    ) {
+        val told: String =
+            "failed at ${at.truncatedTo(ChronoUnit.SECONDS)}${why?.let { " ($it)" }.orEmpty()} and is tried again " +
+                (if (retried) "at" else "for a file of the build changed or checked after") +
+                " ${next.truncatedTo(ChronoUnit.SECONDS)}, or sooner when a build script changes"
     }
 
     private data class Asked(
@@ -175,6 +204,7 @@ internal class Wirings(
     private val lines = ConcurrentHashMap<String, Line>()
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
+    private val retries = ConcurrentHashMap<String, Future<*>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
     private val marked = ConcurrentHashMap<Path, Instant>()
@@ -291,6 +321,25 @@ internal class Wirings(
         return attempt.saidFor(asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath)))
     }
 
+    fun failed(worktree: Worktree, relPath: String): Failed? {
+        if (attempts.values.none { it.failed }) {
+            return null
+        }
+        val build = of(worktree).owner(relPath)?.build.orEmpty()
+        val attempt = attempts[key(worktree, build)]?.takeIf { it.failed && !it.running } ?: return null
+        val asked = asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath))
+        return if (attempt.asked == asked) failed(worktree.root, build, attempt) else null
+    }
+
+    fun failed(): List<Failed> =
+        attempts.entries
+            .filter { (_, attempt) -> attempt.failed && !attempt.running }
+            .map { (key, attempt) -> failed(Path.of(key.substringBeforeLast('|')), key.substringAfterLast('|'), attempt) }
+            .sortedBy { "${it.root} ${it.build}" }
+
+    private fun failed(root: Path, build: String, attempt: Attempt): Failed =
+        Failed(root, shown(build), attempt.ended, attempt.said?.lineSequence()?.first(), attempt.ended.plus(attempt.rest()), attempt.retried)
+
     private fun key(worktree: Worktree, build: String): String =
         "${worktree.root}|$build"
 
@@ -330,7 +379,10 @@ internal class Wirings(
             val note =
                 when {
                     attempt?.running == true -> ", sync under way"
-                    attempt?.failed == true -> ", last sync failed, see ${home.logs.resolve(SYNC_LOG)}"
+
+                    attempt?.failed == true ->
+                        ", last sync ${failed(worktree.root, build, attempt).told}, see ${home.logs.resolve(SYNC_LOG)}"
+
                     else -> ""
                 }
             "${shown(build)}: $state$note"
@@ -461,7 +513,7 @@ internal class Wirings(
         return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
     }
 
-    private fun request(worktree: Worktree, build: String, relPath: String, reason: String) {
+    private fun request(worktree: Worktree, build: String, relPath: String, reason: String, retry: Boolean = false) {
         val key = key(worktree, build)
         val module = worktree.moduleOf(relPath)
         val found = find(worktree, build)
@@ -489,12 +541,11 @@ internal class Wirings(
             }
             val now = clock()
             val last = attempts[key]
-            val rest = if (last?.failed == true) FAILED_REST else REST
-            if (last != null && last.asked == asked && Duration.between(last.at, now) < rest) {
+            if (last != null && last.asked == asked && !retry && now < if (last.failed) last.ended.plus(last.rest()) else last.at.plus(REST)) {
                 return
             }
             line.waiting = true
-            attempts[key] = Attempt(now, running = true, failed = false, asked, last?.saidFor(asked))
+            attempts[key] = last?.running(now, asked) ?: Attempt(now, running = true, failed = false, asked, null, 0, now)
             finishing.computeIfAbsent(key) { CompletableFuture() }
         }
         log("sync of ${worktree.root} ${shown(build)} asked for: $reason")
@@ -514,14 +565,17 @@ internal class Wirings(
         if (relPath != null) {
             running.own[module.orEmpty()] = asked.own
         }
-        val before =
+        val prior =
             synchronized(line) {
                 if (relPath != null) {
                     line.waiting = false
                 }
                 line.running = running
-                attempts[key]?.saidFor(asked).also { attempts[key] = Attempt(started, running = true, failed = false, asked, it) }
+                val last = attempts[key]
+                attempts[key] = last?.running(started, asked) ?: Attempt(started, running = true, failed = false, asked, null, 0, started)
+                last
             }
+        val before = prior?.saidFor(asked)
         var failed = true
         var said = before
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
@@ -566,8 +620,20 @@ internal class Wirings(
             }
         val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
         log("sync of $root $summary")
-        end(worktree, build, result != null, Attempt(started, running = false, failed = failed, asked, said))
+        val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
+        val attempt = Attempt(started, running = false, failed = failed, asked, said, failures, ended)
+        if (relPath != null && result != null && attempt.retried) {
+            val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
+            retries.put(key, retry)?.cancel(false)
+        }
+        end(worktree, build, result != null, attempt)
         return "$summary\n"
+    }
+
+    private fun again(worktree: Worktree, build: String, relPath: String) {
+        outdated(worktree, relPath).firstOrNull {
+            it.first == build
+        }?.let { (_, reason) -> request(worktree, build, relPath, reason, retry = true) }
     }
 
     private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt) {
@@ -576,7 +642,7 @@ internal class Wirings(
         synchronized(line) {
             line.running = null
             if (line.waiting) {
-                attempts[key] = Attempt(attempt.at, running = true, attempt.failed, attempt.asked, attempt.said)
+                attempts[key] = Attempt(attempt.at, running = true, attempt.failed, attempt.asked, attempt.said, attempt.failures, attempt.ended)
             } else if (kept) {
                 attempts[key] = attempt
             } else {
@@ -785,7 +851,10 @@ private const val MODEL_ENDING = ".json"
 private val PLUGIN_ENDINGS = listOf(".gradle", ".gradle.kts", ".toml")
 private val LOGIC_NAMES = BUILD_SCRIPTS + SETTINGS + "gradle.properties"
 private val REST = Duration.ofMinutes(30)
-private val FAILED_REST = Duration.ofHours(1)
+private val FAILED_RESTS = listOf(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(20), Duration.ofHours(1))
+private val LOCKED_REST = Duration.ofSeconds(15)
+
+private const val LOCK_TIMEOUT = "Timeout waiting to lock"
 
 internal val MODELS_KEPT: Duration = Duration.ofDays(14)
 private val MARK_EVERY = Duration.ofDays(1)

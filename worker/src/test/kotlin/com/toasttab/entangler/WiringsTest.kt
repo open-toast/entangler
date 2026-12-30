@@ -30,14 +30,39 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
 private const val SOURCE = "app/src/main/kotlin/A.kt"
+private val DROPPED_AFTER = Duration.ofMinutes(25)
+private const val CONFIGURING = "A problem occurred configuring project ':app'.\n> Not allowed here"
+private const val LOCKED = "Timeout waiting to lock build logic queue. It is currently in use by another process.\nOwner PID: 1"
+
+private class Later : CacheScheduler {
+    val delays = CopyOnWriteArrayList<Duration>()
+    private val tasks = CopyOnWriteArrayList<Runnable>()
+
+    override fun schedule(executor: Executor, command: Runnable, delay: Long, unit: TimeUnit): Future<*> {
+        val after = Duration.of(delay, unit.toChronoUnit())
+        if (after < DROPPED_AFTER) {
+            delays += after
+            tasks += command
+        }
+        return CompletableFuture.completedFuture(Unit)
+    }
+
+    fun runNext() {
+        tasks.removeAt(0).run()
+    }
+}
 private val SYNC_LIMIT = Duration.ofMinutes(2)
 private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
 private const val STATE = """{"bytes": "AAEC", "local": [], "fetched": ["$FETCHED_LIB"]}"""
@@ -479,6 +504,93 @@ class WiringsTest {
         assertThat(synced.home.logs.resolve("sync.log").readText()).contains("> Not allowed here")
         synced.main.resolve("app/build.gradle").writeText("// allowed\n")
         assertThat(wirings.failure(synced.worktree, SOURCE)).isNull()
+    }
+
+    @Test
+    fun `retries lock failures after 15 seconds and increases the delay on later retries`() {
+        val synced = SyncedRepository()
+        val later = Later()
+        var now = Instant.parse("2030-01-01T00:00:00Z")
+        val wirings = synced.wirings(GradleProcess, { now }, later) {}
+        wirings.sync(synced.worktree)
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE.replace(CONFIGURING, LOCKED))
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val first = wirings.failed(synced.worktree, SOURCE)
+        now = now.plusSeconds(15)
+        later.runNext()
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val second = wirings.failed(synced.worktree, SOURCE)
+
+        assertThat(first?.told)
+            .isEqualTo(
+                "failed at 2030-01-01T00:00:00Z (Timeout waiting to lock build logic queue. It is currently in use by another process.) " +
+                    "and is tried again at 2030-01-01T00:00:15Z, or sooner when a build script changes"
+            )
+        assertThat(second?.told).contains("and is tried again at 2030-01-01T00:05:15Z, or sooner")
+        assertThat(later.delays).containsExactly(Duration.ofSeconds(15), Duration.ofMinutes(5)).inOrder()
+        assertThat(synced.runs(synced.main)).isEqualTo(3)
+        assertThat(wirings.describe(synced.worktree).single { it.startsWith(".:") }).contains(", last sync ${second?.told}, see ")
+        assertThat(wirings.failed().map { it.root }).containsExactly(synced.main)
+    }
+
+    @Test
+    fun `retries after 1, 5 and 20 minutes, then only on a file edit or check after an hour`() {
+        val synced = SyncedRepository()
+        val later = Later()
+        var now = Instant.parse("2030-01-01T00:00:00Z")
+        val wirings = synced.wirings(GradleProcess, { now }, later) {}
+        wirings.sync(synced.worktree)
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        repeat(3) {
+            later.runNext()
+            wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        }
+        val last = wirings.failed(synced.worktree, SOURCE)
+        now = now.plus(Duration.ofMinutes(59))
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val rested = synced.runs(synced.main)
+        now = now.plus(Duration.ofMinutes(1))
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(later.delays).containsExactly(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(20)).inOrder()
+        assertThat(last?.told)
+            .isEqualTo(
+                "failed at 2030-01-01T00:00:00Z (A problem occurred configuring project ':app'.) and is tried again for a file of " +
+                    "the build changed or checked after 2030-01-01T01:00:00Z, or sooner when a build script changes"
+            )
+        assertThat(rested).isEqualTo(5)
+        assertThat(synced.runs(synced.main)).isEqualTo(6)
+    }
+
+    @Test
+    fun `clears sync failures on success, a build script change or a retry that no longer needs a sync`() {
+        val synced = SyncedRepository()
+        val later = Later()
+        val wirings = synced.wirings(GradleProcess, Instant::now, later) {}
+        wirings.sync(synced.worktree)
+        assertThat(wirings.failed(synced.worktree, SOURCE)).isNull()
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        synced.main.resolve("app/build.gradle").writeText("// app\n")
+        later.runNext()
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(wirings.failed(synced.worktree, SOURCE)).isNull()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 
     @Test
