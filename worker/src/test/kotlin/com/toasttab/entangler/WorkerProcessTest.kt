@@ -146,14 +146,13 @@ class WorkerProcessTest {
         val process = start(named(port), "serve", "$installation")
         awaitLogged("ready pid=${process.pid()} port=$port")
         val home = homeOf(installation, named(port).mapKeys { SETTINGS + it.key })!!
-        val exits = mutableListOf<Int>()
 
-        Worker(home, emptyMap(), WorkerLog(home.logs.resolve("worker.log"), InstantSource.system()), Never, ::monotonic, exits::add).serve()
+        val second = Worker(home, emptyMap(), WorkerLog(home.logs.resolve("worker.log"), InstantSource.system()), Never, ::monotonic).serve()
         val pinged = ask("ping")
         val stopping = ask("stop")
         val exit = process.waitFor()
 
-        assertThat(exits).containsExactly(0)
+        assertThat(second).isEqualTo(0)
         assertThat(pinged).isEqualTo("${process.pid()}\n")
         assertThat(logged()).containsExactly("ready pid=${process.pid()} port=$port")
         assertThat(stopping).isEqualTo("stopping\n")

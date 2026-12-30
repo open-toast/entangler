@@ -15,7 +15,6 @@
 
 package com.toasttab.entangler.cli
 
-import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
@@ -39,10 +38,11 @@ internal class Commands(
     private val check: Check,
     private val format: Format,
     private val harnesses: List<Harness>,
-    private val deadlines: Deadlines,
-    private val exit: (Int) -> Unit,
 ) {
-    fun run(words: List<String>): String =
+    fun run(words: List<String>): Reply =
+        if (words.firstOrNull() == "stop") Reply("stopping\n", 0) else Reply(answer(words))
+
+    private fun answer(words: List<String>): String =
         when (words.firstOrNull()) {
             "status" -> status.render()
 
@@ -68,11 +68,6 @@ internal class Commands(
             "reinstall" -> said(listOf(installer().refresh()))
 
             "uninstall" -> said(listOf(installer().remove()))
-
-            "stop" -> {
-                deadlines.after(STOP_DELAY) { exit(0) }
-                "stopping\n"
-            }
 
             else -> "commands: status report stats check format sync mode install reinstall uninstall stop\n"
         }
@@ -104,6 +99,11 @@ internal class Commands(
         results.flatMap { it.lines() }.filter(String::isNotEmpty).distinct().joinToString("") { "$it\n" }
 }
 
+internal class Reply(
+    val text: String,
+    val exit: Int? = null,
+)
+
 internal fun outside(path: Path): String =
     "$path: not in a git checkout with a Gradle wrapper\n"
 
@@ -111,4 +111,3 @@ private const val STARTS =
     "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
         "checkout, its Gradle builds are synced in the background, which takes a minute or two."
 private val STATS_WINDOW = Duration.ofHours(24)
-private val STOP_DELAY = Duration.ofMillis(100)

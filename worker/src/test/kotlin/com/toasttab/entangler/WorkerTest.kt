@@ -32,6 +32,7 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -43,14 +44,14 @@ private val IDLE = Duration.ofMinutes(120)
 private val SESSION_IDLE = Duration.ofMinutes(30)
 
 /**
- * The default temporary directory can make the worker's Unix socket path too long. Use `/tmp` to keep it short. Give each
- * worker its own port because it keeps listening until the test JVM exits.
+ * The default temporary directory can make the worker's Unix socket path too long. Use `/tmp` to keep it short. Give each worker its own
+ * port because it keeps listening until the test JVM exits.
  */
 @Timeout(120)
 class WorkerTest {
     private val installation = Files.createTempDirectory(Path.of("/tmp"), "worker").toRealPath()
     private val deadlines = FakeDeadlines()
-    private val exits = mutableListOf<Int>()
+    private val status = CompletableFuture<Int>()
 
     @AfterEach
     fun remove() {
@@ -72,7 +73,9 @@ class WorkerTest {
     private fun serve(port: Int) {
         val home = home(port)
         val log = WorkerLog(home.logs.resolve("worker.log"), InstantSource.system())
-        Worker(home, emptyMap(), log, deadlines, deadlines::now, exits::add).serve()
+        val worker = Worker(home, emptyMap(), log, deadlines, deadlines::now)
+        status.completeAsync(worker::serve) { Thread.ofVirtual().name("worker").start(it) }
+        await { status.isDone || deadlines.size > 0 }
     }
 
     private fun logged(): List<String> =
@@ -99,16 +102,30 @@ class WorkerTest {
         val answered = Channels.newInputStream(held).bufferedReader().readLine()
 
         deadlines.pass(IDLE)
-        val during = exits.toList() to logged().drop(1)
+        val during = status.isDone to logged().drop(1)
         val waiting = deadlines.size
         held.close()
         await { deadlines.size > waiting }
         deadlines.pass(Duration.ZERO)
 
         assertThat(answered).contains(""""result":{}""")
-        assertThat(during).isEqualTo(emptyList<Int>() to emptyList<String>())
-        assertThat(exits).containsExactly(0)
+        assertThat(during).isEqualTo(false to emptyList<String>())
+        assertThat(status.join()).isEqualTo(0)
         assertThat(logged().drop(1)).containsExactly("idle exit")
+    }
+
+    @Test
+    fun `worker replies to stop and allows time to send the reply before exiting with 0`() {
+        serve(0)
+
+        val answered = ask("CMD stop\n")
+        deadlines.pass(Duration.ofMillis(99))
+        val before = status.isDone
+        deadlines.pass(Duration.ofMillis(1))
+
+        assertThat(answered).isEqualTo("stopping\n")
+        assertThat(before).isFalse()
+        assertThat(status.join()).isEqualTo(0)
     }
 
     @Test
@@ -117,7 +134,7 @@ class WorkerTest {
 
         taken.use { serve(it.localPort) }
 
-        assertThat(exits).containsExactly(1)
+        assertThat(status.join()).isEqualTo(1)
         assertThat(logged().single()).startsWith("error in http listener: java.net.BindException")
         assertThat(installation.resolve("run/worker.sock").exists()).isFalse()
         assertThat(installation.resolve("run/given").exists()).isFalse()
@@ -147,7 +164,7 @@ class WorkerTest {
         assertThat(before).isTrue()
         assertThat(stale.exists()).isFalse()
         assertThat(logged()).contains("deleted $stale, unused for a day")
-        assertThat(exits).isEmpty()
+        assertThat(status.isDone).isFalse()
     }
 
     @Test
