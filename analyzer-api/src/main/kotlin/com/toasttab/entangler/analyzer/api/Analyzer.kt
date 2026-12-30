@@ -229,6 +229,8 @@ interface AnalyzerProvider {
  * @property tasks the Gradle tasks named in [note] that build the analyzer's missing inputs
  * @property sync whether the analyzer needed a build sync
  * @property unchecked rules the build task checks that the analyzer couldn't check, or null if it checked them all
+ * @property watch the class directory that changed or the classpath entry that disappeared during an [unsettled] run, or null
+ *     if neither happened. Retrying once the path is stable may give a complete result.
  */
 class Verdict(
     val outcome: Outcome,
@@ -244,6 +246,7 @@ class Verdict(
     val tasks: List<String> = emptyList(),
     val sync: Boolean = false,
     val unchecked: Unchecked? = null,
+    val watch: Path? = null,
 )
 
 /**

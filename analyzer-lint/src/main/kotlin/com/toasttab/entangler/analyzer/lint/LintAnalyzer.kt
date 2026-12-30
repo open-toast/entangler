@@ -27,6 +27,7 @@ import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.NOTE_LENGTH
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Rewritten
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
@@ -280,19 +281,19 @@ internal class LintAnalyzer(
                 run(inputs)
             } catch (failure: Throwable) {
                 (unsteady(inputs) ?: rewritten(inputs))?.let {
-                    return rebuilding("$it, and the run failed: ${failure.toString().lineSequence().first().take(NOTE_LENGTH)}")
+                    return rebuilding(it.and("and the run failed: ${failure.toString().lineSequence().first().take(NOTE_LENGTH)}"))
                 }
                 throw failure
             }
         rewritten(inputs)?.let { return rebuilding(it) }
         if (reply.outcome == ToolOutcome.UNABLE) {
-            return unsteady(inputs)?.let { rebuilding("$it, and lint could not run: ${reply.note}") }
+            return unsteady(inputs)?.let { rebuilding(it.and("and lint could not run: ${reply.note}")) }
                 ?: Verdict(Outcome.FAILED, emptyList(), reply.note)
         }
         val cold = !reply.reused
         reply.findings.firstOrNull { it.rule == INTERNAL_ERROR }?.let {
             val told = it.message.take(NOTE_LENGTH)
-            return unsteady(inputs)?.let { why -> rebuilding("$why, and lint had an error of its own: $told") }
+            return unsteady(inputs)?.let { why -> rebuilding(why.and("and lint had an error of its own: $told")) }
                 ?: Verdict(Outcome.FAILED, emptyList(), told, cold)
         }
         if (reply.outcome == ToolOutcome.UNSURE) {
@@ -312,21 +313,21 @@ internal class LintAnalyzer(
         return Verdict(Outcome.OK, findings, note, cold, unchecked = unchecked)
     }
 
-    private fun rewritten(inputs: Inputs): String? {
+    private fun rewritten(inputs: Inputs): Rewritten? {
         val changed = inputs.classpath.classes.takeIf { inputs.kind != Kind.SCRIPT }?.changed() ?: return null
         host.reread(inputs.target, inputs.classpath)
-        return "$changed changed"
+        return Rewritten("$changed changed", changed)
     }
 
-    private fun unsteady(inputs: Inputs): String? {
+    private fun unsteady(inputs: Inputs): Rewritten? {
         val classpath = inputs.classpath
         if (inputs.kind != Kind.KOTLIN) {
             return null
         }
-        classpath.entries.firstOrNull { !host.files.exists(it) }?.let { return "$it is gone" }
+        classpath.entries.firstOrNull { !host.files.exists(it) }?.let { return Rewritten("$it is gone", it) }
         host.reread(inputs.target, classpath)
-        val now = host.classpaths(inputs.target) { return "the file has no classpath now: ${it.reason}" }
-        return if (now.any { it.stamp == classpath.stamp }) null else "the classpath was read again and is another"
+        val now = host.classpaths(inputs.target) { return Rewritten.without(it) }
+        return if (now.any { it.stamp == classpath.stamp }) null else Rewritten("the classpath was read again and is another", null)
     }
 
     private fun beyond(inputs: Inputs, issue: ToolFinding): Boolean {

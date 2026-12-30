@@ -22,6 +22,7 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Span
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.analyzer.api.COMPILER
+import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -43,19 +44,24 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.rewriting
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.withLock
+import kotlin.io.path.isDirectory
 import kotlin.io.path.notExists
 
 internal class Guidance(
@@ -71,12 +77,18 @@ internal class Guidance(
     private val heardWithin: Duration,
     private val clock: InstantSource,
     private val read: (root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>) -> Survey?,
+    private val timer: Timer,
 ) {
     private val wording = Wording(launcher)
     private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording)
     private val background = Executors.newVirtualThreadPerTaskExecutor()
     private val planning = Semaphore(PLANS_AT_ONCE)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
+
+    private val sighted = ConcurrentHashMap<FileState, Optional<Path>>()
+
+    private val settling = ConcurrentHashMap.newKeySet<FileState>()
+    private val armed = AtomicBoolean()
 
     fun handle(event: Event): Answer {
         if (settings.mode() == Mode.OFF) {
@@ -452,7 +464,8 @@ internal class Guidance(
         val waiting = edited.mapNotNull { state -> syncing(state)?.let { state to it } }
         val unsaid = (edited - holding).mapNotNull { state -> unanalyzed(state)?.let { state to it } }
         record.unanalyzed = unsaid.size
-        val untold = unsaid.filter { (state, _) -> state.unanalyzed != state.current?.content }
+        val retried = unsaid.filter { (state, found) -> found.unsettled && retrying(state) }.map { it.first }
+        val untold = unsaid.filter { (state, _) -> state.unanalyzed != state.current?.content && state !in retried }
         val reason =
             when {
                 holding.isNotEmpty() ->
@@ -467,7 +480,7 @@ internal class Guidance(
                 else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
             }
         val told = holding + waiting.map { it.first } + gone
-        val late = (replanning + record.unfinished).distinct()
+        val late = (replanning + record.unfinished + retried).distinct()
         val undone = late.filter { it.unfinished != it.current?.content } - told.toSet()
         record.passed = (late - told.toSet()).size - undone.size
         late.forEach { it.unfinished = it.current?.content }
@@ -493,6 +506,85 @@ internal class Guidance(
         state.edited = false
         return gone
     }
+
+    private fun retrying(state: FileState): Boolean {
+        val retry = state.retry?.takeIf { it.content == state.current?.content } ?: return sighted.containsKey(state)
+        return retry.tries < RETRIES && Duration.between(retry.since, clock.instant()) < RETRY_LIMIT
+    }
+
+    private fun started(state: FileState, content: String): Map<String, CompletableFuture<Analysis>> {
+        val started = scheduler.submit(Target(state.worktree, state.relPath, content), holder = state.holder)
+        started.values.forEach { analysis ->
+            analysis.thenAccept {
+                if (it.verdict.unsettled) {
+                    sighted[state] = Optional.ofNullable(it.verdict.watch)
+                    arm()
+                }
+            }
+        }
+        return started
+    }
+
+    private fun arm() {
+        if (armed.compareAndSet(false, true)) {
+            timer.schedule(background, ::tick, SETTLE)
+        }
+    }
+
+    private fun tick() {
+        armed.set(false)
+        val now = clock.instant()
+        for (state in sighted.keys + settling) {
+            val session = sessions.known(state.holder)
+            if (session == null) {
+                sighted -= state
+                settling -= state
+            } else {
+                session.turn.withLock { settle(session, state, now) }
+            }
+        }
+        if (settling.isNotEmpty()) {
+            arm()
+        }
+    }
+
+    private fun settle(session: Session, state: FileState, now: Instant) {
+        val sighting = sighted.remove(state)
+        val content = state.current?.content
+        val unsynced = { wirings.outdated(state.worktree, state.relPath).isNotEmpty() }
+        if (content == null || session.resting || !state.edited || unsynced()) {
+            state.retry = null
+            settling -= state
+            return
+        }
+        val retry = state.retry?.takeIf { it.content == content } ?: sighting?.let { Retry(content, now) }
+        state.retry = retry
+        if (retry == null || retry.tries >= RETRIES || Duration.between(retry.since, now) >= RETRY_LIMIT) {
+            settling -= state
+            return
+        }
+        if (sighting != null) {
+            retry.watch = sighting.orElse(null)
+            retry.seen = held(retry.watch, now)
+            settling += state
+        } else if (state in settling) {
+            val holds = held(retry.watch, now)
+            if (holds != null && holds == retry.seen) {
+                retry.tries++
+                settling -= state
+                later(session, state)
+            } else {
+                retry.seen = holds
+            }
+        }
+    }
+
+    private fun held(path: Path?, now: Instant): String? =
+        when {
+            path == null -> ""
+            path.isDirectory() -> ClassListing.of(listOf(path), now).contents
+            else -> runCatching { "${Files.size(path)} ${Files.getLastModifiedTime(path)}" }.getOrNull()
+        }
 
     private fun unfinished(states: List<FileState>, event: Event): String =
         wording.unfinished(
@@ -635,7 +727,8 @@ internal class Guidance(
                 }
                 current.folded += analyzer
                 val analysis = current.analyses.getValue(analyzer).join()
-                record.note(state.relPath, analyzer, analysis)
+                val retries = state.retry?.takeIf { it.content == current.content && !analysis.verdict.unsettled }?.tries
+                record.note(state.relPath, analyzer, analysis, retries?.takeIf { it > 0 })
                 unchecked(session, analyzer, analysis)
             }
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
@@ -853,7 +946,7 @@ internal class Guidance(
             Span.current()?.count(PLANNED)
             for (snapshot in snapshots) {
                 val wiring = wirings.of(state.worktree)
-                val started = scheduler.submit(Target(state.worktree, state.relPath, snapshot.content), holder = state.holder)
+                val started = started(state, snapshot.content)
                 session.turn.withLock { take(state, snapshot, Snapshot(snapshot.content, wiring, started, roster)) }
             }
         } finally {
@@ -934,16 +1027,24 @@ internal class Guidance(
         }
 
     private fun snapshot(state: FileState, content: String): Snapshot =
-        Snapshot(
-            content,
-            wirings.of(state.worktree),
-            scheduler.submit(Target(state.worktree, state.relPath, content), holder = state.holder),
-            roster
-        )
+        Snapshot(content, wirings.of(state.worktree), started(state, content), roster)
 
     private fun told(state: FileState, finding: Finding): Told =
         Told(state.relPath, state.worktree.root.resolve(state.relPath), finding)
 }
+
+internal val SETTLE: Duration = Duration.ofSeconds(2)
+
+internal const val RETRIES = 3
+
+internal val RETRY_LIMIT: Duration = Duration.ofMinutes(5)
+
+internal fun interface Timer {
+    fun schedule(executor: Executor, task: Runnable, delay: Duration)
+}
+
+internal val DELAYED =
+    Timer { executor, task, delay -> CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS, executor).execute(task) }
 
 private const val PLANS_AT_ONCE = 4
 

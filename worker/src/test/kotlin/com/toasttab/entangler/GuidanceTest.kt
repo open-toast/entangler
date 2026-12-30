@@ -43,7 +43,10 @@ import com.toasttab.entangler.harness.claude.ClaudeCode
 import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.session.Guidance
+import com.toasttab.entangler.session.RETRIES
+import com.toasttab.entangler.session.SETTLE
 import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.session.Timer
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
@@ -64,6 +67,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
@@ -292,6 +296,22 @@ private class Paused : Watching {
     }
 }
 
+private class Ticks : Timer {
+    private val tasks = CopyOnWriteArrayList<Runnable>()
+
+    override fun schedule(executor: Executor, task: Runnable, delay: Duration) {
+        check(delay == SETTLE)
+        tasks += task
+    }
+
+    val waiting: Int
+        get() = tasks.size
+
+    fun pass() {
+        tasks.removeAt(0).run()
+    }
+}
+
 class GuidanceTest {
     private val logic = Paused()
     private val synced = SyncedRepository().also { it.watching = logic }
@@ -340,6 +360,7 @@ class GuidanceTest {
         reading(root)
         readSurvey(root, since, entered, seen)
     }
+    private val ticks = Ticks()
     private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, clock, Never, scheduler::released)
     private val guidance =
         Guidance(
@@ -355,6 +376,7 @@ class GuidanceTest {
             Duration.ofHours(1),
             clock,
             read,
+            ticks,
         )
 
     init {
@@ -436,6 +458,7 @@ class GuidanceTest {
             Duration.ofHours(1),
             clock,
             read,
+            ticks,
         )
 
     private fun visited(): Path {
@@ -511,6 +534,7 @@ class GuidanceTest {
                 Duration.ofHours(1),
                 clock,
                 read,
+                ticks,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -544,6 +568,7 @@ class GuidanceTest {
                 Duration.ofHours(1),
                 clock,
                 read,
+                ticks,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -572,6 +597,7 @@ class GuidanceTest {
                 Duration.ofHours(1),
                 clock,
                 read,
+                ticks,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -979,6 +1005,7 @@ class GuidanceTest {
                 Duration.ofHours(1),
                 clock,
                 read,
+                ticks,
             )
         sync()
         hook("SessionStart", guidance = patient)
@@ -1392,23 +1419,167 @@ class GuidanceTest {
         assertThat(hook("UserPromptSubmit", harness = CODEX)).isEqualTo(NOTHING)
     }
 
-    @Test
-    fun `blocks turn end when a build rewrites classes during analysis and retries after the build`() {
+    private fun unsettle(content: String) {
         sync()
         marked.rebuilding = true
-        synced.main.resolve(SOURCE).writeText(AFTER)
+        synced.main.resolve(SOURCE).writeText(content)
         hook("PostToolUse", EDIT)
         settle()
+    }
 
-        val during = holding(hook("Stop"))
+    private fun quiet() {
+        repeat(2) {
+            ticks.pass()
+            settle()
+        }
+    }
+
+    private fun logged(): List<String> =
+        events.file
+            .readLines()
+            .flatMap { line -> parseObject(line)!!.list("analyses").map { it.toString() } }
+            .filter { "\"analyzer\":\"detekt\"" in it && SOURCE in it }
+
+    @Test
+    fun `replans once classes stop changing and stays silent if the file is clean`() {
+        unsettle(CLEAN)
+
         marked.rebuilding = false
-        val after = holding(hook("Stop"))
+        quiet()
+        val prompted = hook("UserPromptSubmit")
+        val stopped = hook("Stop")
 
-        assertThat(during).startsWith("entangler: a build was rewriting the classes ")
-        assertThat(during).contains("run ${home.launcher} check ")
-        assertThat(during).contains(SOURCE)
-        assertThat(during).doesNotContain("could not be completed")
-        assertThat(after).isEqualTo(naming(SOURCE))
+        assertThat(prompted).doesNotContain("rewriting")
+        assertThat(prompted).doesNotContain("is not finished")
+        assertThat(stopped).isEqualTo(NOTHING)
+        assertThat(logged().last()).contains("\"outcome\":\"OK\"")
+        assertThat(logged().last()).contains("\"retries\":1")
+        assertThat(ticks.waiting).isEqualTo(0)
+    }
+
+    @Test
+    fun `reports findings in the next reply after retrying a file whose classes were being rebuilt`() {
+        unsettle(AFTER)
+        val during = hook("UserPromptSubmit")
+
+        marked.rebuilding = false
+        quiet()
+        val after = said(hook("UserPromptSubmit"))
+
+        assertThat(during).doesNotContain("Marked")
+        assertThat(during).doesNotContain("rewriting")
+        assertThat(after).contains("3:1 detekt Marked: asserts a value is not null")
+    }
+
+    @Test
+    fun `retries the same content three times before reporting a rebuild at turn end`() {
+        unsettle(AFTER)
+
+        val early = holding(hook("Stop"))
+        repeat(RETRIES) { quiet() }
+        val waiting = ticks.waiting
+        val later = holding(hook("Stop"))
+        val last = hook("Stop")
+
+        assertThat(early).startsWith("entangler: static analysis of $SOURCE is not finished")
+        assertThat(waiting).isEqualTo(1)
+        assertThat(later).startsWith("entangler: a build was rewriting the classes ")
+        assertThat(later).contains("run ${home.launcher} check ")
+        assertThat(later).doesNotContain("could not be completed")
+        assertThat(last).isEqualTo(NOTHING)
+        assertThat(marked.plans.count { it.first.endsWith(SOURCE) }).isAtLeast(RETRIES + 1)
+    }
+
+    @Test
+    fun `stops retrying if classes are still changing five minutes after the first unsettled run`() {
+        time = Instant.parse("2030-01-01T00:00:00Z")
+        unsettle(AFTER)
+        ticks.pass()
+        settle()
+
+        time = Instant.parse("2030-01-01T00:05:00Z")
+        val before = marked.plans.size
+        ticks.pass()
+        settle()
+        val waiting = ticks.waiting
+        val planned = marked.plans.size
+        val stopped = holding(hook("Stop"))
+
+        assertThat(waiting).isEqualTo(0)
+        assertThat(planned).isEqualTo(before)
+        assertThat(stopped).startsWith("entangler: a build was rewriting the classes ")
+    }
+
+    @Test
+    fun `cancels the pending retry and analyzes the new content when the file changes`() {
+        unsettle(CLEAN)
+        ticks.pass()
+        settle()
+
+        marked.rebuilding = false
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT)
+        settle()
+        val planned = marked.plans.size
+        ticks.pass()
+        settle()
+
+        assertThat(marked.plans.size).isEqualTo(planned)
+        assertThat(ticks.waiting).isEqualTo(0)
+        assertThat(edited + hook("UserPromptSubmit")).contains("detekt Marked")
+        assertThat(logged().none { "retries" in it }).isTrue()
+    }
+
+    @Test
+    fun `leaves the retry to sync if the build script changes while the file waits`() {
+        unsettle(CLEAN)
+        ticks.pass()
+        settle()
+
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        val planned = marked.plans.size
+        ticks.pass()
+        settle()
+
+        assertThat(marked.plans.size).isEqualTo(planned)
+        assertThat(ticks.waiting).isEqualTo(0)
+    }
+
+    @Test
+    fun `drops pending retries when the session goes idle`() {
+        unsettle(CLEAN)
+        ticks.pass()
+        settle()
+
+        ahead += IDLE + Duration.ofMinutes(1)
+        sessions.rest()
+        val planned = marked.plans.size
+        ticks.pass()
+        settle()
+
+        assertThat(marked.plans.size).isEqualTo(planned)
+        assertThat(ticks.waiting).isEqualTo(0)
+    }
+
+    @Test
+    fun `lists a file awaiting retry as unfinished at the first turn end only`() {
+        unsettle(CLEAN)
+        ticks.pass()
+        settle()
+
+        val first = holding(hook("Stop"))
+        val second = hook("Stop")
+        marked.rebuilding = false
+        quiet()
+        val third = hook("Stop")
+
+        assertThat(first)
+            .isEqualTo(
+                "entangler: static analysis of $SOURCE is not finished, so what it finds is not known yet. Before you finish, run " +
+                    "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+            )
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(third).isEqualTo(NOTHING)
     }
 
     @Test

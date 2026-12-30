@@ -26,6 +26,7 @@ import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Rewritten
 import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
@@ -302,10 +303,10 @@ internal class DetektAnalyzer(
                     if (host.steady(inputs.target, classpath, other.name)) {
                         rewritten(inputs.target, classpath)
                     } else {
-                        "the ${other.name} classpath is another now or lacks an entry"
+                        Rewritten("the ${other.name} classpath is another now or lacks an entry", null)
                     }
                 }
-                others.firstNotNullOfOrNull(changed)?.let { return rebuilding("$it, and the run failed: ${said(failure)}") }
+                others.firstNotNullOfOrNull(changed)?.let { return rebuilding(it.and("and the run failed: ${said(failure)}")) }
                 throw failure
             }
         others.firstNotNullOfOrNull { rewritten(inputs.target, checkNotNull(it.inputs.classpath)) }?.let { return rebuilding(it) }
@@ -329,12 +330,12 @@ internal class DetektAnalyzer(
         return told(again, reply, whole, sourced) to again.beside
     }
 
-    private inline fun asked(inputs: Inputs, whole: Boolean, rebuilt: (String) -> Nothing): ToolReply =
+    private inline fun asked(inputs: Inputs, whole: Boolean, rebuilt: (Rewritten) -> Nothing): ToolReply =
         try {
             ask(inputs, errorsOnly = false)
         } catch (failure: Throwable) {
             val moved = inputs.classpath?.let { moved(inputs.target, it, whole) } ?: throw failure
-            rebuilt("$moved, and the run failed: ${said(failure)}")
+            rebuilt(moved.and("and the run failed: ${said(failure)}"))
         }
 
     private fun said(failure: Throwable): String =
@@ -362,7 +363,7 @@ internal class DetektAnalyzer(
                 .distinctBy { it.message }
                 .take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
-        classpath?.let { moved(target, it, whole) }?.let { return rebuilding("$it, and the file has compiler errors") }
+        classpath?.let { moved(target, it, whole) }?.let { return rebuilding(it.and("and the file has compiler errors")) }
         val said = "${reply.errors.size} compiler errors, first at $shown"
         val against = classpath?.described(host.files::exists)
         val messages = reply.errors.map { it.message }
@@ -501,20 +502,26 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun rewritten(target: Target, classpath: ModuleClasspath): String? {
+    private fun rewritten(target: Target, classpath: ModuleClasspath): Rewritten? {
         val changed = classpath.classes.changed() ?: return null
         host.reread(target, classpath)
-        return "$changed changed"
+        return Rewritten("$changed changed", changed)
     }
 
-    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): String? {
+    private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Rewritten? {
         host.reread(target, classpath)
-        val now = host.classpath(target) { return "the file has no classpath now: ${it.reason}" }
+        val now = host.classpath(target) { return Rewritten.without(it) }
         val gone = classpath.entries.firstOrNull { !host.files.exists(it) }
         if (!changedUnder(classpath.stamp, now.stamp, whole, gone == null)) {
             return null
         }
-        return if (now.stamp != classpath.stamp) "the classpath was read again and is another" else "$gone is gone"
+        return if (now.stamp !=
+            classpath.stamp
+        ) {
+            Rewritten("the classpath was read again and is another", null)
+        } else {
+            Rewritten("$gone is gone", gone)
+        }
     }
 
     private fun ask(inputs: Inputs, errorsOnly: Boolean): ToolReply {

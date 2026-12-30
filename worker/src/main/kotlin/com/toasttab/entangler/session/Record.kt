@@ -63,7 +63,7 @@ internal class Record {
     val analyzed: Boolean
         get() = analyses.isNotEmpty() || pending > 0
 
-    fun note(relPath: String, analyzer: String, analysis: Analysis) {
+    fun note(relPath: String, analyzer: String, analysis: Analysis, retries: Int?) {
         analyses +=
             LoggedAnalysis(
                 file = relPath,
@@ -74,6 +74,7 @@ internal class Record {
                 findings = analysis.verdict.findings.size,
                 note = analysis.verdict.note?.lineSequence()?.firstOrNull()?.take(NOTE_KEPT),
                 against = analysis.verdict.against,
+                retries = retries,
             )
     }
 

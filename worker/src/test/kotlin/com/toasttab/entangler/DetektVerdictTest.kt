@@ -167,6 +167,25 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `requests a resync as replanning would if the tool fails after the module build script changes`() {
+        val detekt = TypedDetekt()
+        detekt.tools.reply = {
+            detekt.root.resolve("app/build.gradle").writeText("// changed\n")
+            error("a class is gone")
+        }
+
+        val verdict = detekt.run()
+        val planned = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Skip
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.SKIPPED)
+        assertThat(verdict.note)
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(verdict.note).isEqualTo(planned.reason)
+        assertThat(verdict.sync).isTrue()
+        assertThat(verdict.unsettled).isFalse()
+    }
+
+    @Test
     fun `suggests rechecking if the tool fails after the lint model disappears`() {
         val detekt = TypedDetekt()
         detekt.tools.reply = {

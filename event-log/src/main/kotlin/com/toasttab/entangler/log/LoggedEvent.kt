@@ -106,6 +106,8 @@ data class LoggedEvent(
  * @property note the start of the analyzer's error message, or null if there was no error
  * @property against what the analyzer compiled the file against if it couldn't resolve the file's types, or null
  *     otherwise
+ * @property retries the number of times the worker automatically replanned the file before this analysis because a
+ *     build was rewriting its classes, or null if it never retried
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -118,6 +120,7 @@ data class LoggedAnalysis(
     @EncodeDefault val findings: Int = 0,
     @EncodeDefault val note: String? = null,
     val against: String? = null,
+    val retries: Int? = null,
 )
 
 /** A finding reported to the agent, with its [file], [line], [rule] and [analyzer]. */

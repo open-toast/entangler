@@ -15,6 +15,8 @@
 
 package com.toasttab.entangler.analyzer.api
 
+import java.nio.file.Path
+
 /**
  * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is
  * unavailable.
@@ -92,14 +94,40 @@ inline fun Host.classpaths(target: Target, otherwise: (Plan.Skip) -> Nothing): L
 }
 
 /**
- * Returns a verdict with no findings when a build changes the classpath during analysis. Check the file again after the
- * build.
+ * Evidence that a build changed the classpath during analysis.
  *
- * @param why The class directory that changed, the entry that disappeared or a description of the failure. Only the
- *     event log includes this detail. The agent always gets the same message.
+ * @property why Details for the event log, including what failed and whether a class directory changed, an entry
+ *     disappeared or the classpath changed.
+ * @property path The class directory that changed or the entry that disappeared, or null if neither was observed.
+ * @property unsynced The reason the file needs a build sync to restore its classpath, or null if a rebuild caused the
+ *     change or no sync is needed.
  */
-fun rebuilding(why: String): Verdict =
-    Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true, against = why)
+class Rewritten(
+    val why: String,
+    val path: Path?,
+    val unsynced: Plan.Skip? = null
+) {
+    /** Returns a copy with [more] appended to the explanation. */
+    fun and(more: String): Rewritten =
+        Rewritten("$why, $more", path, unsynced)
+
+    companion object {
+        /** Returns a record of the missing classpath with the reason from [skip]. */
+        fun without(skip: Plan.Skip): Rewritten =
+            Rewritten("the file has no classpath now: ${skip.reason}", null, skip.takeIf { it.sync })
+    }
+}
+
+/**
+ * Returns a verdict with no findings when a build changes the classpath during analysis. Check the file again after the
+ * build. The agent gets the same message regardless of what was [seen].
+ *
+ * If the build needs another sync, returns the same skip reason a new plan would give. The classpath is stale until the
+ * build is synced with the checkout.
+ */
+fun rebuilding(seen: Rewritten): Verdict =
+    seen.unsynced?.let { Verdict(Outcome.SKIPPED, emptyList(), it.reason, tasks = it.tasks, sync = it.sync) }
+        ?: Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true, against = seen.why, watch = seen.path)
 
 /** The verdict from [rebuilding] without details about what changed. */
 val REBUILDING = Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true)

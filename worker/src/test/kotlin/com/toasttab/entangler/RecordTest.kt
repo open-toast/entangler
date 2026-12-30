@@ -31,7 +31,7 @@ class RecordTest {
     fun `event log keeps only the start of the first line of an analyzer failure`() {
         val record = Record()
         val said = "could not parse ${"x".repeat(400)}\n    val secret = \"from the file\""
-        record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.FAILED, emptyList(), said), Duration.ZERO, false))
+        record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.FAILED, emptyList(), said), Duration.ZERO, false), null)
 
         val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
         val noted = record.entry(event, Instant.EPOCH, monotonic(), emptyList(), false).analyses.single().note
@@ -46,14 +46,16 @@ class RecordTest {
         record.note(
             "app/A.kt",
             "detekt-tr",
-            Analysis(Verdict(Outcome.DEGRADED, emptyList(), "1 compiler errors", against = against), Duration.ZERO, false)
+            Analysis(Verdict(Outcome.DEGRADED, emptyList(), "1 compiler errors", against = against), Duration.ZERO, false),
+            null,
         )
-        record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.OK, emptyList()), Duration.ZERO, false))
+        record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.OK, emptyList()), Duration.ZERO, false), 2)
 
         val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
         val logged = record.entry(event, Instant.EPOCH, monotonic(), emptyList(), false)
 
         assertThat(logged.analyses.map { it.against }).containsExactly(against, null).inOrder()
+        assertThat(logged.analyses.map { it.retries }).containsExactly(null, 2).inOrder()
         assertThat(logged.line()).doesNotContain("\"against\":null")
     }
 }

@@ -130,6 +130,17 @@ private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, deadline:
     return if (baseline == null || before?.verdict?.outcome == Outcome.OK) Reading.Findings(errors) else null
 }
 
+internal class Retry(
+    val content: String,
+    val since: Instant
+) {
+    var tries = 0
+
+    var watch: Path? = null
+
+    var seen: String? = null
+}
+
 internal class FileState(
     val worktree: Worktree,
     val relPath: String,
@@ -151,6 +162,8 @@ internal class FileState(
     var owner: String? = null
 
     val delivered = mutableSetOf<String>()
+
+    var retry: Retry? = null
 
     var queued = false
 
@@ -336,6 +349,9 @@ internal class Sessions(
 
     val rested: Pair<Int, Int>
         get() = rests.get() to closed.get()
+
+    fun known(id: String): Session? =
+        sessions.getIfPresent(id)
 
     fun get(id: String): Session =
         sessions.get(id) { Session(id) }.also { session ->
