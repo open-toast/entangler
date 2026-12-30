@@ -27,6 +27,7 @@ import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.NOTE_LENGTH
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
@@ -35,6 +36,7 @@ import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
+import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
@@ -255,7 +257,18 @@ internal class LintAnalyzer(
             .toList()
 
     private fun analyze(inputs: Inputs): Verdict {
-        val (reply, prefix) = run(inputs)
+        val (reply, prefix) =
+            try {
+                run(inputs)
+            } catch (failure: Exception) {
+                if (!steady(inputs)) {
+                    return REBUILDING
+                }
+                throw failure
+            }
+        if (!steady(inputs)) {
+            return REBUILDING
+        }
         if (reply.outcome == ToolOutcome.UNABLE) {
             return Verdict(Outcome.FAILED, emptyList(), reply.note)
         }
@@ -277,6 +290,18 @@ internal class LintAnalyzer(
                 }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
         return Verdict(Outcome.OK, findings, reply.note, cold)
+    }
+
+    private fun steady(inputs: Inputs): Boolean {
+        val classpath = inputs.classpath
+        if (inputs.kind != Kind.KOTLIN) {
+            return true
+        }
+        if (!classpath.entries.all(host.files::exists)) {
+            return false
+        }
+        host.reread(inputs.target, classpath)
+        return host.classpaths(inputs.target) { return false }.any { it.stamp == classpath.stamp }
     }
 
     private fun beyond(inputs: Inputs, issue: ToolFinding): Boolean {

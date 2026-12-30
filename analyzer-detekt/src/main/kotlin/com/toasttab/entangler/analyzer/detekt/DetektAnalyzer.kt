@@ -26,6 +26,7 @@ import com.toasttab.entangler.analyzer.api.MAX_NAMED_SOURCES
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
@@ -422,14 +423,6 @@ internal class DetektAnalyzer(
         return tools.ask(id, inputs.toolStamp, inputs.toolClasspath) { it.analyze(request) }
     }
 }
-
-internal val REBUILDING =
-    Verdict(
-        Outcome.FAILED,
-        emptyList(),
-        "a build was rewriting the classes this file compiles against: check again once the build has ended",
-        unsettled = true
-    )
 
 internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow: Boolean): Boolean =
     now != planned || (whole && !wholeNow)

@@ -29,10 +29,12 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
@@ -56,7 +58,7 @@ private class Linted(
 ) {
     val engine = SyncedEngine(project(":", ""), project(":app", "app", lint, compile))
     val root: Path = engine.synced.main
-    val compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
+    var compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
     val build = SteeredBuild(engine.host.build)
     val tools = ScriptedTools<LintSettings>(kept = 1)
     val host = SteeredHost(engine.host, build, tools)
@@ -206,6 +208,44 @@ class LintVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
         assertThat(verdict.note).isEqualTo("lint could not read its project")
         assertThat(verdict.findings).isEmpty()
+    }
+
+    @Test
+    fun `retries regardless of lint's result if a build rewrites or deletes a compile dependency during lint`() {
+        val failing = Linted()
+        failing.tools.reply = {
+            failing.build.usual = failing.compiled.copy(stamp = "second")
+            error("a class changed while it was read")
+        }
+        val jar = fetched.resolve("classes.jar").also { it.writeText("") }
+        val missing = Linted()
+        missing.compiled = compiledAgainst(missing.root, "app", listOf(jar), "first")
+        missing.tools.reply = { request ->
+            jar.deleteExisting()
+            told(listOf(ToolFinding("LintError", "$jar does not exist", request.path, 0, 0, "Error")))
+        }
+        val told = Linted()
+        told.tools.reply = { request ->
+            told.build.usual = null
+            told(listOf(finding("NewApi", 3, "Error", request.path)))
+        }
+
+        val verdicts = listOf(failing.run(), missing.run(), told.run())
+
+        assertThat(verdicts.map { it.note }.distinct())
+            .containsExactly("a build was rewriting the classes this file compiles against: check again once the build has ended")
+        assertThat(verdicts.map { it.unsettled }.distinct()).containsExactly(true)
+        assertThat(verdicts.flatMap { it.findings }).isEmpty()
+    }
+
+    @Test
+    fun `reports the lint tool failure when compile dependencies stay unchanged`() {
+        val lint = Linted()
+        lint.tools.reply = { error("lint broke") }
+
+        val failure = assertThrows<IllegalStateException> { lint.run() }
+
+        assertThat(failure).hasMessageThat().isEqualTo("lint broke")
     }
 
     @Test
