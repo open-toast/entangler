@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
@@ -32,7 +33,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private const val SOURCE = "app/src/main/kotlin/app/A.kt"
@@ -90,6 +94,28 @@ class LintVerdictTest {
 
         assertThat(listed.skipped(SOURCE)).isEqualTo("lint check rules/checks.txt is not one this tool fetches")
         assertThat(unbuilt.skipped(SOURCE)).isEqualTo("no worktree has built $CHECKS")
+    }
+
+    @Test
+    fun `lint uses a copy named by the check jar's hash and skips incomplete build outputs`() {
+        val lint = Linted(""", "checks": ["$CHECKS"]""")
+        val jar = jarOf(fetched.resolve("built-checks.jar"), "a check")
+        lint.build.built = mapOf(CHECKS to jar)
+        var project = ""
+        lint.tools.reply = { request ->
+            project = request.settings.args.let { Path.of(it[it.indexOf("--project") + 1]).readText() }
+            told()
+        }
+
+        val verdict = lint.run()
+        val given = Path.of(project.substringAfter("<lint-checks jar=\"").substringBefore('"'))
+        jar.writeBytes(jar.readBytes().let { it.copyOf(it.size / 2) })
+        val skipped = lint.skipped(SOURCE)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(given).isNotEqualTo(jar)
+        assertThat(given.name).isEqualTo("${sha256(given.readBytes())}.jar")
+        assertThat(skipped).isEqualTo("$CHECKS is not a whole jar, as while its build writes it: check the file again once it is built")
     }
 
     @Test
