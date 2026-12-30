@@ -79,6 +79,7 @@ internal class LintAnalyzer(
         val named: List<LintSource>,
         val resources: String,
         val folders: TestFolders,
+        val task: String?,
     )
 
     private enum class Kind {
@@ -167,6 +168,7 @@ internal class LintAnalyzer(
                         named,
                         resources,
                         folders,
+                        lintTask(lint, classpath.variant)?.let(owner::named),
                     )
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { checkout.root.resolve(it) } + manifest?.reads.orEmpty()
@@ -298,7 +300,8 @@ internal class LintAnalyzer(
                         !beyond(inputs, it)
                 }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
-        return Verdict(Outcome.OK, findings, reply.note, cold)
+        val note = reply.note?.let { unchecked -> "$unchecked; ${inputs.task ?: "the module's lint task"} checks them" }
+        return Verdict(Outcome.OK, findings, note, cold)
     }
 
     private fun rewritten(inputs: Inputs): Boolean {
@@ -449,6 +452,13 @@ internal class LintAnalyzer(
     private fun escape(text: String): String =
         text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
 }
+
+internal fun lintTask(lint: LintWiring, variant: String): String? =
+    lint.variants
+        .filterValues { ran -> ran.any { it.equals(variant, ignoreCase = true) } }
+        .entries
+        .minWithOrNull(compareBy({ it.value.size }, { it.key.length }, { it.key }))
+        ?.key
 
 internal fun existing(folders: TestFolders, exists: (Path) -> Boolean): TestFolders =
     TestFolders(folders.unit.filter(exists), folders.instrumented.filter(exists), folders.fixtures.filter(exists))

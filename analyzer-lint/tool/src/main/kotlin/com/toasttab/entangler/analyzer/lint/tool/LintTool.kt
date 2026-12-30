@@ -77,9 +77,10 @@ class LintTool :
                 partial?.deleteRecursively()
                 partial?.mkdirs()
                 val runs = mutableListOf<PooledMain>()
+                val listing = Listing()
                 var exit = 0
                 for (pass in if (partial == null) listOf(Pass.WHOLE) else listOf(Pass.ANALYSIS, Pass.REPORT)) {
-                    val main = main(seat, request, pass)
+                    val main = main(seat, request, pass, listing)
                     runs += main
                     exit = main.run((settings.args + pass.arguments).toTypedArray())
                     check(main.served) { "lint did not analyze the in-memory content" }
@@ -92,19 +93,22 @@ class LintTool :
                     return@withLock ToolReply(ToolOutcome.UNABLE, "lint exit $exit without a report", emptyList(), emptyList(), null, reused)
                 }
                 val gathered = runs.flatMap { it.gathered }
-                val findings = issues(report).map { if (it.rule in gathered) it.copy(line = 0, column = 0) else it }
+                val untold = listing.untold
+                val told = issues(report).filter { it.rule !in untold }
+                val findings = told.map { if (it.rule in gathered) it.copy(line = 0, column = 0) else it }
                 if (runs.any { it.readManifest } && settings.manifestUnsure != null) {
                     val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
                     return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, reused)
                 }
-                ToolReply(ToolOutcome.TOLD, null, findings, emptyList(), null, reused)
+                val unchecked = listing.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
+                ToolReply(ToolOutcome.TOLD, unchecked, findings, emptyList(), null, reused)
             }
         } finally {
             seats.leave(seat, request.limit)
         }
     }
 
-    private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass): PooledMain {
+    private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass, listing: Listing): PooledMain {
         val settings = request.settings
         return PooledMain(
             seat,
@@ -125,6 +129,7 @@ class LintTool :
                 settings.folders.testFixtures.map(::File),
             ),
             pass,
+            listing,
         )
     }
 
@@ -145,6 +150,9 @@ class LintTool :
         }
     }
 }
+
+private const val UNCHECKED = "lint here has one of the module's files, so it could not check "
+private const val LISTING = ", whose checks list them"
 
 /**
  * The part of a lint run handled by one invocation of lint.

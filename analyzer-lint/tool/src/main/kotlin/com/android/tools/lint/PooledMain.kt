@@ -26,6 +26,7 @@ import com.android.tools.lint.client.api.LintRequest
 import com.android.tools.lint.client.api.ResourceReference
 import com.android.tools.lint.client.api.ResourceRepositoryScope
 import com.android.tools.lint.client.api.UastParser
+import com.android.tools.lint.detector.api.AnsweredFolders
 import com.android.tools.lint.detector.api.Context
 import com.android.tools.lint.detector.api.INSTRUMENTATION_TEST_FOLDERS
 import com.android.tools.lint.detector.api.Incident
@@ -41,6 +42,7 @@ import com.android.tools.lint.detector.api.UNIT_TEST_FOLDERS
 import com.toasttab.entangler.analyzer.lint.tool.DirectoryReaders
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryClasses
 import com.toasttab.entangler.analyzer.lint.tool.InMemoryResolution
+import com.toasttab.entangler.analyzer.lint.tool.Listing
 import com.toasttab.entangler.analyzer.lint.tool.Pass
 import com.toasttab.entangler.analyzer.lint.tool.Seat
 import com.toasttab.entangler.analyzer.lint.tool.Surroundings
@@ -97,6 +99,7 @@ import java.nio.file.Path
  * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
  * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
  * @param pass phase of the lint run to perform
+ * @param listing record of which checks access the module's files
  */
 class PooledMain(
     private val seat: Seat,
@@ -109,6 +112,7 @@ class PooledMain(
     private val mergedManifest: Boolean,
     private val surroundings: Surroundings,
     private val pass: Pass,
+    private val listing: Listing,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -135,6 +139,7 @@ class PooledMain(
     private val unanswered = Unanswered()
 
     override fun run(args: Array<String>): Int {
+        AnsweredFolders.asking.set(listing::asked)
         try {
             val state = ArgumentState()
             val flags = FLAGS.get(this) as LintCliFlags
@@ -156,6 +161,7 @@ class PooledMain(
             seat.dispose()
             throw failure
         } finally {
+            AnsweredFolders.asking.remove()
             classes?.files = emptyList()
             classes = null
             seat.environment?.let { Leftovers.clear(it.ideaProject) }
@@ -198,7 +204,15 @@ class PooledMain(
             driver?.addLintListener { running, type, _, _ ->
                 if (type == LintListener.EventType.STARTING) {
                     val checked = running.registry.issues.filter { it.implementation.isAdequate(running.scope) && it.id !in flags.suppressedIds }
-                    flags.suppressedIds += DirectoryReaders.among(checked).map { it.id }
+                    val configuration = knownProjects.first().getConfiguration(running)
+                    val reading = DirectoryReaders.among(checked).filter { configuration.isEnabled(it) }
+                    val errors = reading.filter { configuration.getSeverity(it).isError }
+                    if (AnsweredFolders.telling) {
+                        listing.watch(reading, errors)
+                    } else {
+                        listing.leftOut(reading, errors)
+                        flags.suppressedIds += reading.map { it.id }
+                    }
                 }
             }
             if (!file.name.endsWith(KOTLIN) || pass == Pass.REPORT) {

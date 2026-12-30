@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.lint.tool.listing.ListingChecks
 import com.toasttab.entangler.analyzer.lint.tool.planted.FolderChecks
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -137,7 +138,11 @@ class AnsweredFoldersTest {
             }
 
         assertThat(said.toString().lines().filter { it.isNotEmpty() }).hasSize(1)
-        assertThat(said.toString()).startsWith("entangler: lint's projects name no test or test-fixture source folders: java.lang.LinkageError")
+        assertThat(
+            said.toString()
+        ).startsWith(
+            "entangler: lint's projects name no test or test-fixture source folders, nor tell which checks list files: java.lang.LinkageError"
+        )
         assertThat(folders).isEmpty()
     }
 
@@ -160,8 +165,33 @@ class AnsweredFoldersTest {
             }
 
         assertThat(said.toString())
-            .isEqualTo("entangler: lint's projects name no test or test-fixture source folders: java.lang.IllegalStateException: no $UNREAD\n")
+            .isEqualTo(
+                "entangler: lint's projects name no test or test-fixture source folders, nor tell which checks list files: java.lang.IllegalStateException: no $UNREAD\n"
+            )
         assertThat(folders).isEmpty()
+    }
+
+    @Test
+    fun `disables file-listing checks and names their issues if lint cannot track which checks list files`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), ListingChecks::class.java)
+        val errors = System.err
+
+        System.setErr(PrintStream(ByteArrayOutputStream(), true))
+        val reply =
+            try {
+                withLint({
+                    Unreadable(it, UNREAD)
+                }) { it.lintListed(root, checks, root.resolve("app/src/main/kotlin/Probe.kt"), COUNTING, library = true) }
+            } finally {
+                System.setErr(errors)
+            }
+
+        assertThat(rules(reply)).isEmpty()
+        assertThat(reply.note)
+            .isEqualTo(
+                "lint here has one of the module's files, so it could not check CountedString, PlainString, SettledString, whose checks list them"
+            )
     }
 
     @Test

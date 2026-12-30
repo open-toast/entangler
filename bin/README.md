@@ -27,7 +27,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. Supply a harness
 
 ## What check and format say and how they exit
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. An `OK` lint line does not mention [excluded lint checks](../analyzer-lint/README.md#limits). The command checks each file once, even if you name it twice or also name a directory containing it.
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. An `OK` lint line names the issues lint could not check because their checks list the module's files, with the Gradle task that checks them. It does not mention the other [excluded lint checks](../analyzer-lint/README.md#limits). The command checks each file once, even if you name it twice or also name a directory containing it.
 
 For a file that does not compile, each compiler error appears as a finding under the analyzer that resolves types. The note lists only the first three errors. If a build may report different errors, the line ends with the reason:
 

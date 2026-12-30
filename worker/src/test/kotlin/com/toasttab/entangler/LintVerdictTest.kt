@@ -247,8 +247,22 @@ class LintVerdictTest {
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.findings.map { "${it.analyzer} ${it.rule} ${it.line}" }).containsExactly("lint NewApi 3", "lint StopShip 2").inOrder()
-        assertThat(verdict.note).isEqualTo("2 checks need the whole module")
+        assertThat(verdict.note).isEqualTo("2 checks need the whole module; the module's lint task checks them")
         assertThat(verdict.cold).isTrue()
+    }
+
+    @Test
+    fun `lists unchecked issues with the lint task covering the file's variant and fewest other variants`() {
+        val lint = Linted(""", "variants": {"lint": ["debug", "release"], "lintDebug": ["debug"], "lintVitalRelease": ["Release"]}""")
+        lint.tools.reply = { told(emptyList(), "lint could not check Planted") }
+
+        val debug = lint.run()
+        lint.compiled = lint.compiled.copy(variant = "release", stamp = "second")
+        val release = lint.run()
+
+        assertThat(debug.outcome).isEqualTo(Outcome.OK)
+        assertThat(debug.note).isEqualTo("lint could not check Planted; :app:lintDebug checks them")
+        assertThat(release.note).isEqualTo("lint could not check Planted; :app:lintVitalRelease checks them")
     }
 
     @Test

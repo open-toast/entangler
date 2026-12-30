@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import java.io.File
+import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -60,11 +61,14 @@ internal fun checksJar(jar: Path, registry: Class<*>): Path {
     return jar
 }
 
-internal fun <T> withLint(block: (ToolHalf<LintSettings>) -> T): T {
+internal fun <T> withLint(
+    loading: (Array<URL>) -> URLClassLoader = { URLClassLoader(it, SharedParent()) },
+    block: (ToolHalf<LintSettings>) -> T
+): T {
     val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
     val thread = Thread.currentThread()
     val previous = thread.contextClassLoader
-    return URLClassLoader(classpath.toTypedArray(), SharedParent()).use { loader ->
+    return loading(classpath.toTypedArray()).use { loader ->
         thread.contextClassLoader = loader
         try {
             @Suppress("UNCHECKED_CAST")

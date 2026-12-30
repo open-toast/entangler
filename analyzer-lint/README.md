@@ -29,6 +29,7 @@ The planning half converts replies to verdicts:
 - A report with lint's own `LintError` is `FAILED`, as is a run without a report.
 - A Kotlin or resource file's run is `FAILED` and unsettled if a class directory on its classpath [no longer holds](../worker/README.md#workspace-workspace) what it held when the classpath was read. A kept environment does not notice a class added, deleted or compiled again, so the file needs another check, which uses a new environment.
 - An `UNSURE` reply is `DEGRADED`: the file's lint findings are withheld until a build merges the manifests again.
+- A note on a `TOLD` reply names the issues lint could not check. The verdict's note repeats it with the task that checks them: the task that runs only lint on the file's variant and on the fewest others.
 - Otherwise, it reports `Error` and `Fatal` issues with a line number in the file. It excludes issues about the baseline or loaded checks. It also excludes a `MissingClass` issue in a resource file if a source file in the module has the missing class’s name.
 
 ### The manifest lint reads
@@ -54,7 +55,7 @@ If the planning half cannot verify the manifest, it excludes the manifest from l
 |---|---|
 | Lint wrote no report | `UNABLE`, with lint's exit code |
 | A check read the merged manifest, and the request says the manifest may be out of date | `UNSURE`, with the reason |
-| Any other | `TOLD`, with every issue in the report as a finding at lint's severity |
+| Any other | `TOLD`, with every issue in the report as a finding at lint's severity, except those of a check that listed the module's files. The note names the ones among them that fail a build |
 
 Issues from checks that requested partial results have no line number. Partial results let a check gather findings across an application's modules.
 
@@ -64,7 +65,7 @@ The tool half serves the supplied content from memory in a separate module, alon
 |---|---|
 | `InMemoryResolution` | Resolves references to the Java representation of declarations in those files |
 | `InMemoryClasses` | Resolves classes declared in those files by qualified name before searching the project’s source roots and classpath |
-| `DirectoryReaders` | Identifies checks to skip because they list the module’s files |
+| `DirectoryReaders`, `Listing` | Identify the checks that list the module’s files, and those that did so in a run |
 | `AnsweredFolders` | Supplies lint's project with the module's test and test-fixture source folders |
 
 If the request marks the manifest as potentially outdated, the tool half removes `MANIFEST` from the scope.
@@ -97,7 +98,16 @@ The tool half supplies each directory’s checkout path. For the directory conta
 
 When the tool half sets or clears the supplied files, it removes their class names from the facade’s cache of resolved classes. It accesses that cache by field name. If a version lacks the field, the tool half reports that once in `worker.out` and leaves the cache entries intact.
 
-`DirectoryReaders` reads each detector's code with ASM. It skips a check if the detector class or a nested class both requests the project directory or source directories and lists or walks a directory. The reply does not name skipped issues. This detection misses detectors that list files through another class and excludes detectors that list only resource or asset directories.
+Lint's project holds the file under analysis and nothing else of its module, so a check that lists the module's files concludes something else here than in a build. The tool half runs such a check and withholds its findings only when it went to those files:
+
+1. `DirectoryReaders` reads each detector's code with ASM. A detector lists the module's files if its class or a nested class both requests the project directory or source directories and lists or walks a directory.
+2. `AnsweredFolders` also wraps `getDir`, `getReferenceDir`, `getJavaSourceFolders`, `getTestSourceFolders` and `getGeneratedSourceFolders`. Each wrapped getter tells `Listing` that it was called.
+3. `Listing` reads the caller from the stack. If the caller is such a detector or a class nested in it, the check went to the module's files.
+4. The reply leaves out every issue of a check that went there, and its note names those that fail a build.
+
+A check that lists files only on some paths reports as it does in a build on the others. For example, a check that reads keep rules beside the source folders to settle a finding in an application never asks for them in a library, so its other findings are reported there.
+
+If lint's `Project` could not be given the wrapped getters, the tool half disables every check whose detector lists the module's files, and the note names them all. This detection misses detectors that list files through another class and excludes detectors that list only resource or asset directories.
 
 See [shared helpers](../tool-shared/README.md) for compiler state.
 
@@ -109,7 +119,7 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 
 - The analyzer checks each file against its own module’s manifest, SDK levels and lint settings, matching that module’s lint task. A project with `checkDependencies` enabled also lints dependency modules in its own context and may find issues their own tasks do not. entangler does not repeat those checks or offer advice about that project’s lint task when the branch changes files outside the project.
 - Checks that collect data across files to evaluate the whole application have data from only one file here, so the analyzer excludes their findings. Checks that evaluate build inputs, such as ProGuard files or dependency manifests and rules, do not have those inputs here.
-- Lint’s project contains only the file under analysis from its module. The analyzer silently skips checks whose detectors list files in the module directory or source directories. The Gradle lint task runs those checks. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
+- Lint’s project contains only the file under analysis from its module. A check whose detector lists files in the module directory or source directories is reported only for a file where it did not list them. Otherwise the verdict stays `OK` for the other checks, and its note names the unchecked issues and the Gradle lint task that checks them. A check that lists files before reading any file is unchecked in every file. Lint here covers Kotlin files, a module's own Gradle scripts and the XML resource files of its source sets, such as values, layouts, drawables and menus. It does not cover Java, Android manifests or resources that are not XML; compilation and tests are outside entangler.
 - For main-source Kotlin files, lint searches the module’s own resource directories, matching the module’s lint task. String formats, view ids and layouts from other modules or libraries are unavailable.
 - Lint analyzes test-source and test-fixture files without resources, matching the build’s separate analysis of each source set. Checks that defer findings until resources are available, such as `MissingInflatedId`, resolve those findings against main-source resources during reporting. Checks that do not defer, such as `StringFormatMatches`, report nothing. The build supplies the module’s resource classes to those source sets only if their lint model lists them. Otherwise, references to `R` also fail to resolve here.
 - The analyzer excludes a resource-reference finding if the check reads resource files in a build but its lookup found no matching resource. The lint task supplies no file for that resource, so the check reports nothing about it.
