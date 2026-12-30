@@ -21,6 +21,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.devtools.ksp.gradle.KspAATask
 import org.gradle.api.attributes.Attribute
 import org.gradle.jvm.tasks.Jar
+import org.gradle.util.GradleVersion
 import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
 import org.jetbrains.kotlin.gradle.tasks.FriendlessCompile
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -57,9 +58,20 @@ class ProjectReaderTest {
             "unvisited", null,
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
-            "builders", emptyMap<String, String>()
+            "builders", emptyMap<String, String>(),
+            "gradle", mapOf("version" to GradleVersion.current().version, "isolated" to false)
         )
         assertThat(checkout.reader().read().shared).isEmpty()
+    }
+
+    @Test
+    fun `only the root project reports the Gradle version in use`() {
+        assertThat(checkout.reported(checkout.child("other"))["gradle"]).isNull()
+    }
+
+    @Test
+    fun `reports Isolated Projects as disabled if Gradle lacks the feature type`() {
+        assertThat(checkout.reader().isolated("org.gradle.api.configuration.NoSuchFeatures")).isFalse()
     }
 
     @Test

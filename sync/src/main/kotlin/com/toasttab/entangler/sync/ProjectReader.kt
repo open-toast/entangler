@@ -24,12 +24,14 @@ import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
+import org.gradle.api.configuration.BuildFeatures
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.ServiceLoader
+import javax.inject.Inject
 
 typealias Entry = MutableMap<String, Any?>
 
@@ -147,11 +149,23 @@ class ProjectReader(
                 "unvisited" to compiled.unvisited,
                 "outputs" to outputs,
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
-                "builders" to builders((offers + fixtures).flatten().toSet())
+                "builders" to builders((offers + fixtures).flatten().toSet()),
+                "gradle" to gradle()
             )
         val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
         return Model(JsonOutput.toJson(reported), shared)
     }
+
+    private fun gradle(): Entry? =
+        if (project.path == ":") entry("version" to project.gradle.gradleVersion, "isolated" to isolated(BUILD_FEATURES)) else null
+
+    internal fun isolated(features: String): Boolean =
+        try {
+            Class.forName(features, false, Project::class.java.classLoader)
+            project.objects.newInstance(Features::class.java).features.isolatedProjects.active.get()
+        } catch (_: ClassNotFoundException) {
+            false
+        }
 
     /** Returns the path to [file] relative to the checkout, or its absolute path if it's outside the checkout. */
     fun rel(file: File): String {
@@ -316,7 +330,14 @@ private class Compiled(
 /** The reason recorded in each compile task's `unread` entry when an online sync skips all classpaths. */
 const val ONLINE = "the sync ran online"
 
+internal abstract class Features
+@Inject
+constructor(
+    val features: BuildFeatures
+)
+
 private const val UNABLE_LENGTH = 300
+private const val BUILD_FEATURES = "org.gradle.api.configuration.BuildFeatures"
 
 private const val OFFLINE = "offline mode"
 private const val CAUSES = 32
