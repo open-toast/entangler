@@ -43,19 +43,24 @@ import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
+import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
@@ -143,6 +148,9 @@ private class Marked(
 
     val waiting = Semaphore(0)
 
+    @Volatile
+    var planning: CountDownLatch? = null
+
     override fun release(environments: Collection<String>): Int {
         released += environments
         return environments.size
@@ -150,6 +158,7 @@ private class Marked(
 
     override fun plan(target: Target): Plan {
         plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()
+        planning?.await()
         return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
@@ -234,11 +243,45 @@ private class Typed(
         }
 }
 
+private class Paused : Watching {
+    @Volatile
+    var covering: (Collection<Path>) -> Unit = {}
+
+    private val told = ConcurrentHashMap<Path, (Path?) -> Unit>()
+
+    override fun watch(skip: (Path) -> Boolean, changed: (Path?) -> Unit): Watch =
+        object : Watch {
+            override fun cover(directories: Collection<Path>, trees: Collection<Path>): Boolean {
+                directories.forEach { told[it] = changed }
+                covering(directories)
+                return false
+            }
+
+            override fun close() =
+                Unit
+        }
+
+    fun changed(root: Path) {
+        told.getValue(root)(null)
+    }
+}
+
 class GuidanceTest {
-    private val synced = SyncedRepository()
+    private val logic = Paused()
+    private val synced = SyncedRepository().also { it.watching = logic }
     private val home = synced.home
     private val go = synced.base.resolve("go")
-    private val wirings = synced.wirings()
+
+    @Volatile
+    private var lasting = Duration.ZERO
+
+    @Volatile
+    private var moved = Duration.ZERO
+    private val gradle =
+        SyncRunner { command, directory, output, limit, stop ->
+            GradleProcess.run(command, directory, output, limit, stop).also { moved += lasting }
+        }
+    private val wirings = synced.wirings(gradle, { Instant.now() + moved }) {}
     private val settings = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "120000"))
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, _ -> }
     private val marked = Marked(wirings)
@@ -264,6 +307,13 @@ class GuidanceTest {
 
     private var time: Instant? = null
     private val clock = InstantSource { time ?: Instant.now() }
+
+    @Volatile
+    private var reading: (Path) -> Unit = {}
+    private val read = { root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime> ->
+        reading(root)
+        readSurvey(root, since, entered, seen)
+    }
     private val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, clock, Never, scheduler::released)
     private val guidance =
         Guidance(
@@ -278,6 +328,7 @@ class GuidanceTest {
             home.launcher,
             Duration.ofHours(1),
             clock,
+            read,
         )
 
     init {
@@ -340,6 +391,43 @@ class GuidanceTest {
         settle()
     }
 
+    private fun glance() {
+        hook("PostToolUse", SHELL)
+        looked()
+    }
+
+    private fun brief(): Guidance =
+        Guidance(
+            Worktrees(Unwatched),
+            wirings,
+            scheduler,
+            builtIn,
+            sessions,
+            events,
+            Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "1000")),
+            stats,
+            home.launcher,
+            Duration.ofHours(1),
+            clock,
+            read,
+        )
+
+    private fun visited(): Path {
+        val there = linkedTo(synced.main).root
+        hook("PostToolUse", shell("git -C $there status"))
+        looked()
+        hook("PostToolUse", SEARCH)
+        return there
+    }
+
+    private fun unread(vararg checkouts: Path): String {
+        val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
+        return "entangler: $them could not be read within 1 s, so it is not known yet whether a shell command of this session changed " +
+            "source files in $there. What it changed there is analyzed once git answers, and what is found reaches you with a later " +
+            "tool call. If a command of yours changed source files there, run this before you finish: " +
+            "${home.launcher} check ${checkouts.joinToString(" ")}\n"
+    }
+
     private fun holding(reply: String): String? =
         parseObject(reply)!!.let { it.str("reason") ?: it.obj("hookSpecificOutput")?.str("additionalContext") }
 
@@ -396,9 +484,11 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                read,
             )
         hook("PostToolUse", EDIT)
         settle()
+        glance()
 
         val held = holding(hook("Stop", guidance = hurried))
         val again = hook("Stop", ENDING_AGAIN, guidance = hurried)
@@ -427,9 +517,11 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                read,
             )
         hook("PostToolUse", EDIT)
         settle()
+        glance()
         hook("Stop", guidance = hurried)
 
         val later = assertTimeoutPreemptively(Duration.ofSeconds(10)) { holding(hook("Stop")) }
@@ -453,9 +545,11 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                read,
             )
         hook("PostToolUse", EDIT)
         settle()
+        glance()
         hook("Stop", guidance = hurried)
         synced.main.resolve(SOURCE).writeText(IGNORING + "class Later\n")
         hook("PostToolUse", EDIT, guidance = hurried)
@@ -854,6 +948,7 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                read,
             )
         sync()
         hook("SessionStart", guidance = patient)
@@ -2064,6 +2159,122 @@ class GuidanceTest {
 
         assertThat(hook("SubagentStop", BY_A)).isEqualTo(NOTHING)
         assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `skips wiring at turn end for checkouts the session never edited`() {
+        sync()
+        hook("SessionStart")
+        val there = visited()
+        logic.changed(there)
+        val gate = CountDownLatch(1)
+        logic.covering = {
+            if (there in it) {
+                gate.await()
+            }
+        }
+
+        val ended = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { hook("Stop") } }
+        gate.countDown()
+
+        assertThat(ended.getOrThrow()).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `turn end times out on slow git queries, names the checkouts and processes them later`() {
+        sync()
+        hook("SessionStart")
+        val slow = listOf(visited(), visited())
+        slow.first().resolve(OTHER).writeText(MARKED)
+        val gate = CountDownLatch(1)
+        reading = {
+            if (it in slow) {
+                gate.await()
+            }
+        }
+
+        val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop", guidance = brief())) } }
+        gate.countDown()
+        looked()
+
+        assertThat(held.getOrThrow()).isEqualTo(unread(slow[0], slow[1]))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(slow.first().resolve(OTHER).toString()))
+    }
+
+    @Test
+    fun `turn end names checkouts whose wiring timed out and processes them later`() {
+        sync()
+        hook("SessionStart")
+        val there = visited()
+        there.resolve(OTHER).writeText(MARKED)
+        logic.changed(there)
+        val gate = CountDownLatch(1)
+        logic.covering = {
+            if (there in it) {
+                gate.await()
+            }
+        }
+
+        val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop", guidance = brief())) } }
+        gate.countDown()
+        looked()
+
+        assertThat(held.getOrThrow()).isEqualTo(unread(there))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(OTHER).toString()))
+    }
+
+    @Test
+    fun `turn end blocked by findings also names the unreadable checkout`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val there = visited()
+        val gate = CountDownLatch(1)
+        reading = {
+            if (it == there) {
+                gate.await()
+            }
+        }
+
+        val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop", guidance = brief())) } }
+        gate.countDown()
+
+        assertThat(held.getOrThrow()).isEqualTo("${naming(SOURCE)}\n${unread(there)}")
+    }
+
+    @Test
+    fun `blocks turn end immediately if the previous sync took longer than the remaining time`() {
+        lasting = Duration.ofMinutes(10)
+        changeBuild()
+        lasting = Duration.ZERO
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val held = assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop")) }
+
+        assertThat(held).contains("That took 60")
+        assertThat(held).endsWith(
+            "Before you finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+        )
+    }
+
+    @Test
+    fun `logs planning as pending when turn end times out`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
+        hook("PostToolUse", EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+
+        val ended = runCatching { hook("Stop", guidance = brief()) }
+        gate.countDown()
+
+        assertThat(ended.getOrThrow()).isEqualTo(NOTHING)
+        assertThat(events.file.readLines().last()).contains("\"pending\":1,")
+        assertThat(events.file.readLines().last()).contains("\"blocked\":false")
     }
 
     @Test

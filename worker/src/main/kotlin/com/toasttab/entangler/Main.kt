@@ -42,6 +42,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.gitDirectory
+import com.toasttab.entangler.workspace.readSurvey
 import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.channels.FileChannel
@@ -145,6 +146,7 @@ internal class Worker(
             home.launcher,
             HEARD_WITHIN,
             InstantSource.system(),
+            ::readSurvey,
         )
     private val updates =
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {

@@ -169,6 +169,8 @@ internal class Checkout(
 
     var survey: CompletableFuture<Survey?>? = null
 
+    var taken: CompletableFuture<Unit>? = null
+
     var looked = false
 
     var lookStarted: Duration = Duration.ZERO

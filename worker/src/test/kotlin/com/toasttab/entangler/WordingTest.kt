@@ -100,6 +100,22 @@ class WordingTest {
     }
 
     @Test
+    fun `lists timed-out checkouts with the timeout and the command to check them`() {
+        val checkouts = listOf("/work", "/else where").map(Path::of)
+        val unknown = "so it is not known yet whether a shell command of this session changed source files in"
+        val later =
+            "What it changed there is analyzed once git answers, and what is found reaches you with a later tool call. If a command " +
+                "of yours changed source files there, run this before you finish: '/opt/my tools/bin/entangle' check"
+
+        assertThat(wording.unread(checkouts.take(1), Duration.ofSeconds(20), Path.of("/work"))).isEqualTo(
+            "entangler: 1 checkout could not be read within 20 s, $unknown it. $later .\n"
+        )
+        assertThat(wording.unread(checkouts, Duration.ofMillis(1500), null)).isEqualTo(
+            "entangler: 2 checkouts could not be read within 1 s, $unknown them. $later /work '/else where'\n"
+        )
+    }
+
+    @Test
     fun `lists files that use classes no worktree built with their source sets and build tasks`() {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
         val fixtures = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "")

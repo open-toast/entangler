@@ -37,7 +37,6 @@ import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
-import com.toasttab.entangler.workspace.readSurvey
 import com.toasttab.entangler.workspace.rewriting
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -65,6 +64,7 @@ internal class Guidance(
     launcher: Path,
     private val heardWithin: Duration,
     private val clock: InstantSource,
+    private val read: (root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>) -> Survey?,
 ) {
     private val wording = Wording(launcher)
     private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording)
@@ -138,7 +138,7 @@ internal class Guidance(
                     if (event.command != null) {
                         commands(session, concerned, actor, ended = monotonic())
                         concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
-                        concerned.forEach { look(session, it) }
+                        concerned.forEach { look(session, it, AFTER_COMMAND) }
                     }
                 }
 
@@ -332,28 +332,23 @@ internal class Guidance(
 
     private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? {
         val asked = monotonic()
+        val deadline = asked + settings.stopWait
         val actor = event.agent
         val looks =
             session.checkouts.values.filter { actor == null || it.commander == actor }.mapNotNull { checkout ->
                 val known = checkout.looked && event.harness.setup.tellsEveryCall
-                val look = if (known) checkout.survey else survey(checkout).also { checkout.survey = it }
-                look?.let { checkout to it }
+                val taken = if (known) checkout.taken.takeIf { checkout.survey != null } else look(session, checkout, null)
+                taken?.let { checkout to it }
             }
-        session.away {
-            looks.forEach { (checkout, look) ->
-                look.handle { _, _ -> }.join()
-                wirings.of(checkout.worktree)
-            }
-        }
-        looks.forEach { (checkout, look) -> fold(session, checkout, look) }
+        session.away { looks.forEach { (_, taken) -> await(taken, deadline) } }
+        val unread = looks.filter { (_, taken) -> !taken.isDone }.map { it.first.worktree.root }
         stats.record("tree state at stop µs", monotonic() - asked)
         val mine = { mine(session, actor) }
         mine().forEach { refreshLater(session, it) }
-        val deadline = monotonic() + settings.stopWait
         finish(session, deadline, analyses = false, mine)
-        val syncing = mine().mapNotNull { state -> syncing(state)?.let { state to it.pending } }
-        val waited = syncing.filter { (_, pending) -> pending in session.awaited }.map { it.first }
-        session.awaited = syncing.map { it.second }.toSet()
+        val syncing = mine().mapNotNull { state -> syncing(state)?.let { state to it } }
+        val waited = syncing.filter { (_, sync) -> sync.pending in session.awaited || outlasts(sync, deadline) }.map { it.first }
+        session.awaited = syncing.map { it.second.pending }.toSet()
         session.away {
             syncing
                 .filter { (state, _) -> state !in waited }
@@ -361,6 +356,11 @@ internal class Guidance(
         }
         recheck(session, emptyList(), mine)
         fresh += gather(session, actor, deadline, record) { mine() - waited.toSet() }
+        val replanning = mine().count { !it.upkeep.isDone }
+        if (replanning > 0) {
+            record.pending += replanning
+            record.late += UNPLANNED
+        }
         val edited = mine()
         val gone = edited.filter { it.current != null && it.worktree.root.resolve(it.relPath).notExists() }
         gone.forEach { it.current = null }
@@ -376,15 +376,35 @@ internal class Guidance(
         val unsaid = (edited - holding).mapNotNull { state -> unanalyzed(state)?.let { state to it } }
         record.unanalyzed = unsaid.size
         val untold = unsaid.filter { (state, _) -> state.unanalyzed !== state.current }
+        val reason =
+            when {
+                holding.isNotEmpty() ->
+                    wording.remaining(
+                        holding.map { it.worktree.root.resolve(it.relPath) },
+                        holding.map { it.worktree.root }.distinct(),
+                        event.cwd,
+                    )
+
+                waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
+
+                else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
+            }
+        val late = unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) }
         return when {
-            holding.isNotEmpty() ->
-                wording.remaining(holding.map { it.worktree.root.resolve(it.relPath) }, holding.map { it.worktree.root }.distinct(), event.cwd)
-
-            waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
-
-            else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
+            late == null -> reason
+            reason == null -> late
+            else -> "${reason.trimEnd('\n')}\n$late"
         }
     }
+
+    private fun outlasts(sync: Wirings.Syncing, deadline: Duration): Boolean =
+        sync.usual?.let { it - sync.elapsed > deadline - monotonic() } == true
+
+    private fun answered(session: Session): Set<Path> =
+        session.files.values.filter { it.edited }.mapTo(mutableSetOf()) { it.worktree.root }
+
+    private fun wired(checkout: Checkout, look: CompletableFuture<Survey?>, answered: Set<Path>): Boolean =
+        checkout.worktree.root in answered || look.getNow(null)?.changed?.isNotEmpty() == true
 
     private fun settled(session: Session, untold: List<Pair<FileState, Unanalyzed>>): List<Pair<FileState, Unanalyzed>> {
         val candidates = untold.filter { (state, _) -> state.spared !== state.current }
@@ -584,18 +604,24 @@ internal class Guidance(
     private fun checkout(session: Session, worktree: Worktree): Checkout =
         session.checkouts.getOrPut(worktree.root) { Checkout(worktree, clock.instant()).also { it.commit = readHead(worktree.root) } }
 
-    private fun look(session: Session, checkout: Checkout) {
+    private fun look(session: Session, checkout: Checkout, series: String?): CompletableFuture<Unit> {
         val asked = monotonic()
+        val answered = answered(session)
         val look = survey(checkout)
         checkout.survey = look
-        look.thenRunAsync(
-            {
-                stats.record("tree state after a shell command µs", monotonic() - asked)
-                wirings.of(checkout.worktree)
-                session.turn.withLock { fold(session, checkout, look) }
-            },
-            background,
-        )
+        val taken =
+            look.thenApplyAsync(
+                { _ ->
+                    series?.let { stats.record(it, monotonic() - asked) }
+                    if (wired(checkout, look, answered)) {
+                        wirings.of(checkout.worktree)
+                    }
+                    session.turn.withLock { fold(session, checkout, look) }
+                },
+                background,
+            )
+        checkout.taken = taken
+        return taken
     }
 
     private fun fold(session: Session, concerned: List<Checkout>, deadline: Duration) {
@@ -620,7 +646,7 @@ internal class Guidance(
         val since = checkout.commit
         val seen = checkout.seen.toMap()
         val entered = FileTime.from(checkout.entered)
-        return CompletableFuture.supplyAsync({ readSurvey(checkout.worktree.root, since, entered, seen) }, background)
+        return CompletableFuture.supplyAsync({ read(checkout.worktree.root, since, entered, seen) }, background)
     }
 
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
@@ -777,6 +803,8 @@ internal class Guidance(
 }
 
 private const val PLANS_AT_ONCE = 4
+
+private const val AFTER_COMMAND = "tree state after a shell command µs"
 
 private const val UNPLANNED = "plan"
 

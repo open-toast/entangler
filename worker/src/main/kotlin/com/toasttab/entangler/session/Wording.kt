@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.workspace.Wirings
 import java.nio.file.Path
+import java.time.Duration
 
 internal data class Told(
     val relPath: String,
@@ -90,6 +91,15 @@ internal class Wording(
         val them = if (files.size == 1) "$named compiles" else "$named${if (more > 0) " and $more more" else ""} compile"
         return "entangler: a build was rewriting the classes $them against while the analyzers ran, so what they find is not " +
             "known yet. Do not run their Gradle tasks for this. Once the build has ended, run $command check $named\n"
+    }
+
+    fun unread(checkouts: List<Path>, limit: Duration, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
+        return "entangler: $them could not be read within ${limit.toSeconds()} s, so it is not known yet whether a shell command of " +
+            "this session changed source files in $there. What it changed there is analyzed once git answers, and what is found " +
+            "reaches you with a later tool call. If a command of yours changed source files there, run this before you finish: " +
+            "$command check ${checkouts.joinToString(" ") { named(it, within) }}\n"
     }
 
     fun unanalyzed(files: List<Path>, said: String, tasks: List<String>, cwd: Path?): String {
