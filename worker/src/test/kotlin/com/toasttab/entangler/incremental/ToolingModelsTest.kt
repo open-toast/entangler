@@ -42,25 +42,36 @@ private val GRACE = Duration.ofMinutes(1)
 
 private val repository: Path = Path.of(System.getProperty("entangler.launcher")).parent.parent
 
+private val agent: Path = Path.of(System.getProperty("entangler.agent"))
+
+/** Keep the same record path across builds. It's part of the agent's JVM arguments, and Gradle only reuses a daemon whose arguments match. */
+private val record: Path = Files.createTempDirectory("incremental-record").toRealPath().resolve("record")
+
+private val daemon = ToolingModels(agent, record, "512m", Duration.ofMinutes(1), GRACE)
+
 private class Build(
     isolated: Boolean
 ) {
     val root: Path = Files.createTempDirectory("incremental").toRealPath()
     val out: Path = root.resolveSibling("${root.fileName}-out")
     val output: Path = root.resolveSibling("${root.fileName}-printed")
-    val record: Path = root.resolveSibling("${root.fileName}-record")
     val logged = mutableListOf<String>()
     var tasks = 0
+    var fetches = 0
     private val counted =
         SyncRunner { command, directory, output, limit, stop ->
             tasks++
             GradleProcess.run(command, directory, output, limit, stop)
         }
-    val models = ToolingModels(Path.of(System.getProperty("entangler.agent")), record, "512m", Duration.ofMinutes(1), GRACE)
+    val models =
+        ModelSource { build, arguments, output, limit, stop ->
+            fetches++
+            daemon.fetch(build, arguments, output, limit, stop)
+        }
     val route =
         Route(
             enabled = true,
-            Path.of(System.getProperty("entangler.agent")),
+            agent,
             record,
             root.resolveSibling("no-user-home"),
             { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } },
@@ -134,7 +145,7 @@ class ToolingModelsTest {
         assertThat(first.getValue("%.json")).contains("\"isolated\":false")
         assertThat(second).isEqualTo(first)
         assertThat(build.tasks).isEqualTo(2)
-        assertThat(build.record.exists()).isFalse()
+        assertThat(build.fetches).isEqualTo(0)
         assertThat(build.runner.routes().single()).endsWith("next by the task (Isolated Projects is not active in the build)")
     }
 
@@ -146,7 +157,7 @@ class ToolingModelsTest {
             assertThrows<StoppedException> { build.models.fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture()) }
         val dropped =
             assertThrows<StoppedException> {
-                ToolingModels(Path.of(System.getProperty("entangler.agent")), build.record, "512m", Duration.ofMinutes(1), Duration.ZERO)
+                ToolingModels(agent, record, "512m", Duration.ofMinutes(1), Duration.ZERO)
                     .fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture())
             }
         val fetched = build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture())
