@@ -29,7 +29,9 @@ import kotlin.io.path.relativeTo
 import kotlin.io.path.walk
 import kotlin.io.path.writeText
 
-internal class Extension : CliktCommand(name = "extension") {
+internal class Extension(
+    private val site: () -> Site
+) : CliktCommand(name = "extension") {
     override fun help(context: Context): String =
         """
         An analyzer the installation does not ship, loaded from its extensions directory with a reader of its own in the
@@ -58,11 +60,11 @@ internal class Extension : CliktCommand(name = "extension") {
 
     override fun run() {
         val status =
-            withTodo(telling = true, scratch = listOf(SCRATCH)) { prepared ->
+            withTodo(site(), telling = true, scratch = listOf(SCRATCH)) { prepared ->
                 val worker = prepared.worker
                 val extending =
                     Extending(
-                        home = prepared.installation.home,
+                        home = prepared.site.installation.home,
                         sample = sampleDirectory(),
                         worktree = prepared.worktree,
                         checks = prepared.checks,

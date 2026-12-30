@@ -23,7 +23,6 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.path
 import com.toasttab.entangler.client.Headless
-import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.Ran
 import com.toasttab.entangler.client.objects
 import com.toasttab.entangler.client.refusal
@@ -43,6 +42,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 internal class AgentSession(
+    private val site: () -> Site,
     private val clock: InstantSource
 ) : CliktCommand(name = "agent-session") {
     private val harness by option(help = "The harness to run").choice(*HARNESSES).default("claude")
@@ -79,7 +79,7 @@ internal class AgentSession(
 
     override fun run() {
         val status =
-            withTodo(telling = true, scratch = listOf(Scratch.RELATIVE)) { prepared ->
+            withTodo(site(), telling = true, scratch = listOf(Scratch.RELATIVE)) { prepared ->
                 val worker = prepared.worker
                 val started = clock.millis()
                 val ran = scripted?.let { scripted(it, prepared) } ?: run(agent(harness, command, model), prepared.worktree, LIMIT)
@@ -94,43 +94,44 @@ internal class AgentSession(
     }
 
     private fun scripted(executable: Path, prepared: Prepared): Ran {
-        val installation = prepared.installation
+        val installation = prepared.site.installation
+        val environment = prepared.site.environment
         val session =
             when (harness) {
                 "claude" -> {
-                    val settings = installedHooks(installation)
+                    val settings = installedHooks(prepared.site)
                     Scripting(SCRIPTED, CLAUDE_SHELL, described = true, model = null) { home, origin ->
                         scriptedHome(home, settings)
-                        scriptedEnvironment(System.getenv(), home, origin)
+                        scriptedEnvironment(environment, home, origin)
                     }
                 }
 
                 "pi" ->
                     Scripting(SCRIPTED_PI, PI_SHELL, described = false, model = PI_MODEL) { home, origin ->
-                        scriptedPiSession(home, Pi().setup, installation.launcher, origin, System.getenv())
+                        scriptedPiSession(home, Pi().setup, installation.launcher, origin, environment)
                     }
 
                 "opencode" ->
                     Scripting(SCRIPTED_OPENCODE, OPENCODE_SHELL, described = false, model = OPENCODE_MODEL) { home, origin ->
-                        scriptedOpenCodeSession(home, OpenCode().setup, installation.launcher, origin, System.getenv())
+                        scriptedOpenCodeSession(home, OpenCode().setup, installation.launcher, origin, environment)
                     }
 
                 else -> throw refusal("--scripted answers Claude Code, pi and OpenCode only")
             }
         val directory = installation.home.resolve(session.directory)
         return ScriptedModel(executable, directory, script(session.shell, session.described), clock).use { model ->
-            val environment = session.environment(directory.resolve("home"), model.origin)
-            run(agent(harness, command, this.model ?: session.model), prepared.worktree, LIMIT, environment = environment)
+            val given = session.environment(directory.resolve("home"), model.origin)
+            run(agent(harness, command, this.model ?: session.model), prepared.worktree, LIMIT, environment = given)
         }
     }
 
     @Suppress("NoRawJson")
-    private fun installedHooks(installation: Installation): JsonObject {
-        val installed = installedSettings(System.getenv(), System.getProperty("user.home"))
+    private fun installedHooks(site: Site): JsonObject {
+        val installed = installedSettings(site.environment, site.home)
         return installed
             .takeIf { it.exists() }
             ?.let { Json.parseToJsonElement(it.readText()) as? JsonObject }
-            ?.let { scriptedSettings(it, installation.launcher, installation.port) }
+            ?.let { scriptedSettings(it, site.installation.launcher, site.installation.port) }
             ?: throw refusal("$installed has no entangler hooks: run bin/entangle install claude first")
     }
 }

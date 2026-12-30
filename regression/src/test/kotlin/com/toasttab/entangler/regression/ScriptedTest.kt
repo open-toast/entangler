@@ -119,6 +119,12 @@ class ScriptedTest {
     }
 
     @Test
+    fun `serializes tool-only matches and command-only arguments without extra fields`() {
+        assertThat(Json.encodeToString(Match.serializer(), Match("bash"))).isEqualTo("""{"tool_schema":"bash"}""")
+        assertThat(Json.encodeToString(Arguments.serializer(), Arguments("ls"))).isEqualTo("""{"command":"ls"}""")
+    }
+
+    @Test
     fun `rejects and stops a model that times out before answering`() {
         val directory = Files.createTempDirectory("scripted")
         val silent = directory.resolve("silent")

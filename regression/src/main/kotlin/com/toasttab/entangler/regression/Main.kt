@@ -18,6 +18,7 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.subcommands
+import com.toasttab.entangler.client.Installation
 import com.toasttab.entangler.client.status
 import java.time.Clock
 import kotlin.system.exitProcess
@@ -32,10 +33,12 @@ fun main(arguments: Array<String>) {
  * status of 0 means all checks passed.
  */
 fun status(arguments: List<String>): Int =
-    regression().status(arguments)
+    regression { Site(Installation.current(), System.getenv(), System.getProperty("user.home")) }.status(arguments)
 
-internal fun regression(): CliktCommand =
-    Clock.systemUTC().let { clock -> Regression().subcommands(AgainstGradle(), ShellSession(clock), AgentSession(clock), Extension()) }
+internal fun regression(site: () -> Site): CliktCommand =
+    Clock.systemUTC().let { clock ->
+        Regression().subcommands(AgainstGradle(site), ShellSession(site, clock) { Thread.sleep(it) }, AgentSession(site, clock), Extension(site))
+    }
 
 private class Regression : CliktCommand(name = "regression") {
     override fun help(context: Context): String =

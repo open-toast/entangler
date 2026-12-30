@@ -30,29 +30,40 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
+internal class Site(
+    val installation: Installation,
+    val environment: Map<String, String>,
+    val home: String,
+)
+
 internal class Todo(
-    private val installation: Installation
+    private val site: Site
 ) {
-    val fixture: Path = installation.home.resolve("regression/todo")
-    val checkouts: Path = installation.home.resolve("var/regression")
+    val fixture: Path = site.installation.home.resolve("regression/todo")
+    val checkouts: Path = site.installation.home.resolve("var/regression")
     val main: Path = checkouts.resolve("todo")
     val worktree: Path = checkouts.resolve("todo-work")
 
     fun prepare(): Path {
-        val sdk = todoSdk(System.getenv(), System.getProperty("user.home"))
+        val sdk = todoSdk(site.environment, site.home)
         remade(fixture, checkouts.resolve("fixture.sha256"), main.resolve(".git")) {
             deleteTree(checkouts)
-            todoRepository(fixture, main, sdk) { git(main, it) }
-            git(main, listOf("worktree", "add", "--quiet", "-b", "regression", worktree.toString()))
+            todoRepository(fixture, main, sdk, ::git)
+            git(listOf("worktree", "add", "--quiet", "-b", "regression", worktree.toString()))
         }
         listOf(main, worktree).forEach { it.resolve("local.properties").writeText("sdk.dir=$sdk\n") }
-        val built = run(GRADLE + BUILT, worktree)
+        val built = run(GRADLE + BUILT, worktree, environment = site.environment)
         if (built.status != 0) {
             throw refusal("the to-do app did not build:\n" + (built.output + built.errors).takeLast(BUILD_OUTPUT_KEPT))
         }
-        val sync = listOf(installation.launcher.toString(), "sync", worktree.toString())
-        run(sync).orFail(sync)
+        val sync = listOf(site.installation.launcher.toString(), "sync", worktree.toString())
+        run(sync, environment = site.environment).orFail(sync)
         return worktree.toRealPath()
+    }
+
+    private fun git(words: List<String>) {
+        val command = listOf("git", "-C", main.toString(), "-c", "user.name=entangler", "-c", "user.email=entangler@example.com") + words
+        run(command, environment = site.environment).orFail(command)
     }
 
     fun refuseChanged(worktree: Path) {
@@ -68,17 +79,16 @@ internal class Todo(
 }
 
 internal class Prepared(
-    val installation: Installation,
+    val site: Site,
     val worker: Worker,
     val todo: Todo,
     val worktree: Path,
     val checks: Checks,
 )
 
-internal fun withTodo(telling: Boolean, scratch: List<String>, work: (Prepared) -> Unit): Int {
-    val installation = Installation.current()
-    val worker = Worker(installation)
-    val todo = Todo(installation)
+internal fun withTodo(site: Site, telling: Boolean, scratch: List<String>, work: (Prepared) -> Unit): Int {
+    val worker = Worker(site.installation)
+    val todo = Todo(site)
     val worktree = todo.prepare()
     if (telling) {
         worker.requireTelling()
@@ -88,16 +98,11 @@ internal fun withTodo(telling: Boolean, scratch: List<String>, work: (Prepared) 
     todo.refuseChanged(worktree)
     val checks = Checks(::println)
     try {
-        work(Prepared(installation, worker, todo, worktree, checks))
+        work(Prepared(site, worker, todo, worktree, checks))
     } finally {
         scratch.forEach { worktree.resolve(it).deleteIfExists() }
     }
     return checks.finish()
-}
-
-private fun git(directory: Path, words: List<String>) {
-    val command = listOf("git", "-C", directory.toString(), "-c", "user.name=entangler", "-c", "user.email=entangler@example.com") + words
-    run(command).orFail(command)
 }
 
 private val BUILT = listOf(":app:compileDebugKotlin", ":app:lintDebug", ":labels:compileKotlin", "--rerun")

@@ -29,7 +29,9 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-internal class AgainstGradle : CliktCommand(name = "against-gradle") {
+internal class AgainstGradle(
+    private val site: () -> Site
+) : CliktCommand(name = "against-gradle") {
     override fun help(context: Context): String =
         """
         What entangler says of a module's files, next to what the repository's own Gradle tasks say of them.
@@ -66,6 +68,7 @@ internal class AgainstGradle : CliktCommand(name = "against-gradle") {
     override fun run() {
         val status =
             withTodo(
+                site(),
                 telling = false,
                 scratch =
                 MAIN_SCRATCH +

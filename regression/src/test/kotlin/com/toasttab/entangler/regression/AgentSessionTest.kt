@@ -137,7 +137,7 @@ class AgentSessionTest {
 
     @Test
     fun `help describes the command and its options without running it`() {
-        val result = AgentSession(InstantSource.system()).test("--help")
+        val result = AgentSession({ error("no command was run") }, InstantSource.system()).test("--help")
 
         assertThat(result.statusCode).isEqualTo(0)
         assertThat(result.stdout).contains("Usage: agent-session")

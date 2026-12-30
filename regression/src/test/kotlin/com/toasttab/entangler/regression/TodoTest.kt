@@ -25,6 +25,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private fun git(directory: Path, vararg words: String) {
@@ -35,7 +37,13 @@ private fun git(directory: Path, vararg words: String) {
 private val IDENTITY = listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
 
 private fun todo(): Todo =
-    Todo(Installation(Path.of("/opt/entangler"), Path.of("/run/entangler/worker.sock"), Path.of("/logs/entangler/events.jsonl"), 47912))
+    Todo(
+        Site(
+            Installation(Path.of("/opt/entangler"), Path.of("/run/entangler/worker.sock"), Path.of("/logs/entangler/events.jsonl"), 47912),
+            emptyMap(),
+            "/home/dev"
+        )
+    )
 
 class TodoTest {
     @TempDir
@@ -89,5 +97,44 @@ class TodoTest {
 
         assertThat(thrown).hasMessageThat().isEqualTo("app/src/main/kotlin/com/example/todo/EntanglerRegression.kt exists already")
         assertThat(thrown.statusCode).isEqualTo(1)
+    }
+
+    @Test
+    fun `creates a to-do app repo, gives the second worktree its own branch, then builds and syncs it`() {
+        Stage(temporary).use { stage ->
+            val prepared = Todo(stage.site).prepare()
+
+            val branch = listOf("git", "-C", prepared.toString(), "branch", "--show-current")
+            assertThat(prepared).isEqualTo(stage.worktree.toRealPath())
+            assertThat(run(branch).orFail(branch).trim()).isEqualTo("regression")
+            assertThat(listOf(stage.main, stage.worktree).map { it.resolve("local.properties").readText() }.distinct())
+                .containsExactly("sdk.dir=${stage.sdk}\n")
+            assertThat(stage.built()).containsExactly("--console=plain -q :app:compileDebugKotlin :app:lintDebug :labels:compileKotlin --rerun")
+            assertThat(stage.asked()).containsExactly("sync ${stage.worktree}")
+            assertThat(stage.changed()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `reports the end of Gradle output and skips sync if the to-do app build fails`() {
+        Stage(temporary, "printf 'o%.0s' $(seq 1 1500)\nprintf 'e%.0s' $(seq 1 1500) >&2\nexit 1").use { stage ->
+            val thrown = assertThrows<PrintMessage> { Todo(stage.site).prepare() }
+
+            assertThat(thrown).hasMessageThat().isEqualTo("the to-do app did not build:\n" + "o".repeat(500) + "e".repeat(1500))
+            assertThat(thrown.statusCode).isEqualTo(1)
+            assertThat(stage.installation.launcher.resolveSibling("entangle.asked").exists()).isFalse()
+        }
+    }
+
+    @Test
+    fun `fails before creating the repo if the Android SDK is missing`() {
+        Stage(temporary).use { stage ->
+            val nowhere = Site(stage.installation, stage.site.environment + ("ANDROID_HOME" to "$temporary/none"), stage.site.home)
+
+            val thrown = assertThrows<PrintMessage> { Todo(nowhere).prepare() }
+
+            assertThat(thrown).hasMessageThat().isEqualTo("the to-do app is an Android app: set ANDROID_HOME to an Android SDK")
+            assertThat(stage.main.exists()).isFalse()
+        }
     }
 }
