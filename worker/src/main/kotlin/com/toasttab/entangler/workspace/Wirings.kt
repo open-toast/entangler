@@ -235,6 +235,15 @@ internal class Wirings(
     fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
         of(worktree).outdated(relPath, worktree.moduleOf(relPath))
 
+    fun rescripted(worktree: Worktree, relPath: String, origin: Path): Boolean {
+        val script = of(worktree).rescripted(relPath) ?: return false
+        val root = worktree.buildRoots().firstOrNull(origin::startsWith) ?: worktree.root
+        val there = root.resolve(script)
+        val written = origin.resolve(MODEL_MARKER).toFile().lastModified()
+        val differs = root != worktree.root && runCatching { Files.mismatch(there, worktree.root.resolve(script)) != -1L }.getOrDefault(true)
+        return differs || written < there.toFile().lastModified()
+    }
+
     fun underWay(): Int =
         attempts.values.count { it.running }
 

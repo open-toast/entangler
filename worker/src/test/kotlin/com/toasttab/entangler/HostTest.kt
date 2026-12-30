@@ -19,6 +19,8 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -32,6 +34,8 @@ private fun missing(app: String, sources: String = "main", rootProject: String =
 
 private fun missingClasspath(app: String): String? =
     missing(app)?.reason
+
+private const val WRITTEN = 1_700_000_000_000L
 
 class HostTest {
     @Test
@@ -113,5 +117,44 @@ class HostTest {
             .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
         assertThat(skip()?.sync).isTrue()
         assertThat(skip()?.tasks).isEmpty()
+    }
+
+    @Test
+    fun `withholds the classpath after a build script edit until the lint model is rebuilt`() {
+        val app =
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
+                "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val engine = SyncedEngine(ROOT, app)
+        val module = engine.synced.worktree.root.resolve("app")
+        val model = module.resolve("build/model/debug").createDirectories()
+        val marker = model.resolve("module.xml")
+        marker.writeText("""<lint-module type="LIBRARY" bootClassPath="" compileTarget="android-36"/>""")
+        model.resolve("debug-artifact-dependencies.xml").writeText("""<dependencies><compile roots=""/></dependencies>""")
+        model.resolve("debug-artifact-libraries.xml").writeText("<libraries/>")
+        model.resolve("debug.xml").writeText(
+            """<variant package="app" minSdkVersion="26" targetSdkVersion="36">
+                <sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders>
+                <artifact classOutputs="build/classes" type="MAIN"/>
+            </variant>"""
+        )
+        val script = module.resolve("build.gradle.kts")
+        script.writeText("plugins {}\n")
+        Files.setLastModifiedTime(marker, FileTime.fromMillis(WRITTEN))
+        Files.setLastModifiedTime(script, FileTime.fromMillis(WRITTEN + 60_000))
+        val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
+
+        fun skip(): Plan.Skip? {
+            engine.host.classpath(target) { return it }
+            return null
+        }
+
+        val before = skip()
+        Files.setLastModifiedTime(marker, FileTime.fromMillis(WRITTEN + 120_000))
+        val after = skip()
+
+        assertThat(before?.reason)
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(before?.sync).isTrue()
+        assertThat(after).isNull()
     }
 }

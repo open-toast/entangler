@@ -117,6 +117,12 @@ interface Build {
     fun outdated(checkout: Checkout, relPath: String): Boolean
 
     /**
+     * Returns true if the build script for the project containing [relPath] has changed since sync and the lint model at
+     * [origin] either predates the script or comes from a checkout with a different script.
+     */
+    fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean
+
+    /**
      * Returns the compile classpath for [sources] in [module], or null if no worktree has built a lint model that covers those
      * sources.
      *

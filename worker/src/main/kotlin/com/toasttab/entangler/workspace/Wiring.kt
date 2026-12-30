@@ -104,6 +104,9 @@ internal class Wiring(
         return reasons.distinctBy { it.first }
     }
 
+    fun rescripted(relPath: String): String? =
+        owner(relPath)?.takeIf { it.scriptHash != hashOf(it) }?.script
+
     fun at(dir: String): ProjectWiring? =
         models.firstNotNullOfOrNull { current(it, dir) }
 

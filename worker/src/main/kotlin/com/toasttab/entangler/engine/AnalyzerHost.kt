@@ -97,6 +97,9 @@ internal class AnalyzerHost(
     override fun outdated(checkout: Checkout, relPath: String): Boolean =
         wirings.outdated(worktree(checkout), relPath).isNotEmpty()
 
+    override fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean =
+        wirings.rescripted(worktree(checkout), relPath, origin)
+
     override fun classpath(checkout: Checkout, module: String, sources: String): ModuleClasspath? =
         models.find(worktree(checkout), module, sources)
 

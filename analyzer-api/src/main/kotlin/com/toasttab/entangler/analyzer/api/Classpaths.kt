@@ -24,29 +24,28 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     val owner = build.wiring(checkout).owner(target.relPath)
     val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
     val sources = sourcesOf(target.relPath, module)
-    return build.classpath(checkout, module, sources) ?: run {
-        val missing =
-            when {
-                owner.compile == null -> "$module does not run Android lint, whose model is where a classpath comes from"
-
-                build.outdated(
-                    checkout,
-                    target.relPath
-                ) -> "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
-
-                else -> null
-            }
-        val writer = owner.compile?.writer(sources)?.let(owner::named)
-        val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
-        otherwise(
-            Plan.Skip(
-                "classpath",
-                missing ?: "no worktree has built a lint model that covers $module/$sources ($next)",
-                listOfNotNull(writer.takeIf { missing == null }),
-                sync = missing != null && owner.compile != null,
-            )
-        )
+    val found = build.classpath(checkout, module, sources)
+    if (found != null && !build.rescripted(checkout, target.relPath, found.origin)) {
+        return found
     }
+    val rescripted = "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
+    val missing =
+        when {
+            found != null -> rescripted
+            owner.compile == null -> "$module does not run Android lint, whose model is where a classpath comes from"
+            build.outdated(checkout, target.relPath) -> rescripted
+            else -> null
+        }
+    val writer = owner.compile?.writer(sources)?.let(owner::named)
+    val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
+    otherwise(
+        Plan.Skip(
+            "classpath",
+            missing ?: "no worktree has built a lint model that covers $module/$sources ($next)",
+            listOfNotNull(writer.takeIf { missing == null }),
+            sync = missing != null && owner.compile != null,
+        )
+    )
 }
 
 /**
