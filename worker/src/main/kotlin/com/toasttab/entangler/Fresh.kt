@@ -24,12 +24,61 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 
 internal val FRESH: Duration = Duration.ofSeconds(1)
 
 internal val UNUSED: Duration = Duration.ofMinutes(30)
+
+internal class Span : AutoCloseable {
+    private val releases = ConcurrentLinkedQueue<() -> Unit>()
+    private val counts = ConcurrentHashMap<String, AtomicInteger>()
+
+    @Volatile
+    var open = true
+        private set
+
+    fun onClose(release: () -> Unit) {
+        releases += release
+        if (!open) {
+            close()
+        }
+    }
+
+    fun count(what: String) {
+        counts.computeIfAbsent(what) { AtomicInteger() }.incrementAndGet()
+    }
+
+    fun counted(what: String): Int =
+        counts[what]?.get() ?: 0
+
+    fun <T> during(block: () -> T): T {
+        val before = BOUND.get()
+        BOUND.set(this)
+        try {
+            return block()
+        } finally {
+            BOUND.set(before)
+        }
+    }
+
+    override fun close() {
+        open = false
+        while (true) {
+            val release = releases.poll() ?: return
+            release()
+        }
+    }
+
+    companion object {
+        private val BOUND = ThreadLocal<Span?>()
+
+        fun current(): Span? =
+            BOUND.get()?.takeIf { it.open }
+    }
+}
 
 internal class Fresh<K : Any, V>(
     interval: Duration
@@ -39,16 +88,26 @@ internal class Fresh<K : Any, V>(
     )
 
     private val answers = Caffeine.newBuilder().expireAfterWrite(interval).executor(Runnable::run).build<K, Answer<V>>()
+    private val held = ConcurrentHashMap<Span, ConcurrentHashMap<K, Answer<V>>>()
 
-    override fun get(key: K, read: (K) -> V): V =
-        answers.get(key) { Answer(read(it)) }.value
+    override fun get(key: K, read: (K) -> V): V {
+        val span = Span.current() ?: return answers.get(key) { Answer(read(it)) }.value
+        val kept =
+            held.computeIfAbsent(span) {
+                span.onClose { held.remove(span) }
+                ConcurrentHashMap()
+            }
+        return kept.computeIfAbsent(key) { _ -> answers.get(key) { Answer(read(it)) } }.value
+    }
 
     fun forget(key: K) {
         answers.invalidate(key)
+        held.values.forEach { it.remove(key) }
     }
 
     fun clear() {
         answers.invalidateAll()
+        held.values.forEach { it.clear() }
     }
 }
 
@@ -103,6 +162,9 @@ internal class Kept<K : Any, V : Any>(
             reading.remove(key, mine)
         }
     }
+
+    fun known(key: K): V? =
+        answers.getIfPresent(key)?.takeIf { !it.stale }?.value
 
     private fun awaited(read: CompletableFuture<Answer<V>>): Answer<V> =
         try {

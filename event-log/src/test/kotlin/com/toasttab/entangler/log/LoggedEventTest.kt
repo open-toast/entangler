@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test
 
 private const val STOP =
     """{"at":5,"session":"s","harness":"claude","event":"Stop","tool":null,"micros":7,"pending":0,"withheld":0,"later":0,"blocked":true,""" +
-        """"unresolved":1,"resolved":0,"unanalyzed":0,"listed":["subagent:running:a"],"analyses":[{"file":"A.kt","analyzer":"detekt",""" +
+        """"unresolved":1,"resolved":0,"unanalyzed":0,"unread":1,"replanned":2,"listed":["subagent:running:a"],""" +
+        """"analyses":[{"file":"A.kt","analyzer":"detekt",""" +
         """"outcome":"OK","micros":3,"cached":false,"findings":1,"note":null}],"told":[{"file":"A.kt","analyzer":"detekt","rule":"R","line":2}]}"""
 private const val SHELL =
     """{"at":5,"session":"s","harness":"claude","event":"PreToolUse","agent":"a","tool":"Bash","micros":7,"pending":0,"withheld":0,""" +
@@ -50,6 +51,8 @@ class LoggedEventTest {
                 unresolved = 1,
                 resolved = 0,
                 unanalyzed = 0,
+                unread = 1,
+                replanned = 2,
                 listed = listOf("subagent:running:a"),
             )
         )

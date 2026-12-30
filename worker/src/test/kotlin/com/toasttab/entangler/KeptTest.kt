@@ -55,6 +55,19 @@ class KeptTest {
     }
 
     @Test
+    fun `known returns the cached value until invalidation without triggering a read`() {
+        val unread = kept.known("a")
+        val first = kept.get("a")
+        val read = kept.known("a")
+        kept.changed("a")
+
+        assertThat(unread).isNull()
+        assertThat(read).isEqualTo(first)
+        assertThat(kept.known("a")).isNull()
+        assertThat(reads).containsExactly("a" to null)
+    }
+
+    @Test
     fun `passes the cached value to the next read after a key changes`() {
         kept.get("a")
         kept.get("b")

@@ -102,16 +102,31 @@ class WordingTest {
     @Test
     fun `lists timed-out checkouts with the timeout and the command to check them`() {
         val checkouts = listOf("/work", "/else where").map(Path::of)
-        val unknown = "so it is not known yet whether a shell command of this session changed source files in"
+        val unknown = "so it is not known yet which source files this session's shell commands changed in"
         val later =
-            "What it changed there is analyzed once git answers, and what is found reaches you with a later tool call. If a command " +
-                "of yours changed source files there, run this before you finish: '/opt/my tools/bin/entangle' check"
+            "nor what the analyzers find in its changes there. That is read once git answers, and what is found reaches you with a " +
+                "later tool call. If you changed source files there, run this before you finish: '/opt/my tools/bin/entangle' check"
 
         assertThat(wording.unread(checkouts.take(1), Duration.ofSeconds(20), Path.of("/work"))).isEqualTo(
-            "entangler: 1 checkout could not be read within 20 s, $unknown it. $later .\n"
+            "entangler: 1 checkout could not be read within 20 s, $unknown it, $later .\n"
         )
         assertThat(wording.unread(checkouts, Duration.ofMillis(1500), null)).isEqualTo(
-            "entangler: 2 checkouts could not be read within 1 s, $unknown them. $later /work '/else where'\n"
+            "entangler: 2 checkouts could not be read within 1 s, $unknown them, $later /work '/else where'\n"
+        )
+    }
+
+    @Test
+    fun `lists unfinished files with the command that waits for analysis`() {
+        val files = (1..6).map { Path.of("/work/app/F$it.kt") }
+        val waits = "Before you finish, run this, which waits for it and then prints what the analyzers find: '/opt/my tools/bin/entangle' check"
+
+        assertThat(wording.unfinished(files.take(2), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+            "entangler: static analysis of app/F1.kt app/F2.kt is not finished, so what it finds is not known yet. " +
+                "$waits app/F1.kt app/F2.kt\n"
+        )
+        assertThat(wording.unfinished(files, listOf(Path.of("/work")), null)).isEqualTo(
+            "entangler: static analysis of /work/app/F1.kt /work/app/F2.kt /work/app/F3.kt /work/app/F4.kt /work/app/F5.kt and 1 more " +
+                "is not finished, so what it finds is not known yet. $waits /work\n"
         )
     }
 

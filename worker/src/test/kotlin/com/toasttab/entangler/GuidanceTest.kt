@@ -64,6 +64,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
@@ -151,6 +152,9 @@ private class Marked(
     @Volatile
     var planning: CountDownLatch? = null
 
+    val shared = Fresh<String, Int>(Duration.ZERO)
+    val reads = AtomicInteger()
+
     override fun release(environments: Collection<String>): Int {
         released += environments
         return environments.size
@@ -159,6 +163,7 @@ private class Marked(
     override fun plan(target: Target): Plan {
         plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()
         planning?.await()
+        shared.get("rules") { reads.incrementAndGet() }
         return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
@@ -422,9 +427,9 @@ class GuidanceTest {
 
     private fun unread(vararg checkouts: Path): String {
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
-        return "entangler: $them could not be read within 1 s, so it is not known yet whether a shell command of this session changed " +
-            "source files in $there. What it changed there is analyzed once git answers, and what is found reaches you with a later " +
-            "tool call. If a command of yours changed source files there, run this before you finish: " +
+        return "entangler: $them could not be read within 1 s, so it is not known yet which source files this session's shell " +
+            "commands changed in $there, nor what the analyzers find in its changes there. That is read once git answers, and what " +
+            "is found reaches you with a later tool call. If you changed source files there, run this before you finish: " +
             "${home.launcher} check ${checkouts.joinToString(" ")}\n"
     }
 
@@ -2261,7 +2266,7 @@ class GuidanceTest {
     }
 
     @Test
-    fun `logs planning as pending when turn end times out`() {
+    fun `blocks turn end when planning times out, names the file and counts it as pending`() {
         sync()
         synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
         hook("PostToolUse", EDIT)
@@ -2269,12 +2274,90 @@ class GuidanceTest {
         val gate = CountDownLatch(1)
         marked.planning = gate
 
-        val ended = runCatching { hook("Stop", guidance = brief()) }
+        val ended = runCatching { holding(hook("Stop", guidance = brief())) }
         gate.countDown()
 
-        assertThat(ended.getOrThrow()).isEqualTo(NOTHING)
+        assertThat(ended.getOrThrow()).isEqualTo(
+            "entangler: static analysis of $SOURCE is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+        )
         assertThat(events.file.readLines().last()).contains("\"pending\":1,")
-        assertThat(events.file.readLines().last()).contains("\"blocked\":false")
+        assertThat(events.file.readLines().last()).contains("\"blocked\":true")
+    }
+
+    @Test
+    fun `a known finding blocks turn end immediately and the reply names the file still under analysis`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+        marked.waiting.acquire()
+
+        val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop")) } }
+        gate.countDown()
+
+        assertThat(held.getOrThrow()).isEqualTo(
+            "${naming(SOURCE)}\nentangler: static analysis of $OTHER is not finished, so what it finds is not known yet. Before you " +
+                "finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $OTHER\n"
+        )
+    }
+
+    @Test
+    fun `reads a shared fact once per turn end across all files in the session`() {
+        sync()
+        hook("SessionStart")
+        val files = (1..30).map { "app/src/File$it.kt" }
+        files.forEach { synced.main.resolve(it).writeText(CLEAN) }
+        hook("PostToolUse", SHELL)
+        looked()
+        marked.plans.clear()
+        marked.reads.set(0)
+
+        val first = hook("Stop")
+        settle()
+        val once = marked.reads.get()
+        val planned = marked.plans.map { it.first }.distinct()
+        val second = hook("Stop")
+        settle()
+
+        assertThat(listOf(first, second)).containsExactly(NOTHING, NOTHING)
+        assertThat(planned).containsExactlyElementsIn(files.map { synced.main.resolve(it) })
+        assertThat(once).isEqualTo(1)
+        assertThat(marked.reads.get()).isEqualTo(2)
+        assertThat(events.file.readLines().last()).contains("\"unread\":0,\"replanned\":30,")
+    }
+
+    @Test
+    fun `names the checkout and leaves its session files untouched when wiring times out at turn end`() {
+        sync()
+        hook("SessionStart")
+        val there = linkedTo(synced.main).root
+        there.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+        settle()
+        hook("PostToolUse", shell("git -C $there status"))
+        looked()
+        val gate = CountDownLatch(1)
+        val looking = CountDownLatch(1)
+        logic.covering = {
+            if (there in it) {
+                looking.countDown()
+                gate.await()
+            }
+        }
+        val changed = CompletableFuture.runAsync { logic.changed(there) }
+        looking.await()
+
+        val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop", guidance = brief())) } }
+        gate.countDown()
+        changed.join()
+
+        assertThat(held.getOrThrow()).isEqualTo(unread(there))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(SOURCE).toString()))
     }
 
     @Test

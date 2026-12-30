@@ -183,6 +183,9 @@ internal class Wirings(
     fun of(worktree: Worktree): Wiring =
         views.get(worktree)
 
+    fun known(worktree: Worktree): Wiring? =
+        views.known(worktree)
+
     fun need(worktree: Worktree, relPath: String) {
         of(worktree)
         val file = worktree.root.resolve(relPath)

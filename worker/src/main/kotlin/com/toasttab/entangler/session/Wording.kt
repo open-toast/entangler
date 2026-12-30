@@ -96,10 +96,20 @@ internal class Wording(
     fun unread(checkouts: List<Path>, limit: Duration, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
-        return "entangler: $them could not be read within ${limit.toSeconds()} s, so it is not known yet whether a shell command of " +
-            "this session changed source files in $there. What it changed there is analyzed once git answers, and what is found " +
-            "reaches you with a later tool call. If a command of yours changed source files there, run this before you finish: " +
-            "$command check ${checkouts.joinToString(" ") { named(it, within) }}\n"
+        return "entangler: $them could not be read within ${limit.toSeconds()} s, so it is not known yet which source files this " +
+            "session's shell commands changed in $there, nor what the analyzers find in its changes there. That is read once git " +
+            "answers, and what is found reaches you with a later tool call. If you changed source files there, run this before you " +
+            "finish: $command check ${checkouts.joinToString(" ") { named(it, within) }}\n"
+    }
+
+    fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
+        val them = if (more > 0) "$named and $more more" else named
+        val checked = if (more > 0) checkouts.joinToString(" ") { named(it, within) } else named
+        return "entangler: static analysis of $them is not finished, so what it finds is not known yet. Before you finish, run " +
+            "this, which waits for it and then prints what the analyzers find: $command check $checked\n"
     }
 
     fun unanalyzed(files: List<Path>, said: String, tasks: List<String>, cwd: Path?): String {

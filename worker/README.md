@@ -39,12 +39,12 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | After a shell command | Scan the command's affected checkouts for changed files in the background |
 | Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks |
 | Prompt | Report late findings and give standing advice if it was not available earlier |
-| Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain |
+| Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain or something is not known yet |
 | Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
 
 A reply waits only for its agent's files in the checkouts relevant to the event: those affected by a shell command, the checkout that sent the event, and the checkouts containing any named files. At the end of a turn or subagent run, it waits for all of that agent's files.
 
-The event's thread plans analysis for the named files. Background threads replan the session's other files in the same checkout, four files at a time across sessions. Files in other checkouts keep their existing plans. Scans of unrelated checkouts process their results on their own threads. Events release the session lock before waiting for scans, analysis, syncs or Gradle advice, so another agent's files do not delay an event. If analysis has not been planned by the reply deadline, it counts as pending under `plan` in the event log. A stop plans every file of the session again, and each file whose planning is not done by the stop's deadline counts as pending in its entry. Such a stop is not held: it goes by the analyses the file had.
+The event's thread plans analysis for the named files. Background threads replan the session's other files in the same checkout, four files at a time across sessions. Files in other checkouts keep their existing plans. Scans of unrelated checkouts process their results on their own threads. Events release the session lock before waiting for scans, analysis, syncs or Gradle advice, so another agent's files do not delay an event. If analysis has not been planned by the reply deadline, it counts as pending under `plan` in the event log. A stop plans every file of the session again.
 
 The worker determines which checkouts a shell command affects in this order:
 
@@ -56,7 +56,25 @@ A directory change that only the shell can resolve does not identify a checkout.
 
 At a Claude Code stop, the worker scans again only if a tool call other than an edit or read occurred after the last scan started, or if that scan failed or left files for later. A scan after a shell command counts toward this requirement. Codex stops always scan because its hooks report only shell commands and patches. `Setup.tellsEveryCall` controls this distinction.
 
-A stop starts the scans of all the session's checkouts that need one at once, and their time counts toward `ENTANGLER_STOP_WAIT_MS`. The stop reads a checkout's wiring only if the scan found a changed file there or the session has changed a file there. If a scan or that wiring read has not finished by the deadline, the worker holds the stop once with one line that lists those checkouts and the `check` command for them, after the findings line if there is one. Each scan's own thread reads that wiring and processes the scan's result, so later events report what a late scan found. With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way.
+A stop works in steps that share one deadline, `ENTANGLER_STOP_WAIT_MS` after it starts:
+
+1. Scan the session's checkouts that need a scan, all at once. Each scan's own thread reads the checkout's wiring, if the scan found a changed file there or the session has changed a file there, and processes the result.
+2. Read the wiring of each checkout the session has changed a file in. A wiring already in memory is used as it is; one whose build logic changed is read off the event's thread.
+3. Plan every file of the session again, the files that held findings first. Planning runs four files at a time across sessions, because a plan reads the disk, can start five analyses and can close compiler sessions.
+4. Wait for syncs, then for analyses.
+
+Planning during a stop reads each fact that plans share once: the one-second reuse of file attributes, classpaths, git status and source-set listings lasts for the whole stop, so a session's files in one module cost one read of the module and not one a second. A fact the worker is told has changed is read again.
+
+A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:
+
+- A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
+- A file whose planning or analyses are not finished is listed with the `check` command that waits for it. A file that waits on a sync is covered by the sync's line.
+
+Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
+
+With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan or has a file to plan is always held this way.
+
+The stop's entry in the event log counts the checkouts that were not read as `unread`, the files whose planning had started as `replanned`, and each unfinished analysis or planning as `pending`.
 
 ### Subagents
 
@@ -339,6 +357,8 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 | `gap before a check µs`, `jobs under way at a check` | Idle time and concurrency |
 | `sessions active within a minute`, `content bytes` | Load and analyzed content size in UTF-8 bytes |
 | `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
+| `wiring at stop µs`, `planning at stop µs`, `sync wait at stop µs`, `gather at stop µs` | The steps of a stop after its scans: reading wiring, waiting for planning, waiting for syncs, waiting for analyses and collecting findings |
+| `files of the session at stop`, `files planned again at stop` | How many files a stop answered for, and how many of them had their planning started by the time it replied |
 | `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
 | `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
 

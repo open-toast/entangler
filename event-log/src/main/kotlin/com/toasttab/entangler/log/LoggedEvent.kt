@@ -40,6 +40,10 @@ import kotlinx.serialization.json.Json
  * @property resolved number of previously reported findings that were gone by the end of the turn
  * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the
  *     turn
+ * @property unread number of checkouts the worker hadn't finished reading when the wait at the end of the turn
+ *     expired
+ * @property replanned number of files in the session for which the worker planned analysis again at the end of
+ *     the turn
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command
@@ -63,6 +67,8 @@ data class LoggedEvent(
     val unresolved: Int? = null,
     val resolved: Int? = null,
     val unanalyzed: Int? = null,
+    val unread: Int? = null,
+    val replanned: Int? = null,
     val listed: List<String>? = null,
     val released: List<String>? = null,
     val tasks: TasksAsked? = null,
