@@ -144,7 +144,7 @@ class LintRunsTest {
     }
 
     @Test
-    fun `omits line numbers for cross-file findings and keeps locations for checks that only report`() {
+    fun `omits file and line for cross-file findings and keeps locations for checks that only report`() {
         val root = temporary.toRealPath()
         val checks = checksJar(root.resolve("checks.jar"), GatheringChecks::class.java)
         val file = root.resolve("app/src/main/kotlin/Probed.kt")
@@ -152,6 +152,7 @@ class LintRunsTest {
         val reply = withLint { it.lintMain(root, checks, file, CALLING) }
 
         assertThat(told(reply, "Gathers")).containsExactly("0 gathered ProbedBox")
+        assertThat(reply.findings.single { it.rule == "Gathers" }.file).isEmpty()
         assertThat(told(reply, "ReadsManifest")).hasSize(1)
         assertThat(told(reply, "ReadsManifest").single()).startsWith("1 ProbedBox has a manifest: ")
         assertThat(told(reply, "ResolvesQualified")).containsExactly("5 probedSize() resolves to a method: true")

@@ -55,6 +55,8 @@ internal class Record {
 
     var tasks: TasksAsked? = null
 
+    val unchecked = mutableListOf<String>()
+
     val analyzed: Boolean
         get() = analyses.isNotEmpty() || pending > 0
 
@@ -94,6 +96,7 @@ internal class Record {
             listed = event.listed.ifEmpty { null },
             released = released.toList().ifEmpty { null },
             tasks = tasks,
+            unchecked = unchecked.toList().ifEmpty { null },
             analyses = analyses.toList(),
             told = fresh.map { ToldFinding(it.relPath, it.finding.analyzer, it.finding.rule, it.finding.line) },
         )

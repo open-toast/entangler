@@ -4,7 +4,7 @@ This module defines the format of each line in the worker's event log, `events.j
 
 | Type | Contents |
 |---|---|
-| `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released |
+| `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released, rules the agent was told an analyzer cannot check |
 | `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count and the start of a failure's note. For a run that did not resolve the file's types: the classpath's origin and completeness |
 | `ToldFinding` | File, analyzer, rule and line of a finding reported to the agent |
 | `TasksAsked` | The Gradle tasks requested by a shell command and the analyzer results returned instead |

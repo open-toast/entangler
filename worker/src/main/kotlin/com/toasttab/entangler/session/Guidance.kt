@@ -26,6 +26,7 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
@@ -178,6 +179,7 @@ internal class Guidance(
                         }
                     }
             }
+            val unchecked = if (heard && event.moment in DURING) unchecked(session, record) else null
             log.append(record.entry(event, at, started, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
@@ -190,6 +192,7 @@ internal class Guidance(
                     unconfigured(session, actor),
                     if (heard && event.moment in DURING) awaiting(session, actor, event) else null,
                     if (heard && event.moment in DURING) unbuilt(session, actor, event) else null,
+                    unchecked,
                     wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }
                 )
             return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() })
@@ -265,6 +268,21 @@ internal class Guidance(
         }
         lacking.forEach { it.unanalyzed = it.current }
         return wording.unbuilt(lacking.map { it.worktree.root.resolve(it.relPath) }, lacking.flatMap { it.lacking }.distinct(), event.cwd)
+    }
+
+    private fun unchecked(session: Session, record: Record): String? {
+        val due = session.untoldUnchecked.values.toList()
+        session.untoldUnchecked.clear()
+        record.unchecked += due.flatMap { it.second.rules }
+        return due.takeIf { it.isNotEmpty() }?.joinToString("") { (analyzer, unchecked) -> wording.unchecked(analyzer, unchecked) }
+    }
+
+    private fun unchecked(session: Session, analyzer: String, analysis: Analysis) {
+        val unchecked = analysis.verdict.unchecked ?: return
+        val key = "$analyzer|${unchecked.module}|${unchecked.rules.joinToString(",")}"
+        if (session.unchecked.add(key)) {
+            session.untoldUnchecked[key] = analyzer to unchecked
+        }
     }
 
     private fun awaiting(waiting: List<Pair<FileState, Wirings.Syncing>>, event: Event, finishing: Boolean): String {
@@ -587,7 +605,9 @@ internal class Guidance(
                     is Reading.Unreliable -> record.withheld += reading.withheld
                 }
                 current.folded += analyzer
-                record.note(state.relPath, analyzer, current.analyses.getValue(analyzer).join())
+                val analysis = current.analyses.getValue(analyzer).join()
+                record.note(state.relPath, analyzer, analysis)
+                unchecked(session, analyzer, analysis)
             }
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {

@@ -228,6 +228,7 @@ interface AnalyzerProvider {
  * @property doubt a brief explanation of why a build might omit some errors in [compiler], or null if it would report them all
  * @property tasks the Gradle tasks named in [note] that build the analyzer's missing inputs
  * @property sync whether the analyzer needed a build sync
+ * @property unchecked rules the build task checks that the analyzer couldn't check, or null if it checked them all
  */
 class Verdict(
     val outcome: Outcome,
@@ -242,6 +243,21 @@ class Verdict(
     val doubt: String? = null,
     val tasks: List<String> = emptyList(),
     val sync: Boolean = false,
+    val unchecked: Unchecked? = null,
+)
+
+/**
+ * Rules the build checks but the analyzer can't check in any file in the module.
+ *
+ * @property module the module directory relative to the checkout
+ * @property rules the rule names in order
+ * @property task the Gradle task that checks these rules, formatted for use in a sentence, or null if the
+ *     sync didn't specify one
+ */
+data class Unchecked(
+    val module: String,
+    val rules: List<String>,
+    val task: String?
 )
 
 /** The maximum number of characters to keep in a run's failure note. */

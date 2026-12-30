@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
@@ -224,6 +225,7 @@ internal class LintAnalyzer(
                 outcome = Outcome.OK,
                 findings = verdicts.flatMap { it.findings }.distinct(),
                 note = verdicts.firstNotNullOfOrNull { it.note },
+                unchecked = verdicts.firstNotNullOfOrNull { it.unchecked },
                 cold = verdicts.any { it.cold },
             )
 
@@ -296,12 +298,12 @@ internal class LintAnalyzer(
                     it.rule !in ABOUT_THE_RUN &&
                         (it.severity == "Error" || it.severity == "Fatal") &&
                         it.file.removePrefix(prefix).endsWith(inputs.target.relPath) &&
-                        it.line > 0 &&
                         !beyond(inputs, it)
                 }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
         val note = reply.note?.let { unchecked -> "$unchecked; ${inputs.task ?: "the module's lint task"} checks them" }
-        return Verdict(Outcome.OK, findings, note, cold)
+        val unchecked = reply.unchecked.takeIf { it.isNotEmpty() }?.let { Unchecked(inputs.classpath.module, it, inputs.task) }
+        return Verdict(Outcome.OK, findings, note, cold, unchecked = unchecked)
     }
 
     private fun rewritten(inputs: Inputs): Boolean {
@@ -453,12 +455,11 @@ internal class LintAnalyzer(
         text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
 }
 
-internal fun lintTask(lint: LintWiring, variant: String): String? =
-    lint.variants
-        .filterValues { ran -> ran.any { it.equals(variant, ignoreCase = true) } }
-        .entries
-        .minWithOrNull(compareBy({ it.value.size }, { it.key.length }, { it.key }))
-        ?.key
+internal fun lintTask(lint: LintWiring, variant: String): String? {
+    val running = lint.variants.filterValues { ran -> ran.any { it.equals(variant, ignoreCase = true) } }
+    return running.keys.firstOrNull { it.equals("lint$variant", ignoreCase = true) }
+        ?: running.entries.minWithOrNull(compareBy({ it.value.size }, { it.key.length }, { it.key }))?.key
+}
 
 internal fun existing(folders: TestFolders, exists: (Path) -> Boolean): TestFolders =
     TestFolders(folders.unit.filter(exists), folders.instrumented.filter(exists), folders.fixtures.filter(exists))

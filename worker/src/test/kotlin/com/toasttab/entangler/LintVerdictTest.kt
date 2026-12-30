@@ -25,6 +25,7 @@ import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
@@ -227,7 +228,7 @@ class LintVerdictTest {
     }
 
     @Test
-    fun `reports only lint errors on lines in the target file and excludes run errors`() {
+    fun `reports only lint errors on a line or on the whole target file, excluding run-wide errors`() {
         val lint = Linted()
         lint.tools.reply = { request ->
             val file = request.path
@@ -238,6 +239,7 @@ class LintVerdictTest {
                     finding("UnusedResources", 3, "Warning", file),
                     finding("LintBaseline", 1, "Error", file),
                     finding("MissingTranslation", 0, "Error", file),
+                    finding("Gathered", 0, "Error", ""),
                     finding("NewApi", 7, "Error", "${request.checkout}/app/src/main/kotlin/app/B.kt"),
                 )
             told(found, "2 checks need the whole module")
@@ -246,15 +248,20 @@ class LintVerdictTest {
         val verdict = lint.run()
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
-        assertThat(verdict.findings.map { "${it.analyzer} ${it.rule} ${it.line}" }).containsExactly("lint NewApi 3", "lint StopShip 2").inOrder()
+        assertThat(
+            verdict.findings.map {
+                "${it.analyzer} ${it.rule} ${it.line}"
+            }
+        ).containsExactly("lint NewApi 3", "lint StopShip 2", "lint MissingTranslation 0").inOrder()
         assertThat(verdict.note).isEqualTo("2 checks need the whole module; the module's lint task checks them")
         assertThat(verdict.cold).isTrue()
     }
 
     @Test
-    fun `lists unchecked issues with the lint task covering the file's variant and fewest other variants`() {
-        val lint = Linted(""", "variants": {"lint": ["debug", "release"], "lintDebug": ["debug"], "lintVitalRelease": ["Release"]}""")
-        lint.tools.reply = { told(emptyList(), "lint could not check Planted") }
+    fun `prefers the variant's report task for unchecked issues, then the lint task covering the fewest extra variants`() {
+        val lint = Linted(""", "variants": {"lint": ["debug", "release"], "check": ["debug"], "lintDebug": ["Debug"], "verify": ["release"]}""")
+        lint.tools.reply =
+            { ToolReply(ToolOutcome.TOLD, "lint could not check Planted", emptyList(), emptyList(), null, false, listOf("Planted")) }
 
         val debug = lint.run()
         lint.compiled = lint.compiled.copy(variant = "release", stamp = "second")
@@ -262,7 +269,9 @@ class LintVerdictTest {
 
         assertThat(debug.outcome).isEqualTo(Outcome.OK)
         assertThat(debug.note).isEqualTo("lint could not check Planted; :app:lintDebug checks them")
-        assertThat(release.note).isEqualTo("lint could not check Planted; :app:lintVitalRelease checks them")
+        assertThat(debug.unchecked).isEqualTo(Unchecked("app", listOf("Planted"), ":app:lintDebug"))
+        assertThat(release.note).isEqualTo("lint could not check Planted; :app:verify checks them")
+        assertThat(release.unchecked).isEqualTo(Unchecked("app", listOf("Planted"), ":app:verify"))
     }
 
     @Test

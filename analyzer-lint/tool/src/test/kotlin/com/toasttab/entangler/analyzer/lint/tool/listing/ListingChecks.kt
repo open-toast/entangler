@@ -27,6 +27,7 @@ import com.android.tools.lint.detector.api.Incident
 import com.android.tools.lint.detector.api.Issue
 import com.android.tools.lint.detector.api.JavaContext
 import com.android.tools.lint.detector.api.LintMap
+import com.android.tools.lint.detector.api.Location
 import com.android.tools.lint.detector.api.Project
 import com.android.tools.lint.detector.api.Scope
 import com.android.tools.lint.detector.api.Severity
@@ -39,6 +40,7 @@ import java.util.EnumSet
 private const val PLAIN = "plain"
 private const val SETTLED = "settled"
 private const val COUNTED = "counted"
+private const val WHOLE = "whole"
 
 class SettlesLate :
     Detector(),
@@ -51,6 +53,7 @@ class SettlesLate :
             override fun visitLiteralExpression(node: ULiteralExpression) {
                 when (node.value) {
                     PLAIN -> context.report(PLAIN_STRING, node, context.getLocation(node), "names $PLAIN")
+                    WHOLE -> context.report(PLAIN_STRING, node, Location.create(context.file), "names $WHOLE")
                     SETTLED -> context.report(Incident(SETTLED_STRING, node, context.getLocation(node), "names $SETTLED"), map())
                 }
             }

@@ -29,8 +29,8 @@ The planning half converts replies to verdicts:
 - A report with lint's own `LintError` is `FAILED`, as is a run without a report.
 - A Kotlin or resource file's run is `FAILED` and unsettled if a class directory on its classpath [no longer holds](../worker/README.md#workspace-workspace) what it held when the classpath was read. A kept environment does not notice a class added, deleted or compiled again, so the file needs another check, which uses a new environment.
 - An `UNSURE` reply is `DEGRADED`: the file's lint findings are withheld until a build merges the manifests again.
-- A note on a `TOLD` reply names the issues lint could not check. The verdict's note repeats it with the task that checks them: the task that runs only lint on the file's variant and on the fewest others.
-- Otherwise, it reports `Error` and `Fatal` issues with a line number in the file. It excludes issues about the baseline or loaded checks. It also excludes a `MissingClass` issue in a resource file if a source file in the module has the missing class’s name.
+- A `TOLD` reply lists the issues lint could not check, and its note names them. The verdict carries the issues, the module and the task that checks them, and its note adds the task. The worker [tells the agent once](../worker/README.md) in a session. The task is the one that reports the file's variant, which the Android Gradle plugin 9.5.1 names `lint<Variant>`. If the sync named no such task, it is the task that runs only lint on the variant and on the fewest others.
+- Otherwise, it reports `Error` and `Fatal` issues in the file. An issue lint reports for the file as a whole, without a line, is reported at line 0. It excludes issues about the baseline or loaded checks. It also excludes a `MissingClass` issue in a resource file if a source file in the module has the missing class’s name.
 
 ### The manifest lint reads
 
@@ -57,7 +57,7 @@ If the planning half cannot verify the manifest, it excludes the manifest from l
 | A check read the merged manifest, and the request says the manifest may be out of date | `UNSURE`, with the reason |
 | Any other | `TOLD`, with every issue in the report as a finding at lint's severity, except those of a check that listed the module's files. The note names the ones among them that fail a build |
 
-Issues from checks that requested partial results have no line number. Partial results let a check gather findings across an application's modules.
+Issues from checks that requested partial results have no file or line number, so the planning half leaves them out. Partial results let a check gather findings across an application's modules.
 
 The tool half serves the supplied content from memory in a separate module, alongside any other Kotlin files the request supplies from the same module. Four components make lint handle these files like source files on disk:
 

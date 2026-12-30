@@ -30,6 +30,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private const val PLAINLY = "class Probe {\n    val plain = \"plain\"\n    val settled = \"settled\"\n}\n"
+private const val WHOLLY = "class Probe {\n    val whole = \"whole\"\n}\n"
 internal const val COUNTING = "class Probe {\n    val plain = \"plain\"\n    val counted = \"counted\"\n}\n"
 
 internal fun ToolHalf<LintSettings>.lintListed(
@@ -104,6 +105,17 @@ class ListedFilesTest {
     }
 
     @Test
+    fun `reports a file-wide finding with the file but no line number`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), SettlingChecks::class.java)
+        val main = root.resolve("app/src/main/kotlin/Probe.kt")
+
+        val reply = withLint { it.lintListed(root, checks, main, WHOLLY, library = true) }
+
+        assertThat(reply.findings.map { "${it.rule} ${it.file} ${it.line}" }).containsExactly("PlainString $main 0")
+    }
+
+    @Test
     fun `suppresses all findings and names the issues of a check that lists module files to decide a finding`() {
         val root = temporary.toRealPath()
         val checks = checksJar(root.resolve("checks.jar"), SettlingChecks::class.java)
@@ -133,5 +145,6 @@ class ListedFilesTest {
 
         assertThat(rules(reply)).containsExactly("PlainString 2")
         assertThat(reply.note).isEqualTo("lint here has one of the module's files, so it could not check CountedString, whose checks list them")
+        assertThat(reply.unchecked).containsExactly("CountedString")
     }
 }

@@ -18,6 +18,7 @@ package com.toasttab.entangler.session
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.workspace.Wirings
 import java.nio.file.Path
 import java.time.Duration
@@ -145,6 +146,13 @@ internal class Wording(
         return "entangler: $named ${if (files.size == 1) "uses" else "use"} classes $which. " +
             "The analyzers that resolve types cannot check $them until those are built, " +
             "and the unresolved references may not be errors in your change. $build $checked\n"
+    }
+
+    fun unchecked(analyzer: String, unchecked: Unchecked): String {
+        val rules = unchecked.rules.joinToString(", ")
+        val task = unchecked.task?.let { "Only $it reports them." } ?: "Only the module's $analyzer task reports them."
+        return "entangler: $analyzer here cannot check $rules in ${unchecked.module}, because those checks list the module's files and " +
+            "$analyzer here reads one file at a time. Findings from those rules will not come from entangler. $task\n"
     }
 
     fun unconfigured(said: String): String =

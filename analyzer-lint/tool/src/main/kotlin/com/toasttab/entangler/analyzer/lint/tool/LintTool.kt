@@ -95,13 +95,14 @@ class LintTool :
                 val gathered = runs.flatMap { it.gathered }
                 val untold = listing.untold
                 val told = issues(report).filter { it.rule !in untold }
-                val findings = told.map { if (it.rule in gathered) it.copy(line = 0, column = 0) else it }
+                val findings = told.map { if (it.rule in gathered) it.copy(file = "", line = 0, column = 0) else it }
                 if (runs.any { it.readManifest } && settings.manifestUnsure != null) {
                     val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
                     return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, reused)
                 }
-                val unchecked = listing.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
-                ToolReply(ToolOutcome.TOLD, unchecked, findings, emptyList(), null, reused)
+                val unchecked = listing.unchecked
+                val note = unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
+                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, reused, unchecked)
             }
         } finally {
             seats.leave(seat, request.limit)

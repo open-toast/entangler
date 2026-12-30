@@ -46,6 +46,7 @@ import kotlinx.serialization.json.Json
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command
+ * @property unchecked rules the reply identified as ones an analyzer can't check
  * @property analyses analyses used to prepare the reply
  * @property told findings the reply reported to the agent for the first time
  */
@@ -72,6 +73,7 @@ data class LoggedEvent(
     val listed: List<String>? = null,
     val released: List<String>? = null,
     val tasks: TasksAsked? = null,
+    val unchecked: List<String>? = null,
     @EncodeDefault val analyses: List<LoggedAnalysis> = emptyList(),
     @EncodeDefault val told: List<ToldFinding> = emptyList(),
 ) {

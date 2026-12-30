@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.list
@@ -104,6 +105,9 @@ private val SYNC_LIMIT = Duration.ofMinutes(2)
 private val IDLE = Duration.ofMinutes(20)
 private const val IGNORING = "class A {\n    fun use() {\n        ignored()\n    }\n}\n"
 private const val UNCOMPILED = "class A {\n    broken\n}\n"
+private const val LISTING = "class A {\n    fun use() {\n        listing()\n    }\n}\n"
+private const val ELSEWHERE = "lib/src/C.kt"
+private const val ELSEWHERE_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$ELSEWHERE","old_string":"a","new_string":"b"}"""
 private const val LACKING = "class A {\n    val fixture = Fixture()\n}\n"
 private val FIXTURES = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "")
 private const val MISTYPED = "class A {\n    fun use() {\n        mistyped()\n    }\n}\n"
@@ -197,6 +201,17 @@ private class Defaults : Analyzer {
     override val id = "lint"
 
     override fun plan(target: Target): Plan {
+        if ("listing()" in target.content) {
+            val module = target.relPath.substringBefore('/')
+            return Plan.Run("listing $module", null) {
+                Verdict(
+                    Outcome.OK,
+                    emptyList(),
+                    "could not check two",
+                    unchecked = Unchecked(module, listOf("ListsFiles", "WalksFiles"), ":$module:lintDebug")
+                )
+            }
+        }
         if ("/res/layout-" !in target.relPath) {
             return Plan.NotApplicable
         }
@@ -1314,6 +1329,52 @@ class GuidanceTest {
         )
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
         assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports unchecked lint rules once per module per session without blocking turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(LISTING)
+        val first = hook("PostToolUse", EDIT)
+        settle()
+        val told = first + hook("UserPromptSubmit")
+        val logged = events.file.readLines().mapNotNull { parseObject(it)!!.list("unchecked").takeIf { rules -> rules.isNotEmpty() } }
+        synced.main.resolve(OTHER).writeText(LISTING)
+        val second = hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val again = second + hook("UserPromptSubmit")
+        synced.main.resolve(ELSEWHERE).parent.createDirectories()
+        synced.main.resolve(ELSEWHERE).writeText(LISTING)
+        val third = hook("PostToolUse", ELSEWHERE_EDIT)
+        settle()
+        val elsewhere = third + hook("UserPromptSubmit")
+
+        assertThat(told).contains(
+            "entangler: lint here cannot check ListsFiles, WalksFiles in app, because those checks list the module's files and lint " +
+                "here reads one file at a time. Findings from those rules will not come from entangler. Only :app:lintDebug reports them."
+        )
+        assertThat(told.split("cannot check")).hasSize(2)
+        assertThat(logged.map { rules -> rules.map { it.toString() } }).containsExactly(listOf("\"ListsFiles\"", "\"WalksFiles\""))
+        assertThat(again).doesNotContain("cannot check")
+        assertThat(elsewhere).contains("cannot check ListsFiles, WalksFiles in lib,")
+        assertThat(elsewhere).contains("Only :lib:lintDebug reports them.")
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports unchecked rules at the next prompt if turn end reads the lint result first`() {
+        sync()
+        hook("SessionStart", harness = CODEX)
+        synced.main.resolve(SOURCE).writeText(LISTING)
+        hook("PostToolUse", SHELL, CODEX)
+        looked()
+
+        val stopped = hook("Stop", harness = CODEX)
+        val prompted = hook("UserPromptSubmit", harness = CODEX)
+
+        assertThat(stopped).isEqualTo(NOTHING)
+        assertThat(prompted).contains("entangler: lint here cannot check ListsFiles, WalksFiles in app,")
+        assertThat(hook("UserPromptSubmit", harness = CODEX)).isEqualTo(NOTHING)
     }
 
     @Test

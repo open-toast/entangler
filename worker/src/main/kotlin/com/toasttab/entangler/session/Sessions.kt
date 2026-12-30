@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.Survey
@@ -271,6 +272,10 @@ internal class Session(
     val unconfigured = mutableSetOf<String>()
 
     var awaiting = false
+
+    val unchecked = mutableSetOf<String>()
+
+    val untoldUnchecked = linkedMapOf<String, Pair<String, Unchecked>>()
 
     var awaited: Set<Any> = emptySet()
 
