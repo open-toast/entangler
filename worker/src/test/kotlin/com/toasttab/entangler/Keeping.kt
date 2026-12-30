@@ -31,8 +31,7 @@ internal class Keeping : Analyzer {
     override fun plan(target: Target): Plan {
         val module = target.relPath.substringBefore('/')
         return Plan.Run("fingerprint", Plan.Session("keeping:$module", module, listOf(module))) {
-            open += module
-            Verdict(Outcome.OK, emptyList())
+            Verdict(Outcome.OK, emptyList(), cold = open.add(module))
         }
     }
 

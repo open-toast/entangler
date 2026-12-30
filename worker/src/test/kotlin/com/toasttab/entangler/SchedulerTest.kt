@@ -241,6 +241,22 @@ class SchedulerTest {
     }
 
     @Test
+    fun `counts compiler session misses by reason only when a run builds a session`() {
+        val scheduler = keeping(HOLDERS)
+        ask(scheduler, "one", "app", "A")
+        ask(scheduler, "one", "app", "B")
+        scheduler.released("one")
+        ask(scheduler, "one", "app", "C")
+        stats.flush()
+
+        val built = stats.report(Duration.ofHours(1)).lines().filter { it.startsWith("| sessions built, ") }
+
+        assertThat(built.map { it.substringBefore(" |  |") })
+            .containsExactly("| sessions built, keeping, evicted | 1", "| sessions built, keeping, first use | 1")
+            .inOrder()
+    }
+
+    @Test
     fun `over the limit, the session with the oldest last request releases its compiler sessions`() {
         val scheduler = keeping(2)
         ask(scheduler, "one", "app", "A")

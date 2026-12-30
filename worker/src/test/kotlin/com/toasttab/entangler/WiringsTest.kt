@@ -265,6 +265,53 @@ class WiringsTest {
     }
 
     @Test
+    fun `logs a failed build logic read and still syncs after the next change`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        synced.watching = watching
+        val log = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(GradleProcess, Instant::now, log::add)
+        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, SOURCE)
+        val properties = synced.main.resolve("gradle.properties")
+        properties.writeText("changed=true\n")
+        synced.report(synced.main, "9.6.0")
+        properties.toFile().setReadable(false)
+        try {
+            watching.change(properties)
+        } finally {
+            properties.toFile().setReadable(true)
+        }
+        val failed = log.filter { it.startsWith("look at ${synced.main} after a change failed: ") }
+
+        watching.change(properties)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(failed.single()).contains("AccessDeniedException")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+    }
+
+    @Test
+    fun `uses each variant named by the requested tasks once for subsequent analysis in the worktree`() {
+        val synced = SyncedRepository()
+        val variants = """{"lintRelease": ["release"], "lintDebug": ["debug", "release"]}"""
+        val lint = """{"lint": {"agp": "9.5.1", "variants": $variants}}"""
+        val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": $lint}"""
+        synced.report(synced.main, """{"path": ":", "dir": "", "script": "build.gradle"}""", app, emptyMap())
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+
+        wirings.prefer(synced.worktree, mapOf("lint" to setOf("lint")), listOf(SOURCE))
+        val unnamed = wirings.preferred(synced.worktree)
+        wirings.prefer(synced.worktree, mapOf("lintRelease" to setOf("lint")), listOf(SOURCE))
+        wirings.prefer(synced.worktree, mapOf("lintDebug" to setOf("lint", "detekt")), listOf(SOURCE, "README.md"))
+
+        assertThat(unnamed).isEmpty()
+        assertThat(wirings.preferred(synced.worktree)).containsExactly("release", "debug").inOrder()
+    }
+
+    @Test
     fun `rereads changed build logic on lookup but skips sync if no file was requested`() {
         val synced = SyncedRepository()
         val watching = FakeWatching()

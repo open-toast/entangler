@@ -45,3 +45,28 @@ class Probe :
         closed = true
     }
 }
+
+class Unclosable :
+    ToolHalf<ProbeSettings>,
+    AutoCloseable {
+    @Volatile
+    var attempts = 0
+        private set
+
+    override fun analyze(request: ToolRequest<ProbeSettings>): ToolReply =
+        error("nothing to analyze")
+
+    override fun trim(idle: Duration): Int =
+        0
+
+    override fun release(environments: List<String>): Int =
+        0
+
+    override fun count(): Int =
+        0
+
+    override fun close() {
+        attempts++
+        error("cannot be closed")
+    }
+}
