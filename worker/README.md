@@ -68,13 +68,13 @@ Planning during a stop reads each fact that plans share once: the one-second reu
 A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:
 
 - A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
-- A file whose planning or analyses are not finished is listed with the `check` command that waits for it. A file that waits on a sync is covered by the sync's line.
+- A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has. A later stop that finds the file still unfinished with the same content does not wait for it and does not list it: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. A file that waits on a sync is covered by the sync's line.
 
 Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
 
-With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan or has a file to plan is always held this way.
+With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way, and one with a file to plan is held once for that file's content.
 
-The stop's entry in the event log counts the checkouts that were not read as `unread`, the files whose planning had started as `replanned`, and each unfinished analysis or planning as `pending`.
+The stop's entry in the event log counts the checkouts that were not read as `unread`, the files whose planning had started as `replanned`, the files it passed unfinished as `unfinished`, and each unfinished analysis or planning as `pending`.
 
 ### Subagents
 
@@ -358,7 +358,7 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 | `sessions active within a minute`, `content bytes` | Load and analyzed content size in UTF-8 bytes |
 | `tree state after a shell command µs`, `tree state at stop µs` | Checkout scans |
 | `wiring at stop µs`, `planning at stop µs`, `sync wait at stop µs`, `gather at stop µs` | The steps of a stop after its scans: reading wiring, waiting for planning, waiting for syncs, waiting for analyses and collecting findings |
-| `files of the session at stop`, `files planned again at stop` | How many files a stop answered for, and how many of them had their planning started by the time it replied |
+| `files of the session at stop`, `files planned again at stop`, `files passed unfinished at stop` | How many files a stop answered for, how many of them had their planning started by the time it replied, and how many it passed with their planning or analyses unfinished |
 | `findings told`, `gradle tasks` | Findings by analyzer and task requests by verdict |
 | `heap used MB`, `collecting µs per half minute` | Heap and collection time while hooks are active |
 

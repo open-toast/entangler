@@ -22,8 +22,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 /**
- * A log entry for one hook event and how the worker handled it. It includes file paths and analyzer results but
- * never file contents.
+ * A log entry for one hook event and how the worker handled it. It includes file paths and analyzer results but never file
+ * contents.
  *
  * @property at time the worker handled the event, in milliseconds since the epoch
  * @property session ID of the session that produced the event
@@ -38,12 +38,11 @@ import kotlinx.serialization.json.Json
  * @property blocked whether the reply prevented a turn or subagent from ending
  * @property unresolved number of findings introduced by the session that remained at the end of the turn
  * @property resolved number of previously reported findings that were gone by the end of the turn
- * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the
- *     turn
- * @property unread number of checkouts the worker hadn't finished reading when the wait at the end of the turn
- *     expired
- * @property replanned number of files in the session for which the worker planned analysis again at the end of
- *     the turn
+ * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the turn
+ * @property unread number of checkouts the worker hadn't finished reading when the wait at the end of the turn expired
+ * @property replanned number of files in the session for which the worker planned analysis again at the end of the turn
+ * @property unfinished number of files the worker let through at the end of the turn with planning or analysis still
+ *     pending because it had flagged them at the end of an earlier turn
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command
@@ -69,6 +68,7 @@ data class LoggedEvent(
     val unanalyzed: Int? = null,
     val unread: Int? = null,
     val replanned: Int? = null,
+    val unfinished: Int? = null,
     val listed: List<String>? = null,
     val released: List<String>? = null,
     val tasks: TasksAsked? = null,

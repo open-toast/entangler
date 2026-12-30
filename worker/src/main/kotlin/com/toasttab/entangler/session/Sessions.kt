@@ -141,6 +141,8 @@ internal class FileState(
 
     var unanalyzed: Snapshot? = null
 
+    var unfinished: String? = null
+
     var spared: Snapshot? = null
 
     var lacking: List<Unbuilt> = emptyList()
@@ -280,6 +282,7 @@ internal class Session(
             state.baselineKnown = false
             state.current = null
             state.spared = null
+            state.unfinished = null
         }
         for (checkout in checkouts.values) {
             checkout.survey = null

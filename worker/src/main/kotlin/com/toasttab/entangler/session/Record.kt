@@ -47,6 +47,8 @@ internal class Record {
 
     var replanned = 0
 
+    var passed = 0
+
     val unfinished = mutableSetOf<FileState>()
 
     val released = mutableListOf<String>()
@@ -88,6 +90,7 @@ internal class Record {
             unanalyzed = unanalyzed.takeIf { unresolved >= 0 },
             unread = unread.takeIf { unresolved >= 0 },
             replanned = replanned.takeIf { unresolved >= 0 },
+            unfinished = passed.takeIf { unresolved >= 0 },
             listed = event.listed.ifEmpty { null },
             released = released.toList().ifEmpty { null },
             tasks = tasks,

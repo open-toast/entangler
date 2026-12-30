@@ -378,10 +378,11 @@ internal class Guidance(
         val holds = { state: FileState -> unresolved(state, alone).values.any { it.isNotEmpty() } }
         val suspects = mine().filter(holds)
         (suspects + (mine() - suspects.toSet())).forEach { refreshLater(session, it) }
-        finish(session, deadline, analyses = false) { suspects }
+        val awaited = { states: List<FileState> -> states.filter { it.unfinished == null || it.unfinished != it.current?.content } }
+        finish(session, deadline, analyses = false) { awaited(suspects) }
         val held = suspects.any { it.upkeep.isDone && holds(it) }
         if (!held) {
-            finish(session, deadline, analyses = false, mine)
+            finish(session, deadline, analyses = false) { awaited(mine()) }
         }
         val planned = monotonic()
         stats.record("planning at stop µs", planned - rewired)
@@ -391,7 +392,7 @@ internal class Guidance(
         val second = wired(session, mine().map { it.worktree }, deadline)
         rewire(session, mine(), second)
         val known = { mine().filter { it.worktree in second } }
-        fresh += gather(session, if (held) synced else deadline, record, known) { known() - waited.toSet() }
+        fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
         stats.record("gather at stop µs", monotonic() - synced)
         val edited = known()
         val replanning = edited.filter { !it.upkeep.isDone }
@@ -426,13 +427,17 @@ internal class Guidance(
                 else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
             }
         val told = holding + waiting.map { it.first } + gone
-        val undone = (replanning + record.unfinished).distinct() - told.toSet()
+        val late = (replanning + record.unfinished).distinct()
+        val undone = late.filter { it.unfinished != it.current?.content } - told.toSet()
+        record.passed = (late - told.toSet()).size - undone.size
+        late.forEach { it.unfinished = it.current?.content }
         val unwired = owned().map { it.worktree }.distinct().filter { it !in second }.map { it.root }
         val unread = (unlooked + unwired).distinct()
         record.unread = unread.size
         record.replanned = span.counted(PLANNED)
         stats.record("files of the session at stop", edited.size.toLong())
         stats.record("files planned again at stop", record.replanned.toLong())
+        stats.record("files passed unfinished at stop", record.passed.toLong())
         val said =
             listOfNotNull(
                 reason,

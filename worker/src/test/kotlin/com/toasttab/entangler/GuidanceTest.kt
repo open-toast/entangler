@@ -2361,6 +2361,34 @@ class GuidanceTest {
     }
 
     @Test
+    fun `reports unfinished analysis at turn end, skips the next wait and reports it again after an edit`() {
+        sync()
+        val unfinished = { file: String ->
+            "entangler: static analysis of $file is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $file\n"
+        }
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
+        hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+
+        val first = holding(hook("Stop", guidance = brief()))
+        val second = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { hook("Stop") } }
+        val passed = events.file.readLines().last()
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more still\n")
+        hook("PostToolUse", EDIT)
+        val third = holding(hook("Stop", guidance = brief()))
+        gate.countDown()
+
+        assertThat(first).isEqualTo(unfinished(SOURCE))
+        assertThat(second.getOrThrow()).isEqualTo(NOTHING)
+        assertThat(passed).contains("\"blocked\":false")
+        assertThat(passed).contains("\"unfinished\":1,")
+        assertThat(third).isEqualTo(unfinished(SOURCE))
+    }
+
+    @Test
     fun `sends no guidance and records nothing when the mode is off`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
