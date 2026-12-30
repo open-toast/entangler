@@ -23,85 +23,86 @@ The sync runs the wrapper with:
 
 ### Through the Tooling API
 
-With `ENTANGLER_INCREMENTAL_SYNC=on`, a build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then reads again only the projects a change invalidates and returns the others' models from its cache. The setting is off by default.
+`ENTANGLER_INCREMENTAL_SYNC=on` enables sync through the Gradle Tooling API from a worker's second sync of a build. The build must have Isolated Projects active and use a Gradle version listed by the [Java agent](../gradle-agent/README.md). Gradle reads only the projects that a change invalidates and returns the other models from its cache. The setting is off by default.
 
-What it cost on a 1,400-project Android build, measured in one day on a 128 GB Mac shared with other Gradle builds, at 1-minute loads from 6 to 54:
+These timings were measured in one day on a 1,400-project Android build. The machine was a 128 GB Mac shared with other Gradle builds. Its 1-minute load ranged from 6 to 54.
 
 | Sync | Through the Tooling API | By the task |
 |---|---|---|
 | Nothing changed | 3 to 16 s | 30 to 55 s |
 | One project's Groovy build script edited, each request on the same warm daemon | 28 to 36 s, one project read again | Not measured on a matched daemon |
-| The same edit, each request landing on a different daemon | 83 to 96 s | 72 to 97 s |
-| One `.kts` build script edited that 125 projects are read again for | 41 to 78 s | Not measured |
+| The same edit, each request on a different daemon | 83 to 96 s | 72 to 97 s |
+| One `.kts` build script edited, causing 125 projects to be read again | 41 to 78 s | Not measured |
 | A worker's first sync of a checkout through the Tooling API | 88 to 110 s in Gradle: every project is read | Does not apply |
-| The sync after one that a build file change interrupted | One more sync of every project, 103 s when measured | Does not apply |
+| The sync after a build file change interrupted a sync | One more sync of every project, 103 s when measured | Does not apply |
 
-- The gain is in syncs where nothing or little changed and the request reaches a daemon that served the build before. Where each request lands on another daemon there was no difference from the task.
-- A worker restarts at every update, and its first sync of each checkout through the Tooling API reads every project.
+- Syncs were faster when nothing or little changed and the request reached a daemon that had served the build before. When each request reached a different daemon, there was no difference from the task.
+- A worker restarts at every update. Its first sync of each checkout through the Tooling API reads every project.
 - Receiving and writing the models took 0.4 to 1.9 s of each sync.
 
-It also costs a second Gradle daemon's memory for each build it serves unless the build's own daemons load the agent:
+Each build needs RAM for a daemon of its own unless its existing daemons load the agent:
 
-| The build's own Gradle daemons | A sync through the Tooling API runs in | Memory |
+| The build's own Gradle daemons | Where a Tooling API sync runs | Memory |
 |---|---|---|
-| Load the agent | Those daemons, which shell builds and the task sync also use | No more than before |
-| Do not | A daemon the worker starts with the build's JVM arguments and the agent. It ends after `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` without a sync | A second daemon of the build's size. For a build of 1,400 projects with a 14 GB heap, on a 128 GB Mac, that daemon held 15.4 GB after three syncs and 27.7 GB after 88 minutes |
+| Load the agent | Those daemons, shared with shell builds and task syncs | No more than before |
+| Do not load the agent | A daemon the worker starts with the build's JVM arguments and the agent. It ends after `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` without a sync | A second daemon of the build's size. For a build of 1,400 projects with a 14 GB heap, on a 128 GB Mac, that daemon held 15.4 GB after three syncs and 27.7 GB after 88 minutes |
 
-For the build's own daemons to load the agent, add the argument that `bin/entangle status` prints to `org.gradle.jvmargs`:
+To load the agent in the build's own daemons, add the argument printed by `bin/entangle status` to `org.gradle.jvmargs`:
 
 ```properties
 org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory>/gradle-agent.jar"
 ```
 
-- `org.gradle.jvmargs` in the `gradle.properties` of Gradle's user home replaces the one in a build's own `gradle.properties`. Add the argument where the value that applies is set.
-- The worker keeps the jar in its [settings directory](../bin/README.md#state-on-disk), which a rebuild or `bin/entangle update` leaves alone. It replaces the jar by writing a new file beside it and moving that into place, and never removes it. A JVM that is named a missing agent jar does not start.
-- The agent does nothing in a JVM that is not a daemon of a Gradle version it lists. See [what it refuses to touch](../gradle-agent/README.md#what-it-refuses-to-touch).
-- Start the worker once before adding the argument, so that the jar is there.
-- The worker reads the setting from its environment when it starts, and a worker is started by whatever first needs one: `bin/entangle start`, `build` or `update` from a shell, or a hook or the MCP bridge of an agent session when no worker is running. It then has that process's environment. For the setting to hold whichever of them starts the worker, export `ENTANGLER_INCREMENTAL_SYNC=on` where shells and agent sessions get their environment, such as a shell profile. A session opened before that does not have it. `bin/entangle status` says whether the running worker has the setting on.
-- Daemons already running keep the arguments they started with. Gradle starts new ones for the changed arguments.
+- `org.gradle.jvmargs` in Gradle's user-home `gradle.properties` replaces the value in the build's own `gradle.properties`. Add the argument where the effective value is set.
+- The worker keeps the jar in its [settings directory](../bin/README.md#state-on-disk). A rebuild or `bin/entangle update` leaves that directory alone. The worker replaces the jar by writing a new file beside it and moving that file into place. It never removes the jar. A JVM cannot start if its agent argument names a missing jar.
+- The agent does nothing unless the JVM is a daemon of a Gradle version it lists. See [what it refuses to touch](../gradle-agent/README.md#what-it-refuses-to-touch).
+- Start the worker once before adding the argument to put the jar in place.
+- The worker reads the setting from its environment at startup. When no worker is running, whichever process first needs one starts it: `bin/entangle start`, `build` or `update` from a shell, or an agent session's hook or MCP bridge. The worker inherits that process's environment. Export `ENTANGLER_INCREMENTAL_SYNC=on` where shells and agent sessions get their environment, such as a shell profile, to cover each startup route. Sessions opened before the export do not have it. `bin/entangle status` reports whether the running worker has the setting on.
+- Running daemons keep their original arguments. Gradle starts new daemons for the changed arguments.
 
-How a sync goes:
+#### How a sync runs
 
-1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build and whether Isolated Projects is active. The root project's task also writes what the agent marked its daemon with into `daemon-agent` beside the reports. That file is not part of the model, so both routes store the same model whichever daemon answered.
-2. A later sync asks every project for the Tooling API model `com.toasttab.entangler.incremental.ProjectModel`, with the task sync's arguments but for the task, the task sync's environment and its JVM. `model.init.gradle` registers the model's builder beside the task, and both read the project with `ProjectReader`, so both report the same.
-3. The request checks inside the daemon that the agent is at work there before it asks for anything.
-4. The worker writes the models where the task would have, and stores them as in step 4 above.
+1. A worker's first sync of a build runs the task. The root project's report identifies the Gradle version and whether Isolated Projects is active. The root project's task also writes the agent's daemon marker to `daemon-agent` beside the reports. That file is not part of the model. Both routes store the same model regardless of which daemon answers.
+2. A later sync requests the Tooling API model `com.toasttab.entangler.incremental.ProjectModel` from every project. It uses the task sync's arguments except for the task itself, and the same environment and JVM. `model.init.gradle` registers the model builder beside the task. Both use `ProjectReader` to read the project and report the same information.
+3. Before requesting anything, the request checks inside the daemon that the agent is active there.
+4. The worker writes the models where the task would write them and stores them as in step 4 above.
 
-| The worker | Why |
+| What the worker does | Why |
 |---|---|
-| Keeps one connection per build for as long as it runs | Gradle keys its cache by the class loader the request came from, so a new process starts over |
-| Passes the two internal options that turn the cache on as system properties of the one request | They change neither which daemon the request can use nor the configuration cache entries of task runs |
-| Runs the task instead when one of the build's own daemons answers without the marker of the worker's agent | Gradle's cache of models is not sound without the agent. The request fails before Gradle stores anything. The task sync then says what the daemons are marked with now, and the next sync goes by that |
-| Runs the task while the build's daemons are marked by another revision of the agent than the worker ships, and never starts a second daemon for such a build | This happens after an update replaces the jar while daemons started with the earlier one live on. Their rewrites are not the ones this worker was built with. The argument is on the daemons' JVM arguments already, so a daemon started since loads the new jar, and the first task sync it answers turns the route back on |
-| Runs the task instead when a sync through the Tooling API fails, and keeps that build to the task until it restarts | A build that fails this way would otherwise pay for two syncs each time. The worker's log has the cause |
-| Checks every project's model against the checkout before storing any: what its build script held when Gradle read it, and the directories of its `src`. When one disagrees it throws the sync away, logs the project and the fact, and runs the task. A second such sync in a row for a build keeps it to the task | Gradle 9.9.4 now and then keeps a project's model from before a change and goes on reusing it. This was seen for a build script changed just before a sync, and for a directory added to `src` while syncs were under way |
-| Asks Gradle with another value of the sync's stamp after a sync that was thrown away, was stopped because a build file changed, or left what it was asked for as it was | Every project reads the stamp as it is configured, so Gradle configures every project again once and reuses nothing it kept from before. That sync costs as much as the first one. The worker removes nothing under the build's `.gradle` |
-| Runs the task for half an hour, and no longer, after a sync through the Tooling API passed the 20-minute limit | Gradle may have been waiting for a lock on one of its caches, which the task waits for as well. The worker cannot tell that from a request that hangs |
-| Runs the task for the next sync of a build when a sync through the Tooling API stored a model that still gives the file it was asked for a reason to sync | A sync that does not settle what it was asked for would otherwise be asked for again without end. The task's sync has the build back on the Tooling API |
-| Lets a sync run to its end when a build file changes meanwhile, then stores nothing | Cancelling a Tooling API request ends the daemon of Gradle 9.9.4 ten seconds later. A sync that ends leaves what it made in Gradle's cache for the next one |
-| Runs the task when a `gradle.properties` of the build or of Gradle's user home, or the wrapper's properties, changed since the report | Those can turn Isolated Projects off or change the Gradle version |
+| Keeps one connection per build for its lifetime | Gradle keys its cache by the request's class loader. A new process starts over. |
+| Passes the two internal options that enable the cache as system properties of that request | They change neither daemon selection nor the configuration cache entries of task runs. |
+| Runs the task when one of the build's own daemons answers without the worker's agent marker | Gradle's model cache is not sound without the agent. The request fails before Gradle stores anything. The task sync reports the current daemon markers, which determine the next sync's route. |
+| Runs the task while the build's daemons carry a different agent revision from the worker's. It never starts a second daemon for such a build | An update can replace the jar while daemons using the earlier revision remain alive. Their rewrites differ from those the worker was built with. The agent argument is already in their JVM arguments. A new daemon loads the new jar, and the first task sync it answers enables the Tooling API route again. |
+| Runs the task after a Tooling API sync fails. It keeps that build on the task until the worker restarts | Otherwise, the build would pay for two syncs each time. The worker's log records the cause. |
+| Checks every project's model against the checkout before storing any models. It checks the build script's contents when Gradle read it and the directories under `src`. A mismatch discards the sync, logs the project and the mismatch, and runs the task. A second consecutive mismatch for a build keeps it on the task | Gradle 9.9.4 sometimes keeps reusing a model from before a change. This occurred after a build script changed just before a sync and after a directory was added to `src` during syncs. |
+| Changes the sync stamp for the next Gradle request after a sync was discarded, was stopped by a build file change, or left the reason for the request unresolved | Every project reads the stamp during configuration. Gradle configures every project again once and reuses nothing from before. That sync costs as much as the first one. The worker removes nothing under the build's `.gradle`. |
+| Runs the task for half an hour, and no longer, after a Tooling API sync exceeds the 20-minute limit | Gradle could be waiting for a cache lock that the task also waits for. The worker cannot distinguish that from a hung request. |
+| Runs the task for the next sync when a stored Tooling API model still gives the requested file a reason to sync | Otherwise, the unresolved request would trigger syncs without end. The task sync returns the build to the Tooling API route. |
+| Lets a sync finish when a build file changes during it, then stores nothing | Cancelling a Tooling API request ends the Gradle 9.9.4 daemon ten seconds later. A completed sync leaves its results in Gradle's cache for the next sync. |
+| Runs the task when the build's or Gradle user home's `gradle.properties`, or the wrapper's properties, changed since the report | Those files can disable Isolated Projects or change the Gradle version. |
 
-The worker never turns Isolated Projects on, and never gives the agent or the internal options to a build that has not reported it active.
+- The worker never enables Isolated Projects.
+- It never supplies the agent or the internal options to a build that has not reported Isolated Projects active.
 
-What the check above cannot see, when deciding whether to turn the setting on:
+#### What the worker cannot verify
 
-- The worker can verify only what it can read from the checkout itself: each project's build script and the directories of its `src`.
-- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars and the jars of test fixtures, each Kotlin compile task's friend paths, the task behind each resource class, class output directories, included builds, and what each analyzer's reader reports for lint, detekt, Spotless and buf.
-- If Gradle keeps a model from before a change to something else, such as a script plugin, a file a plugin reads or a version catalog, and goes on reusing it, the worker stores that model without knowing. The task sync has not been shown to be free of this either: both use Gradle's configuration cache.
-- A change the worker notices during a sync has it ask Gradle afresh the next time, as the table says. A change it does not notice is not covered.
+- The worker can verify only what it can read from the checkout: each project's build script and the directories under its `src`.
+- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars and test fixture jars, each Kotlin compile task's friend paths, the task behind each resource class, class output directories, included builds, and each analyzer reader's reports for lint, detekt, Spotless and buf.
+- If Gradle keeps reusing a model from before another change, the worker stores it without knowing. Examples include changes to a script plugin, a file a plugin reads or a version catalog. The task sync has not been shown to be free of this either. Both routes use Gradle's configuration cache.
+- A change the worker notices during a sync causes a fresh Gradle request next time, as described in the table. A change it does not notice is not covered.
 
-
-What to read:
+#### What to read
 
 | Where | What |
 |---|---|
-| `bin/entangle status` | The argument to add. For each build synced: how it was synced last, how it will be synced next, in which daemon, and why when that is the task. For each sync under way: how it is being done, in which daemon and for how long. For each sync asked for and not begun: since when, and the sync it waits behind, since the worker runs one sync at a time |
-| `worker.log` | A line when a sync is asked of the Tooling API, naming the daemon. Each sync's line ends with how it was done: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The line before that one says why |
-| [Stats](../worker/README.md#stats) | `sync µs` by the same three names |
+| `bin/entangle status` | The argument to add. For each synced build: the last sync route, the next sync route, the daemon, and the reason when the next route is the task. For each running sync: its route, daemon and elapsed time. For each sync requested but not started: when it was requested and which sync it waits behind. The worker runs one sync at a time. |
+| `worker.log` | A line for each Tooling API sync request, naming the daemon. Each sync's line ends with its route: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The preceding line gives the reason. |
+| [Stats](../worker/README.md#stats) | `sync µs` under the same three names |
 
-Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). The worker reports each configuration failure once to sessions that changed an affected file.
-
-The sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). Otherwise, the sync detects the change when Gradle ends. During the first sync, it cannot detect deletions from an included build because it did not know about that build when it started.
+- Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs).
+- The worker reports each configuration failure once to sessions that changed an affected file.
+- A sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). Otherwise, the sync detects it when Gradle ends.
+- The first sync cannot detect deletions from an included build because it did not know about that build when it started.
 
 ## Readers
 
