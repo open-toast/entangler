@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.createDirectories
@@ -77,7 +78,7 @@ private const val ORDERING =
 private const val ORDERED = "package app\n\nfun checks() {\n    order {\n        seeTotal()\n    }\n}\n"
 private const val BEHIND_FIXTURES =
     "not analyzed yet: the debug test fixtures of app are behind $ORDERS, which declares order ($FIXTURES_TASK compiles them). " +
-        "Check again once they are compiled."
+        "Read as source, $ORDERS did not give the compiler order. Check again once they are compiled."
 
 private val UNINFERRED = CompileError(4, 5, "Cannot infer type for type parameter 'R'. Specify it explicitly.", "CANNOT_INFER_PARAMETER_TYPE")
 private val ORDER = CompileError(4, 5, "Unresolved reference 'order'.", "UNRESOLVED_REFERENCE")
@@ -349,74 +350,191 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `defers analysis for names declared in another source set's uncompiled edits`() {
+    fun `resolves a name from another source set by reading the source edited since compilation`() {
+        val detekt = TypedDetekt()
+        detekt.fixtures()
+        detekt.tools.reply =
+            { request -> if (request.settings.beside.any { it.relPath == ORDERS }) told() else erring(UNINFERRED, ORDER, TOTAL) }
+
+        val verdict = detekt.run(ORDERED)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isNull()
+        assertThat(
+            detekt.tools.requests.map { request ->
+                request.settings.beside.map { it.relPath }
+            }
+        ).containsExactly(emptyList<String>(), listOf(ORDERS)).inOrder()
+    }
+
+    @Test
+    fun `reads potentially stale declarations of used names before other referenced sources`() {
         val detekt = TypedDetekt()
         val fixtures = detekt.fixtures()
-        detekt.tools.reply = { erring(UNINFERRED, ORDER, TOTAL) }
+        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        detekt.build.usual =
+            checkNotNull(detekt.build.usual).copy(stale = listOf(detekt.root.resolve(ORDERS), fixtures.sources.single().resolve("Gone.kt")))
+        val content = "package app\n\nfun checks() {\n    order { }\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
+
+        val verdict = detekt.run(content)
+
+        val beside = detekt.tools.requests.single().settings.beside.map { it.relPath }
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(beside).hasSize(24)
+        assertThat(beside).contains(ORDERS)
+    }
+
+    @Test
+    fun `keeps post-compile edits in the cache key even when many other files changed later`() {
+        val detekt = TypedDetekt()
+        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        val files = (0 until 30).map { main.resolve("Helper$it.kt").also { file -> file.writeText("package app\n\nfun helper$it() = $it\n") } }
+        files.forEachIndexed { index, file -> Files.setLastModifiedTime(file, FileTime.fromMillis(COMPILED + 1_000L * (index + 1))) }
+        detekt.build.usual = detekt.compiled.copy(compiled = COMPILED)
+
+        val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+        Files.setLastModifiedTime(files.first(), FileTime.fromMillis(COMPILED + 500))
+        val after = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+
+        assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+    }
+
+    @Test
+    fun `defers analysis and reports the declaring file's first error if reading it leaves the name unresolved`() {
+        val detekt = TypedDetekt()
+        val fixtures = detekt.fixtures()
+        val gone = CompileError(3, 8, "Unresolved reference 'gone'.", "UNRESOLVED_IMPORT")
+        detekt.tools.reply = { request -> if (request.path.endsWith(ORDERS)) erring(MISMATCH, gone) else erring(UNINFERRED, ORDER, TOTAL) }
 
         val verdict = detekt.run(ORDERED)
 
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
-        assertThat(verdict.note).isEqualTo(BEHIND_FIXTURES)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the debug test fixtures of app are behind $ORDERS, which declares order ($FIXTURES_TASK compiles them). " +
+                    "Read as source, $ORDERS did not give the compiler order, and has a compiler error of its own at 3:8: " +
+                    "Unresolved reference 'gone'. Check again once they are compiled."
+            )
         assertThat(verdict.unbuilt).containsExactly(fixtures.copy(behind = "$ORDERS, which declares order"))
         assertThat(verdict.errors).isEmpty()
         assertThat(verdict.compiler).isEmpty()
         assertThat(verdict.doubt).isNull()
         assertThat(verdict.unsettled).isFalse()
+        val own = detekt.tools.requests.last()
+        assertThat(own.settings.errorsOnly).isTrue()
+        assertThat(own.settings.beside.map { it.relPath }).containsExactly(SOURCE)
     }
 
     @Test
-    fun `defers analysis for a member declared in another module's uncompiled edits`() {
+    fun `defers analysis and explains why source cannot resolve an import from a package with no compiled classes`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/testFixtures/kotlin")
+        sources.resolve("fresh/pages").createDirectories().resolve("Pages.kt").writeText("package fresh.pages\n\nfun page() = 1\n")
+        val lib = Unbuilt("lib", "test fixtures", listOf(sources), ":lib:compileTestFixturesKotlin", "")
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
+        val errors =
+            listOf(
+                CompileError(3, 8, "Unresolved reference 'fresh'.", "UNRESOLVED_IMPORT"),
+                CompileError(4, 8, "Unresolved reference 'gone'.", "UNRESOLVED_IMPORT"),
+                CompileError(6, 19, "Unresolved reference 'page'.", "UNRESOLVED_REFERENCE"),
+            )
+        detekt.tools.reply = { erring(*errors.toTypedArray()) }
+
+        val verdict = detekt.run("package app\n\nimport fresh.pages.page\nimport gone.other\n\nfun shown(): Int = page()\n")
+
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the test fixtures of lib are behind lib/src/testFixtures/kotlin/fresh/pages/Pages.kt, which declares page " +
+                    "(:lib:compileTestFixturesKotlin compiles them). Read as source, lib/src/testFixtures/kotlin/fresh/pages/Pages.kt did not " +
+                    "give the compiler page: the compiler knows a package from the classes it has of it, and has none of fresh.pages. " +
+                    "Check again once they are compiled."
+            )
+        assertThat(detekt.tools.requests).hasSize(2)
+    }
+
+    @Test
+    fun `defers analysis if reading newer source in another module still leaves a member unresolved`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val api = sources.resolve("lib").createDirectories().resolve("Api.kt")
         api.writeText("package lib\n\nobject Api {\n    fun two() = 2\n\n    fun three() = 3\n}\n")
         val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "tools")
         detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
-        detekt.tools.reply = { erring(CompileError(5, 24, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")) }
+        val three = CompileError(5, 24, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.path.endsWith("Api.kt")) told() else erring(three) }
 
         val verdict = detekt.run("package app\n\nimport lib.Api\n\nfun three(): Int = Api.three()\n")
 
         assertThat(verdict.note)
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/Api.kt, which declares three " +
-                    "(:lib:compileKotlin in the build at tools compiles them). Check again once they are compiled."
+                    "(:lib:compileKotlin in the build at tools compiles them). Read as source, lib/src/main/kotlin/lib/Api.kt did not give " +
+                    "the compiler three. Check again once they are compiled."
             )
         assertThat(verdict.unbuilt).containsExactly(lib.copy(behind = "lib/src/main/kotlin/lib/Api.kt, which declares three"))
         assertThat(verdict.errors).isEmpty()
     }
 
     @Test
-    fun `defers analysis for a member in a changed checkout file even if nothing else references that file`() {
+    fun `looks up a member in a changed checkout file even if nothing else references that file`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
         deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
         val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
         detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
-        detekt.tools.reply = { erring(CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")) }
+        val three = CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.path.endsWith("Deep.kt")) error("the tool failed") else erring(three) }
         val content = "package app\n\nfun three(): Int = made().three()\n"
 
         val unchanged = detekt.run(content)
         val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
         detekt.build.differing =
-            listOf("lib/src/main/kotlin/lib/deep/Deep.kt", "lib/src/main/kotlin/lib/deep/notes.md", "other/src/main/kotlin/Other.kt")
+            listOf(
+                "lib/src/main/kotlin/lib/deep/Deep.kt",
+                "lib/src/main/kotlin/lib/deep/Gone.kt",
+                "lib/src/main/kotlin/lib/deep/notes.md",
+                "other/src/main/kotlin/Other.kt"
+            )
         val after = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
         val changed = after.body()
+        detekt.tools.reply = { request -> if (request.settings.beside.isEmpty()) erring(three) else told() }
+        val resolved = detekt.run(content)
 
         assertThat(unchanged.note).isEqualTo("1 compiler errors, first at 3:27 Unresolved reference 'three'.")
         assertThat(changed.note)
             .isEqualTo(
-                "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/deep/Deep.kt, which declares three. Check again once they are compiled."
+                "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/deep/Deep.kt, which declares three. " +
+                    "Read as source, lib/src/main/kotlin/lib/deep/Deep.kt did not give the compiler three. Check again once they are compiled."
             )
         assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+        assertThat(resolved.outcome).isEqualTo(Outcome.OK)
+    }
+
+    @Test
+    fun `names the file skipped because too many files declare the unresolved name`() {
+        val detekt = TypedDetekt()
+        detekt.fixtures()
+        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        repeat(48) { main.resolve("Order$it.kt").writeText("package app\n\nclass Order$it {\n    fun order() = $it\n}\n") }
+        detekt.tools.reply = { erring(ORDER) }
+        val content = "package app\n\nfun checks() {\n    order { }\n    listOf(${(0 until 48).joinToString { "Order$it()" }})\n}\n"
+
+        val verdict = detekt.run(content)
+
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the debug test fixtures of app are behind $ORDERS, which declares order ($FIXTURES_TASK compiles them). " +
+                    "$ORDERS was not among the 24 files read as source. Check again once they are compiled."
+            )
     }
 
     @Test
     fun `defers a file's own error until the stale classes it references are rebuilt`() {
         val detekt = TypedDetekt()
         detekt.fixtures()
-        detekt.tools.reply = { erring(ORDER, MISMATCH) }
+        detekt.tools.reply = { request -> if (request.path.endsWith(ORDERS)) told() else erring(ORDER, MISMATCH) }
 
         val behind = detekt.run(ORDERED)
         detekt.fixtures(Long.MAX_VALUE)

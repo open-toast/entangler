@@ -51,6 +51,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 
 internal class DetektAnalyzer(
@@ -69,7 +70,7 @@ internal class DetektAnalyzer(
         val classpath: ModuleClasspath?,
         val beside: List<DetektSource>,
         val generating: Boolean?,
-        val edited: List<Path>,
+        val candidates: List<Path>,
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
@@ -138,13 +139,17 @@ internal class DetektAnalyzer(
             (listOf(full, disk.identity(plugins), disk.identity(configs), task.buildUponDefaultConfig, task.jvmTarget) + compiled)
                 .joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
-        val behind = classpath?.let { uncompiled(target, it) }.orEmpty()
-        val named = classpath?.let { named(target, it) }.orEmpty()
         val own = checkout.root.resolve(target.relPath)
-        val stale = classpath?.stale.orEmpty().filter { it != own }.mapNotNull { source(checkout.root, it) }
-        val beside = (named + stale + behind.take(MAX_BESIDE)).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
-        val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
+        val newer = classpath?.let { newer(target, it) }.orEmpty()
+        val behind = classpath?.let { uncompiled(target, it, newer.map { (file, _) -> file }) }.orEmpty()
+        val named = classpath?.let { named(target, it) }.orEmpty()
+        val lent = classpath?.stale.orEmpty().filter { it != own }
+        val stale = lent.mapNotNull { source(checkout.root, it) }
         val edited = classpath?.let { edited(target, it) }.orEmpty()
+        val candidates = (newer.map { (file, _) -> file } + lent + edited.map { (file, _) -> file }).distinct()
+        val first = classpath?.let { first(target, it, candidates) }.orEmpty()
+        val beside = (first + named + stale + behind.take(MAX_BESIDE)).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
+        val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
         val inputs =
             Inputs(
                 target,
@@ -157,7 +162,7 @@ internal class DetektAnalyzer(
                 classpath,
                 beside,
                 generating,
-                edited,
+                candidates,
                 task.jvmTarget,
                 compiler,
                 setup,
@@ -172,7 +177,8 @@ internal class DetektAnalyzer(
             }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
-        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, disk.stamp(edited))
+        val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
+        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, sha256(times))
         val fingerprint = read.joinToString("#")
         return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}", setups) }) { both(inputs, others) }
     }
@@ -214,7 +220,16 @@ internal class DetektAnalyzer(
     override fun kept(): String =
         "${tools.askCreated(id) { it.count() }.sum()} sessions"
 
-    private fun uncompiled(target: Target, classpath: ModuleClasspath): List<DetektSource> {
+    private fun uncompiled(target: Target, classpath: ModuleClasspath, newest: List<Path>): List<DetektSource> {
+        val root = target.checkout.root
+        val own = root.resolve(target.relPath)
+        return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
+            .distinct()
+            .take(MAX_BESIDE + 1)
+            .mapNotNull { source(root, it) }
+    }
+
+    private fun newer(target: Target, classpath: ModuleClasspath): List<Pair<Path, FileTime>> {
         val root = target.checkout.root
         val own = root.resolve(target.relPath)
         val beside =
@@ -232,14 +247,10 @@ internal class DetektAnalyzer(
                 .differing(target.checkout)
                 .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && classpath.uses.any { file.startsWith("$it/") } }
                 .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
-        val newest = (beside + used).distinctBy { it.first }.sortedByDescending { it.second }.map { it.first }
-        return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
-            .distinct()
-            .take(MAX_BESIDE + 1)
-            .mapNotNull { source(root, it) }
+        return (beside + used).distinctBy { it.first }.sortedByDescending { it.second }
     }
 
-    private fun edited(target: Target, classpath: ModuleClasspath): List<Path> {
+    private fun edited(target: Target, classpath: ModuleClasspath): List<Pair<Path, FileTime>> {
         val root = target.checkout.root
         val roots = classpath.built.flatMap { it.set.sources }
         return host.build
@@ -247,6 +258,17 @@ internal class DetektAnalyzer(
             .filter { it.endsWith(KOTLIN) }
             .map(root::resolve)
             .filter { file -> roots.any(file::startsWith) }
+            .mapNotNull { file -> runCatching { file to Files.getLastModifiedTime(file) }.getOrNull() }
+    }
+
+    private fun first(target: Target, classpath: ModuleClasspath, candidates: List<Path>): List<DetektSource> {
+        val roots = classpath.sources + classpath.built.flatMap { it.set.sources }
+        val wanted = wanted(target.content)
+        val names = { file: Path -> host.files.names(file, ::topLevelNames) }
+        return candidates
+            .filter { file -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, names) } == true }
+            .take(MAX_BESIDE)
+            .mapNotNull { source(target.checkout.root, it) }
     }
 
     private fun source(root: Path, file: Path): DetektSource? =
@@ -274,13 +296,13 @@ internal class DetektAnalyzer(
         facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
 
     private fun both(inputs: Inputs, others: List<Variant>): Verdict {
-        val usual = usual(inputs)
+        val (usual, beside) = usual(inputs)
         if (usual.outcome != Outcome.OK) {
             return usual
         }
         val elsewhere =
             try {
-                others.map { other -> other to ask(other.inputs, errorsOnly = true) }
+                others.map { other -> other to ask(other.inputs.copy(beside = beside), errorsOnly = true) }
             } catch (failure: Exception) {
                 if (others.any { !host.steady(inputs.target, checkNotNull(it.inputs.classpath), it.name) }) {
                     return REBUILDING
@@ -300,19 +322,37 @@ internal class DetektAnalyzer(
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)
     }
 
-    private fun usual(inputs: Inputs): Verdict {
-        val target = inputs.target
-        val classpath = inputs.classpath
-        val whole = classpath?.entries?.all(host.files::exists) == true
-        val reply =
-            try {
-                ask(inputs, errorsOnly = false)
-            } catch (failure: Exception) {
-                if (classpath != null && moved(target, classpath, whole)) {
-                    return REBUILDING
-                }
+    private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
+        val whole = inputs.classpath?.entries?.all(host.files::exists) == true
+        val first = asked(inputs, whole) ?: return REBUILDING to inputs.beside
+        val sourced = sourced(inputs, first.errors)
+        val more = unsupplied(inputs, first.errors, sourced)
+        val again = inputs.copy(beside = (more + inputs.beside).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath })
+        val reply = if (more.isEmpty()) first else asked(again, whole) ?: return REBUILDING to inputs.beside
+        return told(again, reply, whole, sourced) to again.beside
+    }
+
+    private fun asked(inputs: Inputs, whole: Boolean): ToolReply? =
+        try {
+            ask(inputs, errorsOnly = false)
+        } catch (failure: Exception) {
+            if (inputs.classpath == null || !moved(inputs.target, inputs.classpath, whole)) {
                 throw failure
             }
+            null
+        }
+
+    private fun unsupplied(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): List<DetektSource> {
+        val root = inputs.target.checkout.root
+        val own = root.resolve(inputs.target.relPath)
+        val read = inputs.beside.mapTo(mutableSetOf()) { root.resolve(it.relPath) }
+        val files = (sourced + inputs.candidates).filter { it != own && it !in read }
+        return declarers(errors.map { it.message }, files, host.files::source).take(MAX_BESIDE).mapNotNull { source(root, it) }
+    }
+
+    private fun told(inputs: Inputs, reply: ToolReply, whole: Boolean, sourced: List<Path>): Verdict {
+        val target = inputs.target
+        val classpath = inputs.classpath
         if (classpath != null && rewritten(target, classpath)) {
             return REBUILDING
         }
@@ -347,19 +387,19 @@ internal class DetektAnalyzer(
                 doubt = "classes they name are not built here",
             )
         }
-        val sourced = sourced(inputs, reply.errors)
-        val outdated = behind(target.checkout.root, target.content, messages, classpath?.built.orEmpty(), sourced + inputs.edited, host.files)
+        val outdated =
+            behind(target.checkout.root, target.content, messages, classpath?.built.orEmpty(), sourced + inputs.candidates, host.files::source)
         if (outdated.isNotEmpty()) {
             val sets =
-                outdated.joinToString(", ") { set ->
-                    "${set.named} are behind ${set.behind}" + set.builder?.let { " ($it compiles them)" }.orEmpty()
+                outdated.joinToString(", ") { found ->
+                    "${found.set.named} are behind ${found.set.behind}" + found.set.builder?.let { " ($it compiles them)" }.orEmpty()
                 }
             return Verdict(
                 Outcome.DEGRADED,
                 findings,
-                "not analyzed yet: $sets. Check again once they are compiled.",
+                "not analyzed yet: $sets. ${unread(inputs, outdated.first(), reply.errors)} Check again once they are compiled.",
                 !reply.reused,
-                unbuilt = outdated,
+                unbuilt = outdated.map { it.set },
                 against = against,
             )
         }
@@ -388,6 +428,23 @@ internal class DetektAnalyzer(
             compiler = all,
             doubt = doubt,
         )
+    }
+
+    private fun unread(inputs: Inputs, behind: Behind, errors: List<CompileError>): String {
+        val target = inputs.target
+        val relPath = target.checkout.root.relativize(behind.file).toString()
+        val content =
+            inputs.beside.firstOrNull { it.relPath == relPath }?.content
+                ?: return "$relPath was not among the ${inputs.beside.size} files read as source."
+        val read = "Read as source, $relPath did not give the compiler ${behind.name}"
+        unknownPackage(target.content, content, behind.name, errors.map { it.line to it.message })?.let {
+            return "$read: the compiler knows a package from the classes it has of it, and has none of $it."
+        }
+        val beside = inputs.beside.filter { it.relPath != relPath } + DetektSource(target.relPath, target.content)
+        val own = inputs.copy(target = Target(target.checkout, relPath, content), beside = beside)
+        val error = runCatching { ask(own, errorsOnly = true) }.getOrNull()?.errors?.minWithOrNull(compareBy({ it.line }, { it.column }))
+        val erring = error?.let { "${it.line}:${it.column}: ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH).trimEnd('.')}" }
+        return read + erring?.let { ", and has a compiler error of its own at $it" }.orEmpty() + "."
     }
 
     private fun ungenerated(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): Pair<String, String>? {

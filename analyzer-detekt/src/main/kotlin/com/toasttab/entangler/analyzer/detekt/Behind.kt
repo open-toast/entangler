@@ -16,7 +16,6 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.toasttab.entangler.analyzer.api.Built
-import com.toasttab.entangler.analyzer.api.FileFacts
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.topLevelNames
@@ -72,6 +71,11 @@ internal fun declared(text: String): Declared {
 }
 
 internal fun declaring(own: Path, content: String, roots: List<Path>, declared: (Path) -> Set<String>): List<Path> {
+    val wanted = wanted(content)
+    return roots.distinct().flatMap { wanted.under(it, own, declared) }.distinct()
+}
+
+internal fun wanted(content: String): Wanted {
     val words = WORD.findAll(content).mapTo(mutableSetOf()) { it.value }
     val wanted = Wanted()
     FILE_PACKAGE.find(content)?.groupValues?.get(1).orEmpty().let { wanted.at(it.split('.').filter(String::isNotEmpty)).names += words }
@@ -83,12 +87,18 @@ internal fun declaring(own: Path, content: String, roots: List<Path>, declared: 
             wanted.at(path).names += words
         }
     }
-    return roots.distinct().flatMap { wanted.under(it, own, declared) }.distinct()
+    return wanted
 }
 
-private class Wanted {
+internal class Wanted {
     val names = mutableSetOf<String>()
-    val packages = mutableMapOf<String, Wanted>()
+    private val packages = mutableMapOf<String, Wanted>()
+
+    fun declares(root: Path, file: Path, declared: (Path) -> Set<String>): Boolean {
+        val within = root.relativize(file.parent).map { it.toString() }.filter(String::isNotEmpty)
+        val wanted = within.fold(this as Wanted?) { found, name -> found?.packages?.get(name) }
+        return wanted != null && declared(file).any(wanted.names::contains)
+    }
 
     fun at(path: List<String>): Wanted =
         path.fold(this) { wanted, name -> wanted.packages.getOrPut(name, ::Wanted) }
@@ -107,25 +117,60 @@ private class Wanted {
         runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList())
 }
 
-internal fun behind(root: Path, content: String, errors: List<String>, built: List<Built>, files: List<Path>, facts: FileFacts): List<Unbuilt> {
-    val names = errors.mapNotNull { UNRESOLVED.find(it)?.groupValues?.get(1) }.distinct()
+internal fun behind(
+    root: Path,
+    content: String,
+    errors: List<String>,
+    built: List<Built>,
+    files: List<Path>,
+    read: (Path) -> String?
+): List<Behind> {
+    val names = unresolved(errors)
     if (names.isEmpty() || built.isEmpty()) {
         return emptyList()
     }
     val imports = IMPORTED.findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList()
-    val read =
+    val texts =
         files.distinct().mapNotNull { file ->
             val made = built.firstOrNull { set -> set.set.sources.any(file::startsWith) }
-            val text = if (made == null) null else facts.text(file)?.takeIf { names.any(it::contains) }
+            val text = if (made == null) null else read(file)?.takeIf { names.any(it::contains) }
             if (made == null || text == null) null else Read(file, made, text, declared(text))
         }
     return names
         .flatMap { name ->
-            read
+            texts
                 .filter { name in it.declared.all && (it.imported(name, imports) || newer(root, it.file, it.made)) }
-                .map { it.made.set.copy(behind = "${root.relativize(it.file)}, which declares $name") }
+                .map { Behind(it.made.set.copy(behind = "${root.relativize(it.file)}, which declares $name"), it.file, name) }
         }
-        .distinctBy { it.named }
+        .distinctBy { it.set.named }
+}
+
+internal class Behind(
+    val set: Unbuilt,
+    val file: Path,
+    val name: String
+)
+
+internal fun unknownPackage(content: String, text: String, name: String, errors: List<Pair<Int, String>>): String? {
+    val declared = FILE_PACKAGE.find(text)?.groupValues?.get(1).orEmpty()
+    val lines = content.lines()
+    val unknown =
+        errors.any { (line, message) ->
+            val imported = IMPORTED.find(lines.getOrNull(line - 1).orEmpty())
+            imported?.groupValues?.drop(1) == listOf(declared, name) && unresolved(listOf(message)).any(declared.split('.')::contains)
+        }
+    return declared.takeIf { unknown }
+}
+
+internal fun unresolved(errors: List<String>): List<String> =
+    errors.mapNotNull { UNRESOLVED.find(it)?.groupValues?.get(1) }.distinct()
+
+internal fun declarers(errors: List<String>, files: List<Path>, read: (Path) -> String?): List<Path> {
+    val names = unresolved(errors)
+    return files.distinct().filter { file ->
+        val text = read(file)?.takeIf { names.any(it::contains) }
+        text != null && names.any(declared(text).all::contains)
+    }
 }
 
 private class Read(

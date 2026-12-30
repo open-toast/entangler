@@ -79,6 +79,35 @@ class DetektToolTest {
     }
 
     @Test
+    fun `resolves a function and member from a broken sibling file if the classpath includes a class in its package`() {
+        DetektTool().use { tool ->
+            val caller = { from: String ->
+                "package app\n\nimport $from.order\n\nfun checks() {\n    run {\n        order {\n            seeTotal()\n        }\n    }\n}\n"
+            }
+            val declaring = { within: String ->
+                "package $within\n\nimport gone.Missing\n\nclass OrderPage(val other: Absent) {\n    fun seeTotal() = 1\n}\n\n" +
+                    "fun order(checks: OrderPage.() -> Unit) = OrderPage(Absent()).checks()\n"
+            }
+            val known = listOf(DetektSource("src/testFixtures/kotlin/lib/Orders.kt", declaring("lib")))
+            val unknown = listOf(DetektSource("src/testFixtures/kotlin/fixtures/Orders.kt", declaring("fixtures")))
+            val unresolved =
+                listOf(
+                    "Cannot infer type for type parameter 'R'. Specify it explicitly.",
+                    "Unresolved reference 'order'.",
+                    "Unresolved reference 'seeTotal'."
+                )
+
+            val alone = tool.analyze(request("shared", directory, jar, caller("lib")))
+            val together = tool.analyze(request("shared", directory, jar, caller("lib"), beside = known))
+            val apart = tool.analyze(request("shared", directory, jar, caller("fixtures"), beside = unknown))
+
+            assertThat(alone.errors.map { it.message }).containsAtLeastElementsIn(unresolved)
+            assertThat(together.errors).isEmpty()
+            assertThat(apart.errors.map { it.message }).containsAtLeastElementsIn(unresolved + "Unresolved reference 'fixtures'.")
+        }
+    }
+
+    @Test
     fun `falls back to the classpath if the file compiles there but fails with neighboring sources`() {
         DetektTool().use { tool ->
             val caller = "package app\n\nfun f() {\n}\n\nfun one(): Any = lib.Api()\n"

@@ -17,7 +17,6 @@ package com.toasttab.entangler.analyzer.detekt
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Built
-import com.toasttab.entangler.analyzer.api.FileFacts
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -106,34 +105,7 @@ typealias Sides = Int
 data class Pair(val left: Int, val right: Int) { val sum = left + right }
 """
 
-private object Texts : FileFacts {
-    override fun stamp(files: List<Path?>): String =
-        error("not asked")
-
-    override fun stamp(file: Path?): String =
-        error("not asked")
-
-    override fun exists(file: Path): Boolean =
-        error("not asked")
-
-    override fun identity(files: List<Path?>): String =
-        error("not asked")
-
-    override fun text(file: Path): String? =
-        runCatching { file.readText() }.getOrNull()
-
-    override fun source(file: Path): String? =
-        error("not asked")
-
-    override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
-        error("not asked")
-
-    override fun packages(classes: Path): Set<String> =
-        error("not asked")
-
-    override fun jars(directory: Path): List<Path> =
-        error("not asked")
-}
+private val TEXT = { file: Path -> runCatching { file.readText() }.getOrNull() }
 
 class BehindTest {
     private val root: Path = Files.createTempDirectory("behind").toRealPath()
@@ -152,7 +124,7 @@ class BehindTest {
         names.map { "Unresolved reference '$it'." }
 
     private fun told(content: String, errors: List<String>, files: List<Path>, sets: List<Built> = built): List<String?> =
-        behind(root, content, errors, sets, files, Texts).map { it.behind }
+        behind(root, content, errors, sets, files, TEXT).map { it.set.behind }
 
     @Test
     fun `collects top-level names, members and constructor properties but skips function bodies`() {
@@ -187,6 +159,46 @@ class BehindTest {
     }
 
     @Test
+    fun `matches a declaration only in the package directory where the name is needed`() {
+        val names = { file: Path -> declared(file.readText()).top }
+        val shapes = file("lib/src/main/kotlin/lib/Shapes.kt", "package lib\n\nfun shape() = 1\n", COMPILED)
+        val deep = file("lib/src/main/kotlin/lib/deep/Shapes.kt", "package lib.deep\n\nfun shape() = 1\n", COMPILED)
+        val rooted = file("lib/src/main/kotlin/Rooted.kt", "fun use() = 1\n", COMPILED)
+        val wanted = wanted("package app\n\nimport lib.shape\n\nfun use() = shape()\n")
+
+        assertThat(wanted.declares(sources, shapes, names)).isTrue()
+        assertThat(wanted.declares(sources, deep, names)).isFalse()
+        assertThat(wanted.declares(sources, rooted, names)).isFalse()
+        assertThat(wanted("fun use() = shape()\n").declares(sources, rooted, names)).isTrue()
+    }
+
+    @Test
+    fun `treats a package as unknown if the compiler cannot resolve part of its name on the import line`() {
+        val content = "package app\n\nimport fresh.pages.page\nimport other.page\n\nfun shown() = page()\n"
+        val text = "package fresh.pages\n\nfun page() = 1\n"
+        val fresh = 3 to "Unresolved reference 'fresh'."
+
+        assertThat(unknownPackage(content, text, "page", listOf(fresh))).isEqualTo("fresh.pages")
+        assertThat(unknownPackage(content, text, "page", listOf(3 to "Unresolved reference 'page'."))).isNull()
+        assertThat(
+            unknownPackage(content, text, "page", listOf(4 to "Unresolved reference 'other'.", 9 to "Unresolved reference 'fresh'."))
+        ).isNull()
+        assertThat(unknownPackage(content, "fun page() = 1\n", "page", listOf(fresh))).isNull()
+    }
+
+    @Test
+    fun `reads only files that declare the unresolved name outside function bodies`() {
+        val member = file("lib/src/main/kotlin/lib/Shapes.kt", "package lib\n\nclass Shape {\n    fun area() = 1\n}\n", COMPILED)
+        val local =
+            file("lib/src/main/kotlin/lib/Local.kt", "package lib\n\nfun measure(): Int {\n    val area = 1\n    return area\n}\n", COMPILED)
+        val other = file("lib/src/main/kotlin/lib/Other.kt", "package lib\n\nfun other() = 1\n", COMPILED)
+        val files = listOf(member, local, other, member, root.resolve("lib/src/main/kotlin/lib/Gone.kt"))
+
+        assertThat(declarers(unresolved("area"), files, TEXT)).containsExactly(member)
+        assertThat(declarers(listOf("Return type mismatch."), files, TEXT)).isEmpty()
+    }
+
+    @Test
     fun `classes are stale if newer source declares an unresolved member or top-level name`() {
         val newer =
             file(
@@ -195,9 +207,10 @@ class BehindTest {
                 COMPILED + 1
             )
 
-        val sets = behind(root, "package app\n", unresolved("shape", "area", "missing"), built, listOf(newer, newer), Texts)
+        val sets = behind(root, "package app\n", unresolved("shape", "area", "missing"), built, listOf(newer, newer), TEXT)
 
-        assertThat(sets).containsExactly(set.copy(behind = "lib/src/main/kotlin/lib/Shapes.kt, which declares shape"))
+        assertThat(sets.map { it.set }).containsExactly(set.copy(behind = "lib/src/main/kotlin/lib/Shapes.kt, which declares shape"))
+        assertThat(sets.map { it.file to it.name }).containsExactly(newer to "shape")
         assertThat(
             told("package app\n", unresolved("area"), listOf(newer))
         ).containsExactly("lib/src/main/kotlin/lib/Shapes.kt, which declares area")
