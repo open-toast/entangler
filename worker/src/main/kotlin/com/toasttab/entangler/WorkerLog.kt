@@ -30,8 +30,14 @@ internal class WorkerLog(
 
     fun failure(where: String, failure: Throwable) {
         val cause = generateSequence(failure) { it.cause }.last()
-        line("error in $where: $failure; cause: $cause; at ${cause.stackTrace.take(FRAMES).joinToString(" < ")}")
+        line("error in $where: ${said(failure)}; cause: ${said(cause)}; at ${cause.stackTrace.take(FRAMES).joinToString(" < ")}")
+    }
+
+    private fun said(failure: Throwable): String {
+        val message = failure.message?.trim()?.lineSequence()?.first()?.take(SAID)
+        return if (message.isNullOrEmpty()) failure.javaClass.name else "${failure.javaClass.name}: $message"
     }
 }
 
 private const val FRAMES = 6
+private const val SAID = 300

@@ -48,4 +48,30 @@ class WorkerLogTest {
         assertThat(logged.substringAfter("; at ").split(" < ").first()).startsWith("${WorkerLogTest::class.java.name}.")
         assertThat(logged.substringAfter("; at ").split(" < ").size).isAtMost(6)
     }
+
+    @Test
+    fun `logs only the start of the first line when an exception message contains a file`() {
+        val long = "x".repeat(400)
+        val cause = IllegalArgumentException("  no signature for: {\n    private val secret = 1\n}")
+        val failure = IllegalStateException("$long\nfun body() = secret", cause)
+
+        log.failure("detekt on A.kt", failure)
+
+        val logged = file.readLines().single().substringAfter(' ')
+        assertThat(logged)
+            .startsWith(
+                "error in detekt on A.kt: java.lang.IllegalStateException: ${"x".repeat(300)}; " +
+                    "cause: java.lang.IllegalArgumentException: no signature for: {; at "
+            )
+        assertThat(logged).doesNotContain("secret")
+    }
+
+    @Test
+    fun `logs the exception type when there is no message`() {
+        log.failure("lint on A.kt", IllegalStateException())
+
+        assertThat(
+            file.readLines().single().substringAfter(' ')
+        ).startsWith("error in lint on A.kt: java.lang.IllegalStateException; cause: java.lang.IllegalStateException; at ")
+    }
 }
