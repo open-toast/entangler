@@ -334,6 +334,7 @@ Type-aware runs take turns within a retained compiler session; syntax-only and f
 |---|---|
 | `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
 | `Wirings`, `Wiring` | Load [synced models](../sync/README.md), select the project's analyzers and [queue syncs](../sync/README.md#when-a-sync-runs): one thread for all checkouts, with at most one running sync and one queued sync per build per checkout |
+| The `incremental` package | Run a sync [through the Tooling API](../sync/README.md#through-the-tooling-api) where a build allows it. `Route` decides for each build and says why. `IncrementalRunner` takes the task sync's command, asks through the Tooling API and falls back to the task. `ToolingModels` keeps one connection per build and starts the daemon. `SyncAction` runs inside the daemon |
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 

@@ -33,6 +33,12 @@ val syncLogic =
         isTransitive = false
     }
 
+val gradleAgent =
+    configurations.create("gradleAgent") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+
 val syncPlugins =
     configurations.create("syncPlugins") {
         isCanBeConsumed = false
@@ -47,6 +53,7 @@ dependencies {
     implementation(project(":event-log"))
     implementation(project(":harness-api"))
     implementation(libs.caffeine)
+    implementation(libs.gradle.tooling.api)
     implementation(libs.hdrhistogram)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tomlj)
@@ -79,6 +86,8 @@ dependencies {
     "benchmarksImplementation"(project(":analyzer-detekt"))
     "benchmarksImplementation"(project(":analyzer-lint"))
     "benchmarksImplementation"(project(":harness-claude"))
+
+    gradleAgent(project(":gradle-agent"))
 
     syncLogic(project(":analyzer-buf:sync"))
     syncLogic(project(":analyzer-detekt:sync"))
@@ -113,6 +122,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val logicJar: FileCollection = syncLogic
     val pluginJars: FileCollection = syncPlugins
     val toolJars: FileCollection = toolHalves
+    val agentJar: FileCollection = gradleAgent
     val ktlintJars: FileCollection = ktlintFixture
     val ktlint = libs.versions.ktlint.get()
     val detektJars: FileCollection = detektFixture
@@ -124,6 +134,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     inputs.files(logicJar).withPropertyName("syncLogic").withNormalizer(ClasspathNormalizer::class)
     inputs.files(pluginJars).withPropertyName("syncPlugins").withNormalizer(ClasspathNormalizer::class)
     inputs.files(toolJars).withPropertyName("toolHalves").withNormalizer(ClasspathNormalizer::class)
+    inputs.files(agentJar).withPropertyName("gradleAgent").withNormalizer(ClasspathNormalizer::class)
     inputs.files(ktlintJars).withPropertyName("ktlintFixture").withNormalizer(ClasspathNormalizer::class)
     inputs.property("ktlint", ktlint)
     inputs.files(detektJars).withPropertyName("detektFixture").withNormalizer(ClasspathNormalizer::class)
@@ -138,6 +149,7 @@ fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
                 "-Dentangler.syncLogic=${logicJar.asPath}",
                 "-Dentangler.syncPlugins=${pluginJars.asPath}",
                 "-Dentangler.tools=${toolJars.asPath}",
+                "-Dentangler.agent=${agentJar.asPath}",
                 "-Dentangler.ktlintJars=${ktlintJars.asPath}",
                 "-Dentangler.ktlint=$ktlint",
                 "-Dentangler.detektJars=${detektJars.asPath}",
@@ -193,6 +205,9 @@ distributions.main {
         into("sync") {
             from(syncLogic)
             from(layout.settingsDirectory.file("sync/model.init.gradle"))
+        }
+        into("agent") {
+            from(gradleAgent)
         }
         into("extensions") {
             from(layout.settingsDirectory.file("extensions/README.md"))

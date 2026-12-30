@@ -1,0 +1,58 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.incremental
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+internal val NOW: Instant = Instant.parse("2026-01-02T03:04:05Z")
+
+internal class Places {
+    val base: Path = Files.createTempDirectory("route").toRealPath()
+    val build: Path = base.resolve("checkout").createDirectories()
+    val out: Path = base.resolve("out").createDirectories()
+    val agent: Path = base.resolve("gradle-agent.jar")
+    val record: Path = base.resolve("record")
+    val userHome: Path = base.resolve("home").createDirectories()
+
+    fun agent(vararg versions: String) {
+        JarOutputStream(Files.newOutputStream(agent)).use { jar ->
+            jar.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/versions"))
+            jar.write(versions.joinToString("\n", postfix = "\n").toByteArray())
+        }
+    }
+
+    fun reported(version: String, isolated: Boolean) {
+        out.resolve("%.json").writeText("""{"path":":","gradle":{"version":"$version","isolated":$isolated}}""")
+    }
+
+    fun route(enabled: Boolean = true): Route =
+        Route(enabled, agent, record, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
+
+    fun eligible(): Route {
+        agent("9.9.4")
+        reported("9.9.4", isolated = true)
+        record.writeText("7 active: Gradle 9.9.4\n")
+        return route().also { it.learn(build, out, TASK_ROUTE) }
+    }
+}

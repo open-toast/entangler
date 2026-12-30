@@ -162,7 +162,7 @@ Hooks talk to one background process per installation, the worker. Each harness 
 - [analyzer-api](analyzer-api/README.md): the analyzer contract, analyzer requests to the worker, and communication between an analyzer's two halves.
 - [analyzer-lint](analyzer-lint/README.md), [analyzer-detekt](analyzer-detekt/README.md), [analyzer-spotless](analyzer-spotless/README.md), [analyzer-buf](analyzer-buf/README.md): how each analyzer plans a run and drives its tool. [tool-shared](tool-shared/README.md) contains shared code for the tool halves of detekt and lint.
 - [sync](sync/README.md): the information read from Gradle and when sync reads it.
-- [gradle-agent](gradle-agent/README.md): a Java agent for the Gradle daemon that makes per-project caching of Tooling API models work. Nothing uses it yet.
+- [gradle-agent](gradle-agent/README.md): a Java agent for the Gradle daemon that makes per-project caching of Tooling API models work, for [syncs through the Tooling API](sync/README.md#through-the-tooling-api).
 - [bench](bench/README.md): measurements and profiles.
 - [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.

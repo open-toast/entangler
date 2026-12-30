@@ -1,18 +1,18 @@
 # Gradle agent
 
-A Java agent for the Gradle daemon that serves a [sync](../sync/README.md) through the Tooling API. Gradle 9.9.4 can cache Tooling API models per project and rebuild only the projects a change invalidates, behind two internal options. On a large Android build that cache fails in two ways. The agent rewrites four Gradle classes as the daemon loads them so that an official, unmodified distribution works. Nothing uses the agent yet: the worker still runs the task-based sync.
+A Java agent for the Gradle daemon that serves a [sync through the Tooling API](../sync/README.md#through-the-tooling-api). Gradle 9.9.4 can cache Tooling API models per project and rebuild only the projects a change invalidates, behind two internal options. On a large Android build that cache fails in two ways. The agent rewrites four Gradle classes as the daemon loads them so that an official, unmodified distribution works.
 
 ## When it is used
 
-A client adds the agent to the JVM arguments of the daemon it starts, with an optional file for the agent's record:
+The worker adds the agent to the JVM arguments of the daemon it starts for such a sync, with a file for the agent's record, and passes the two options:
 
 ```sh
--javaagent:gradle-agent/build/libs/gradle-agent.jar=<record file>
+-javaagent:<distribution>/agent/gradle-agent.jar=<logs>/gradle-agent.record
 -Dorg.gradle.internal.isolated-projects.caching=tooling
 -Dorg.gradle.internal.isolated-projects.configure-on-demand=tooling
 ```
 
-- Pass the agent and the two options only to a build that reports Isolated Projects active. Gradle reads the two options only in such a build, and neither they nor the agent turn Isolated Projects on.
+- This is on by default for a build that reported Isolated Projects active on a Gradle version the agent lists. Gradle reads the two options only in such a build, and neither they nor the agent turn Isolated Projects on.
 - A daemon is reused only by a client that asks for the same JVM arguments, so a developer's own builds never run in a daemon with the agent.
 - In a build that does not cache models per project, both rewrites leave Gradle's behavior as shipped: each asks Gradle whether the cache is in use before doing anything. This holds in a daemon with the agent whose build has Isolated Projects off.
 
@@ -50,7 +50,7 @@ With a file argument, the agent appends one line per decision, each starting wit
 812 inactive: Gradle 9.9.5 is not a version this agent knows
 ```
 
-A client that finds anything other than `active` and four `changed` lines for its daemon should use the task-based sync.
+The worker reads the lines from the last `active` or `inactive` one on. If that line is `inactive`, or an `unchanged` line follows it, the worker throws the sync's models away and runs the task. A class is rewritten when the daemon first loads it, so a daemon that only served a cached result records fewer than four `changed` lines.
 
 ## Adding a Gradle version
 

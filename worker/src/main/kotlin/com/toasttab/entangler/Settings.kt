@@ -48,6 +48,13 @@ internal class Settings(
 
     val idleLimit: Duration = Duration.ofMinutes(environment["ENTANGLER_IDLE_MINUTES"]?.toLongOrNull() ?: 120)
 
+    val incrementalSync: Boolean = environment["ENTANGLER_INCREMENTAL_SYNC"]?.trim()?.lowercase() !in INCREMENTAL_OFF
+
+    val syncDaemonHeap: String = environment["ENTANGLER_SYNC_DAEMON_HEAP"]?.takeIf(HEAP::matches) ?: "8g"
+
+    val syncDaemonIdle: Duration =
+        Duration.ofMinutes(environment["ENTANGLER_SYNC_DAEMON_IDLE_MINUTES"]?.toLongOrNull() ?: SYNC_DAEMON_IDLE_MINUTES)
+
     @Volatile
     private var current: Mode = home.mode.takeIf { it.exists() }?.readText()?.let(::named) ?: Mode.ON
 
@@ -69,3 +76,7 @@ internal class Settings(
 private const val AGENT_IDLE_MINUTES = 20L
 
 private const val AGENT_SESSIONS = 8
+
+private val INCREMENTAL_OFF = setOf("off", "false", "no", "0")
+private val HEAP = Regex("""\d+[kKmMgG]""")
+private const val SYNC_DAEMON_IDLE_MINUTES = 30L

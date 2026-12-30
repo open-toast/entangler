@@ -25,6 +25,14 @@ dependencyResolutionManagement {
         gradlePluginPortal()
         exclusiveContent {
             forRepository {
+                maven("https://repo.gradle.org/gradle/libs-releases") {
+                    name = "gradleLibraries"
+                }
+            }
+            filter { includeModule("org.gradle", "gradle-tooling-api") }
+        }
+        exclusiveContent {
+            forRepository {
                 ivy("https://github.com/SkillDoAI/llmposter/releases/download") {
                     name = "llmposter"
                     patternLayout { artifact("v[revision]/[module]-v[revision]-[classifier].[ext]") }

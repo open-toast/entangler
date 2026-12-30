@@ -546,6 +546,9 @@ internal class Wirings(
             "${shown(build)}: $state$note"
         }
 
+    fun routes(): List<String> =
+        runner.routes()
+
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
         val builds = builds(worktree.root)
         if (builds == null) {
@@ -1156,6 +1159,9 @@ internal fun syncArguments(script: Path, logic: List<Path>, out: Path, root: Pat
 
 internal fun interface SyncRunner {
     fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int
+
+    fun routes(): List<String> =
+        emptyList()
 }
 
 internal object GradleProcess : SyncRunner {

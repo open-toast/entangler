@@ -50,6 +50,8 @@ internal class Home(
     val syncScript: Path = distribution.resolve("sync/model.init.gradle")
     val syncLogic: Path = distribution.resolve("sync")
 
+    val agent: Path = distribution.resolve("agent/gradle-agent.jar")
+
     val extensions: Path = root.resolve("extensions")
     val tools: Path = distribution.resolve("tools")
     val launcher: Path = root.resolve("bin/entangle")

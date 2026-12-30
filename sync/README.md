@@ -21,6 +21,24 @@ The sync runs the wrapper with:
 
 `<distribution>` is the installation, or `build/install/worker` in a source checkout. The tasks resolve analyzer jars, rule jars, Spotless dependencies and buf inputs without compiling project sources. The online attempt can download dependencies. Configuration can compile included build logic. Each attempt has a 20-minute limit.
 
+### Through the Tooling API
+
+A build with Isolated Projects active, on a Gradle version the [Java agent](../gradle-agent/README.md) lists, is synced through the Gradle Tooling API from its second sync by a worker on. Gradle then configures again only the projects a change invalidates and returns the others' models from its cache. This is on by default; `ENTANGLER_INCREMENTAL_SYNC=off` runs the task every time.
+
+1. The first sync of a build by a worker runs the task. The root project's report says which Gradle runs the build and whether Isolated Projects is active.
+2. A later sync asks every project for the Tooling API model `com.toasttab.entangler.incremental.ProjectModel`, with the task sync's arguments but for the task. `model.init.gradle` registers the model's builder beside the task, and both read the project with `ProjectReader`, so both report the same.
+3. The worker writes the models where the task would have, and stores them as in step 4 above.
+
+| The worker | Why |
+|---|---|
+| Keeps one connection per build for as long as it runs | Gradle keys its cache by the class loader the request came from, so a new process starts over |
+| Starts a Gradle daemon of its own with the agent, `-Xmx` of `ENTANGLER_SYNC_DAEMON_HEAP` in place of the build's heap, and an idle timeout of `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` | The agent and the two internal options that turn the cache on are for syncs only. A daemon is reused only for the same JVM arguments, so a developer's builds never run in it |
+| Runs the task instead when a sync through the Tooling API fails, and keeps that build to the task until it restarts | A build that fails this way would otherwise pay for two syncs each time. The worker's log has the cause |
+| Lets a sync run to its end when a build file changes meanwhile, then stores nothing | Cancelling a Tooling API request ends the daemon of Gradle 9.9.4 ten seconds later. A sync that ends leaves what it made in Gradle's cache for the next one |
+| Runs the task when a `gradle.properties` of the build or of Gradle's user home, or the wrapper's properties, changed since the report | Those can turn Isolated Projects off or change the Gradle version |
+
+The worker never turns Isolated Projects on, and never gives the agent or the internal options to a build that has not reported it active. `status` lists each build synced with how it was synced last, how it will be synced next and why.
+
 Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs). The worker reports each configuration failure once to sessions that changed an affected file.
 
 The sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). Otherwise, the sync detects the change when Gradle ends. During the first sync, it cannot detect deletions from an included build because it did not know about that build when it started.

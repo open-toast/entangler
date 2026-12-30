@@ -48,6 +48,29 @@ class SettingsTest {
     }
 
     @Test
+    fun `sync uses the Tooling API unless the environment disables it`() {
+        val off = listOf("off", "OFF", " false ", "no", "0").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).incrementalSync }
+        val on = listOf("on", "true", "1", "").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).incrementalSync }
+
+        assertThat(settings.incrementalSync).isTrue()
+        assertThat(off).containsExactly(false, false, false, false, false)
+        assertThat(on).containsExactly(true, true, true, true)
+    }
+
+    @Test
+    fun `sync daemons default to 8 GB of heap and a 30 minute idle timeout unless overridden by the environment`() {
+        val set = Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "6g", "ENTANGLER_SYNC_DAEMON_IDLE_MINUTES" to "5"))
+        val unreadable = Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "a lot", "ENTANGLER_SYNC_DAEMON_IDLE_MINUTES" to "soon"))
+
+        assertThat(settings.syncDaemonHeap).isEqualTo("8g")
+        assertThat(settings.syncDaemonIdle).isEqualTo(Duration.ofMinutes(30))
+        assertThat(set.syncDaemonHeap).isEqualTo("6g")
+        assertThat(set.syncDaemonIdle).isEqualTo(Duration.ofMinutes(5))
+        assertThat(unreadable.syncDaemonHeap).isEqualTo("8g")
+        assertThat(unreadable.syncDaemonIdle).isEqualTo(Duration.ofMinutes(30))
+    }
+
+    @Test
     fun `idle timeout defaults to 20 minutes and compiler retention to 8 sessions unless overridden by env`() {
         val set = Settings(home, mapOf("ENTANGLER_AGENT_IDLE_MINUTES" to "1", "ENTANGLER_AGENT_SESSIONS" to "0"))
 

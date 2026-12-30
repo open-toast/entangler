@@ -1,0 +1,64 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.incremental
+
+import org.gradle.tooling.BuildAction
+import org.gradle.tooling.BuildController
+import org.gradle.tooling.model.gradle.BasicGradleProject
+
+internal interface ProjectModel {
+    val json: String
+
+    val shared: Map<String, String>
+}
+
+internal const val PROJECT = "project "
+
+internal const val SHARED = "shared "
+
+internal class SyncAction : BuildAction<HashMap<String, String>> {
+    override fun execute(controller: BuildController): HashMap<String, String> {
+        val fetches = ArrayList<FetchAction>()
+        for (project in controller.buildModel.projects) {
+            fetches.add(FetchAction(project))
+        }
+        val result = HashMap<String, String>()
+        for (fetched in controller.run(fetches)) {
+            var index = 0
+            while (index < fetched.size) {
+                result.putIfAbsent(fetched[index], fetched[index + 1])
+                index += 2
+            }
+        }
+        return result
+    }
+}
+
+internal class FetchAction(
+    private val project: BasicGradleProject
+) : BuildAction<ArrayList<String>> {
+    override fun execute(controller: BuildController): ArrayList<String> {
+        val model = controller.getModel(project, ProjectModel::class.java)
+        val entries = ArrayList<String>()
+        entries.add(PROJECT + project.path)
+        entries.add(model.json)
+        for (held in model.shared.entries) {
+            entries.add(SHARED + held.key)
+            entries.add(held.value)
+        }
+        return entries
+    }
+}

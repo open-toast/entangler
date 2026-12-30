@@ -25,11 +25,16 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
+import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Toolchain
+import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -60,7 +65,9 @@ class StatusTest {
     private val extensions = mutableListOf<String>()
     private val worktrees = Worktrees(Unwatched)
     private val wirings = synced.wirings()
-    private val status =
+    private val status = status(settings, wirings)
+
+    private fun status(settings: Settings, wirings: Wirings): Status =
         Status(
             home,
             settings,
@@ -107,6 +114,26 @@ class StatusTest {
         assertThat(said).contains(
             "released: 2 sessions resting, 2 rests after 20 idle minutes closed 1 compiler sessions, 1 sessions gave theirs up to the limit"
         )
+    }
+
+    @Test
+    fun `status shows whether the Tooling API is enabled and each synced build's last and next sync method`() {
+        val routed =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    0
+
+                override fun routes(): List<String> =
+                    listOf("/a/build: last synced by the task at noon, next by the Tooling API")
+            }
+        val off = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "off", "ENTANGLER_SYNC_DAEMON_HEAP" to "6g"))
+
+        val said = status(off, synced.wirings(routed, Instant::now) {}).render().lines()
+
+        assertThat(status.render().lines()).contains("sync through the Tooling API on, its daemon's heap 8g")
+        assertThat(status.render().lines().filter { it.startsWith("  sync of") }).isEmpty()
+        assertThat(said).contains("sync through the Tooling API off, its daemon's heap 6g")
+        assertThat(said).contains("  sync of /a/build: last synced by the task at noon, next by the Tooling API")
     }
 
     @Test

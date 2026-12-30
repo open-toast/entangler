@@ -22,6 +22,7 @@ clikt = "5.2.1"
 detekt = "2.0.0-alpha.8"
 gradle-jvm = "17"
 gradle-kotlin = "2.3"
+gradle-tooling-api = "9.9.4"
 hdrhistogram = "2.2.2"
 java-target = "21"
 java-toolchain = "27"
@@ -52,6 +53,7 @@ detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
 detekt-gradlePlugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }
 detekt-test = { module = "dev.detekt:detekt-test", version.ref = "detekt" }
+gradle-tooling-api = { module = "org.gradle:gradle-tooling-api", version.ref = "gradle-tooling-api" }
 hdrhistogram = { module = "org.hdrhistogram:HdrHistogram", version.ref = "hdrhistogram" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platformLauncher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit" }
