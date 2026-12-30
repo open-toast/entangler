@@ -13,6 +13,7 @@
 
 [versions]
 android-lint = "32.5.1"
+asm = "9.10.1"
 buf = "1.71.0"
 buf-gradle = "0.11.1"
 buildconfig = "6.1.2"
@@ -42,6 +43,7 @@ truth = "1.4.5"
 
 [libraries]
 android-lint-cli = { module = "com.android.tools.lint:lint", version.ref = "android-lint" }
+asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
 buf-gradlePlugin = { module = "build.buf:buf-gradle-plugin", version.ref = "buf-gradle" }
 buildconfig-gradlePlugin = { module = "com.github.gmazzo.buildconfig:plugin", version.ref = "buildconfig" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine", version.ref = "caffeine" }

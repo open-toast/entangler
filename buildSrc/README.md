@@ -12,6 +12,7 @@ The root build enables configuration cache and isolated projects. No module publ
 | `entangler.tool-half` | `entangler.kotlin` for a project nested in an analyzer module: a jar named after both, compiled against that module without packaging it |
 | `entangler.sync-half` | `entangler.gradle-logic` for a project nested in an analyzer module: a jar named after both, compiled against `sync` without packaging it, and tested with `sync`'s test fixtures |
 | `entangler.gradle-logic` | `entangler.kotlin`, Gradle API, JVM 17, Kotlin API 2.3 and a 95% JaCoCo line-coverage floor enforced by `check` |
+| `entangler.java-agent` | `entangler.kotlin`, JVM 17, ASM, a jar that carries its runtime classpath, and the location of this build's Gradle distribution for tests; the module names its `Premain-Class` |
 | `entangler.benchmarks` | A `benchmarks` source set with kotlinx-benchmark, run as `./gradlew :worker:benchmark` |
 | `entangler.root` | Formatting for root scripts, `buildSrc`, `tool-shared` and the version catalog, the license header on the files no module formats, and two JaCoCo line-coverage floors for the whole build enforced by `check`: 99.5% of the lines run by the modules' tests, and 99.5% with what the [regression suite](../regression/README.md) runs in its own JVM and in the worker it starts |
 
