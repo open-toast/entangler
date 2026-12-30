@@ -71,7 +71,7 @@ The worker never turns Isolated Projects on, and never gives the agent or the in
 What the check above cannot see, when deciding whether to turn the setting on:
 
 - The worker can verify only what it can read from the checkout itself: each project's build script and the directories of its `src`.
-- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars, class output directories, included builds, and what each analyzer's reader reports for lint, detekt, Spotless and buf.
+- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars and the jars of test fixtures, each Kotlin compile task's friend paths, the task behind each resource class, class output directories, included builds, and what each analyzer's reader reports for lint, detekt, Spotless and buf.
 - If Gradle keeps a model from before a change to something else, such as a script plugin, a file a plugin reads or a version catalog, and goes on reusing it, the worker stores that model without knowing. The task sync has not been shown to be free of this either: both use Gradle's configuration cache.
 - A change the worker notices during a sync has it ask Gradle afresh the next time, as the table says. A change it does not notice is not covered.
 

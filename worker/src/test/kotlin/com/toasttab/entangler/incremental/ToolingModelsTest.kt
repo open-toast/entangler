@@ -127,9 +127,13 @@ class ToolingModelsTest {
         val first = build.synced(build.runner)
         val marked = build.marker
         val second = build.synced(build.runner)
-        build.root.file("lib/build.gradle.kts", "plugins {\n    `java-library`\n}\n")
+        build.root.file("lib/build.gradle.kts", "plugins {\n    `java-library`\n    `java-test-fixtures`\n}\n")
         val third = build.synced(build.runner)
         val byTask = build.synced(GradleProcess)
+
+        assertThat(third.getValue("%lib.json")).contains("\"fixtures\":[[\"lib/build/libs/lib-test-fixtures.jar\"]]")
+        assertThat(third.getValue("%lib.json")).contains("\"friends\":{")
+        assertThat(first.getValue("%lib.json")).contains("\"fixtures\":[]")
 
         assertThat(marked).isEqualTo(build.route.revision)
         assertThat(build.marker).isEqualTo(build.route.revision)
