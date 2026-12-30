@@ -827,12 +827,14 @@ class GuidanceTest {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", SHELL)
         looked()
+        val told = hook("UserPromptSubmit")
         val planned = marked.plans.size
         synced.main.resolve(SOURCE).writeText(BEFORE)
 
         hook("PostToolUse", SHELL)
         looked()
 
+        assertThat(told).contains("3:1 detekt Marked")
         assertThat(marked.plans.drop(planned).map { it.first }).contains(synced.main.resolve(SOURCE))
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
     }
