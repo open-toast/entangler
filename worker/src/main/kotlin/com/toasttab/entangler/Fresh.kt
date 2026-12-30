@@ -21,6 +21,9 @@ import com.github.benmanes.caffeine.cache.RemovalCause
 import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.analyzer.api.Memo
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -79,13 +82,34 @@ internal class Kept<K : Any, V : Any>(
             }
             .build<K, Answer<V>>()
 
+    private val reading = ConcurrentHashMap<K, CompletableFuture<Answer<V>>>()
+
     fun get(key: K): V {
-        val known = answers.get(key) { again(it, null) }
-        if (!known.stale) {
-            return known.value
+        answers.getIfPresent(key)?.takeIf { !it.stale }?.let { return it.value }
+        val mine = CompletableFuture<Answer<V>>()
+        val under = reading.putIfAbsent(key, mine)
+        if (under != null) {
+            return awaited(under).value
         }
-        return checkNotNull(answers.asMap().compute(key) { _, last -> if (last != null && !last.stale) last else again(key, last) }).value
+        try {
+            val last = answers.getIfPresent(key)
+            val answer = if (last != null && !last.stale) last else again(key, last).also { answers.put(key, it) }
+            mine.complete(answer)
+            return answer.value
+        } catch (failure: Throwable) {
+            mine.completeExceptionally(failure)
+            throw failure
+        } finally {
+            reading.remove(key, mine)
+        }
     }
+
+    private fun awaited(read: CompletableFuture<Answer<V>>): Answer<V> =
+        try {
+            read.join()
+        } catch (failure: CompletionException) {
+            throw failure.cause ?: failure
+        }
 
     fun changed(key: K) {
         answers.policy().getIfPresentQuietly(key)?.changes?.incrementAndGet()
