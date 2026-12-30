@@ -17,14 +17,17 @@ package com.toasttab.entangler.evals
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.main
 import com.github.ajalt.clikt.core.subcommands
 import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.status
 import java.nio.file.Path
+import kotlin.system.exitProcess
 
-/** Runs the evals command specified by [arguments]. */
-fun main(arguments: Array<String>) =
-    evals(Host, Places({ Installation.at(Path.of(Host.home, ".entangler")) }) { Installation.current() }).main(arguments)
+/** Runs the evals command specified by [arguments] and exits with its status. */
+fun main(arguments: Array<String>) {
+    val places = Places({ Installation.at(Path.of(Host.home, ".entangler")) }) { Installation.current() }
+    exitProcess(evals(Host, places).status(arguments.toList()))
+}
 
 internal fun evals(machine: Machine, places: Places): CliktCommand =
     Evals().subcommands(

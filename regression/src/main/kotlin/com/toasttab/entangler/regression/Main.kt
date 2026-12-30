@@ -16,32 +16,23 @@
 package com.toasttab.entangler.regression
 
 import com.github.ajalt.clikt.core.CliktCommand
-import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.core.main
-import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
+import com.toasttab.entangler.client.status
 import java.time.Clock
+import kotlin.system.exitProcess
 
 /** Runs the regression command specified by [arguments] and exits with 0 if all checks pass. */
-fun main(arguments: Array<String>) =
-    regression().main(arguments)
+fun main(arguments: Array<String>) {
+    exitProcess(status(arguments.toList()))
+}
 
 /**
  * Runs the regression command specified by [arguments], prints the same output as the CLI, and returns its exit status. A
  * status of 0 means all checks passed.
  */
 fun status(arguments: List<String>): Int =
-    try {
-        regression().parse(arguments)
-        0
-    } catch (result: ProgramResult) {
-        result.statusCode
-    } catch (error: CliktError) {
-        error.message?.let(System.err::println)
-        error.statusCode
-    }
+    regression().status(arguments)
 
 internal fun regression(): CliktCommand =
     Clock.systemUTC().let { clock -> Regression().subcommands(AgainstGradle(), ShellSession(clock), AgentSession(clock), Extension()) }
