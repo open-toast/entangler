@@ -1,6 +1,6 @@
 # entangler
 
-Tells an AI coding agent which static-analysis failures its edit introduces while it is editing. A background process runs the repository's analyzers, and harness hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
+entangler reports static-analysis failures introduced by an AI coding agent's edits as it works. A background process runs the repository's analyzers, and harness hooks ask it about each edit, so the agent gets an answer in milliseconds without running Gradle.
 
 ![An entangled pair: a rule over there and an edit right here, joined through entangler](docs/epr.svg)
 
@@ -10,7 +10,11 @@ Status: beta. Works on modern library versions but depends on their internals.
 
 ## Install
 
-Requires macOS or Linux, and a Java the Gradle wrapper can start on. The build downloads JDK 27 when the machine has none, and the worker runs on it. On Linux, `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and a UTF-8 locale is needed for paths that are not ASCII.
+You need:
+
+- macOS or Linux.
+- A JDK (17 or later) to run the Gradle wrapper. The build downloads JDK 27 if it is missing, and the worker runs on that JDK.
+- On Linux, a version of `nc` that supports `-U` (OpenBSD netcat or ncat), and a UTF-8 locale for non-ASCII paths.
 
 Clone this repository and install from its root:
 
@@ -22,7 +26,7 @@ bin/entangle install
 
 In a source checkout the first run builds entangler. After that it works in every git checkout with a Gradle wrapper at its root. Claude Code needs no additional setup. Codex asks whether to trust the new hooks the next time it opens: choose `Trust all and continue`.
 
-`bin/entangle report` shows what agents have been told. To uninstall:
+`bin/entangle report` summarizes the reports sent to agents. To uninstall:
 
 ```sh
 bin/entangle uninstall
@@ -71,7 +75,7 @@ The agent rewrites a file with a shell script, then formats it with the command 
 
 ## Impact
 
-Real agent sessions on six tasks in a large project (about 1,000 modules), five running at once, each task run with and without entangler. Both sides got the same prompt, which named the checks the work had to pass.
+We ran real agent sessions on six tasks in a large project (about 1,000 modules), with five sessions running at once. We ran each task with and without entangler, using the same prompt and required checks.
 
 | Model | Sessions with / without | Minutes with / without | Cost with / without | Would fail CI's static checks with / without |
 |---|---|---|---|---|
@@ -88,7 +92,7 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 
 ## How it works
 
-At session start, entangler tells the agent that static analysis runs as it works and to skip the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), including final checks. `entangle check .` checks every file the branch changes that an analyzer covers, in seconds, and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong. `entangle format .` formats those files. Hooks then report findings the session's changes introduce:
+At session start, entangler tells the agent that static analysis runs as it works and to skip the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), including final checks. `entangle check .` checks all changed files covered by an analyzer in seconds, and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong. `entangle format .` formats those files. Hooks then report findings introduced by the session's changes:
 
 ```text
 This repository's static analysis reports problems your changes introduced. Fix them now.
@@ -97,9 +101,9 @@ This repository's static analysis reports problems your changes introduced. Fix 
 ```
 
 - Baseline findings are subtracted where analysis is reliable; [multi-file and compiler limits](worker/README.md#findings) affect attribution.
-- A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also gets what the analyzers found in the files the branch changes. That holds when the tasks are [behind a variable, in a loop or in a script the command runs](worker/README.md#which-tasks-a-command-asks-for).
+- A shell command always runs as the agent wrote it. If the command runs one of those Gradle tasks, the agent also receives analyzer findings for the branch's changed files. This also applies to tasks [behind a variable, in a loop or in a script the command runs](worker/README.md#which-tasks-a-command-asks-for).
 - If findings remain when the agent stops, the stop hook keeps the agent from finishing once, and tells it how many files have findings and the command that prints them.
-- Where the harness tells subagents apart, a subagent's findings go to that subagent, then to its parent after it stops. Otherwise they go to the session.
+- If the harness identifies individual subagents, a subagent's findings go to that subagent, then to its parent after it stops. Otherwise they go to the session.
 
 ## Performance
 
@@ -117,7 +121,7 @@ This repository's static analysis reports problems your changes introduced. Fix 
 | After any other tool call | Notes that a file may have changed unseen | 3.2 / 3.6 ms |
 | Stop after such a call | Looks through the checkout for changed files first | 195.2 / 204.0 ms |
 
-The reply after an edit waits for the slowest analyzer that covers the file. On a file a session has begun to edit, each takes:
+The reply after an edit waits for the slowest analyzer that covers the file. Once a session starts editing a file, each analyzer takes:
 
 | Analyzer | File | Response time (p50 / p90) |
 |---|---|---|
@@ -132,7 +136,7 @@ Measured with Claude Code on an Apple M5 Max with JDK 27. Hook times cover 12 se
 
 ## Architecture
 
-Hooks talk to one background process per installation, the worker. Each harness reaches it over loopback HTTP or a Unix socket, as does the command line. A [sync](sync/README.md) asks Gradle which analyzers cover which files. Analyzers and harnesses are found by `ServiceLoader`, and jars in [`extensions/`](extensions/README.md) are loaded with the built-in ones. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
+Hooks talk to one background process per installation, the worker. Each harness reaches it over loopback HTTP or a Unix socket, as does the command line. A [sync](sync/README.md) queries Gradle to determine which analyzers cover each file. `ServiceLoader` discovers analyzers and harnesses, and the worker loads jars from [`extensions/`](extensions/README.md) alongside the built-in jars. Type-aware analysis uses existing build outputs from this worktree or another worktree of the same repository; see the worker's [classpath limits](worker/README.md#limits).
 
 ## Supported analyzers
 
@@ -155,9 +159,9 @@ Hooks talk to one background process per installation, the worker. Each harness 
 - [bin](bin/README.md): commands, settings and JVM options.
 - [worker](worker/README.md): session tracking, scheduling, classpaths, stats and limits.
 - [harness-api](harness-api/README.md), [harness-claude](harness-claude/README.md), [harness-codex](harness-codex/README.md), [harness-devin](harness-devin/README.md), [harness-antigravity](harness-antigravity/README.md), [harness-pi](harness-pi/README.md), [harness-opencode](harness-opencode/README.md): the harness contract and its implementations.
-- [analyzer-api](analyzer-api/README.md): the analyzer contract, what an analyzer asks of the worker, and how the two halves of an analyzer talk.
-- [analyzer-lint](analyzer-lint/README.md), [analyzer-detekt](analyzer-detekt/README.md), [analyzer-spotless](analyzer-spotless/README.md), [analyzer-buf](analyzer-buf/README.md): how each analyzer plans a run and drives its tool. [tool-shared](tool-shared/README.md) is what the tool halves of detekt and lint share.
-- [sync](sync/README.md): what is read from Gradle, and when.
+- [analyzer-api](analyzer-api/README.md): the analyzer contract, analyzer requests to the worker, and communication between an analyzer's two halves.
+- [analyzer-lint](analyzer-lint/README.md), [analyzer-detekt](analyzer-detekt/README.md), [analyzer-spotless](analyzer-spotless/README.md), [analyzer-buf](analyzer-buf/README.md): how each analyzer plans a run and drives its tool. [tool-shared](tool-shared/README.md) contains shared code for the tool halves of detekt and lint.
+- [sync](sync/README.md): the information read from Gradle and when sync reads it.
 - [bench](bench/README.md): measurements and profiles.
 - [evals](evals/README.md): real agent sessions on tasks in a Gradle project of your own, with and without entangler, graded and priced.
 - [regression](regression/README.md): commands that run entangler against a small Android app, and compare its answers with Gradle's.

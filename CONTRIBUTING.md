@@ -1,16 +1,16 @@
 # Contributing
 
-Before contributing, discuss the change you wish to make with the repository owners through an issue or another channel.
+Before contributing, discuss your proposed change with the repository owners through an issue or another channel.
 
 Follow the [code of conduct](CODE-OF-CONDUCT.md) in all project interactions. See GitHub's [pull request guide](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/creating-a-pull-request-from-a-fork) for the submission process.
 
 ## Accurate, or explicitly unknown
 
-entangler tells an agent what the build's own analyzer task would report on a file. Return that result, or state plainly that it cannot be known here and name the Gradle task that settles it.
+entangler tells an agent what the build's own analyzer task would report on a file. Return that result. If entangler cannot determine it here, say so and name the Gradle task to run for an answer.
 
 - Never guess from substitute inputs. Do not use another variant's classes, compile a whole source set to replace missing classes, or silently use a neighbouring source set's model to assemble a classpath.
-- The only permitted borrowing is the same variant's build outputs from another worktree of the same repository, most recently built first.
-- When required outputs are missing, tell the agent at the edit what is unbuilt and which task builds it. For example: `Release classes are missing; run :library:compileReleaseKotlin.`
+- You may borrow build outputs only from the same variant in another worktree of the same repository. Try the most recently built outputs first.
+- When the agent edits a file, report any missing build outputs and the task that builds them. For example: `Release classes are missing; run :library:compileReleaseKotlin.`
 - Silence that looks like a pass is the worst outcome; a degraded result without a reason is the next worst.
 - Keep suppressions as narrow as their cause. If a compiler error is spurious only with plugin A loaded without plugin B, suppress it only in that combination, never for every file.
 
@@ -43,10 +43,10 @@ Run this from the repository root:
 ```
 
 - ktlint, run by `spotlessCheck`, enforces code style.
-- detekt, run by `check`, enforces practices that rules can express, including several under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark its declaration when the reported use is the purpose of the code. A rule whose findings are only ever marked is turned off instead. A JSON tree may be carried and decoded into a `@Serializable` class without a mark; [reading into one or building one by hand](buildSrc/README.md#json-trees) is what `NoRawJson` reports.
-- `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, against an installation it builds for them on a port of its own. Each check in a command is a test.
-- A build below its coverage floors fails `check`; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
-- The regression commands need an Android SDK, and the scripted agent sessions also need Claude Code with entangler's hooks installed for it, pi with a compatible Node version, and OpenCode. A command whose requirements your machine does not meet is skipped and named in the test report: say so in the pull request. When `CI` is set, it fails instead.
+- detekt, run by `check`, enforces practices that rules can express, including several under [Tests](#tests). See its [rules and how a permitted use is marked](buildSrc/README.md#static-analysis). There are no baselines: fix a finding, or mark its declaration when the reported use is the purpose of the code. Turn off a rule if every finding needs a mark. You may pass a JSON tree around and decode it into a `@Serializable` class without a mark. `NoRawJson` reports [reading into one or building one by hand](buildSrc/README.md#json-trees).
+- `check` runs every module's tests and the [regression commands](regression/README.md) as a JUnit suite, using an installation it builds on a dedicated port. Each check in a command is a test.
+- `check` fails if the build falls below its coverage floors; see [Coverage.kt](buildSrc/src/main/kotlin/Coverage.kt).
+- The regression commands need an Android SDK. Scripted agent sessions also need Claude Code with entangler's hooks installed, pi with a compatible Node version, and OpenCode. If your machine does not meet a command's requirements, the suite skips that command and names it in the test report. Report the skipped command in the pull request. When `CI` is set, unmet requirements cause a failure instead.
 - Never run `bin/entangle install`, `bin/entangle reinstall` or `bin/entangle update` from a development clone against a live installation.
 
 ## Tests

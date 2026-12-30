@@ -10,7 +10,7 @@
 |---|---|
 | Loopback HTTP | POST to `/hook/<name>` with `application/json`, `Host: localhost:<port>` or `127.0.0.1:<port>`, and no `Origin`. Invalid requests get 403 |
 | Unix socket | Launcher commands and hooks, benchmark checks, and MCP connections |
-| MCP | `static_analysis`, called by the hooks of the harness whose setup uses MCP |
+| MCP | `static_analysis`, called by hooks configured to use MCP |
 
 The socket accepts:
 
@@ -28,7 +28,7 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 
 ## Guidance: `session`
 
-`Guidance` handles a session's events one at a time. `Sessions` keeps each changed file's baseline, latest analysis and reported findings. A baseline is the content before the session first changed the file, taken before the edit or read from the checkout's commit when that event is missing. If git cannot supply it, the file is left out until git can. Reading a file sets no baseline.
+`Guidance` handles a session's events one at a time. `Sessions` keeps each changed file's baseline, latest analysis and reported findings. The baseline is the file's content before the session first changed it. The worker captures it before the edit, or reads it from the checkout's commit if it missed that event. If git cannot supply the baseline, the worker excludes the file until git can. Reading a file does not set a baseline.
 
 | Event | What happens |
 |---|---|
@@ -36,64 +36,72 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | Read | Start analysis in case an edit follows |
 | Before an edit | Establish the baseline if needed and analyze the proposed content when the harness can supply it. A refused or failed edit does not replace the file's current state |
 | After an edit | Request any needed sync, analyze the file on disk and wait up to `ENTANGLER_EDIT_WAIT_MS` for findings |
-| After a shell command | Look for changed files in the checkouts the command concerns, in the background |
+| After a shell command | Scan the command's affected checkouts for changed files in the background |
 | Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks |
 | Prompt | Report late findings and give standing advice if it was not available earlier |
 | Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain |
 | Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
 
-A reply waits only for the files of the agent whose event it answers, in the checkouts the event concerns: the ones a shell command concerns, the one the event was sent from, and those of the files it names. The end of a turn or of a subagent waits for every file of that agent. The event's thread plans the analyses of the files the event names. The session's other files in the same checkout are planned again off the events' threads, four files at a time across sessions, and files in other checkouts are left as they are. A look at a checkout the event does not concern is taken in by the look's own thread. No event holds the session while it waits for a look, an analysis, a sync or Gradle advice, so one agent's events are not kept waiting by another's files. An analysis that was not planned when a reply was due counts as pending, under the name `plan` in the event log.
+A reply waits only for its agent's files in the checkouts relevant to the event: those affected by a shell command, the checkout that sent the event, and the checkouts containing any named files. At the end of a turn or subagent run, it waits for all of that agent's files.
 
-A shell command concerns the checkouts it names by path, otherwise those reached by each `cd` the worker can resolve, otherwise its starting checkout. A directory change only the shell can resolve concerns none. `TreeState` takes in a file when it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin, or when a commit made there since changed it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan takes in at most 40 files and advances past a commit only after processing all its files.
+The event's thread plans analysis for the named files. Background threads replan the session's other files in the same checkout, four files at a time across sessions. Files in other checkouts keep their existing plans. Scans of unrelated checkouts process their results on their own threads. Events release the session lock before waiting for scans, analysis, syncs or Gradle advice, so another agent's files do not delay an event. If analysis has not been planned by the reply deadline, it counts as pending under `plan` in the event log.
 
-At a Claude Code stop, another scan is needed only after a tool call other than an edit or a read since the last scan started, or when that scan failed or left files for later. The scan after a shell command already counts. Codex stops always scan because its hooks report shell commands and patches only. This distinction comes from `Setup.tellsEveryCall`.
+The worker determines which checkouts a shell command affects in this order:
+
+1. Checkouts named by path in the command.
+2. Checkouts reached by each `cd` the worker can resolve.
+3. The command's starting checkout.
+
+A directory change that only the shell can resolve does not identify a checkout. `TreeState` tracks a file if it differs from the checkout's commit and was modified after the session entered the checkout, with no modification-time margin. It also tracks files changed by commits made in that checkout since the session entered it. The reflog distinguishes those commits from checkouts, pulls, rebases and resets. A scan processes at most 40 files and advances past a commit only after processing all its files.
+
+At a Claude Code stop, the worker scans again only if a tool call other than an edit or read occurred after the last scan started, or if that scan failed or left files for later. A scan after a shell command counts toward this requirement. Codex stops always scan because its hooks report only shell commands and patches. `Setup.tellsEveryCall` controls this distinction.
 
 ### Subagents
 
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.
 
-- A file belongs to the actor that last edited it. A file a checkout scan finds changed belongs to the subagent whose shell command started last, while that subagent runs and no scan of that checkout after the command's end has been taken in. A command counts for the checkouts it names and for the session's other checkouts that no other subagent's command has claimed. With no such subagent, a file new to the session belongs to its own agent and any other keeps its owner.
-- Findings on a file are reported to its owner on that actor's later tool calls.
-- A subagent's stop is held once for its own files. A subagent has stopped when its stop is not held, or when a stop of the session lists background tasks and it is not among those running.
-- The session's stop is not held for a file of a subagent that has not stopped.
-- When a subagent has stopped, its files pass to the session's own agent and the record of what the subagent was told about them is cleared. Remaining findings are reported at that agent's next tool call or hold its stop.
+- A file belongs to the actor that last edited it. A checkout scan assigns a changed file to the subagent with the most recently started shell command, provided that subagent is still running and no scan has been processed for that checkout since the command ended. A command claims the checkouts it names and the session's other checkouts that no other subagent's command has claimed. Without a qualifying subagent, new files belong to the session's own agent and existing files keep their owners.
+- The worker reports findings to the file's owner on that actor's later tool calls.
+- The worker holds a subagent's stop once for its own files. It considers the subagent stopped when it allows the stop, or when the session's stop lists background tasks without that subagent among the running tasks.
+- Files owned by a running subagent do not hold the session's stop.
+- When a subagent stops, the session's own agent inherits its files. The worker clears the record of findings reported to the subagent. It reports remaining findings at the session agent's next tool call or holds its stop.
 
 Codex's hooks carry no subagent id, so every file is the session's.
 
 ### Sessions in one checkout
 
-A checkout scan finds a changed file without seeing who changed it. Each session's shell commands are remembered per checkout as spans of time, from the event before a command to the event after it. A scan gives a file to a session by when the file was last modified:
+A checkout scan detects changes but cannot identify who made them. The worker records the interval between each command's before and after events for each session and checkout. It assigns files to sessions by modification time:
 
 | The file was last modified | It belongs to |
 |---|---|
 | While only one session's shell command ran in the checkout | That session, whichever session's scan finds it |
 | While no session's command ran, or while several sessions' did | The session that already has it, if that session sent an event in the last five minutes, otherwise the session whose scan finds it |
 
-- A file a session edits itself is that session's, over any scan, for as long as the session sent an event in the last five minutes.
-- A session is not told about a file that has become another session's.
-- A command whose end was never reported counts as running until the session's next prompt or the end of its turn.
+- Direct edits take priority over scan assignments. The file belongs to the editing session as long as that session has sent an event in the last five minutes.
+- The worker stops reporting a file to a session after another session takes ownership.
+- A command with no reported end counts as running until the session's next prompt or the end of its turn.
 - The latest 64 spans per session and checkout are stored separately; earlier spans are combined into one.
 
 ### Findings
 
-- An edit and a stop plan the baseline and current analyses again, since rules or build outputs may have changed. An agreeing snapshot is retained.
+- Edits and stops replan baseline and current analyses because rules or build outputs may have changed. The worker retains a snapshot if it still matches.
 - A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
 - A reply after a tool call includes up to 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest appear in later replies.
-- An unreliable baseline withholds that analyzer's findings. A degraded analysis reports nothing, except the compiler errors type-resolution detekt vouches for when the file is new or compiled before the change. A failed Spotless check withholds the file's findings; degraded type-resolution detekt withholds lint's too.
-- Once a session has changed more than one file, nothing is subtracted for type-resolution detekt and lint: everything they find in those files counts as introduced.
-- Type-resolution detekt compiles a file with what the Kotlin compile task of its sources compiles with: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins, as the [sync](../sync/README.md#what-the-model-holds) reports them. A compiler error that a plugin [detekt's tool half could not load](../analyzer-detekt/README.md#compiler-plugins) may account for is no error: it is not told, and neither detekt's findings nor lint's are withheld for it.
-- While a build may have code yet to generate for the file's module, no compiler error is told for a file with an unresolved reference, because the missing generated code causes secondary errors of other kinds on other lines. A file whose references all resolve has every error told.
-- A Kotlin file that compiles for the usual variant is also compiled for each other variant that one of the project's lint-only tasks builds, when it names a package that only the usual variant's classpath has a class of. An error there is told as a `kotlin` finding that names the variant: `does not compile for release: Unresolved reference 'tooling'.` The other variant's classpath is the usual variant's without the dependencies a [sync](../sync/README.md#what-the-model-holds) found only the usual variant to have, and with those it found only the other to have. It is as current as the sync and needs no lint model of that variant.
-- While a sync that a changed Kotlin file waits on is under way, what type-resolution detekt says of the file is withheld as pending. The agent is told once that Gradle is being asked how the build is set up, how long that has run and took the last time, and the `check` command that waits for it. Once the sync ends the file is analyzed again and its findings go out with the next reply. A stop waits for the sync within `ENTANGLER_STOP_WAIT_MS`, and holds once with the same line when the sync outlasts that. A later stop of the session does not wait for the same sync again.
-- A held stop says one line: how many files have findings, and `check` with up to five of them, named from the session's directory. Past five it names the first five and gives `check` the checkouts. Up to 15 findings it had not told count as reported. It holds only once, by the harness's `stop_hook_active`. Findings gone at a later stop are forgotten, so they can be reported if they return.
-- A stop with no findings left and no sync awaited is held once for each file, as it is then, that an analyzer answered `DEGRADED` or `FAILED` for. The line names up to five files, what the first analyzer said went wrong, and the Gradle tasks that run those analyzers. A file whose analyzer says its verdict is unsettled, because a build was rewriting the classes the file compiles against, gets a line of its own that says to run `check` on it once the build has ended, in place of the Gradle tasks. Such a verdict is `FAILED`, so it is not kept and the file is analyzed again at the next request. The stop's line in the event log counts the files as `unanalyzed`.
+- The worker withholds an analyzer's findings if its baseline is unreliable. A degraded analysis reports only compiler errors that type-resolution detekt can confirm for a new file or a file compiled before the change. A failed Spotless check withholds all findings for the file; degraded type-resolution detekt also withholds lint findings.
+- Once a session changes more than one file, every type-resolution detekt and lint finding in those files counts as introduced, including baseline findings.
+- Type-resolution detekt uses the same language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins as the file's Kotlin compile task, as reported by the [sync](../sync/README.md#what-the-model-holds). It suppresses compiler errors that could result from a plugin [detekt's tool half could not load](../analyzer-detekt/README.md#compiler-plugins). These errors do not cause the worker to withhold detekt or lint findings.
+- If the build may still need to generate code for the file's module, the worker suppresses all compiler errors for files with unresolved references. Missing generated code can cause secondary errors on other lines. It reports every error for files with no unresolved references.
+- If a Kotlin file compiles for the usual variant but references a package available only on that variant's classpath, the worker also compiles it for each other variant built by the project's lint-only tasks. It reports errors as `kotlin` findings with the variant name: `does not compile for release: Unresolved reference 'tooling'.` To construct the other variant's classpath, the worker removes dependencies that a [sync](../sync/README.md#what-the-model-holds) found only in the usual variant and adds dependencies found only in the other variant. This classpath is as current as the sync and needs no lint model for the other variant.
+- While a changed Kotlin file waits for a sync, the worker marks its type-resolution detekt results as pending. It tells the agent once that Gradle is loading the build configuration, how long the sync has been running, how long the previous sync took, and the `check` command to wait for it. After the sync, the worker analyzes the file again and reports findings with the next reply. A stop waits up to `ENTANGLER_STOP_WAIT_MS` for the sync. If the sync takes longer, the worker holds the stop once with the same message. Later stops in the session do not wait for that sync again.
+- A held stop reports one line with the number of files with findings and a `check` command with up to five file paths relative to the session's directory. For more than five files, it lists the first five and passes the checkouts to `check`. Up to 15 previously unreported findings count as reported. The harness's `stop_hook_active` limits the hold to once. If findings disappear by a later stop, the worker forgets them and can report them again if they return.
+- If no findings or syncs remain, the worker holds the stop once for each unchanged file with a `DEGRADED` or `FAILED` analyzer result. The message lists up to five files, the first analyzer's failure reason and the Gradle tasks that run those analyzers. If a build was rewriting the classes a file compiles against, the message instead gives that file its own line asking the agent to run `check` after the build ends. This unsettled result is `FAILED`, so the worker discards it and analyzes the file again on the next request. The event log counts these files as `unanalyzed` in the stop entry.
 - A stop ignores files deleted before the reply is decided, including files a command deletes while the stop waits for analysis.
-- A stop is not held for a `DEGRADED` or `FAILED` file while a git command holds the index of the file's checkout, as a checkout, reset, merge or stash does while it rewrites the working tree. The lock is `index.lock` in the checkout's git directory, which for a linked worktree is the directory its `.git` file names. The stop's line in the event log still counts the file as `unanalyzed`. The file stays the session's, and the session's files in that checkout are read and planned again at its first event after the lock is gone. A file is spared this way once as it is, so a lock left behind by a command that died holds the next stop.
-- A file that type-resolution detekt could not compile because it names declarations of a source set no worktree has built is told with the reply to the edit, or the first reply after its analysis ends: the files, the source sets, such as `the debug test fixtures of <module>`, and the Gradle task that compiles each, as the sync named it. It is told once for a file and what it lacks, and again when that changes. A file told so does not hold the stop as unanalyzed while it stays as it is.
+- The worker does not hold a stop for a `DEGRADED` or `FAILED` file while a git command locks the checkout's index, as checkout, reset, merge and stash do while rewriting the working tree. It checks `index.lock` in the checkout's git directory; for a linked worktree, the `.git` file identifies that directory. The event log still counts the file as `unanalyzed`. The session retains ownership, and its first event after the lock disappears rereads and replans its files in that checkout. This exemption applies once per unchanged file, so a lock left by a dead command holds the next stop.
+- If type-resolution detekt cannot compile a file because it references declarations from a source set that no worktree has built, the worker reports the missing outputs with the edit reply or the first reply after analysis finishes. The message lists the files, source sets, such as `the debug test fixtures of <module>`, and each source set's compile task from the sync. It reports this once per file and missing dependency, and again if either changes. An unchanged file with this report does not hold the stop as unanalyzed.
 - Claude Code gets the line as `hookSpecificOutput.additionalContext`, which continues the turn without showing the person an error. Codex gets it as the `reason` of `decision: block`. Antigravity gets it as the `reason` of `decision: continue`. pi's extension gets it as the `reason` of `decision: block` and continues the run on it, and OpenCode's plugin continues the session on it the same way.
-- Before a tool call in a harness whose agent reads nothing then (`Harness.hearsBeforeTools` is false), the worker gathers no findings and gives no Gradle advice, so what it has to tell arrives with the reply after the call.
+- If a harness does not deliver messages to the agent before tool calls (`Harness.hearsBeforeTools` is false), the worker gathers no findings and gives no Gradle advice before the call. It delivers that information in the reply after the call.
 
-`Wording` renders replies. `Record` writes what each event did to the event log, retaining only the first 300 characters of the first line of an analysis failure's note.
+`Wording` renders replies. `Record` logs the handling of each event. For analysis failures, it retains only the first 300 characters of the note's first line.
 
 ### Memory
 
@@ -101,86 +109,90 @@ A checkout scan finds a changed file without seeing who changed it. Each session
 |---|---|
 | Which files it changed, reported findings, the checkouts it works in | 12 hours, then the session is forgotten |
 | Baseline and current content, analyses and wiring | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
-| The compiler sessions its analyses used, and lint's kept trees for them | The same, unless another session that is not idle uses them too |
+| Compiler sessions used by its analyses, and lint's cached trees for those sessions | The same interval, unless another active session uses them |
 
-The next event after the idle interval rereads changed files against the checkout's commit while retaining reported findings. Pre-existing uncommitted changes then count in full; files git cannot answer for are omitted until another change.
+The next event after the idle interval rereads changed files against the checkout's commit and retains the record of reported findings. Pre-existing uncommitted changes then count in full. The worker omits files whose committed content git cannot supply until another change.
 
-At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by default. Exceeding the limit releases the least recently requesting session's holds. Compiler sessions shared by another holder remain open. A live agent session holds 0.2 to 0.3 GB of compiler state, up to about 2.4 GB for eight sessions in the default 4 GB heap. `check` and benchmark analyses have no agent holder. Per-analyzer capacity and idle limits also apply; see [settings](../bin/README.md#settings).
+At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by default. When the limit is exceeded, the worker releases the compiler state held by the session with the oldest last request. Compiler sessions shared by another holder remain open. A live agent session holds 0.2 to 0.3 GB of compiler state, up to about 2.4 GB for eight sessions in the default 4 GB heap. `check` and benchmark analyses have no agent holder. Per-analyzer capacity and idle limits also apply; see [settings](../bin/README.md#settings).
 
 `status` reports held compiler sessions, cached results, resting agent sessions and releases caused by idle time or capacity.
 
 ### What agents are told of check
 
-The standing advice at a session's start and the advice that a command's Gradle tasks repeated the analyzers give the command as `check <file or directory>...` and end with the same two sentences, so that an agent uses `check` for the last check of its work as well as after an edit:
+Session-start advice and advice about Gradle commands that repeat analyzer work use `check <file or directory>...`. Both end with the same two sentences to direct agents to use `check` after edits and for their final verification:
 
 ```text
 A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's root checks the whole change. It exits non-zero when something is wrong, and format takes the same arguments.
 ```
 
-The standing advice gives `format` with the launcher's path. Held-stop and sync-wait messages name the files to check without repeating the command's behavior. The exit values are in [bin](../bin/README.md#what-check-and-format-say-and-how-they-exit).
+Standing advice includes the launcher's path in the `format` command. Held-stop and sync-wait messages name the files to check without repeating the command's behavior. The exit values are in [bin](../bin/README.md#what-check-and-format-say-and-how-they-exit).
 
 ### Gradle tasks
 
-Standing advice names the analyzer tasks to skip, says not to run them as a last check of the work either, says that compiler errors in changed Kotlin files are reported too when typed detekt stands in for its tasks, and notes which files lint reads here (Kotlin, a module's own build scripts and its XML resources) and which it does not (Java, Android manifests and resources that are not XML) when lint tasks are among them. Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command [asks for analyzer tasks](#which-tasks-a-command-asks-for) and every part of the command runs in one checkout.
+Standing advice tells agents to skip analyzer tasks, including for final verification. When typed detekt replaces its Gradle tasks, the advice notes that it also reports compiler errors in changed Kotlin files. When lint tasks are included, it lists the files lint checks here (Kotlin, a module's own build scripts and its XML resources) and those it does not (Java, Android manifests and resources that are not XML).
+
+Commands always run unchanged. `GradleAdvice` compares the branch with its base on `origin`'s default branch when a command [asks for analyzer tasks](#which-tasks-a-command-asks-for) and every part of the command runs in one checkout.
 
 | Scope | Reasons to withhold advice |
 |---|---|
 | Whole command | An unfinished merge, rebase, cherry-pick or revert; incomplete git listings; no readable branch base; an unreadable changed source; a build not synced with the checkout's current inputs |
-| Individual task | A changed input its analyzers do not check, including a Spotless target of a kind shell scans do not take in; more than 400 changed source files, or 40 for type-aware analyzers; a lint task of a project with `checkDependencies` that the command runs, when the branch changes a source file outside that project; an analyzer unable to check a file or finish in time |
+| Individual task | An input change outside the analyzers' coverage, including Spotless targets with file types excluded from shell scans; more than 400 changed source files, or 40 for type-aware analyzers; a requested lint task with `checkDependencies` when the branch changes sources outside that task's project; an analyzer unable to check a file or finish in time |
 
 #### Which tasks a command asks for
 
-`gradleAsked` follows the command as the shell would run it, as far as that is certain, and a Gradle invocation is a command whose first word is `gradle`, `gradlew` or a path that ends in one. It recognizes these forms:
+`gradleAsked` interprets commands as the shell would, where it can determine the behavior. It recognizes a Gradle invocation when the first word is `gradle`, `gradlew` or a path ending in either name. It supports these forms:
 
 | Form | Example | Taken as |
 |---|---|---|
-| Gradle written plainly, after `time`, `nohup`, `exec`, `command`, `caffeinate`, `timeout <time>` or variables set for the one command | `GRADLE_OPTS=-Xmx2g timeout 600 ./gradlew detekt` | `detekt` |
-| A redirection, a pipe, the background, a subshell, a group, a line continued with `\`, and the keywords `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `!` before the command | `(./gradlew lint > lint.log 2>&1 &)` | `lint` |
-| A variable the command sets to a plain value, with `export` or without, added to with `+=`, written `$G` or `${G}`. Unquoted, its value is split at spaces | `G="./gradlew --offline"; $G :app:detekt` | `detekt` |
+| A direct Gradle invocation, optionally preceded by `time`, `nohup`, `exec`, `command`, `caffeinate`, `timeout <time>` or command-local variable assignments | `GRADLE_OPTS=-Xmx2g timeout 600 ./gradlew detekt` | `detekt` |
+| Redirection, pipes, background execution, subshells, groups, line continuations with `\`, and keywords `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `!` before the command | `(./gradlew lint > lint.log 2>&1 &)` | `lint` |
+| A variable assigned a literal value, optionally using `export` or `+=`, and referenced as `$G` or `${G}`. Unquoted values split at spaces | `G="./gradlew --offline"; $G :app:detekt` | `detekt` |
 | A variable in a task's name | `P=:orders:party-size; ./gradlew $P:detekt` | `:orders:party-size:detekt` |
-| A `for` loop over plain words or over such a variable, at most 64 of them, that a `done` ends | `for t in spotlessCheck detekt; do $G $P:$t; done` | Both tasks |
-| A script the command writes with `cat > file <<'EOF'` and then runs with `bash`, `sh`, `zsh`, `dash` or `ksh` and the file, or by its path | `cat > final.sh <<'EOF'` ... `EOF`, then `bash final.sh` | The script's tasks |
-| A here-document given to such a shell as its script | `bash <<'EOF'` ... `EOF` | The script's tasks |
-| A script file that exists when the command is about to run, in the checkout or anywhere else, of at most 65,536 bytes. Run by its path, its name ends in `.sh`, `.bash` or `.zsh` or its first line names one of those shells | `bash build/final.sh`, `sh ./x.sh`, `./x.sh` | The script's tasks |
-| A command whose output the shell substitutes or reads as a file | `out=$(./gradlew detekt 2>&1)`, `diff <(./gradlew detekt) expected.txt` | `detekt` |
+| A `for` loop over at most 64 literal words or values from such a variable, terminated by `done` | `for t in spotlessCheck detekt; do $G $P:$t; done` | Both tasks |
+| A script written with `cat > file <<'EOF'` and then run through `bash`, `sh`, `zsh`, `dash` or `ksh`, or invoked directly by path | `cat > final.sh <<'EOF'` ... `EOF`, then `bash final.sh` | The script's tasks |
+| A here-document passed to one of these shells as a script | `bash <<'EOF'` ... `EOF` | The script's tasks |
+| An existing script file of at most 65,536 bytes, inside or outside the checkout. If invoked directly by path, it must end in `.sh`, `.bash` or `.zsh`, or name one of these shells on its first line | `bash build/final.sh`, `sh ./x.sh`, `./x.sh` | The script's tasks |
+| Command substitution or process substitution | `out=$(./gradlew detekt 2>&1)`, `diff <(./gradlew detekt) expected.txt` | `detekt` |
 
-A script is followed the same way, with no variables from the command that runs it, and of a script only the Gradle that runs whatever its conditions come to is taken: not one after `then`, `else` or a loop's `do`, in a `case` or after `||`. In the command itself such a Gradle is taken, as it was before scripts were read. A relative path is resolved from the directory the command is in then: the session's, or the one a `cd` to a plain path led to. Every script that asks for a task has to run in the command's checkout, by the same reading of its `cd`s as [the command's](#guidance-session).
+The worker parses scripts the same way, without inheriting variables from the invoking command. In scripts, it recognizes only Gradle invocations that run unconditionally. It ignores invocations after `then`, `else` or a loop's `do`, inside a `case`, or after `||`. In the command itself, it recognizes those invocations too.
+
+Relative paths resolve from the command's current directory: the session's directory or a directory reached by `cd` with a plain path. Every script requesting a task must run in the command's checkout. The worker interprets its `cd`s [the same way as the command's](#guidance-session).
 
 Advice omits tasks in these forms:
 
 | Not taken | Example |
 |---|---|
-| A variable the command does not set, or sets from a command's output, in an `if`, a `case` or a loop that is not followed, after a pipe or `||`, in a subshell or in the background | `$G detekt`, `P=$(cat module.txt)`, `[ -x gradlew ] \|\| G=gradle` |
+| A variable not set by the command, set from command output, or assigned inside an `if`, a `case` or an unsupported loop, after a pipe or `||`, in a subshell or in the background | `$G detekt`, `P=$(cat module.txt)`, `[ -x gradlew ] \|\| G=gradle` |
 | A positional parameter, a default such as `${TASK:-detekt}`, an array, a pattern or a brace expansion | `./gradlew "$@"`, `./gradlew :app:{detekt,lint}` |
-| The variable of a loop over anything else, of a loop inside an `if`, `case`, `while` or `until`, and of a loop with no `done`. A task such a loop names plainly is taken | `for t in $(cat tasks.txt); do ./gradlew $t; done` |
-| Tasks after `-x` or `--exclude-task`, the value of another option, and a Gradle given `-p`, `-b` or `-c` | `./gradlew test -x :detekt-rules:test` |
+| A loop variable when the loop uses unsupported values, is nested inside an `if`, `case`, `while` or `until`, or has no `done`. Literal task names in these loops are still recognized | `for t in $(cat tasks.txt); do ./gradlew $t; done` |
+| Tasks after `-x` or `--exclude-task`, the value of another option, and Gradle invocations using `-p`, `-b` or `-c` | `./gradlew test -x :detekt-rules:test` |
 | Gradle named in a quoted string, a comment or a here-document that is not run | `git commit -m "run ./gradlew detekt"` |
-| A command given to a shell as a string, `eval`, `source`, an alias, `xargs` and the call of a function. A function's body is read where it is written, as if it ran there | `bash -c './gradlew detekt'` |
-| A script the command writes any other way, adds to, writes under a condition or writes with an unquoted here-document that holds `$`, a backtick or a backslash. Once the command writes a file it names with a word that is not certain, no script is read from disk | `echo './gradlew lint' > final.sh; bash final.sh` |
-| A script after a `cd` only the shell can resolve, a script that is not there or is larger, a script that a script runs, and the ninth script of one command | `cd "$ROOT" && bash final.sh` |
+| Shell commands passed as strings, `eval`, `source`, aliases, `xargs` and function calls. The parser reads function bodies at their definitions as though they ran there | `bash -c './gradlew detekt'` |
+| A script written by another method, appended to, written conditionally, or written through an unquoted here-document containing `$`, a backtick or a backslash. Once a command writes to a filename the parser cannot determine, it stops reading scripts from disk | `echo './gradlew lint' > final.sh; bash final.sh` |
+| A script after an unresolvable `cd`, a missing script, a script over the size limit, a script invoked by another script, or the ninth script in one command | `cd "$ROOT" && bash final.sh` |
 | `~` and `$HOME` in a script's path | `bash ~/final.sh` |
 
-A command that does not end a quote, a substitution or a here-document it begins asks for nothing, and so does one that runs more than 5,000 commands once its loops are followed. The file a script is read from is read once per event and nothing of it is kept or logged.
+The worker recognizes no task requests if the command leaves a quote, substitution or here-document open, or expands to more than 5,000 commands after loops. It reads each script file once per event and neither retains nor logs its contents.
 
-When the only findings predate the branch, the advice says nothing: the Gradle task could still fail. A deleted resource file has nothing to analyze. When a lint task is asked for, lint is run on the files of the same name that remain in the other directories of the same resource type, such as a wide-screen layout whose default was deleted. Every finding there counts as the branch's. Which of a build's tasks repeat an analyzer, and which detekt task answers for a file, are described in [sync](../sync/README.md#which-detekt-task-answers-for-a-file).
+Advice remains silent when all findings predate the branch because the Gradle task could still fail. Deleted resource files have no content to analyze. For a requested lint task, the worker checks remaining files with the same name in other directories of the same resource type, such as a wide-screen layout after deletion of its default layout. Every finding in those files counts as introduced by the branch. See [sync](../sync/README.md#which-detekt-task-answers-for-a-file) for the tasks that repeat each analyzer and the detekt task responsible for each file.
 
 ### What an analyzer says when it cannot answer
 
-An analyzer that covers a file and does not answer `OK` gives a note, which `check` prints. Each note names the next step, as words and as the tasks or the sync that `check` [repeats in its last line](../bin/README.md#what-check-and-format-say-and-how-they-exit), or is one of those where the worker knows none. Hooks report only `DEGRADED` and `FAILED` to agents.
+An analyzer that covers a file and returns a result other than `OK` includes a note for `check` to print. When the worker knows the next step, the note describes it and identifies the tasks or sync that `check` [repeats in its last line](../bin/README.md#what-check-and-format-say-and-how-they-exit). Hooks report only `DEGRADED` and `FAILED` to agents.
 
 | Note | Analyzer | Next step |
 |---|---|---|
-| `no worktree has built a lint model that covers <module>/<source set> (<task> writes it)` | detekt with type resolution, lint | The task, picked among the lint model writers the sync reported by the source set's name: `generate<Variant>LintModel`, with `UnitTest`, `AndroidTest` or `TestFixtures` before `LintModel`, as the Android Gradle plugin 9.5.1 names them. For a source set of another kind of test, and for a sync from before the writers were reported: `(the sync named no task that writes one)` |
-| `no worktree has built a lint model for <module> (<task> writes it)` | lint, for a script or a resource | The same, for the main sources |
-| `no worktree has built <jar> (<task> builds it)` | detekt and Spotless for a jar of rules, lint for a jar of checks | The task the sync reported for the jar, or `(the sync named no task that builds it)` |
-| `not built here: <source sets> (<task> builds them). N compiler errors, first at ...` | detekt with type resolution | The compile tasks |
-| `N compiler errors, first at ...` | detekt with type resolution | None but the errors, which `check` prints in full |
-| `a build script changed since the build was synced ...`, `... is gone ...: sync again`, `the build was synced before a sync reported ... jars: sync again`, `which Groovy the build runs on is not known until the build is synced again`, `...: run bin/entangle sync` | All | A sync |
-| `a build was rewriting the classes this file compiles against: check again once the build has ended` | detekt with type resolution | To let the build end |
-| `no worktree has built <modules>, so what the file imports from there is missing: build the module once` | buf | In words: the sync names no task for it |
-| `Gradle could not resolve <tool>'s jars: ...`, `the last sync could not read ...` | detekt, lint, Spotless, buf | None: the note carries what Gradle said |
-| `<file> is gone, a config of <task>` | detekt | None: the file is to be put back |
-| `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `lint check <path> is not one this tool fetches`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | None: the worker cannot analyze the file, and the analyzer's Gradle task is what judges it |
+| `no worktree has built a lint model that covers <module>/<source set> (<task> writes it)` | detekt with type resolution, lint | Run the model-writing task reported by the sync for the source set: `generate<Variant>LintModel`, with `UnitTest`, `AndroidTest` or `TestFixtures` before `LintModel`, using Android Gradle plugin 9.5.1 task names. For other test source sets or syncs that predate model-writer reporting: `(the sync named no task that writes one)` |
+| `no worktree has built a lint model for <module> (<task> writes it)` | lint, for a script or a resource | Run the corresponding task for main sources |
+| `no worktree has built <jar> (<task> builds it)` | detekt and Spotless for a jar of rules, lint for a jar of checks | Run the task reported by the sync for the jar, or `(the sync named no task that builds it)` |
+| `not built here: <source sets> (<task> builds them). N compiler errors, first at ...` | detekt with type resolution | Run the compile tasks |
+| `N compiler errors, first at ...` | detekt with type resolution | Fix the errors; `check` prints them in full |
+| `a build script changed since the build was synced ...`, `... is gone ...: sync again`, `the build was synced before a sync reported ... jars: sync again`, `which Groovy the build runs on is not known until the build is synced again`, `...: run bin/entangle sync` | All | Run a sync |
+| `a build was rewriting the classes this file compiles against: check again once the build has ended` | detekt with type resolution | Wait for the build to end |
+| `no worktree has built <modules>, so what the file imports from there is missing: build the module once` | buf | Build the module; the sync identifies no task |
+| `Gradle could not resolve <tool>'s jars: ...`, `the last sync could not read ...` | detekt, lint, Spotless, buf | No known next step; the note includes Gradle's error |
+| `<file> is gone, a config of <task>` | detekt | Restore the file |
+| `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `lint check <path> is not one this tool fetches`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | Run the analyzer's Gradle task; the worker cannot analyze this file |
 | `the Spotless tool half is not built` | Spotless | None here: the installation is incomplete |
 | What a tool printed when it failed, `plan failed: ...` | All | None |
 
@@ -188,114 +200,120 @@ An analyzer that covers a file and does not answer `OK` gives a note, which `che
 
 ### Scheduling and results
 
-`Main` finds the [analyzers](../analyzer-api/README.md) with `ServiceLoader`, each named by its module in `META-INF/services`, and hands them an `AnalyzerHost`, through which they reach the workspace and nothing else of the worker. `Scheduler` plans them costliest first and starts each run on its own virtual thread. Identical requests share a run. A result is kept under the analyzer's id, planned fingerprint, relative path and content hash, excluding the worker's build identity. `ResultCache` keeps 4,000 results in memory; failed results are retried. A restart loses them.
+`Main` discovers [analyzers](../analyzer-api/README.md) with `ServiceLoader` through each module's `META-INF/services` entry. It gives each analyzer an `AnalyzerHost` that exposes the workspace and no other worker internals. `Scheduler` plans the costliest analyzers first and starts each run on its own virtual thread. Identical requests share a run. The result cache key contains the analyzer's id, planned fingerprint, relative path and content hash, but excludes the worker's build identity. `ResultCache` keeps 4,000 results in memory and retries failed results. A restart clears the cache.
 
-An analyzer's first complete run on a `.kt` file is repeated in the background, off the record, to warm the JIT. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker: its limit is a [deadline](#deadlines) set when the run starts and cancelled when it ends. A hung run blocks requests sharing its compiler session until restart.
+The worker repeats an analyzer's first complete run on a `.kt` file in the background to warm the JIT, without recording the repeats. [Settings](../bin/README.md#settings) control the count. A run exceeding five minutes ends the worker: its limit is a [deadline](#deadlines) set when the run starts and cancelled when it ends. A hung run blocks requests sharing its compiler session until restart.
 
 ### Tool halves
 
-`Loaders` isolates each tool classpath behind a parent that exposes only the JDK, the [tool-half contract](../analyzer-api/README.md#the-two-halves-of-an-analyzer) and the analyzer's settings package. A loader finds the tool half its jars name with `ServiceLoader` and makes it on first use, once for each analyzer that asks, so the two detekt analyzers share loaders. Each loader pool keeps the two most recently used classpaths, closing older loaders and their tool halves once unused. Status and trimming do not create tool halves.
+`Loaders` isolates each tool classpath behind a parent that exposes only the JDK, the [tool-half contract](../analyzer-api/README.md#the-two-halves-of-an-analyzer) and the analyzer's settings package. A loader discovers the tool half in its jars with `ServiceLoader` and creates an instance on first use for each requesting analyzer. The two detekt analyzers share loaders. Each loader pool keeps the two most recently used classpaths. It closes older loaders and their tool halves once no runs use them. Status and trimming do not create tool halves.
 
-Type-aware runs take turns within a kept compiler session, and syntax-only and formatting runs can overlap. Compiler-session limits are in [bin](../bin/README.md#settings). What each analyzer keeps, and under which key, is in [lint](../analyzer-lint/README.md), [detekt](../analyzer-detekt/README.md), [Spotless](../analyzer-spotless/README.md) and [buf](../analyzer-buf/README.md).
+Type-aware runs take turns within a retained compiler session; syntax-only and formatting runs can overlap. Compiler-session limits are in [bin](../bin/README.md#settings). The [lint](../analyzer-lint/README.md), [detekt](../analyzer-detekt/README.md), [Spotless](../analyzer-spotless/README.md) and [buf](../analyzer-buf/README.md) READMEs describe each analyzer's cached data and cache keys.
 
 ### Baselines and git
 
-- `BaselineSlices` copies the entries of a baseline that an analyzer's index lists for a file into a reusable slice; files with no entries share an empty slice.
-- Git status asks for whole untracked directories, then lists their files. Committed content comes through one `git cat-file --batch` process per batch.
-- Every git command has a ten-second limit covering its output too, and processes it started are ended with it on timeout.
-- Git answers for an unreadable object as for a path absent from the commit. The worker checks such paths in the commit's tree, which a clone without that tree cannot do.
+- `BaselineSlices` copies a file's baseline entries from the analyzer's index into a reusable slice. Files with no entries share an empty slice.
+- Git status requests whole untracked directories, then the worker lists their files. The worker reads committed content through one `git cat-file --batch` process per batch.
+- Every git command has a ten-second limit, including output handling. On timeout, the worker also ends any processes the command started.
+- Git returns the same response for an unreadable object and a path absent from the commit. The worker checks those paths in the commit's tree, provided the clone has that tree.
 
 ## Workspace: `workspace`
 
 | Part | Responsibility |
 |---|---|
 | `Worktrees` | Find git checkouts with a root `gradlew`, group linked worktrees and identify files by real path |
-| `Wirings`, `Wiring` | Load [synced models](../sync/README.md), select the project's analyzers and [queue syncs](../sync/README.md#when-a-sync-runs): one thread for all checkouts, and of one build of one checkout at most one sync running and one waiting |
+| `Wirings`, `Wiring` | Load [synced models](../sync/README.md), select the project's analyzers and [queue syncs](../sync/README.md#when-a-sync-runs): one thread for all checkouts, with at most one running sync and one queued sync per build per checkout |
 | `Toolchain` | Read version catalogs and find build outputs in this worktree, otherwise the newest copy in another worktree |
 | `ModuleModels` | Read a built lint model's source coverage and assemble the compiler classpath |
 
-A lint model names a project of the build, or its test fixtures, as a library with a jar in Gradle's transform cache, which Gradle deletes in time. When that jar is gone, `ModuleModels` puts on the classpath, in order:
+A lint model represents a build project or its test fixtures as a library jar in Gradle's transform cache. Gradle eventually deletes that jar. If it is missing, `ModuleModels` adds these replacements to the classpath in order:
 
-1. For a project's main classes: what the project offers under the checkout the model was written in, else in this worktree.
-2. For test fixtures: the class directories this worktree compiled them to for the model's variant, else the most recently built in another worktree. Another variant's classes are never taken.
+1. For a project's main classes: the project's build outputs for dependent modules in the checkout that produced the model, falling back to this worktree.
+2. For test fixtures: this worktree's compiled class directories for the model's variant, falling back to the most recently built copy in another worktree. It never uses another variant's classes.
 
-The Kotlin files of the fixtures that were written after the classes taken, and that differ from the copy in the worktree that built them, are compiled beside the file. When nothing is found the source set is listed as unbuilt, with its source directories and its compile task. So are the module's own main classes and unit tests when no worktree has them. The classpath's stamp covers what was taken, the stale files and what is unbuilt.
+The worker compiles fixture Kotlin files alongside the analyzed file if they are newer than the selected classes and differ from the source in the worktree that built those classes. If it finds no compiled output, it lists the source set as unbuilt, with its source directories and compile task. It does the same for the module's own main classes and unit tests when no worktree has built them. The classpath stamp includes the selected outputs, stale files and unbuilt source sets.
 
-Test fixtures a sync found the sources to use, which no model names, are taken the same way. A source set no lint model covers may use its own module's. Such a source set also compiles against its own classes where a build compiled them, which hold what annotation processing generates for it, and is listed as unbuilt without them when a sync named a task that compiles it. An unbuilt source set of this kind, unbuilt unit tests and unbuilt test fixtures are marked as generated for when a sync found a task that generates their sources: one of the project's [`generates`](../sync/README.md#what-the-model-holds) named as a task that compiles the source set is, but for the first word of its name. A classpath names the source set of this kind that holds its sources as generated for, built or not. A project a sync found the sources to use, which the model does not name, is what it offers in this worktree, and is listed as unbuilt when it offers nothing. Test fixtures have what a sync found for them as well as for main sources.
+The worker uses the same fallback for test-fixture dependencies reported by a sync but absent from the lint model. A source set with no lint model can use its own module's model. It also compiles against its own previously compiled classes, including annotation processor output. If those classes are missing and a sync identified a compile task, the worker lists the source set as unbuilt.
+
+For these source sets, unit tests and test fixtures, the worker marks unbuilt sources as having generated code when a sync found a matching source-generation task. A task in the project's [`generates`](../sync/README.md#what-the-model-holds) list matches if its name differs from the source set's compile task only in the first word. For a source set without its own lint model, the classpath records whether it has generated code even if it has been built.
+
+For project dependencies reported by a sync but absent from the model, the worker uses their build outputs in this worktree and lists them as unbuilt if no outputs exist. Test fixtures include dependencies reported by a sync for both fixtures and main sources.
 
 When models in other worktrees cover a source set, models with all library jars present take priority over models with missing jars.
 
 A test source set also includes its module's test-fixture source directories, which the unit-test model does not list.
 
-A lint model identifies source directories and their kind: main sources, unit tests, instrumented tests, other tests or test fixtures. Lint is told the kind, as the build's lint task tells it. Test fixtures compile like main sources and count as test sources for lint's checks. The model also names the module's kind, which lint is told: a library, or an application or another module built into one, and what else that task gives lint:
+A lint model classifies source directories as main sources, unit tests, instrumented tests, other tests or test fixtures. The worker passes this classification to lint, just as the build's lint task does. Test fixtures compile like main sources but count as test sources for lint checks. The worker also passes the module kind to lint: a library, an application or another module built into an application. The model supplies these additional inputs:
 
 | From the lint model | Given to lint |
 |---|---|
-| The main source providers' resource directories and the artifact's generated ones | The module's resources, for a Kotlin file of the main sources, and for one of tests or test fixtures once lint reports on it |
-| The class outputs and libraries of a test or test-fixture model | Whether lint is given the module's resource classes for that source set |
+| The main source providers' resource directories and the artifact's generated resource directories | Module resources for main-source Kotlin files, and for test or test-fixture Kotlin files once lint reports on them |
+| The class outputs and libraries of a test or test-fixture model | Determine whether to supply the module's resource classes for that source set |
 | `annotations.zip` of each Android library on the compile classpath | Typedefs and other annotations kept outside the library's classes |
 | `coreLibraryDesugaring` and the artifact's lists of desugared methods | Full desugaring with those lists, in place of lint's default |
-| `ignoreTestSources`, `ignoreTestFixturesSources` | Lint is not run on a file of those sources |
+| `ignoreTestSources`, `ignoreTestFixturesSources` | Skip lint for the corresponding source files |
 
-The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations come from the lint model at each request. A dependency's Kotlin module markers are remembered while the `META-INF` directories holding them keep their modification times.
+The classpath includes external jars and the module's compiled classes, including main classes for other source sets. Dependency modules contribute their built jars, or class directories when a jar is absent or older than its Kotlin module marker. Compiler output locations come from the lint model at each request. The worker caches a dependency's Kotlin module markers until the containing `META-INF` directories' modification times change.
 
 | Cached data | Read again |
 |---|---|
 | Worktree wiring | When a [watched directory](#watched-directories) reports a change to the build logic or a stored model, and when a sync ends |
 | A repository's worktree list | When git's worktree bookkeeping changes |
-| Source-set classpath | In the background, at a request a second or more after the last read |
-| File attributes | At a request a second or more after the last read, or at once for a watched build-logic file or version catalog |
+| Source-set classpath | In the background when a request arrives at least a second after the last read |
+| File attributes | When a request arrives at least a second after the last read, or immediately for watched build-logic files and version catalogs |
 | File hashes, text and jar listings | When attributes differ |
 
 Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-model coverage are dropped after 30 unused minutes. A source-set classpath read in the background first returns its previous answer, so the first check after a rebuild can use the earlier compiler session. Directory stamps include modification time, size and entry names.
 
 ### Watched directories
 
-`DirectoryWatcher` registers directories with the JDK's `WatchService` and reads its events on one thread. No native library is used: Linux gets inotify, and macOS the JDK's polling implementation, which reads every registered directory again every two seconds.
+`DirectoryWatcher` registers directories with the JDK's `WatchService` and reads its events on one thread. It uses no native library. On Linux, the JDK uses inotify. On macOS, it polls every registered directory every two seconds.
 
 | Watched | For | Released |
 |---|---|---|
-| Each build's root and `gradle/` directory, the directories of followed version catalogs and the directory of each build's stored models. On Linux also `buildSrc` and included builds inside the checkout with their subdirectories, hidden and `build` directories left out | A checkout's wiring. A change that no session event announced reads the build logic again and requests the [sync](../sync/README.md#when-a-sync-runs) that the files sessions asked about need | When the checkout's wiring has gone unused for 30 minutes |
+| Each build's root and `gradle/` directory, the directories of followed version catalogs and the directory of each build's stored models. On Linux, also `buildSrc` and included builds inside the checkout, including subdirectories but excluding hidden and `build` directories | Reload checkout wiring after changes not reported by session events. Request a [sync](../sync/README.md#when-a-sync-runs) as needed for files requested by sessions | When the checkout's wiring has gone unused for 30 minutes |
 | `.git`, `.git/worktrees` and each directory in it | The repository's worktree list | With the worker |
 
-On macOS `buildSrc` and included builds are not registered, because polling their hundreds of directories costs several percent of a core for each checkout. A checkout that has either reads its build logic again at each changed file, `check` or `format` instead.
+On macOS, the watcher excludes `buildSrc` and included builds because polling their hundreds of directories costs several percent of a core per checkout. For checkouts with either, the worker instead rereads build logic at each changed file, `check` or `format`.
 
-A directory covered twice is registered once, and one that appears under a watched tree is registered with its subdirectories. When events are lost, what the directory was watched for is read again. While a directory cannot be registered, the build logic or worktree list is read again at each request. `status` reports the number of registered directories. On a repository with four builds, 1,400 modules and 16 linked worktrees, a checkout registers 10 directories on macOS and the worktree list 18, and polling them takes about half a percent of a core. With the included builds registered, as on Linux, a checkout registers about 600.
+The watcher registers each directory once, even if multiple registrations cover it. It includes subdirectories when registering a directory under a watched tree. If events are lost, the worker reloads the affected build logic or worktree list. If registration fails, it reloads that data at every request. `status` reports the number of registered directories.
 
-Not watched: source directories, whose changes arrive with session events, and module `build` directories. A repository can have over a thousand modules in each of many worktrees, and build outputs are read only at a request, where one attribute read per directory is exact.
+On a repository with four builds, 1,400 modules and 16 linked worktrees, each checkout registers 10 directories on macOS, and the worktree list registers 18. Polling these directories takes about half a percent of a core. On Linux, registration includes the included builds, bringing the total per checkout to about 600.
+
+The watcher excludes source directories because session events report source changes. It also excludes module `build` directories. A repository can have over a thousand modules in each of many worktrees. The worker reads build outputs only on request, when one attribute read per directory gives an exact result.
 
 ### Deadlines
 
-Nothing in the worker wakes on an interval. `Timers` keeps every deadline on one thread that sleeps until the nearest, and each is set by the event it follows:
+The worker does not poll on a timer. `Timers` manages all deadlines on one thread that sleeps until the next deadline. Events set deadlines as follows:
 
 | Deadline | Set | Moved or cancelled |
 |---|---|---|
 | A run's five-minute limit | When the run starts | Set again for each JIT warm-up repeat, cancelled when the run ends |
-| Worker exit after `ENTANGLER_IDLE_MINUTES` | At start | Moved by each hook event. One that comes while an MCP connection is open does nothing, and the close of a connection sets it again |
-| An agent session's rest after `ENTANGLER_AGENT_IDLE_MINUTES` | At the session's first event | Moved by each of its events, cancelled when the session is forgotten |
-| Closing compiler sessions and kept trees unused for `ENTANGLER_SESSION_IDLE_MINUTES` | That long after each hook event and each run's end, rounded up to half a minute | Events within one half minute share a deadline |
+| Worker exit after `ENTANGLER_IDLE_MINUTES` | At start | Reset by each hook event. If the deadline expires while an MCP connection is open, the worker stays running. Closing a connection resets the deadline |
+| Mark an agent session idle after `ENTANGLER_AGENT_IDLE_MINUTES` | At the session's first event | Moved by each of its events, cancelled when the session is forgotten |
+| Close compiler sessions and cached trees unused for `ENTANGLER_SESSION_IDLE_MINUTES` | That long after each hook event and each run's end, rounded up to half a minute | Events within one half minute share a deadline |
 
 Event-driven work with no deadline:
 
 | Work | When |
 |---|---|
 | Record heap and collection time | At a hook event, when the last record is half a minute old |
-| Write stats | At a hook event, when the last writing is ten minutes old, and at shutdown |
-| Sweep the scratch directory and the [stored models](../bin/README.md#state-on-disk) of repositories that are gone or unused | At start, and after compiler sessions and kept trees are closed when the last sweep is an hour old |
-| Look for a newer version | At start, and at a session start or prompt when the last look is an hour old |
+| Write stats | At a hook event, when the last write is ten minutes old, and at shutdown |
+| Sweep the scratch directory and the [stored models](../bin/README.md#state-on-disk) of repositories that are gone or unused | At start, and after closing compiler sessions and cached trees when the last sweep is an hour old |
+| Look for a newer version | At start, and at a session start or prompt when the last version check is an hour old |
 
-Time limits for waits and rates that no event ends:
+Wait limits, rate limits and cache retention:
 
 | What | Why |
 |---|---|
 | Limits on a hook reply, a git command and a tool process | A bounded wait for something that may never answer |
 | A build of a worktree syncs at most once in 30 minutes, an hour after a failure | A rate limit on Gradle. [Changed inputs](../sync/README.md#when-a-sync-runs) permit an earlier sync |
-| The one-second reuse of file attributes and source-set classpaths | Read only at a request, so no time passes without one |
+| The one-second reuse of file attributes and source-set classpaths | Reuse lasts until a request triggers a refresh |
 | Unused cached values, sessions and results are dropped after their retention time | Release memory after the retention time |
 
-detekt, its rules and lint run from the jars the project's own build resolved, which a [sync](../sync/README.md#what-the-model-holds) reports: files in Gradle's cache, and rule jars a worktree built. The worker fetches nothing. Unresolved or missing analyzer jars skip analysis with a note; sync resolves them.
+detekt, its rules and lint use jars resolved by the project's build and reported by a [sync](../sync/README.md#what-the-model-holds). These include jars in Gradle's cache and rule jars built in a worktree. The worker downloads nothing. If analyzer jars are unresolved or missing, it skips analysis with a note. A sync resolves the jars.
 
-Lint models are read with an XML parser that refuses a document type.
+The worker reads lint models with an XML parser that rejects document types.
 
 ## Stats
 
@@ -319,11 +337,12 @@ Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `hi
 
 ## Limits
 
-- Shell scans take in `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
-- Files are kept by real path, but a link itself belongs to no checkout, nor does anything behind a linked directory leading outside one.
-- Type-aware analysis needs built lint models and compiled classes. Files of the root project get no type-aware analysis. A dependency's directory is taken to be its Gradle path, so dependencies in nested builds or custom directories contribute nothing, and type-aware analysis is withheld for files that need them.
-- A Kotlin file sees the other files of its module as the classes the build last compiled, which hold no function bodies, no initializers of properties that are not constants and none of the annotations the compiler drops. Lint and type-resolution detekt are therefore given, as source, up to 24 of the module's Kotlin files that declare at the top level something the file names: first those an import names, then those of its own package and of packages it imports whole. Type-resolution detekt takes those first, then each unbuilt source set the file names something of that is Kotlin alone and fits in the rest whole, the files newer than classes taken from another variant or worktree, and the files its module's classes may be behind, and tries the file alone when it does not compile beside the others. Still read as classes: Java files, a declaration in a directory not named after its package, a member reached without naming anything its file declares at the top level, what those files use of further files, and files beyond the 24. The cache key of a result includes the contents of the files given.
-- A Java class recompiled without rebuilding its jar is not noticed by kept compiler sessions.
+- Shell scans include `.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle` and the XML resources of a source set (`src/<source set>/res/<type>/*.xml`). They list at most 5,000 files in new directories. Source reads ignore files over 1,000,000 bytes, and checkout lookup excludes `build/`.
+- The worker tracks files by real path. A symlink itself belongs to no checkout, and neither do files reached through a directory symlink pointing outside the checkout.
+- Type-aware analysis requires built lint models and compiled classes. The worker does not run type-aware analysis on root-project files. It assumes a dependency's directory matches its Gradle path, so dependencies in nested builds or custom directories contribute no classes. It withholds type-aware analysis for files that need those dependencies.
+- Analysis uses the module's last compiled classes for other files. Those classes omit function bodies, non-constant property initializers and annotations discarded by the compiler. The worker therefore supplies lint and type-resolution detekt with up to 24 Kotlin source files from the module that declare a referenced top-level symbol. It prioritizes explicit imports, then the file's own package, then wildcard-imported packages. Type-resolution detekt then adds whole unbuilt source sets containing referenced declarations, provided they contain only Kotlin files and fit within the remaining capacity. Next it adds source files newer than classes borrowed from another variant or worktree, and files newer than the module's own classes. If compilation with the additional sources fails, it retries the analyzed file alone. The result cache key includes the contents of all supplied files.
+- Analysis still uses compiled classes for Java files, declarations in directories that do not match their packages, members referenced without naming a top-level declaration from their file, transitive references from the added files, and files beyond the 24-file limit.
+- Retained compiler sessions do not detect a Java class recompiled without rebuilding its jar.
 - Requests a harness sends over the MCP bridge while its worker exits can be lost because the connection still accepts them. After the bridge detects the closed connection, it sends subsequent requests to the next worker.
 - Restarting the worker drops Codex's MCP connection. An open Codex session has no hooks until restarted, and session-start guidance arrives with the first turn.
 

@@ -9,6 +9,6 @@
 | After every tool call | HTTP | 5 s |
 | Stop, subagent stop | HTTP | 60 s |
 
-Reads `Read` paths and `Write`, `Edit` and `MultiEdit` destinations. Proposed writes and replacements can be analyzed before the edit. Subagent events carry `agent_id`.
+The harness reads paths from `Read` calls and destinations from `Write`, `Edit` and `MultiEdit` calls. The worker can analyze proposed writes and replacements before the edit. Subagent events carry `agent_id`.
 
 A held stop uses `hookSpecificOutput.additionalContext` without a blocking decision. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).

@@ -4,10 +4,10 @@ The tool halves of [detekt](../analyzer-detekt/README.md) and [lint](../analyzer
 
 | Helper | Contract |
 |---|---|
-| `Places` | Pool sessions by key; evict unused sessions by idle time or least recent use; defer disposal of dropped sessions until their last user leaves |
-| `kotlinFile` | Create in-memory Kotlin content at its disk path, normalize line endings, remove a leading byte order mark and resolve the other supplied files of the module ahead of compiled classes |
+| `Places` | Pool sessions by key; evict unused sessions by idle time or least recent use; defer disposal of evicted sessions until their last user finishes |
+| `kotlinFile` | Create an in-memory Kotlin file using its disk path, normalize line endings, remove a leading byte order mark and resolve references from the module's other supplied source files before using compiled classes |
 | `Leftovers` | Clear compiler caches between requests while analysis is idle in the project |
 | `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change |
 | `EventThread` | Register a retired thread as IntelliJ's dispatch thread |
 
-Missing private cache fields produce one warning per cache in `worker.out`; the affected cache remains uncleared. See [logs](../bin/README.md#state-on-disk).
+If a private cache field is missing, the helper writes one warning per cache to `worker.out` and leaves that cache uncleared. See [logs](../bin/README.md#state-on-disk).

@@ -1,6 +1,6 @@
 # Spotless analyzer
 
-Runs the build's configured Spotless steps for each format that covers the file. Registered as the analyzer `spotless`, the cheapest to run, and the first asked to format a file.
+Runs the build's configured Spotless steps for each format that covers the file. The worker registers it as `spotless`. It is the cheapest analyzer and the first the worker asks to format a file.
 
 | Half | Sources | Runs in |
 |---|---|---|
@@ -8,17 +8,17 @@ Runs the build's configured Spotless steps for each format that covers the file.
 | Settings: `SpotlessSettings` | `src`, package `settings` | The worker's class loader, shared with the tool half |
 | Tool: `SpotlessTool` | `tool`, built as `analyzer-spotless-tool.jar` | A class loader over the Spotless jars the build loaded, the Kotlin library and SLF4J |
 
-See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) for how the halves talk.
+See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) for communication between the halves.
 
 ## Planning
 
-The nearest project with a format that covers the file supplies the formats. Spotless is skipped with a note when the last sync could not read a format's steps, when a format uses an encoding other than UTF-8, or when a jar the steps need is gone.
+The nearest project with a matching format supplies the formats. The worker skips Spotless and reports the reason if the last sync could not read a format’s steps, a format uses an encoding other than UTF-8, or a required jar is missing.
 
-A run is identified by its steps, the files they reference and every `.editorconfig` from the file's directory up to the top of the file system, present or not. The tool half makes its formatters [read them again](#settings-files) while keeping its class loader loaded.
+A run’s identity includes its steps, referenced files and every possible `.editorconfig` location from the file’s directory to the filesystem root, including missing files. The tool half makes its formatters [read them again](#settings-files) while keeping its class loader loaded.
 
 - Each format that covers the file is one request. A format with a step that reads the supplied file gets a copy containing the content.
-- A lint is a finding under the step's code. A file a format would rewrite has a `format` finding at the first line that differs, which names the steps.
-- A reply that is `UNABLE` or names a failed step makes the check `FAILED`, which withholds the file's findings.
+- Each lint produces a finding under the step’s code. If a format would rewrite the file, a `format` finding names the steps and points to the first changed line.
+- If a reply is `UNABLE` or reports a failed step, the check returns `FAILED` and withholds the file’s findings.
 - `format` applies each format in turn and keeps the lints that formatting cannot correct.
 
 ## Tool half
@@ -27,20 +27,20 @@ A run is identified by its steps, the files they reference and every `.editorcon
 
 ### A run
 
-1. Convert content to Unix line endings and apply steps in order. A throwing step leaves its input unchanged.
-2. Ask successful steps for uncorrectable lints. Retry a throwing step on the final content when later steps changed it, so reported lines match.
+1. Convert content to Unix line endings and apply steps in order. If a step throws, leave its input unchanged.
+2. Ask successful steps for uncorrectable lints. If a step threw and later steps changed the content, retry it on the final content so reported line numbers match.
 3. Reply with the content in the requested line endings as the rewrite, the names of the steps that changed it, and a finding for each lint and each step that failed. An exception while reporting lints fails the step; a Spotless version without the lint API returns no lints.
 
-A reply with a failed step is `UNSURE`. A step that cannot be read makes the reply `UNABLE`, with nothing formatted.
+A reply with a failed step is `UNSURE`. If the tool half cannot read a step, it returns `UNABLE` without formatting anything.
 
-Instances are pooled by step, checkout and referenced local files. Each serves one request at a time; concurrent requests deserialize separate instances. At 64 keys, adding another drops idle instances. An instance in use stays open.
+Instances are pooled by step, checkout and referenced local files. Each instance serves one request at a time. Concurrent requests deserialize separate instances. Once the pool has 64 keys, adding another removes idle instances. An instance in use stays open.
 
 ### Settings files
 
 Steps and the formatters Spotless loads for them cache parsed settings: ktlint keeps every `.editorconfig` it has read for as long as its classes are loaded. Each request identifies the settings files that could apply to its file and their contents. When a settings file changes between requests, the tool half waits for running requests, drops every pooled instance and closes Spotless's formatter class loaders. The next request reads the files again. The tool half's own class loader and Spotless stay loaded.
 
-Spotless's buf step reads a disk copy supplied by the planning half. Its ktlint step needs the real file to exist and drops its own fixes at the first uncorrectable lint; other steps retain theirs.
+Spotless's buf step reads a disk copy supplied by the planning half. Its ktlint step needs the real file to exist and discards its own fixes at the first uncorrectable lint; other steps retain theirs.
 
 ## Sync half
 
-`analyzer-spotless/sync` holds `SpotlessReader`, the [reader](../sync/README.md#readers) that runs in the synced build and reports its formats and libraries, and shares the serialized steps between projects; see [what the model holds](../sync/README.md#spotless-steps). `SpotlessSections` reads the section back into this module's wiring types.
+`analyzer-spotless/sync` contains `SpotlessReader`. This [reader](../sync/README.md#readers) runs in the synced build, reports its formats and libraries, and shares serialized steps between projects. See [what the model holds](../sync/README.md#spotless-steps). `SpotlessSections` reads the section back into this module's wiring types.

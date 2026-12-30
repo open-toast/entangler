@@ -1,8 +1,8 @@
 # Evals
 
-Runs agent tasks in an external Gradle project with and without entangler. Reports session time, cost, Gradle usage and check results. A project file names the checkouts, tasks and grading commands.
+The evals module runs agent tasks in an external Gradle project with and without entangler. It reports session time, cost, Gradle usage and check results. A project file specifies the checkouts, tasks and grading commands.
 
-Sessions incur model usage costs. No session starts once the recorded cost reaches the project file's `cap` (default 1000 dollars).
+Sessions incur model usage costs. The runner stops starting sessions once the recorded cost reaches the project file's `cap` (default 1000 dollars).
 
 ## What is compared
 
@@ -11,7 +11,7 @@ Sessions incur model usage costs. No session starts once the recorded cost reach
 | Prompt | The task and the project's closing text | The same text |
 | Harness home | Empty except for the sign-in | The same, plus entangler's hooks |
 | Repository | Its own agent instructions and rules | The same |
-| How a session learns of a static-analysis failure | By running the Gradle task | From entangler, as it edits and before its turn ends |
+| How sessions receive static-analysis failures | By running the Gradle task | From entangler, during edits and before each turn ends |
 
 Entangler adds guidance about repeated analyzer tasks; commands run unchanged.
 
@@ -20,14 +20,14 @@ Codex sessions with entangler copy hook trust from the stream's home.
 ## Setup
 
 1. Install entangler and sync it with the project.
-2. Give each stream (one harness and model) its own checkout of the project at the same commit, built once so Gradle's outputs are warm.
+2. Give each stream (one harness and model) its own checkout of the project at the same commit. Build each checkout once to warm Gradle's outputs.
 3. Copy [project.example.json](project/project.example.json) and [tasks.example.json](project/tasks.example.json) somewhere outside this repository and fill them in.
 4. Run `evals project homes --project <project.json>` to give each stream its own Gradle user home.
 5. Check that the unchanged commit passes: `evals project run --project <project.json> --stream <name> --grade-only`, one stream at a time.
 
 Build `evals/build/install/evals/bin/evals` with `./gradlew :evals:installDist`. Use `--help` on a command for its description.
 
-For a stream's `command`, name the harness's own executable. A wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` would put the session back in a real home, and the run stops when it sees that.
+Set each stream's `command` to the harness executable. Do not use a wrapper that sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR`: it would redirect the session to a real harness home. The runner stops if it detects this.
 
 ### Project file
 
@@ -35,31 +35,31 @@ For a stream's `command`, name the harness's own executable. A wrapper that sets
 |---|---|
 | `base` | The commit every session starts from |
 | `tasks` | The tasks file, relative to the project file |
-| `var` | Where results, transcripts and logs go. Default `var` beside the project file |
-| `repeats` | How many times the whole task list is run |
+| `var` | Directory for results, transcripts and logs. Default `var` beside the project file |
+| `repeats` | Number of runs of the full task list |
 | `closing` | Text added to every prompt in both arms |
-| `checks` | The Gradle tasks that grade a change, by name, with `{module}` for each module the task changes |
-| `callers_compile` | The Gradle task that compiles a module that uses what the task changes |
-| `streams` | One entry per harness and model: `name`, `harness` (`claude` or `codex`), `model`, `worktree`, and optionally `gradle_home`, `command` (the harness's own executable) and `home` (where the sign-in is) |
+| `checks` | Names of the Gradle tasks used to grade a change, with `{module}` replaced by each affected module |
+| `callers_compile` | The Gradle task that compiles a module that depends on the changed code |
+| `streams` | One entry per harness and model: `name`, `harness` (`claude` or `codex`), `model`, `worktree`, and optionally `gradle_home`, `command` (the harness's own executable) and `home` (containing sign-in credentials) |
 | `dependency_cache` | The read-only dependency cache the streams' Gradle homes share |
-| `main_checkout` | A checkout sessions must stay out of |
+| `main_checkout` | A checkout sessions must not access |
 | `session_cap`, `cap`, `timeout` | Claude Code session budget (default $40), recorded-cost cutoff for starting sessions (default $1000), and session timeout in seconds (default 3600) |
 | `flags` | Extra patterns, each with a note, for commands the watcher should mark |
-| `goal` | Whether Claude Code runs a prompt under `/goal` when the whole prompt fits in 8,000 characters, so a session does not stop before the work is done. Default `true` |
-| `codex_full_access` | Whether a Codex session has the whole machine. Default `true`. With `false` it may write only its checkout and the build tools' directories under the home, with the network |
-| `withheld_environment` | Names of environment variables that no session is given, besides the GitHub tokens, which are always withheld |
+| `goal` | Whether Claude Code uses `/goal` to keep sessions running until the work is done. Applies when the whole prompt fits in 8,000 characters. Default `true` |
+| `codex_full_access` | Whether a Codex session has full machine access. Default `true`. With `false`, writes are limited to its checkout and build-tool directories under the home directory. Network access remains enabled |
+| `withheld_environment` | Environment variable names to withhold from sessions. GitHub tokens are always withheld |
 
 ### Tasks
 
 | Key | Meaning |
 |---|---|
 | `id`, `level`, `kind` | A name, `easy`, `medium` or `heavy`, and a label |
-| `prompt` | What the session is asked to do. It names no Gradle task |
-| `modules` | The modules whose checks grade the change |
-| `compile` | Modules that use what changes and must still compile |
-| `must_match`, `must_not_match` | Pairs of a path and a pattern that some file under the path must or must not match |
+| `prompt` | The task instructions for the session, without Gradle task names |
+| `modules` | Modules to check when grading the change |
+| `compile` | Modules that depend on the changed code and must still compile |
+| `must_match`, `must_not_match` | Path-pattern pairs requiring or forbidding a match in files under the path |
 | `must_be_gone` | Paths that must not exist afterwards |
-| `tests` | Paths whose test count is recorded before and after |
+| `tests` | Paths to count tests in before and after the session |
 
 ## Running
 
@@ -69,15 +69,15 @@ evals project watch --project <project.json> --brief
 evals project report --project <project.json>
 ```
 
-`steps` goes breadth first: a task without entangler on every stream at once, then the same task with it, then the next task. `--first` and `--last` pick a range of steps.
+`steps` runs each task without entangler on all streams concurrently, then runs the same task with entangler before moving to the next task. Use `--first` and `--last` to select a range of steps.
 
-Grading starts after the last session ends, and the next step starts after grading ends. Nothing else should use Gradle on the machine during these sessions: the report compares steps by the load their sessions create.
+Grading starts after the last session ends, and the next step starts after grading ends. Do not run other Gradle commands on the machine during these sessions: the report compares steps by the load their sessions create.
 
 To stop a matrix, run `evals project stop --project <project.json>`. Ending `steps` alone leaves its agent sessions running in the checkouts, where they would overlap the next run's sessions.
 
-Run it outside any sandbox. A Gradle daemon started inside one cannot be used by another checkout's build, which then fails within a second.
+Run the evals outside any sandbox. Builds in other checkouts cannot use a Gradle daemon started inside a sandbox and fail within a second.
 
-Results go to `results.jsonl` under the project's `var`, one line a session, and each session's transcript and `change.diff` stay under `runs` there.
+The runner writes one line per session to `results.jsonl` under the project's `var` directory. It saves each session's transcript and `change.diff` under `runs` in that directory.
 
 ## Keeping sessions representative
 
@@ -89,19 +89,19 @@ Results go to `results.jsonl` under the project's `var`, one line a session, and
 - uses a device or emulator
 - sleeps for minutes, kills processes, or switches a check off
 
-A session that adds a baseline entry is counted as not passing. Removing entries is allowed.
+A session fails if it adds a baseline entry. Removing entries is allowed.
 
 ## What is measured
 
 | Column | Source |
 |---|---|
 | Runtime | Wall time of the session |
-| Cost | What Claude Code reports for the session. For Codex, its token counts at the rates in [rates.json](rates.json), dollars per million tokens by model for `input`, `cached_input` and `output`; with no rate for a model the cost is left out. |
+| Cost | Claude Code's reported session cost. For Codex, token counts multiplied by the model's rates in [rates.json](rates.json), in dollars per million tokens for `input`, `cached_input` and `output`. The report omits cost for models without a rate. |
 | In Gradle, Gradle runs | Shell commands that run Gradle, and how long they took |
-| Static-analysis Gradle runs, time in them | Those among them that ask for a detekt, lint or Spotless task |
-| Passes every check | The change has the form the task asks for and every Gradle task in `checks` passes on it |
+| Static-analysis Gradle runs, time in them | Gradle commands that request a detekt, lint or Spotless task |
+| Passes every check | Whether the change meets the task's structural requirements and passes every Gradle task in `checks` |
 | Added to a baseline | The change adds a line to a file with `baseline` in its name |
-| Each step | Wall time of the step's sessions together, their summed time and Gradle time, cost, and the machine's mean load |
+| Each step | Elapsed time for all sessions in the step, summed session time, Gradle time, cost, and the machine's mean load |
 
 ## Quality
 
@@ -109,21 +109,21 @@ A session that adds a baseline entry is counted as not passing. Removing entries
 evals project quality --project <project.json> --judge <model> --checkout <directory>
 ```
 
-One Claude Code model grades what each session changed, and `evals project report` then ends with a quality table. Grading costs model usage: one judge session per change.
+A Claude Code model grades each session's changes. After grading, `evals project report` includes a quality table at the end. Grading incurs model usage costs, with one judge session per change.
 
 | | |
 |---|---|
-| What the judge is given | The task's prompt and the `change.diff` the run saved for the session |
-| What it can read | The project with the change applied, through `Read`, `Grep` and `Glob` only. It can run and change nothing |
-| What it is never told | The arm, the model that wrote the change, and what the checks said |
+| Judge input | The task's prompt and the `change.diff` the run saved for the session |
+| Read access | The project with the change applied, through `Read`, `Grep` and `Glob` only. It cannot run commands or change files |
+| Withheld information | The arm, the model that wrote the change, and the check results |
 | Harness home | Empty except for the sign-in |
 | System prompt | The [rubric](src/main/resources/com/toasttab/entangler/evals/rubric.txt), the same for every change |
 
-`--checkout` names a directory that holds the project's files at `base`. A plain copy will do. It need not be a git worktree, and it should not be a directory inside another git repository. The change is applied there with `git apply` for the judge and taken out again afterwards. A change that does not apply is reported and skipped. A checkout must hold nothing that reveals what the judge is never told: no results, transcripts or run directories.
+Set `--checkout` to a directory containing the project's files at `base`. A plain copy is sufficient; it need not be a git worktree. Keep it outside other git repositories. The grading command applies each change there with `git apply` for the judge, then removes it afterwards. It reports and skips changes that do not apply. Keep results, transcripts and run directories out of the checkout to avoid revealing the withheld information.
 
-Each checkout runs one judge at a time. Repeat `--checkout` for concurrent grading.
+The command runs one judge at a time in each checkout. Repeat `--checkout` for concurrent grading.
 
-The rubric scores five dimensions from 1 to 5, and an overall score that need not be their mean.
+The rubric assigns scores from 1 to 5 for five dimensions and an overall score that need not equal their mean.
 
 | Dimension | Question |
 |---|---|
@@ -135,6 +135,6 @@ The rubric scores five dimensions from 1 to 5, and an overall score that need no
 
 Quality maps the mean dimension score from 1–5 to 0–100. Reports group scores, overall grades and suppression counts by model and arm.
 
-Grades go to `quality.jsonl` beside the results, one line per change. The command skips sessions already graded in a pass, so it can be repeated. `--pass 2` grades every session a second time. The report then shows the mean absolute difference in quality score over sessions graded twice. The table uses the first pass only.
+The command writes grades to `quality.jsonl` beside the results, one line per change. You can rerun it: it skips sessions already graded in the current pass. `--pass 2` grades every session a second time. The report then shows the mean absolute difference in quality score over sessions graded twice. The table uses the first pass only.
 
 Limits: judge diffs are truncated at 400,000 characters. Grades are model judgments; repeated passes measure disagreement.

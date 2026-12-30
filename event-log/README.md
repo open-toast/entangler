@@ -1,15 +1,15 @@
 # Event log
 
-The format of a line in the worker's event log, `events.jsonl`, recording the handling of one hook event. The [worker](../worker/README.md) writes the lines, and its report, [worker-client](../worker-client/README.md), [bench](../bench/README.md) and [regression](../regression/README.md) read them.
+This module defines the format of each line in the worker's event log, `events.jsonl`. Each line records how the worker handled one hook event. The [worker](../worker/README.md) writes the log. Its report command, [worker-client](../worker-client/README.md), [bench](../bench/README.md) and [regression](../regression/README.md) read it.
 
-| Type | Holds |
+| Type | Contents |
 |---|---|
 | `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released |
 | `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count and the start of a failure's note. For a run that did not resolve the file's types: the classpath's origin and completeness |
 | `ToldFinding` | File, analyzer, rule and line of a finding reported to the agent |
-| `TasksAsked` | The Gradle tasks a shell command asked for and what the analyzers said in their place |
+| `TasksAsked` | The Gradle tasks requested by a shell command and the analyzer results returned instead |
 | `CheckTimings`, `TimedAnalysis` | The worker's reply to a timed check of one file: each analyzer's outcome, findings and times, or why the file was not checked |
 
-`LoggedEvent.read` returns null for a line that is not an event. Missing fields read as absent; unknown fields are ignored. A line never holds a file's content.
+`LoggedEvent.read` returns null for a line that is not an event. The reader treats missing fields as absent and ignores unknown fields. Log lines never contain file content.
 
-`CheckTimings` is not a line of the log.
+The log does not contain `CheckTimings` entries.

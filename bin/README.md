@@ -1,25 +1,25 @@
 # Commands
 
-`bin/entangle <command>` talks to the worker over its Unix socket. Commands that need the worker start it if necessary. File and directory arguments can be relative and contain spaces; tabs and line breaks are refused.
+`bin/entangle <command>` talks to the worker over its Unix socket. Commands that need the worker start it if necessary. File and directory arguments can use relative paths and contain spaces. The launcher rejects tabs and line breaks.
 
 If the worker exits before answering, the command prints nothing on standard output, reports the exit in one line on standard error and exits with 1.
 
-Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a harness name; omitting it gets an empty reply. A hook whose worker cannot be started, or goes away before it has answered, prints `{}` and exits with 0. `bin/entangle-mcp` keeps one connection for a harness's whole session: when the worker is replaced, as by `update`, it reconnects and loses only the request in progress.
+Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. Supply a harness name when calling a hook; without one, it returns an empty reply. If the worker cannot start or exits before answering, the hook prints `{}` and exits with 0. `bin/entangle-mcp` keeps one connection for the harness session. If `update` or another operation replaces the worker, it reconnects and loses only the request in progress.
 
 | Command | What it does |
 |---|---|
 | `install [claude] [codex] [devin] [agy] [pi] [opencode]` | Builds entangler on first use and installs user-level hooks for the named harnesses, all by default |
-| `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Other settings and entangler's own state stay |
-| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) reports that it must be replaced with a newer release. Neither removes jars from [`extensions/`](../extensions/README.md) |
+| `uninstall` | Removes entangler's hooks, its MCP entry in Codex's config and the `~/.entangler` link. Preserves other settings and entangler's own state |
+| `update` | In a git checkout, runs `git pull --ff-only`, then `build`, `start` and `reinstall`. A [distribution](#the-two-shapes-of-an-installation) reports that it must be replaced with a newer release. Both preserve jars in [`extensions/`](../extensions/README.md) |
 | `reinstall` | Rewrites the installed hooks to match this build |
-| `build` | In a source checkout, builds into `build/install/worker.next`, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/install/worker.next`. A distribution has nothing to build and says so |
+| `build` | In a source checkout, builds into `build/install/worker.next`, stops the worker, swaps distributions and restarts it if it was running. The previous build stays in `build/install/worker.next`. For a distribution, reports that there is nothing to build |
 | `start` | Starts the worker if it is not running |
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
-| `status` | Process, HTTP port, mode, the commit the build was made from (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, what is [kept in memory and what was released](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
+| `status` | Shows the process, HTTP port, mode, the commit used to build entangler (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, [retained and released memory](../worker/README.md#memory), the heap, synced builds, the analyzers each build resolved and build outputs. Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
-| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. A directory stands for the files under it that the branch changes and an analyzer covers, so `check .` at a checkout's root checks the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
-| `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. A directory stands for the same files as it does for `check`, with a formatter in place of an analyzer, so `format .` at a checkout's root formats the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
+| `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. For a directory, selects changed files under it that an analyzer covers, so `check .` at a checkout's root checks the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
+| `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. For a directory, selects the same files as `check` but requires formatter coverage, so `format .` at a checkout's root formats the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
 | `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
 | `report` | Summarizes the event log |
@@ -27,7 +27,7 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. A hook needs a h
 
 ## What check and format say and how they exit
 
-`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. Lint checks [left out](../analyzer-lint/README.md#limits) of a run add no note to an `OK` lint line. A file is checked once, even if it is named twice or included in a named directory.
+`check` prints one line per analyzer with its outcome (`OK`, `DEGRADED`, `SKIPPED` or `FAILED`), whether the result was cached or how long it took, and any note, followed by the findings. An `OK` lint line does not mention [excluded lint checks](../analyzer-lint/README.md#limits). The command checks each file once, even if you name it twice or also name a directory containing it.
 
 For a file that does not compile, each compiler error appears as a finding under the analyzer that resolves types. The note lists only the first three errors. If a build may report different errors, the line ends with the reason:
 
@@ -42,37 +42,45 @@ The last line counts the files checked, findings printed, files not analyzed and
 
 | Exit | Last line | When |
 |---|---|---|
-| 1 | `entangler: check failed: 2 files, 0 findings, 0 files not analyzed, 1 path not checked. Next: name paths that exist in a checkout, then run it again.` | A path could not be checked: it does not exist (`<path>: no such file`), is in no git checkout with a Gradle wrapper or cannot be read, or it is a directory whose changes git cannot list in full. Also when the worker goes away before it answers, which prints no such line |
+| 1 | `entangler: check failed: 2 files, 0 findings, 0 files not analyzed, 1 path not checked. Next: name paths that exist in a checkout, then run it again.` | The path does not exist (`<path>: no such file`), is outside a git checkout with a Gradle wrapper, or cannot be read. For a directory, git cannot list all changes. The command also exits with 1 if the worker exits before answering; in that case it prints no summary line |
 | 3 | `entangler: check found problems: 2 files, 3 findings, 0 files not analyzed` | An analyzer has a finding for a file |
-| 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed, 5 compiler errors. Next: run :app:generateDebugAndroidTestLintModel with Gradle, then run it again.` | A file was not analyzed: an analyzer that covers it answered `SKIPPED`, `DEGRADED` or `FAILED`, as when it has compiler errors or classes it needs are not built here, or its build is not synced as the checkout is now, which adds a `not synced` line under the file |
-| 0 | `entangler: check passed: 2 files, 0 findings, 0 files not analyzed` | Every analyzer that covers a file answered `OK` and none has a finding. A file no analyzer covers has nothing to fail, and neither has a directory the branch changes no such file under |
+| 4 | `entangler: check incomplete: 2 files, 0 findings, 1 file not analyzed, 5 compiler errors. Next: run :app:generateDebugAndroidTestLintModel with Gradle, then run it again.` | An analyzer covering the file returned `SKIPPED`, `DEGRADED` or `FAILED`, for example because of compiler errors or missing compiled classes. If the synced build model does not match the current checkout, the output includes a `not synced` line under the file |
+| 0 | `entangler: check passed: 2 files, 0 findings, 0 files not analyzed` | Every analyzer covering a file returned `OK` without findings. Files with no analyzer coverage also pass, as do directories with no changed files covered by an analyzer |
 
 Compiler errors are counted separately from findings.
 
-A last line that says `failed` or `incomplete` includes any next steps identified in the output.
+If the last line reports `failed` or `incomplete`, it includes any next steps identified in the output.
 
 | Next | From |
 |---|---|
-| `run <tasks> with Gradle` | The Gradle tasks the analyzers' notes name, each once, the first four and then `and N more`: the task that writes a lint model, compiles a source set or builds a jar of rules |
-| `run entangle sync` | An analyzer whose note says the build is to be synced again, and a build that is still not synced as the checkout is once the check has waited for its sync |
+| `run <tasks> with Gradle` | Analyzer notes name tasks to generate a lint model, compile a source set or build a rules jar. The summary lists each task once, up to four tasks, followed by `and N more` |
+| `run entangle sync` | An analyzer requests a new sync, or the synced build model still does not match the checkout after the check waits for sync |
 | `let the build that is running end` | An analyzer that found a build rewriting the classes it read |
 | `name paths that exist in a checkout` | A path that does not exist, is outside every checkout or cannot be read |
-| `name the files to check` | A directory whose changes git cannot list in full |
+| `name the files to check` | Git cannot list all changes in a directory |
 
-A path with a tab or a line break in it exits with 2 before anything is checked.
+If a path contains a tab or line break, the command exits with 2 before checking anything.
 
-For a directory, the command selects files the branch has changed since diverging from `origin`'s default branch, including uncommitted changes, if an analyzer covers them. Each analyzer determines its coverage from the synced build model, regardless of file type: shell scripts and Markdown files that the build's Spotless formats are checked and formatted alongside Kotlin. A changed file no analyzer covers is not printed and not counted, and a directory with none says `<directory>: the branch changes no file here that an analyzer covers`. For `format` the same goes with a formatter. A file that is named is always printed and counted. Two limits: a changed file under `build/` is never read, and one over 1,000,000 bytes is read only when it is of a kind the worker takes in after a shell command (`.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle`, a source set's XML resources). Where git names no such branch (`refs/remotes/origin/HEAD` is not set), only the uncommitted changes are checked, a line says so, and the check fails. It also fails where the checkout has more files in new directories than git lists.
+For a directory, the command selects changed files covered by an analyzer. Changes include committed changes since the branch diverged from `origin`'s default branch and uncommitted changes. Each analyzer determines its coverage from the synced build model, regardless of file type. Shell scripts and Markdown files covered by the build's Spotless configuration are checked and formatted alongside Kotlin.
 
-The launcher reads the exit value from the last line. A launcher from before this, or a worker from before it, exits with 0 unless a path does not exist, as both did.
+- The command does not print or count changed files with no analyzer coverage. If no changed files have coverage, it prints `<directory>: the branch changes no file here that an analyzer covers`.
+- `format` selects files the same way, using formatter coverage.
+- If you name a file explicitly, the command always prints and counts it.
+- The command never reads changed files under `build/`.
+- The command reads changed files over 1,000,000 bytes only if the worker accepts that file type after a shell command (`.kt`, `.kts`, `.java`, `.proto`, `.toml`, `.gradle`, a source set's XML resources).
+- If `refs/remotes/origin/HEAD` is not set, the command checks only uncommitted changes, reports that limitation and fails.
+- The command also fails if the checkout contains more files in new directories than git lists.
 
-`format` prints one line per file: `formatted`, `already formatted`, what formatting cannot correct, why a formatter could not work on it, or that no formatter of the build covers it. It keeps successful Spotless steps' fixes when another step reports an uncorrectable lint. A failed format produces no rewrite. If the file changed during formatting, it is left alone and the command asks you to run it again. Its last line and exit value follow the same order:
+The launcher reads the exit value from the last line. Older launchers and workers retain the previous behavior: they exit with 0 unless a path does not exist.
+
+`format` prints one line per file: `formatted`, `already formatted`, what formatting cannot correct, why formatting failed, or that the build has no formatter for it. It preserves fixes from successful Spotless steps if another step reports a lint finding it cannot fix. A failed format produces no rewrite. If the file changes during formatting, the command leaves it alone and asks you to run it again. Its last line and exit value follow the same order:
 
 | Exit | Last line | When |
 |---|---|---|
-| 1 | `entangler: format failed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached` | A path could not be formatted: it is outside a git checkout with a Gradle wrapper, cannot be read (including because it does not exist), or is a directory whose changes git cannot list in full. Also when the worker goes away |
+| 1 | `entangler: format failed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted, 1 path not reached` | The path is outside a git checkout with a Gradle wrapper, cannot be read (including because it does not exist), or names a directory for which git cannot list all changes. The command also exits with 1 if the worker exits |
 | 3 | `entangler: format found problems: 2 files, 2 rewritten, 1 with problems left, 0 not formatted` | A file has a problem formatting cannot correct |
-| 4 | `entangler: format incomplete: 2 files, 1 rewritten, 0 with problems left, 1 not formatted` | A formatter that covers a file could not work on it, or the file changed while it was being formatted |
-| 0 | `entangler: format passed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted` | Every file a formatter covers is now as the formatter leaves it. A file no formatter covers has nothing to fail |
+| 4 | `entangler: format incomplete: 2 files, 1 rewritten, 0 with problems left, 1 not formatted` | A formatter covering the file could not format it, or the file changed during formatting |
+| 0 | `entangler: format passed: 2 files, 1 rewritten, 0 with problems left, 0 not formatted` | Every file covered by a formatter now matches its required format. Files with no formatter coverage also pass |
 
 ## Mode and report
 
@@ -81,15 +89,15 @@ The launcher reads the exit value from the last line. A launcher from before thi
 | `on`, the default | Hooks analyze, report findings, write the event log and hold a stop once when findings remain |
 | `off` | Hooks do nothing: no analysis, no messages to the agent, no event log, no update notices |
 
-Setting the mode persists it in the [settings directory](#state-on-disk) and takes effect without a restart.
+The worker saves mode changes in the [settings directory](#state-on-disk) and applies them without a restart.
 
 `report` summarizes `events.jsonl` in the [log directory](#state-on-disk):
 
 - Events and sessions, and how long each hook took inside the worker, by harness.
 - How long each analyzer took, how often its result was cached, and its outcomes.
-- Analyses that failed, by analyzer and error, with when and in which file each last happened.
+- Failed analyses by analyzer and error, with the time and file of each error's most recent occurrence.
 - Findings reported, by analyzer and rule, and findings withheld.
-- How often agents asked Gradle for tasks that repeat the analyzers, and in how many sessions.
+- How often agents requested Gradle tasks that repeat the analyzers, and how many sessions did so.
 - Stops that were held, and whether the findings were fixed by the end of the turn.
 
 Only the current log is read. Events do not distinguish agent edits from human edits or compare against build results.
@@ -103,13 +111,13 @@ The worker reads these environment variables at startup:
 | `ENTANGLER_SESSIONS` | 12 | Compiler sessions cached per type-aware analyzer |
 | `ENTANGLER_SESSION_IDLE_MINUTES` | 30 | How long an unused compiler session is kept |
 | `ENTANGLER_AGENT_IDLE_MINUTES` | 20 | How long after its last event an agent session keeps its files' contents and analyses in memory and its compiler sessions alive |
-| `ENTANGLER_AGENT_SESSIONS` | 8 | How many agent sessions hold compiler sessions at once. One more takes the place of the one that asked for an analysis longest ago |
+| `ENTANGLER_AGENT_SESSIONS` | 8 | Maximum number of agent sessions retaining compiler sessions. A new session replaces the session with the oldest analysis request |
 | `ENTANGLER_WARM_UP_RUNS` | 150 | Background repeats of an analyzer's first complete Kotlin run; 0 turns warm-up off |
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long the reply after an edit waits for analysis |
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits for analysis |
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
-| `ENTANGLER_JAVA` | See below | The `java` executable to run the worker on |
+| `ENTANGLER_JAVA` | See below | The `java` executable used to run the worker |
 | `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below |
 
 For example, to give the worker a larger heap:
@@ -119,36 +127,39 @@ bin/entangle stop
 ENTANGLER_OPTS="-Xms6g -Xmx6g" bin/entangle start
 ```
 
-The launcher reads these on every run, so set them wherever hooks and commands run, not only where the worker is started:
+The launcher reads these variables on every run. Set them in the environment for hooks and commands as well as for worker startup:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ENTANGLER_PORT` | 47912 | The loopback HTTP port, which also names the installation's [directories](#state-on-disk). Hooks installed for one port post to that port |
-| `ENTANGLER_LOGS`, `ENTANGLER_CACHE`, `ENTANGLER_RUNTIME`, `ENTANGLER_CONFIG` | See [State on disk](#state-on-disk) | A directory to use as it is, in place of the platform's |
+| `ENTANGLER_PORT` | 47912 | The loopback HTTP port. The installation's [directories](#state-on-disk) also use this port number. Hooks installed for one port post to that port |
+| `ENTANGLER_LOGS`, `ENTANGLER_CACHE`, `ENTANGLER_RUNTIME`, `ENTANGLER_CONFIG` | See [State on disk](#state-on-disk) | An exact directory path to override the platform default |
 
 ## How the worker is started
 
-The worker runs on the first of these that is there:
+The launcher uses the first available Java installation in this order:
 
-1. The `java` that `ENTANGLER_JAVA` names.
-2. The JDK the build ran on, which `build` records in the installation's `java-home`. It is the build's Java toolchain, JDK 27, which Gradle downloads when the machine has none.
+1. The `java` executable specified by `ENTANGLER_JAVA`.
+2. The build's Java toolchain, JDK 27. Gradle downloads it if it is missing, and `build` records its location in the installation's `java-home`.
 3. The first of JDK 27, 25 and 21 that `/usr/libexec/java_home` finds.
 4. `java` on `PATH`.
 
-Building entangler needs only a Java that Gradle itself starts on. A distribution has no `java-home`, so on Linux it runs on `java` on `PATH` unless `ENTANGLER_JAVA` names another. The launcher reaches the worker with `nc -U`, so `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and says so when it is not. A worker started with no UTF-8 locale in `LC_ALL`, `LC_CTYPE` or `LANG` gets `LC_ALL=C.UTF-8`.
+- To build entangler, you need a JDK (17 or later) to run Gradle.
+- A distribution has no `java-home`. On Linux it uses `java` on `PATH` unless you set `ENTANGLER_JAVA` to another executable.
+- The launcher connects to the worker with `nc -U`. Use a version of `nc` that supports `-U` (OpenBSD netcat or ncat). The launcher reports an error if it does not.
+- If none of `LC_ALL`, `LC_CTYPE` or `LANG` specifies a UTF-8 locale, the launcher starts the worker with `LC_ALL=C.UTF-8`.
 
 | Default JVM option | Why |
 |---|---|
 | `-Xms4g -Xmx4g` | Fixed 4 GB heap; eight agent sessions' compiler state holds up to about 2.4 GB |
 | `-XX:MaxMetaspaceSize=1g` | Bounds the analyzers' class metadata |
 | `-XX:G1IHOP=70` on JDK 27, `-XX:InitiatingHeapOccupancyPercent=70` before it, with `-XX:-G1UseAdaptiveIHOP` | Fixes the threshold at which G1 starts marking |
-| `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Keeps the compiler caches' upkeep to two threads |
+| `-Djava.util.concurrent.ForkJoinPool.common.parallelism=2` | Limits compiler cache maintenance to two threads |
 | `-XX:+ExitOnOutOfMemoryError` | A worker that runs out of memory exits, and the next session start or prompt starts a new one |
 | `-Djava.awt.headless=true` | No UI |
 | `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` on JDK 24 and later | The analyzers' dependencies use unsafe and native access |
 | `--enable-final-field-mutation=ALL-UNNAMED` on JDK 26 and later | The analyzers' dependencies set final fields by reflection |
 
-The launcher selects no collector and schedules no timed collections.
+The launcher does not select a garbage collector or schedule timed collections.
 
 The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run on `/bin/dash`.
 
@@ -165,7 +176,7 @@ In a source checkout, `var/port` supplies the port unless `ENTANGLER_PORT` is se
 
 ## State on disk
 
-Default directories are scoped by port. Directory overrides use the supplied path unchanged. A worker cleans only its own port's directories. Directories for ports no longer in use remain until manually removed: they are the `<port>` directories beside the ones in use.
+Default directories are scoped by port. Directory overrides use the supplied path unchanged. A worker cleans only its own port's directories. To remove state for an unused port, delete its `<port>` directories beside the active ones.
 
 | What | macOS | Linux and others |
 |---|---|---|
@@ -174,21 +185,21 @@ Default directories are scoped by port. Directory overrides use the supplied pat
 | Settings | `~/Library/Application Support/entangler/<port>/` | `${XDG_CONFIG_HOME:-~/.config}/entangler/<port>/` |
 | Runtime | `$XDG_RUNTIME_DIR/entangler/<port>/` if set, otherwise `${TMPDIR:-/tmp}/entangler-<uid>/<port>/` | Same |
 
-The runtime directory is created for the current user alone. A Unix socket's path is limited to 103 bytes. When the temporary directory makes the path longer, the runtime directory is `/tmp/entangler-<uid>/<port>/` instead. A directory named in `ENTANGLER_RUNTIME` that makes the path longer is refused.
+The launcher creates the runtime directory with access restricted to the current user. A Unix socket's path is limited to 103 bytes. When the temporary directory makes the path longer, the runtime directory is `/tmp/entangler-<uid>/<port>/` instead. The launcher rejects an `ENTANGLER_RUNTIME` directory if it would exceed that limit.
 
 | Directory | File | What it holds |
 |---|---|---|
-| Logs | `events.jsonl`, `events.1.jsonl` | The event log and the one before it. It rotates at 64 MB |
+| Logs | `events.jsonl`, `events.1.jsonl` | The current and previous event logs. The log rotates at 64 MB |
 | Logs | `stats.jsonl`, `stats.1.jsonl` | The [stats](../worker/README.md#stats) and the previous log. Rotation is at 64 MB |
 | Logs | `worker.log` | Starts, errors and syncs |
-| Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. When a worker is started and it is over 8 MB, it is moved aside in place of the one before it |
+| Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. At worker startup, output over 8 MB replaces the previous output log |
 | Logs | `sync.log` | Appended Gradle output from syncs |
-| Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses), in a directory for each repository. A worker writes the path of the repository's main checkout to `.checkout` there when it reads the models, at most once a day. A directory whose checkout is gone, or that nothing has written to for 14 days, is deleted when `tmp/` is swept |
+| Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses), in a directory for each repository. When reading models, the worker records the repository's main checkout path in `.checkout` in that directory, at most once a day. When cleaning `tmp/`, the worker deletes model directories if their checkout no longer exists or they have had no writes for 14 days |
 | Cache | `lint/` | Lint's own cache |
-| Cache | `update.json` | The last answer about a newer version |
-| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The first two are cleared at start. Anything else that nothing has written to for a day is deleted, at start and when the worker closes idle compiler sessions, at most once an hour |
-| Settings | `mode` | The mode, once someone sets it |
-| Runtime | `worker.sock`, `worker.lock`, `given` | The Unix socket, the lock that allows one worker, and the variables each harness gives the hooks it runs, which the worker writes at start and the launcher reads to say nothing for a hook another harness runs |
+| Cache | `update.json` | The latest update-check result |
+| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The worker clears the first two at startup. It deletes other entries with no writes for a day, at startup and when closing idle compiler sessions, at most once an hour |
+| Settings | `mode` | The saved mode, if set |
+| Runtime | `worker.sock`, `worker.lock`, `given` | The Unix socket, the single-worker lock, and harness-specific hook environment variables. The worker writes the variables at startup; the launcher reads them to suppress replies to hooks run by another harness |
 
 To remove an installation, run `uninstall` and `stop`, then delete the four directories that `where` prints and the installation itself.
 
@@ -196,13 +207,13 @@ To remove an installation, run `uninstall` and `stop`, then delete the four dire
 
 | Path | What it holds |
 |---|---|
-| `~/.entangler` | A link to the installation, so hook definitions read the same on every machine |
+| `~/.entangler` | A link to the installation, so hook definitions use the same path on every machine |
 | `settings.json` in `~/.claude` and every `~/.claude-*` | Command hooks for session start and prompt, HTTP hooks for tool use, stop and subagent stop |
 | `hooks.json` in `~/.codex` and every `~/.codex-*` | A command hook for session start and `mcp_tool` hooks for the rest |
 | `config.toml` in the same Codex directories | The `entangler` MCP server, between `# >>> entangler` and `# <<< entangler` |
 | `config.json` in `~/.config/devin` | Command hooks for session start, prompt, tool use and stop |
 | `hooks.json` in `~/.gemini/config` | The set of command hooks named `entangler`, for Antigravity's session start, first model call, tool use and stop |
-| `extensions/entangler.ts` in `~/.pi/agent` | The pi extension that runs the launcher at session start, prompt, tool use and the end of a run. A file there that entangler did not write is left alone |
-| `plugins/entangler.ts` in `~/.config/opencode` | The OpenCode plugin that runs the launcher at a prompt, tool use and when a session or subagent goes idle. A file there that entangler did not write is left alone |
+| `extensions/entangler.ts` in `~/.pi/agent` | The pi extension that runs the launcher at session start, prompt, tool use and the end of a run. Preserves existing files that entangler did not write |
+| `plugins/entangler.ts` in `~/.config/opencode` | The OpenCode plugin that runs the launcher at a prompt, tool use and when a session or subagent goes idle. Preserves existing files that entangler did not write |
 
 Other settings are preserved; JSON settings may be reformatted.

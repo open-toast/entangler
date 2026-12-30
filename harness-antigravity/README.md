@@ -1,6 +1,6 @@
 # Antigravity harness
 
-`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`, which uses its own format for hook payloads and the hooks file.
+`Antigravity` implements [Harness](../harness-api/README.md) directly for the Antigravity CLI, `agy`. Antigravity uses its own format for hook payloads and the hooks file.
 
 | Antigravity event | Moment | Transport | Timeout |
 |---|---|---|---|
@@ -12,14 +12,14 @@
 
 Other events, later model calls within a run, and stops for cancelled or failed runs produce no worker event.
 
-A subagent runs in a separate conversation with the same hooks as its parent. The worker attributes its tool calls and stop to the subagent, so replies reach the subagent and a held stop continues it. The parent's run ends while a subagent is still at work (`Stop` with `fullyIdle` false) and begins again when the subagent reports back.
+A subagent runs in a separate conversation with the same hooks as its parent. The worker attributes its tool calls and stop to the subagent, so the subagent receives replies and continues when the worker holds its stop. The parent's run ends while a subagent is still at work (`Stop` with `fullyIdle` false) and begins again when the subagent reports back.
 
 | Payload field | Use |
 |---|---|
-| `conversationId`, `rootConversationId` | The session. When they differ the conversation is a subagent of the root one |
+| `conversationId`, `rootConversationId` | The session. If the IDs differ, the conversation belongs to a subagent of the root conversation |
 | `cwd`, else the first of `workspacePaths` | The session's directory. A hook runs in the directory of its `hooks.json` |
 | `toolCall.name`, `toolCall.args` | `run_command` reads `CommandLine`; `read_file` reads `Path`; `write_file` reads `Path`, `Content`, `Append`; `edit_file` reads `Path`, `Target`, `Replacement` |
-| `result` | What the tool printed |
+| `result` | Tool output |
 | `continuationActive` | Whether a hook already kept the run from ending |
 
 | Moment | Reply |
@@ -29,6 +29,9 @@ A subagent runs in a separate conversation with the same hooks as its parent. Th
 | After a tool call | `overwriteResult`: the tool output, a blank line, and the worker response |
 | Stop | `decision: continue` with the hold as `reason`, else `decision: stop` |
 
-Notices intended only for the person are not shown because Antigravity has no place for them. A `write_file` that appends, and an `edit_file` without a target and replacement, change a file in a way that is not known before the call.
+Antigravity cannot display notices intended only for the user, so the harness omits them. The worker cannot predict file changes from either of these calls:
 
-Hooks are installed as the set named `entangler` in `~/.gemini/config/hooks.json`. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
+- A `write_file` call that appends.
+- An `edit_file` call without a target and replacement.
+
+The installer writes the hooks to a set named `entangler` in `~/.gemini/config/hooks.json`. See [installation](../README.md#install) and [settings locations](../bin/README.md#state-on-disk).
