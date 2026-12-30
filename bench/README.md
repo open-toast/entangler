@@ -540,7 +540,7 @@ Most commands send content over the worker's socket without editing files. For `
 | `bench git <worktree>` | What the git commands behind a hook cost in a worktree |
 | `profile.sh`, `bench jfr-tree`, `bench jfr-owners` | JFR call trees per analyzer, and time attributed to each code owner |
 | `profile.sh lock-start`, `bench locks` | Blocked thread time, attributed to the waiting code |
-| `./gradlew :worker:benchmark` | JMH: baseline slices, file facts, short-lived caches, version catalogs and hook parsing |
+| `./gradlew :worker:benchmark` | JMH: baseline slices, file facts, class directory listings, short-lived caches, version catalogs and hook parsing |
 
 ## Environment
 
