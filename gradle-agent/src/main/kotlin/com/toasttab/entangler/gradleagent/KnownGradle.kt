@@ -18,20 +18,36 @@ package com.toasttab.entangler.gradleagent
 import org.objectweb.asm.ClassVisitor
 
 internal class Patch(
+    val module: String,
     val sha256: String,
     val rewrite: (ClassVisitor) -> ClassVisitor
 )
+
+private const val DEPENDENCY_MANAGEMENT = "gradle-dependency-management"
 
 internal val knownGradle: Map<String?, Map<String, Patch>> =
     mapOf(
         "9.9.4" to
             mapOf(
                 COMPATIBILITY_CHAIN to
-                    Patch("0ef3974d578e6daea7c5cc71ffcf97947e6b50631997474647b0c9b5a3bc4107") { RuleChainRewrite(it, COMPATIBILITY_CHAIN) },
+                    Patch(DEPENDENCY_MANAGEMENT, "0ef3974d578e6daea7c5cc71ffcf97947e6b50631997474647b0c9b5a3bc4107") {
+                        RuleChainRewrite(it, COMPATIBILITY_CHAIN)
+                    },
                 DISAMBIGUATION_CHAIN to
-                    Patch("62433e9a9e56e73a4330c403cf6b42d74e28966abf91a153117583abe6be4c56") { RuleChainRewrite(it, DISAMBIGUATION_CHAIN) },
-                SCHEMA_CODEC to Patch("3c3944b49b418a96275e872560cf391fcd40ee8aaf0f26fca22199903d085621", ::SchemaCodecRewrite),
+                    Patch(DEPENDENCY_MANAGEMENT, "62433e9a9e56e73a4330c403cf6b42d74e28966abf91a153117583abe6be4c56") {
+                        RuleChainRewrite(it, DISAMBIGUATION_CHAIN)
+                    },
+                SCHEMA_CODEC to
+                    Patch(
+                        "$DEPENDENCY_MANAGEMENT-serialization-codecs",
+                        "3c3944b49b418a96275e872560cf391fcd40ee8aaf0f26fca22199903d085621",
+                        ::SchemaCodecRewrite,
+                    ),
                 COMPONENT_PROVIDER to
-                    Patch("57ba8c6dd26258e16658e99bae3e4c0660ee5f259c2b7321a1b5624d4fc1d81b", ::ComponentProviderRewrite),
+                    Patch(
+                        "gradle-composite-builds",
+                        "57ba8c6dd26258e16658e99bae3e4c0660ee5f259c2b7321a1b5624d4fc1d81b",
+                        ::ComponentProviderRewrite
+                    ),
             )
     )

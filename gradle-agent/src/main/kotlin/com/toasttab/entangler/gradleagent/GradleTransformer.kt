@@ -36,10 +36,7 @@ internal class GradleTransformer(
         return try {
             val found = sha256(classfileBuffer)
             if (found == patch.sha256) {
-                val reader = ClassReader(classfileBuffer)
-                val writer = ClassWriter(reader, ClassWriter.COMPUTE_MAXS)
-                reader.accept(patch.rewrite(writer), 0)
-                val rewritten = writer.toByteArray()
+                val rewritten = rewritten(patch, classfileBuffer)
                 record.note("changed $className")
                 rewritten
             } else {
@@ -51,6 +48,13 @@ internal class GradleTransformer(
             null
         }
     }
+}
+
+internal fun rewritten(patch: Patch, bytes: ByteArray): ByteArray {
+    val reader = ClassReader(bytes)
+    val writer = ClassWriter(reader, ClassWriter.COMPUTE_MAXS)
+    reader.accept(patch.rewrite(writer), 0)
+    return writer.toByteArray()
 }
 
 internal fun sha256(bytes: ByteArray): String =

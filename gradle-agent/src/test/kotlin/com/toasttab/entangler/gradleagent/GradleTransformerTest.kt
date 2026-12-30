@@ -44,10 +44,12 @@ class GradleTransformerTest {
     }
 
     @Test
-    fun `the agent jar lists supported Gradle versions for clients`() {
+    fun `the agent jar lists its revision and supported Gradle versions for clients`() {
         val listed = Agent::class.java.getResourceAsStream("versions")!!.use { it.reader().readLines() }
+        val revision = Agent::class.java.getResourceAsStream("revision")!!.use { it.reader().readLines() }
 
         assertThat(listed).containsExactlyElementsIn(knownGradle.keys)
+        assertThat(revision).containsExactly(REVISION)
     }
 
     @Test
@@ -86,8 +88,8 @@ class GradleTransformerTest {
         val shipped = stock.shipped(COMPATIBILITY_CHAIN)
         val misplaced =
             mapOf(
-                COMPATIBILITY_CHAIN to Patch(sha256(shipped), ::SchemaCodecRewrite),
-                DISAMBIGUATION_CHAIN to Patch(sha256(shipped), ::ComponentProviderRewrite)
+                COMPATIBILITY_CHAIN to Patch("any", sha256(shipped), ::SchemaCodecRewrite),
+                DISAMBIGUATION_CHAIN to Patch("any", sha256(shipped), ::ComponentProviderRewrite)
             )
 
         assertThat(transformer(misplaced).transform(null, COMPATIBILITY_CHAIN, null, null, shipped)).isNull()
@@ -103,7 +105,7 @@ class GradleTransformerTest {
     @Test
     fun `records and skips invalid class bytes`() {
         val garbage = byteArrayOf(1, 2, 3)
-        val patch = mapOf(UNRELATED to Patch(sha256(garbage)) { it })
+        val patch = mapOf(UNRELATED to Patch("any", sha256(garbage)) { it })
 
         assertThat(transformer(patch).transform(null, UNRELATED, null, null, garbage)).isNull()
         assertThat(recorded().single()).startsWith("7 unchanged $UNRELATED: java.lang.")

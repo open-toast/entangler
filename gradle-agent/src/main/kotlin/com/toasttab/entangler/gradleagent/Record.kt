@@ -29,9 +29,14 @@ internal class Record(
             return
         }
         try {
-            Files.writeString(Path.of(file), "$pid $line\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            val path = Path.of(file)
+            val grown = Files.exists(path) && Files.size(path) > RECORD_LIMIT
+            val how = if (grown) StandardOpenOption.TRUNCATE_EXISTING else StandardOpenOption.APPEND
+            Files.writeString(path, "$pid $line\n", StandardOpenOption.CREATE, how)
         } catch (ignored: Throwable) {
             return
         }
     }
 }
+
+internal const val RECORD_LIMIT = 64L * 1024
