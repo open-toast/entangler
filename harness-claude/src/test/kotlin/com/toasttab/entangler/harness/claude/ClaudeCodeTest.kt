@@ -111,11 +111,21 @@ class ClaudeCodeTest {
     }
 
     @Test
+    fun `recognizes Bash as the shell tool and predicts no file edits`() {
+        val shell = event("Bash", """{"command":"./gradlew detekt","file_path":"a/B.kt"}""")
+
+        assertThat(shell.command).isEqualTo("./gradlew detekt")
+        assertThat(shell.edited).isEmpty()
+        assertThat(shell.read).isNull()
+    }
+
+    @Test
     fun `other tools report no tracked reads or writes`() {
         val search = event("Grep", """{"pattern":"x","file_path":"a/B.kt"}""")
 
         assertThat(search.read).isNull()
         assertThat(search.edited).isEmpty()
+        assertThat(search.command).isNull()
         assertThat(search.proposed("x")).isNull()
     }
 }

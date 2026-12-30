@@ -52,6 +52,8 @@ class DevinTest {
         assertThat(marked("Stop", ""","prompt_id":"p","stop_hook_active":true""")).isEqualTo("p true")
         assertThat(marked("SessionStart", ""","source":"startup"""")).isEqualTo("startup false")
         assertThat(marked("Stop", "")).isNull()
+        assertThat(marked("Stop", ""","prompt_id":["p"]""")).isNull()
+        assertThat(DEVIN.event(HookPayload(hookEventName = "Stop"))!!.mark).isNull()
     }
 
     @Test

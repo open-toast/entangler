@@ -107,6 +107,16 @@ class AntigravityTest {
         assertThat(other.command).isNull()
         assertThat(other.read).isNull()
         assertThat(other.edited).isEmpty()
+        assertThat(listOf(shell, read, other).map { it.proposed("x") }).containsExactly(null, null, null)
+    }
+
+    @Test
+    fun `a call without arguments keeps the tool name and has no edits`() {
+        val bare = read(""""hookEventName":"PreToolUse","toolCall":{"id":"call_1","name":"write_file"}""")!!
+
+        assertThat(bare.tool).isEqualTo("write_file")
+        assertThat(bare.edited).isEmpty()
+        assertThat(bare.proposed("x")).isNull()
     }
 
     @Test
@@ -172,11 +182,13 @@ class AntigravityTest {
     }
 
     @Test
-    fun `uses the first workspace if the command directory is missing or none if both are missing`() {
+    fun `session uses the command directory, then the first workspace, then no directory`() {
         val first = AGY.event(HookPayload.read("""{"conversationId":"c","cwd":"","workspacePaths":["/w"],"hookEventName":"SessionStart"}""")!!)!!
         val none = AGY.event(HookPayload.read("""{"hookEventName":"SessionStart"}""")!!)!!
+        val both = AGY.event(HookPayload.read("""{"cwd":"/w/sub","workspacePaths":["/w"],"hookEventName":"SessionStart"}""")!!)!!
 
         assertThat(first.cwd).isEqualTo(Path.of("/w"))
+        assertThat(both.cwd).isEqualTo(Path.of("/w/sub"))
         assertThat(none.cwd).isNull()
         assertThat(none.session).isEqualTo("unknown")
     }
