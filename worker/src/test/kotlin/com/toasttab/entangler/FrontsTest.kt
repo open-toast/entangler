@@ -208,6 +208,7 @@ class FrontsTest {
 
         assertThat(reply).startsWith("HTTP/1.1 200")
         assertThat(reply).endsWith(ANSWER)
+        assertThat(reply.lowercase()).contains("content-type: application/json")
         assertThat(handled()).containsExactly("poster s")
     }
 
@@ -238,11 +239,12 @@ class FrontsTest {
     }
 
     @Test
-    fun `socket hooks use the fallback directory only when the payload omits cwd`() {
+    fun `socket hook uses a nonempty fallback directory only when the payload omits cwd`() {
         assertThat(ask(socket, "HOOK caller\t/a b/repo\n$EVENT")).isEqualTo(ANSWER)
         assertThat(ask(socket, "HOOK caller\t/ignored\n" + """{"hook_event_name":"Stop","session_id":"s","cwd":"/from/payload"}"""))
             .isEqualTo(ANSWER)
-        assertThat(events.map { it.cwd }).containsExactly(Path.of("/a b/repo"), Path.of("/from/payload")).inOrder()
+        assertThat(ask(socket, "HOOK caller\t\n$EVENT")).isEqualTo(ANSWER)
+        assertThat(events.map { it.cwd }).containsExactly(Path.of("/a b/repo"), Path.of("/from/payload"), null).inOrder()
     }
 
     @Test

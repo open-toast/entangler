@@ -269,6 +269,32 @@ class InstallTest {
     }
 
     @Test
+    fun `codex hook fills the worker tool's input fields from the event`() {
+        install.install(CODEX)
+
+        val stop = parseObject(codexHooks.readText())!!.obj("hooks")!!.list("Stop").toString()
+
+        assertThat(stop).contains(""""type":"mcp_tool","server":"entangler"""")
+        assertThat(stop).contains(
+            """"input":{"event":"${'$'}{hook_event_name}","session_id":"${'$'}{session_id}","cwd":"${'$'}{cwd}",""" +
+                """"stop_hook_active":"${'$'}{stop_hook_active}","turn_id":"${'$'}{turn_id}"}"""
+        )
+    }
+
+    @Test
+    fun `reinstalling keeps one codex server entry and uninstalling deletes the file if empty`() {
+        val first = install.install(CODEX)
+        val again = install.install(CODEX)
+
+        assertThat(first.lines().take(2)).containsExactly("wrote $codexHooks", "wrote $codexConfig").inOrder()
+        assertThat(again).isEqualTo("wrote $codexHooks\nwrote $codexConfig")
+        assertThat(occurrences(codexConfig, "[mcp_servers.entangler]")).isEqualTo(1)
+        assertThat(codexConfig.readText()).startsWith("# >>> entangler\n")
+        assertThat(install.remove()).isEqualTo("cleaned $codexHooks\ncleaned $codexConfig")
+        assertThat(codexConfig.exists()).isFalse()
+    }
+
+    @Test
     fun `installs Devin command hooks in nested config and preserves other settings on removal`() {
         devinConfig.writeText(EXISTING)
 
@@ -301,7 +327,7 @@ class InstallTest {
 """
         agyHooks.writeText(theirs)
 
-        assertThat(install.install(AGY)).contains("no additional setup")
+        assertThat(install.install(AGY)).isEqualTo("wrote $agyHooks\nAntigravity: no additional setup. New sessions pick the hooks up.")
         val written = parseObject(agyHooks.readText())!!
         val ours = written.obj("entangler")!!
         assertThat(written.keys).containsExactly("linter", "entangler")
@@ -320,7 +346,7 @@ class InstallTest {
         install.refresh()
         assertThat(agyHooks.readText()).isEqualTo(once)
 
-        install.remove()
+        assertThat(install.remove()).isEqualTo("cleaned $agyHooks")
         assertThat(agyHooks.readText()).isEqualTo(theirs)
     }
 
