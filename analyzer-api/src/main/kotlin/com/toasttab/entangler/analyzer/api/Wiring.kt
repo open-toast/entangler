@@ -117,7 +117,7 @@ class CompileWiring(
     val models: List<String>,
     val libraries: Map<String, List<String>>,
     val apart: VariantsApart?,
-    val writers: List<String> = emptyList(),
+    val writers: List<String>,
 ) {
     /**
      * Returns the task that writes the lint model for [sources], a project-relative source set directory such as
