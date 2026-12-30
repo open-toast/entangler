@@ -553,6 +553,21 @@ class LintVerdictTest {
     }
 
     @Test
+    fun `passes lint the Kotlin file and all 30 module files it references`() {
+        val lint = Linted()
+        val main = lint.root.resolve("app/src/main/kotlin/app").createDirectories()
+        repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        val content = "package app\n\nfun checks() {\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
+        lint.build.usual = lint.compiled
+
+        val verdict = (lint.analyzer.plan(lint.engine.target(SOURCE, content)) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(lint.tools.requests.single().settings.beside.map { it.path.substringAfter("/app/src/main/kotlin/app/") })
+            .containsExactlyElementsIn(List(30) { "Helper$it.kt" })
+    }
+
+    @Test
     fun `the analyzer trims and releases compiler sessions and trees cached by lint`() {
         val lint = Linted()
 

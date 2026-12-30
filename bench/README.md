@@ -65,6 +65,37 @@ With nothing to do, session start took 141.3 ms and an MCP hook 0.8 to 2.2 ms.
 
 The small project's two Kotlin files have 745 and 399 lines; the large project's have 81 to 596, with a median of 121. buf starts a process per run.
 
+### Sources read beside a file
+
+The tool halves of detekt with type resolution and lint were called alone, in one JVM with the worker's heap settings. They analyzed a 210-line file that uses 12 of 400 generated Kotlin files, each 396 lines and 17 KB and each referencing two others, against the compiled classes of all 400, with the first *n* files also supplied as source. Other work kept the machine's one-minute load between 16 and 30, and rounds that began or ended above 30 were dropped. Times are the median and range of five to nine rounds. A round's warm time is the median of seven checks in one kept session, and its first check is the one that builds the session.
+
+| Files supplied | detekt with type resolution, warm ms | First check ms | Allocated MB | Lint, warm ms | First check ms | Allocated MB |
+|---|---|---|---|---|---|---|
+| 0 | 66 (48 to 177) | 440 (222 to 1057) | 26 | 118 (36 to 242) | 516 (161 to 1522) | 50 |
+| 8 | 98 (66 to 215) | 290 (217 to 859) | 52 | 183 (74 to 458) | 558 (202 to 1181) | 93 |
+| 24 | 135 (107 to 197) | 520 (225 to 1105) | 73 | 310 (98 to 399) | 507 (235 to 2037) | 126 |
+| 48 | 146 (105 to 247) | 329 (253 to 973) | 83 | 216 (114 to 614) | 509 (242 to 3857) | 126 |
+| 96 | 159 (121 to 314) | 398 (258 to 1557) | 104 | 322 (137 to 465) | 476 (267 to 1321) | 147 |
+| 200 | 289 (185 to 585) | 621 (402 to 1668) | 148 | 464 (207 to 741) | 751 (330 to 1517) | 205 |
+| 400 | 381 (284 to 716) | 725 (461 to 1317) | 234 | 961 (315 to 1028) | 780 (448 to 1795) | 284 |
+
+- A supplied file the analyzed file does not use costs about 1 ms and 0.5 MB of allocation in either analyzer. With 102-line files of 3.4 KB it allocates 0.25 MB.
+- A supplied file whose members the analyzed file calls costs more, because the compiler resolves their bodies where the classes gave it their types. A 1,378-line file that calls into all 400 files, with the first *n* supplied, at load 19 to 30:
+
+| Files supplied | detekt with type resolution, warm ms | Allocated MB | Lint, warm ms | Allocated MB |
+|---|---|---|---|---|
+| 0 | 378 (239 to 582) | 154 | 366 (344 to 388) | 476 |
+| 24 | 517 (376 to 533) | 235 | 593 (496 to 690) | 534 |
+| 48 | 674 (501 to 846) | 315 | 871 (849 to 893) | 644 |
+| 96 | 1387 (786 to 1988) | 481 | 1413, one round | 973 |
+
+- detekt's compile check alone took 129 ms (85 to 185) with 96 files supplied and 28 ms with none. A file with an unresolved name, which is compiled a second time without the supplied files, took 160 ms (104 to 263) and 26 ms.
+- A kept session held 36 to 38 MB for detekt and 31 to 32 MB for lint after a check at every *n*: the supplied files are dropped with the request. With a 512 MB heap, 400 files took 476 ms in detekt and 647 ms in lint.
+- Every supplied file also had compiled classes on the classpath, and no check reported a compiler error.
+- In the worker, reading 96 such files took 8 to 38 ms, hashing them into the result's key 1 to 3 ms and finding the names they declare 5 to 11 ms, at load 20 to 33. The worker keeps the names by file and reads the contents on every check, cached or not.
+
+The worker supplies at most 96 files. Against 24, that is about 25 ms more in detekt when the analyzed file uses few of them, and about a second more in either analyzer when it calls into all of them.
+
 ### Git commands behind the hooks
 
 `bench git <worktree>` runs each command seven times, each after a 0.5 s pause. Ten unmeasured runs of `git --version` come first.
@@ -503,7 +534,7 @@ On a quieter machine, two paced sessions measured 53 / 73 / 85 ms, 28 / 44 / 47 
 
 | Where | Size | Status |
 |---|---|---|
-| Sibling sources that are not compiled | In the [coverage sample](#coverage-by-source-set), 68 of 120 Android tests and 20 of 120 unit tests lost their type-aware findings | The worker supplies up to 24 of the module's Kotlin files as source to lint and type-resolution detekt |
+| Sibling sources that are not compiled | In the [coverage sample](#coverage-by-source-set), 68 of 120 Android tests and 20 of 120 unit tests lost their type-aware findings | The worker supplies up to 96 of the module's Kotlin files as source to lint and type-resolution detekt; see [what one costs](#sources-read-beside-a-file) |
 | Process starts in command hooks | 70 to 156 ms for Claude Code's session start and prompt and Codex's session start. About 30 ms of that is the shell the harness starts before the launcher runs | HTTP and MCP hooks start no process, but they cannot start a worker that is not running |
 | Planning after a pause | 3 ms | About 80 file timestamps: the Gradle-cache jars referenced by Spotless's steps, the tool-half jars and the settings files |
 | A core's first milliseconds after idle | Fixed work takes about twice as long for its first 15 to 30 ms after at least 0.2 s idle | None of the experiments changed it |

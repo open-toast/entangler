@@ -91,7 +91,8 @@ private fun withoutTypeParameters(declaration: String): String {
     return ""
 }
 
-const val MAX_NAMED_SOURCES = 24
+/** The maximum number of additional Kotlin files an analyzer reads as source alongside the file under analysis. */
+const val MAX_SOURCES_BESIDE = 96
 
 private val WORD = Regex("""[A-Za-z_]\w*""")
 private val IMPORT = Regex("""(?m)^import\s+([\w.]+?)(\.\*)?(?:\s+as\s+\w+)?\s*$""")

@@ -22,7 +22,7 @@ import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.KeptTree
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
-import com.toasttab.entangler.analyzer.api.MAX_NAMED_SOURCES
+import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.NOTE_LENGTH
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -194,7 +194,7 @@ internal class LintAnalyzer(
 
     private fun named(target: Target, classpath: ModuleClasspath): List<LintSource> =
         named(target.checkout.root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
-            .take(MAX_NAMED_SOURCES)
+            .take(MAX_SOURCES_BESIDE)
             .mapNotNull { file -> host.files.source(file)?.let { LintSource(file.toString(), it) } }
 
     private fun checked(classpath: ModuleClasspath): Boolean =

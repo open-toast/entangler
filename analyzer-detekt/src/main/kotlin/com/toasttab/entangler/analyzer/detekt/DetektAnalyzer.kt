@@ -22,7 +22,7 @@ import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
-import com.toasttab.entangler.analyzer.api.MAX_NAMED_SOURCES
+import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
@@ -144,12 +144,18 @@ internal class DetektAnalyzer(
         val behind = classpath?.let { uncompiled(target, it, newer.map { (file, _) -> file }) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
         val lent = classpath?.stale.orEmpty().filter { it != own }
-        val stale = lent.mapNotNull { source(checkout.root, it) }
         val edited = classpath?.let { edited(target, it) }.orEmpty()
         val candidates = (newer.map { (file, _) -> file } + lent + edited.map { (file, _) -> file }).distinct()
         val first = classpath?.let { first(target, it, candidates) }.orEmpty()
-        val beside = (first + named + stale + behind.take(MAX_BESIDE)).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath }
-        val generating = classpath?.takeIf { behind.size <= MAX_BESIDE }?.let { generating(target, it) }
+        val beside =
+            (first + named + lent + behind)
+                .asSequence()
+                .distinct()
+                .mapNotNull { source(checkout.root, it) }
+                .take(MAX_SOURCES_BESIDE)
+                .sortedBy { it.relPath }
+                .toList()
+        val generating = classpath?.takeIf { behind.size <= MAX_SOURCES_BESIDE }?.let { generating(target, it) }
         val inputs =
             Inputs(
                 target,
@@ -220,14 +226,8 @@ internal class DetektAnalyzer(
     override fun kept(): String =
         "${tools.askCreated(id) { it.count() }.sum()} sessions"
 
-    private fun uncompiled(target: Target, classpath: ModuleClasspath, newest: List<Path>): List<DetektSource> {
-        val root = target.checkout.root
-        val own = root.resolve(target.relPath)
-        return (unbuilt(own, target.content, classpath.sources, classpath.friends) + newest)
-            .distinct()
-            .take(MAX_BESIDE + 1)
-            .mapNotNull { source(root, it) }
-    }
+    private fun uncompiled(target: Target, classpath: ModuleClasspath, newest: List<Path>): List<Path> =
+        (unbuilt(target.checkout.root.resolve(target.relPath), target.content, classpath.sources, classpath.friends) + newest).distinct()
 
     private fun newer(target: Target, classpath: ModuleClasspath): List<Pair<Path, FileTime>> {
         val root = target.checkout.root
@@ -261,25 +261,18 @@ internal class DetektAnalyzer(
             .mapNotNull { file -> runCatching { file to Files.getLastModifiedTime(file) }.getOrNull() }
     }
 
-    private fun first(target: Target, classpath: ModuleClasspath, candidates: List<Path>): List<DetektSource> {
+    private fun first(target: Target, classpath: ModuleClasspath, candidates: List<Path>): List<Path> {
         val roots = classpath.sources + classpath.built.flatMap { it.set.sources }
         val wanted = wanted(target.content)
         val names = { file: Path -> host.files.names(file, ::topLevelNames) }
-        return candidates
-            .filter { file -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, names) } == true }
-            .take(MAX_BESIDE)
-            .mapNotNull { source(target.checkout.root, it) }
+        return candidates.filter { file -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, names) } == true }
     }
 
     private fun source(root: Path, file: Path): DetektSource? =
         host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) }
 
-    private fun named(target: Target, classpath: ModuleClasspath): List<DetektSource> {
-        val root = target.checkout.root
-        return named(root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
-            .take(MAX_NAMED_SOURCES)
-            .mapNotNull { file -> host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) } }
-    }
+    private fun named(target: Target, classpath: ModuleClasspath): List<Path> =
+        named(target.checkout.root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
 
     private fun generating(target: Target, classpath: ModuleClasspath): Boolean? {
         val checkout = target.checkout
@@ -327,7 +320,7 @@ internal class DetektAnalyzer(
         val first = asked(inputs, whole) ?: return REBUILDING to inputs.beside
         val sourced = sourced(inputs, first.errors)
         val more = unsupplied(inputs, first.errors, sourced)
-        val again = inputs.copy(beside = (more + inputs.beside).distinctBy { it.relPath }.take(MAX_BESIDE).sortedBy { it.relPath })
+        val again = inputs.copy(beside = (more + inputs.beside).distinctBy { it.relPath }.take(MAX_SOURCES_BESIDE).sortedBy { it.relPath })
         val reply = if (more.isEmpty()) first else asked(again, whole) ?: return REBUILDING to inputs.beside
         return told(again, reply, whole, sourced) to again.beside
     }
@@ -347,7 +340,7 @@ internal class DetektAnalyzer(
         val own = root.resolve(inputs.target.relPath)
         val read = inputs.beside.mapTo(mutableSetOf()) { root.resolve(it.relPath) }
         val files = (sourced + inputs.candidates).filter { it != own && it !in read }
-        return declarers(errors.map { it.message }, files, host.files::source).take(MAX_BESIDE).mapNotNull { source(root, it) }
+        return declarers(errors.map { it.message }, files, host.files::source).take(MAX_SOURCES_BESIDE).mapNotNull { source(root, it) }
     }
 
     private fun told(inputs: Inputs, reply: ToolReply, whole: Boolean, sourced: List<Path>): Verdict {
@@ -545,7 +538,6 @@ private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LIGHT_SETUP_LIMIT = 4
-private const val MAX_BESIDE = 24
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 
 internal const val DETEKT = "detekt"

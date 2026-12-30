@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
+import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
@@ -372,17 +373,32 @@ class DetektVerdictTest {
         val detekt = TypedDetekt()
         val fixtures = detekt.fixtures()
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
-        repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        val helpers = MAX_SOURCES_BESIDE + 6
+        repeat(helpers) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
         detekt.build.usual =
             checkNotNull(detekt.build.usual).copy(stale = listOf(detekt.root.resolve(ORDERS), fixtures.sources.single().resolve("Gone.kt")))
-        val content = "package app\n\nfun checks() {\n    order { }\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
+        val content = "package app\n\nfun checks() {\n    order { }\n${(0 until helpers).joinToString("") { "    helper$it()\n" }}}\n"
 
         val verdict = detekt.run(content)
 
         val beside = detekt.tools.requests.single().settings.beside.map { it.relPath }
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
-        assertThat(beside).hasSize(24)
+        assertThat(beside).hasSize(MAX_SOURCES_BESIDE)
         assertThat(beside).contains(ORDERS)
+    }
+
+    @Test
+    fun `reads all 30 referenced module files alongside the file under analysis`() {
+        val detekt = TypedDetekt()
+        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        val content = "package app\n\nfun checks() {\n${(0 until 30).joinToString("") { "    helper$it()\n" }}}\n"
+
+        val verdict = detekt.run(content)
+
+        val beside = detekt.tools.requests.single().settings.beside.map { it.relPath }
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(beside).containsExactlyElementsIn(List(30) { "app/src/main/kotlin/app/Helper$it.kt" })
     }
 
     @Test
@@ -517,16 +533,17 @@ class DetektVerdictTest {
         val detekt = TypedDetekt()
         detekt.fixtures()
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
-        repeat(48) { main.resolve("Order$it.kt").writeText("package app\n\nclass Order$it {\n    fun order() = $it\n}\n") }
+        val declaring = MAX_SOURCES_BESIDE * 2
+        repeat(declaring) { main.resolve("Order$it.kt").writeText("package app\n\nclass Order$it {\n    fun order() = $it\n}\n") }
         detekt.tools.reply = { erring(ORDER) }
-        val content = "package app\n\nfun checks() {\n    order { }\n    listOf(${(0 until 48).joinToString { "Order$it()" }})\n}\n"
+        val content = "package app\n\nfun checks() {\n    order { }\n    listOf(${(0 until declaring).joinToString { "Order$it()" }})\n}\n"
 
         val verdict = detekt.run(content)
 
         assertThat(verdict.note)
             .isEqualTo(
                 "not analyzed yet: the debug test fixtures of app are behind $ORDERS, which declares order ($FIXTURES_TASK compiles them). " +
-                    "$ORDERS was not among the 24 files read as source. Check again once they are compiled."
+                    "$ORDERS was not among the $MAX_SOURCES_BESIDE files read as source. Check again once they are compiled."
             )
     }
 

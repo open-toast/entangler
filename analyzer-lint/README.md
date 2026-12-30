@@ -16,7 +16,7 @@ The planning half creates a one-module project for the file in a directory tree 
 
 - Lint checks a Kotlin file once per variant requested by the checkout’s commands, or for the usual variant if none was requested. It skips sources excluded by the lint options.
 - The planning half supplies each resource file alongside the other XML resource files from its source set and `main`.
-- The planning half also supplies up to 24 Kotlin source files referenced by the file from the same module.
+- The planning half also supplies up to 96 Kotlin source files referenced by the file from the same module: those its imports name, then those of its own package, then those of the packages it imports whole. It does not put the files the classes may be behind first, as [detekt with type resolution](../analyzer-detekt/README.md#planning) does.
 - The baseline is a [slice](../worker/README.md#baselines-and-git) of the build’s baseline containing issues with a location in a file with the same name.
 
 | Kept | Key |
