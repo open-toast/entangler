@@ -88,7 +88,7 @@ Real agent sessions on six tasks in a large project (about 1,000 modules), five 
 
 ## How it works
 
-When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), not even as a last check of its work: `entangle check .` checks everything the branch changes in seconds and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong, and `entangle format .` formats it. After that, hooks report the findings the session's changes introduce:
+When a session starts, the agent is told that static analysis runs as it works, and not to run the Gradle tasks that repeat it (`spotlessCheck`, `detekt`, `lint` and so on), not even as a last check of its work: `entangle check .` checks every file the branch changes that an analyzer covers, in seconds, and [exits non-zero](bin/README.md#what-check-and-format-say-and-how-they-exit) when something is wrong, and `entangle format .` formats it. After that, hooks report the findings the session's changes introduce:
 
 ```text
 This repository's static analysis reports problems your changes introduced. Fix them now.

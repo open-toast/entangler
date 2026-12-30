@@ -66,9 +66,6 @@ import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-private const val GATE =
-    "check . at the checkout's root checks every source file the branch changes, and check <directory> those under it. It exits " +
-        "non-zero when something is wrong, and format takes the same arguments."
 private const val SOURCE = "app/src/A.kt"
 private const val BEFORE = "class A {\n    val old = name!!\n}\n"
 private const val AFTER = "class A {\n    val old = name!!\n    val new = other!!\n}\n"
@@ -354,7 +351,7 @@ class GuidanceTest {
     }
 
     private fun naming(file: String): String =
-        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints. $GATE"
+        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix what it prints."
 
     private fun shell(command: String): String =
         ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""
@@ -376,7 +373,7 @@ class GuidanceTest {
 
         assertThat(edited).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
         assertThat(edited).contains("it cannot be said whether $SOURCE compiles for every variant the build has. That took ")
-        assertThat(edited).endsWith("This waits for it and then prints it: ${home.launcher} check $SOURCE\n$GATE\n")
+        assertThat(edited).endsWith("This waits for it and then prints it: ${home.launcher} check $SOURCE\n")
         assertThat(edited).doesNotContain("Ignored")
         assertThat(later).isEqualTo(NOTHING)
         assertThat(synced).contains("$SOURCE\\n  3:1 detekt-tr Ignored")
@@ -408,7 +405,7 @@ class GuidanceTest {
 
         assertThat(held).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
         assertThat(held).endsWith(
-            "Before you finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n$GATE\n"
+            "Before you finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
         )
         assertThat(guidance.left("s")).isEmpty()
         assertThat(again).isEqualTo(NOTHING)
@@ -685,7 +682,7 @@ class GuidanceTest {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints. $GATE")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
     }
 
     @Test
@@ -702,7 +699,7 @@ class GuidanceTest {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints. $GATE")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
     }
 
     @Test
@@ -1368,7 +1365,7 @@ class GuidanceTest {
 
         val advised = said(hook("PreToolUse", GRADLE))
 
-        assertThat(advised).contains("detekt in that command repeats analyzers that had already checked the 1 source file this branch changes")
+        assertThat(advised).contains("detekt in that command repeats analyzers that found no problems in the 1 source file this branch changes")
     }
 
     @Test
@@ -1396,7 +1393,7 @@ class GuidanceTest {
 
         val advised = commands.map { said(hook("PreToolUse", shell(it))) }
 
-        advised.forEach { assertThat(it).contains("detekt in that command repeats analyzers that had already checked the 1 source file") }
+        advised.forEach { assertThat(it).contains("detekt in that command repeats analyzers that found no problems in the 1 source file") }
     }
 
     @Test
@@ -1496,7 +1493,7 @@ class GuidanceTest {
         synced.main.resolve(IMAGE).writeText("not XML")
         val withImage = hook("PreToolUse", LINT_GRADLE)
 
-        assertThat(advised).contains("lint in that command repeats analyzers that had already checked the 1 source file this branch changes")
+        assertThat(advised).contains("lint in that command repeats analyzers that found no problems in the 1 source file this branch changes")
         assertThat(withImage).isEqualTo(NOTHING)
         assertThat(parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict"))
             .isEqualTo("not checked, the branch changes $IMAGE")
@@ -1669,7 +1666,7 @@ class GuidanceTest {
 
         val started = said(hook("SessionStart"))
 
-        assertThat(started).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
+        assertThat(started).contains("the analyzers behind the Gradle tasks detekt check each source file you change")
         assertThat(started).doesNotContain("lint")
         assertThat(started).doesNotContain("Compiler errors")
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
@@ -1684,7 +1681,7 @@ class GuidanceTest {
 
         assertThat(started).contains(
             "by name. Compiler errors in the Kotlin files you change are reported the same way, so compile through Gradle only to " +
-                "check other files that use what you changed. To verify your work"
+                "check other files that use what you changed. To verify in seconds"
         )
     }
 
@@ -1707,7 +1704,7 @@ class GuidanceTest {
         letSync()
         val prompted = said(hook("UserPromptSubmit"))
 
-        assertThat(prompted).contains("The analyzers behind the Gradle tasks detekt check each source file you change")
+        assertThat(prompted).contains("the analyzers behind the Gradle tasks detekt check each source file you change")
     }
 
     @Test

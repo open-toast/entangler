@@ -29,8 +29,8 @@ import java.time.Duration
 import java.time.Instant
 
 private const val GATE =
-    "check . at the checkout's root checks every source file the branch changes, and check <directory> those under it. It exits " +
-        "non-zero when something is wrong, and format takes the same arguments."
+    "A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's root " +
+        "checks the whole change. It exits non-zero when something is wrong, and format takes the same arguments."
 
 private fun told(relPath: String, rule: String, line: Int): Told =
     Told(relPath, Path.of("/work/$relPath"), Finding("detekt", rule, "says so", line, 3))
@@ -50,16 +50,15 @@ class WordingTest {
 
         assertThat(wording.awaiting(files.take(1), work, first, Path.of("/work"), finishing = false)).isEqualTo(
             "$changed app/F1.kt compiles for every variant the build has. It has run for 3 s. What is found then reaches you with a later " +
-                "tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n" +
-                "$GATE\n"
+                "tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
         )
         assertThat(wording.awaiting(files.take(2), work, later, null, finishing = true)).isEqualTo(
             "$changed /work/app/F1.kt /work/app/F2.kt compile for every variant the build has. That took 40 s the last time and has run " +
                 "for 12 s. Before you finish, run this, which waits for it and then prints what the analyzers find: " +
-                "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt\n$GATE\n"
+                "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt\n"
         )
         assertThat(wording.awaiting(files, work, first, null, finishing = true)).contains("/work/app/F5.kt and 1 more compile for every variant")
-        assertThat(wording.awaiting(files, work, first, null, finishing = true)).endsWith("'/opt/my tools/bin/entangle' check /work\n$GATE\n")
+        assertThat(wording.awaiting(files, work, first, null, finishing = true)).endsWith("'/opt/my tools/bin/entangle' check /work\n")
     }
 
     @Test
@@ -140,11 +139,11 @@ class WordingTest {
 
         assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
             "entangler: 1 file has static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt and " +
-                "fix what it prints. $GATE"
+                "fix what it prints."
         )
         assertThat(wording.remaining(files, listOf(Path.of("/work"), Path.of("/else")), Path.of("/work"))).isEqualTo(
             "entangler: 3 files have static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt " +
-                "'app/Two Words.kt' /else/B.kt and fix what it prints. $GATE"
+                "'app/Two Words.kt' /else/B.kt and fix what it prints."
         )
         assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), null)).contains(" check /work/app/A.kt and")
     }
@@ -155,7 +154,7 @@ class WordingTest {
 
         assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
             "entangler: 7 files have static-analysis findings from this session (app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt " +
-                "and 2 more). Run '/opt/my tools/bin/entangle' check . and fix what it prints. $GATE"
+                "and 2 more). Run '/opt/my tools/bin/entangle' check . and fix what it prints."
         )
         assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work and fix")
     }
@@ -182,12 +181,12 @@ class WordingTest {
     @Test
     fun `uses singular or plural wording for unnecessary tasks`() {
         assertThat(wording.notNeeded(listOf("detekt"), 1))
-            .startsWith("entangler: detekt in that command repeats analyzers that had already checked the 1 source file this branch changes")
+            .startsWith("entangler: detekt in that command repeats analyzers that found no problems in the 1 source file this branch changes.")
         assertThat(wording.notNeeded(listOf("detekt"), 1)).contains("Leave it out of later commands.")
         assertThat(wording.notNeeded(listOf("detekt", "lint"), 4))
-            .startsWith("entangler: detekt, lint in that command repeat analyzers that had already checked the 4 source files")
+            .startsWith("entangler: detekt, lint in that command repeat analyzers that found no problems in the 4 source files")
         assertThat(wording.notNeeded(listOf("detekt", "lint"), 4)).endsWith(
-            "Leave them out of later commands. To check for yourself, in seconds: '/opt/my tools/bin/entangle' check " +
+            "Leave them out of later commands. To check for yourself in seconds: '/opt/my tools/bin/entangle' check " +
                 "<file or directory>... $GATE\n"
         )
     }
@@ -204,16 +203,17 @@ class WordingTest {
     fun `lists tasks covered by analyzers and stays silent if there are none`() {
         assertThat(wording.standing(emptyList(), emptyList(), emptyList())).isNull()
         val excepted = wording.standing(listOf("detekt", "lint"), listOf("Compiler errors are told too."), listOf(LintStandIn.exception))
-        assertThat(excepted).contains("the Gradle tasks detekt, lint check each source file")
+        assertThat(excepted).startsWith("entangler: the analyzers behind the Gradle tasks detekt, lint check each source file")
         assertThat(excepted).contains(
             "by name. Compiler errors are told too. One exception: " +
                 "lint here reads Kotlin files, a module's own build scripts and its XML resources, such as layouts, drawables and " +
                 "strings.xml. After changing Java, an Android manifest or a resource file that is not XML, such as an image, run its task."
         )
         assertThat(wording.standing(listOf("detekt"), emptyList(), emptyList())).endsWith(
-            "Do not run those tasks through Gradle, not even as a last check of your work, nor an umbrella task that includes them, " +
-                "such as check or build: they repeat the same analyzers and take minutes. Run the tasks you do need, such as the " +
-                "tests, by name. To verify your work, in seconds: '/opt/my tools/bin/entangle' check <file or directory>... " +
+            "Their findings on your changes reach you with a later tool call or before you finish. Do not run those tasks through " +
+                "Gradle, not even as a last check, nor an umbrella task that includes them, such as check or build: they repeat " +
+                "these analyzers and take minutes. Run the tasks you do need by name. To verify in seconds: " +
+                "'/opt/my tools/bin/entangle' check <file or directory>... " +
                 "${GATE.replace(" format ", " '/opt/my tools/bin/entangle' format ")}\n"
         )
         assertThat(wording.standing(listOf("detekt"), emptyList(), emptyList())).doesNotContain("lint")
