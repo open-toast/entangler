@@ -385,7 +385,9 @@ internal class ModuleModels(
                         Jars(there, keyOf(named), localOf(named), there.size < listed.size)
                     }
 
-                    depended.isNotEmpty() -> Dependency(depended.trim(':').replace(':', '/'))
+                    depended.isNotEmpty() ->
+                        localOf(named)?.takeIf { it.fixtures }?.let { Jars(emptyList(), keyOf(named), it, true) }
+                            ?: Dependency(depended.trim(':').replace(':', '/'))
 
                     else -> null
                 }
@@ -741,11 +743,21 @@ internal class ModuleModels(
         }
         val models = fixtureModels(worktree, local.module)
         val sources = models.flatMap { it.fixtures }.ifEmpty { FIXTURE_DIRECTORIES }
-        val lent = lend(worktree, local.module, local.variant, models)
+        val lent = lend(worktree, local.module, local.variant, models) ?: offeredFixtures(worktree, root, local.module)
         val lacked = if (lent == null) unbuilt(worktree, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources) else null
         val directories = sources.map(worktree.root.resolve(local.module)::resolve).distinct()
         val built = lent?.let { built(worktree, it.root, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources, it.compiled) }
         return Stood(lent?.entries.orEmpty(), lent?.written ?: 0, lent?.let { stale(worktree, directories, it) }.orEmpty(), lacked, built)
+    }
+
+    private fun offeredFixtures(worktree: Worktree, root: Path, module: String): Lent? {
+        val offered = wiring(worktree).at(module)?.fixtures.orEmpty()
+        return listOf(root, worktree.root).distinct().firstNotNullOfOrNull { under ->
+            offered
+                .map { jars -> jars.map(under::resolve) }
+                .firstOrNull { jars -> jars.all { it.exists() } }
+                ?.let { jars -> Lent(jars, jars.maxOf { it.toFile().lastModified() }, under, 0) }
+        }
     }
 
     private fun varies(worktree: Worktree, module: String): Boolean =

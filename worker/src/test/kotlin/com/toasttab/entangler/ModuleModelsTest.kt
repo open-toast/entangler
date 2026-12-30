@@ -68,7 +68,8 @@ private class Checkout(
     generates: String = "",
     lib: String = "",
     more: String = "",
-    used: String = ""
+    used: String = "",
+    plain: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
     val worktree = Worktree(root, Repo(root, Unwatched))
@@ -79,6 +80,7 @@ private class Checkout(
             .replace(""""compile": {"models": ["app/""", """"compile": {$libraries"models": ["app/""")
             .replace(""""compileDebugUnitTestKotlin"]""", """"compileDebugUnitTestKotlin"$compiles], "generates": [$generates]$more""")
             .replace(""""compile": {"models": ["lib/""", """$lib"compile": {$used"models": ["lib/""")
+            .replace(""""offers": [["plain/build/libs/plain.jar"]]""", """"offers": [["plain/build/libs/plain.jar"]]$plain""")
             .replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
@@ -351,6 +353,46 @@ class ModuleModelsTest {
         val after = checkout.find()
 
         assertThat(after.identity).isNotEqualTo(before.identity)
+    }
+
+    private fun usingJvmFixtures(): Checkout {
+        val compiles = """"compiles": ["compileKotlin", "compileTestFixturesKotlin"]"""
+        val checkout = Checkout(plain = """, $compiles, "fixtures": [["plain/build/libs/plain-test-fixtures.jar"]]""")
+        checkout.model(
+            "debugUnitTest",
+            """<testSourceProviders><sourceProvider javaDirectories="src/test/kotlin" unitTest="true"/></testSourceProviders><artifact type="UNIT_TEST"/>""",
+            roots = ":@@:plain::debug,:@@:plain::testFixtures",
+            libraries = """<library name=":@@:plain::testFixtures" project=":plain"/>""",
+        )
+        return checkout
+    }
+
+    @Test
+    fun `uses compiled JVM test fixtures when the lint model names only the project`() {
+        val checkout = usingJvmFixtures()
+        val sources = checkout.root.resolve("plain/src/testFixtures/kotlin").createDirectories()
+
+        val before = checkout.find("src/test")!!
+        val classes = checkout.file("plain/build/classesTestFixtures/Fixture.class", COMPILED).parent
+        val after = checkout.find("src/test")!!
+
+        val fixtures = Unbuilt("plain", "test fixtures", listOf(sources), ":plain:compileTestFixturesKotlin", "")
+        assertThat(before.unbuilt.filter { it.module == "plain" }).containsExactly(fixtures)
+        assertThat(before.entries).doesNotContain(classes)
+        assertThat(after.unbuilt.filter { it.module == "plain" }).isEmpty()
+        assertThat(after.entries).contains(classes)
+        assertThat(after.entries).contains(checkout.root.resolve("plain/build/libs/plain.jar"))
+    }
+
+    @Test
+    fun `uses the JVM test fixtures jar when the compiled classes are missing`() {
+        val checkout = usingJvmFixtures()
+
+        val jar = checkout.file("plain/build/libs/plain-test-fixtures.jar", COMPILED)
+        val tests = checkout.find("src/test")!!
+
+        assertThat(tests.unbuilt.filter { it.module == "plain" }).isEmpty()
+        assertThat(tests.entries).contains(jar)
     }
 
     @Test

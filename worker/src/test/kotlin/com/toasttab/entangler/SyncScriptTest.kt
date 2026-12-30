@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -151,6 +152,43 @@ class SyncScriptTest {
             .containsExactly("kaptKotlin", "kaptTestFixturesKotlin", "kaptTestKotlin", "kspKotlin", "kspTestFixturesKotlin", "kspTestKotlin")
             .inOrder()
         assertThat(project.compiles).containsAtLeast("compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin")
+    }
+
+    @Test
+    fun `reports a separate JVM test fixtures jar and both main and fixture sources as test compile friends`() {
+        val root = Files.createTempDirectory("lending").toRealPath()
+        val reported = root.resolve("reported")
+        root.resolve("settings.gradle").writeText("rootProject.name = 'lending'\ninclude ':lender', ':user'\n")
+        root.resolve("lender").createDirectories().resolve("build.gradle").writeText(
+            """
+            plugins {
+                id 'org.jetbrains.kotlin.jvm'
+                id 'java-test-fixtures'
+            }
+            """.trimIndent()
+        )
+        root.resolve("user").createDirectories().resolve("build.gradle").writeText(
+            """
+            plugins {
+                id 'org.jetbrains.kotlin.jvm'
+            }
+
+            dependencies {
+                testImplementation testFixtures(project(':lender'))
+            }
+            """.trimIndent()
+        )
+
+        syncOf(root, reported).build()
+        val lender = WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%lender.json").readText())!!))
+
+        assertThat(lender.fixtures).containsExactly(listOf("lender/build/libs/lender-test-fixtures.jar"))
+        assertThat(lender.offers).containsExactly(listOf("lender/build/libs/lender.jar"))
+        assertThat(lender.friends?.get("compileKotlin")).isEmpty()
+        assertThat(lender.friends?.get("compileTestFixturesKotlin")).contains("lender/build/classes/kotlin/main")
+        assertThat(
+            lender.friends?.get("compileTestKotlin")
+        ).containsAtLeast("lender/build/classes/kotlin/main", "lender/build/classes/kotlin/testFixtures")
     }
 
     @Test
