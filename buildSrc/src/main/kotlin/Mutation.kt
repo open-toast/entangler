@@ -14,10 +14,12 @@
  */
 
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
@@ -41,6 +43,7 @@ import org.gradle.kotlin.dsl.withType
 import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
+import java.io.File
 import javax.inject.Inject
 
 internal fun Project.mutation() {
@@ -70,11 +73,13 @@ internal fun Project.mutation() {
             mutable.from(sources.named("main").map { it.output.classesDirs })
             this.sources.from(sources.named("main").map { it.allSource.sourceDirectories })
             report.set(layout.buildDirectory.dir("reports/pitest"))
+            list.set(layout.projectDirectory.file(SURVIVORS))
         } else {
             val directory = of.removePrefix(":").replace(':', '/')
             mutable.from(theirs)
             this.sources.from(isolated.rootProject.projectDirectory.dir("$directory/src/main/kotlin"))
             report.set(layout.buildDirectory.dir("reports/pitest-${directory.replace('/', '-')}"))
+            list.set(isolated.rootProject.projectDirectory.file("$directory/$SURVIVORS"))
         }
         launcher.set(toolchain)
         threads.set(
@@ -84,6 +89,10 @@ internal fun Project.mutation() {
                 .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1))
         )
         targetClasses.set(providers.gradleProperty("mutate.classes").map { it.split(',') }.orElse(listOf("com.toasttab.entangler.*")))
+        every.set(providers.gradleProperty("mutate.classes").map { false }.orElse(true))
+        strict.set(providers.gradleProperty("mutate.strict").map { it != "false" }.orElse(false))
+        record.set(providers.gradleProperty("mutate.record").map { it != "false" }.orElse(false))
+        outputs.upToDateWhen { false }
     }
 }
 
@@ -144,6 +153,22 @@ constructor(
     @get:Input
     abstract val targetClasses: ListProperty<String>
 
+    /** Whether [targetClasses] covers every class, allowing a recorded run to replace all of [list]. */
+    @get:Input
+    abstract val every: Property<Boolean>
+
+    /** The `mutate.strict` Gradle property. If true, the task fails if any survivor is missing from [list]. */
+    @get:Input
+    abstract val strict: Property<Boolean>
+
+    /** The `mutate.record` Gradle property. If true, the task writes survivors to [list] instead of comparing them against it. */
+    @get:Input
+    abstract val record: Property<Boolean>
+
+    /** The optional file of accepted survivors in the directory of the project under mutation testing. */
+    @get:Internal
+    abstract val list: RegularFileProperty
+
     @get:Nested
     abstract val launcher: Property<JavaLauncher>
 
@@ -176,7 +201,39 @@ constructor(
             mainClass.set("org.pitest.mutationtest.commandline.MutationCoverageReport")
             args(arguments)
         }
+        val file = list.get().asFile
+        val mutants = mutants(report.get().asFile.resolve("mutations.xml"))
+        val accepted = if (file.exists()) listed(file.readText()) else emptyList()
+        if (record.get()) {
+            record(file, recorded(mutants, accepted, every.get()))
+        } else {
+            compare(file, compared(mutants, accepted))
+        }
+    }
+
+    private fun record(file: File, entries: List<Listed>) {
+        if (entries.isEmpty()) {
+            file.delete()
+        } else {
+            file.writeText(written(entries))
+        }
+        logger.lifecycle("$file has ${entries.size} entries, ${entries.count { it.reason == OPEN }} of them open")
+    }
+
+    private fun compare(file: File, compared: Compared) {
+        if (compared.open.isNotEmpty()) {
+            logger.lifecycle("${compared.open.size} survivors are open on $file:\n${compared.open.joinToString("\n") { it.printed() }}")
+        }
+        if (compared.unlisted.isNotEmpty()) {
+            val said = "${compared.unlisted.size} survivors are not on $file"
+            logger.lifecycle("$said:\n${compared.unlisted.joinToString("\n") { it.printed() }}")
+            if (strict.get()) {
+                throw GradleException(said)
+            }
+        }
     }
 }
+
+private const val SURVIVORS = "mutation-survivors.tsv"
 
 private val GENERATED_CLASSES = listOf("*\$\$serializer", "*\$DefaultImpls")

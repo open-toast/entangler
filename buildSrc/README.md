@@ -63,6 +63,30 @@ Kotlin modules expose an independent `mutate` task, described under [Mutation te
 - A full run of `worker` takes more than 45 minutes on four threads. Run it a package at a time with `-Pmutate.classes`.
 - A fixture built once for a test class, such as a top-level `val`, is built before PIT makes a change and is not built again for it. A change to code that only runs while the fixture is built survives unless a test builds one of its own.
 
+### Accepted survivors
+
+A module keeps the survivors it accepts in `mutation-survivors.tsv` in its directory. A run sets its survivors against that list and prints the rest, so a repeat run shows only what is new or still to be judged.
+
+| Command | Does |
+|---|---|
+| `./gradlew :sync:mutate` | Prints the survivors that are not on the list, and those on it that are `open`, each as its file and line, class and method, and the change |
+| `./gradlew :sync:mutate -Pmutate.strict` | The same, and fails when a survivor is not on the list. An `open` entry does not fail it |
+| `./gradlew :sync:mutate -Pmutate.record` | Writes the list from the run. An entry whose change still survives keeps its reason, a new survivor gets `open`, and an entry whose change a test now catches is gone |
+
+- The list is a sorted, tab-separated file with one decision per line, so a decision reads as one line of a diff. A line holds the five things PIT says about a change apart from where it is (class, method, descriptor, mutator, description), then how many such changes survive, then the reason. Position is left out on purpose: editing a file above a change should not make it look like a new one.
+- To accept a survivor, record the run and write a reason in place of `open`. To refuse one, write a test that fails on it, or delete the code it shows is dead, and record again.
+- More survivors of a change than its entry counts are printed as not on the list.
+- A run with `-Pmutate.classes` records those classes and leaves the entries of the others.
+- A run with `-Pmutate.of` reads and writes the list of the project whose code it changes. `analyzer-api` and the analyzers keep the list of their run under the worker's tests.
+- `./gradlew -p buildSrc test` tests the reading of a report and of a list, the comparison and the recording. `check` does not run it, and nothing tests the task itself.
+
+| Reason | Means |
+|---|---|
+| `generated: <what>` | The changed code is the Kotlin compiler's output and nothing this repository wrote |
+| `unobservable: <why>` | The change makes no difference a test can see, such as a handle left open, a cache not filled or a value that was the same already |
+| `environment: <which>` | Only something a unit test does not have shows the difference: a real Gradle build, a real agent, another process |
+| `open` | Nobody has judged it. It is a gap in the tests until someone does |
+
 ### What the report leaves out
 
 | Left out | How |

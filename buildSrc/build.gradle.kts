@@ -39,4 +39,12 @@ dependencies {
     implementation(libs.kotlin.serialization)
     implementation(libs.kotlinx.benchmark.plugin)
     implementation(libs.spotless.gradlePlugin)
+
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.truth)
+    testRuntimeOnly(libs.junit.platformLauncher)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
