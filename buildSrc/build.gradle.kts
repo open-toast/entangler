@@ -22,6 +22,7 @@ plugins {
 val bytecode = libs.versions.java.target.get()
 
 kotlin {
+    jvmToolchain(libs.versions.java.toolchain.get().toInt())
     compilerOptions {
         jvmTarget.set(JvmTarget.fromTarget(bytecode))
     }

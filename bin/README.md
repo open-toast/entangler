@@ -128,7 +128,14 @@ The launcher reads these on every run, so set them wherever hooks and commands r
 
 ## How the worker is started
 
-Without `ENTANGLER_JAVA`, the launcher uses the first of JDK 27, 25 and 21 that `/usr/libexec/java_home` finds, and otherwise `java` on `PATH`, which is what Linux uses. Building entangler needs JDK 27. The launcher reaches the worker with `nc -U`, so `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and says so when it is not. A worker started with no UTF-8 locale in `LC_ALL`, `LC_CTYPE` or `LANG` gets `LC_ALL=C.UTF-8`.
+The worker runs on the first of these that is there:
+
+1. The `java` that `ENTANGLER_JAVA` names.
+2. The JDK the build ran on, which `build` records in the installation's `java-home`. It is the build's Java toolchain, JDK 27, which Gradle downloads when the machine has none.
+3. The first of JDK 27, 25 and 21 that `/usr/libexec/java_home` finds.
+4. `java` on `PATH`.
+
+Building entangler needs only a Java that Gradle itself starts on. A distribution has no `java-home`, so on Linux it runs on `java` on `PATH` unless `ENTANGLER_JAVA` names another. The launcher reaches the worker with `nc -U`, so `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and says so when it is not. A worker started with no UTF-8 locale in `LC_ALL`, `LC_CTYPE` or `LANG` gets `LC_ALL=C.UTF-8`.
 
 | Default JVM option | Why |
 |---|---|

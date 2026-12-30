@@ -156,6 +156,9 @@ start_worker() {
         mv -f "$out" "$logs/worker.1.out"
     fi
     java_bin=${ENTANGLER_JAVA:-}
+    if [ -z "$java_bin" ] && [ -f "$dist/java-home" ] && [ -x "$(cat "$dist/java-home")/bin/java" ]; then
+        java_bin="$(cat "$dist/java-home")/bin/java"
+    fi
     if [ -z "$java_bin" ]; then
         java_bin=java
         for version in 27 25 21; do

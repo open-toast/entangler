@@ -10,7 +10,7 @@ Status: beta. Works on modern library versions but depends on their internals.
 
 ## Install
 
-Requires macOS or Linux, and JDK 27. On Linux, JDK 27 must be `java` on the path, `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and a UTF-8 locale is needed for paths that are not ASCII.
+Requires macOS or Linux, and a Java the Gradle wrapper can start on. The build downloads JDK 27 when the machine has none, and the worker runs on it. On Linux, `nc` must be a netcat with `-U` (OpenBSD netcat or ncat), and a UTF-8 locale is needed for paths that are not ASCII.
 
 Clone this repository and install from its root:
 

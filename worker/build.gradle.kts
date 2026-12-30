@@ -207,6 +207,11 @@ tasks.installDist {
     description =
         "Installs the launchers, the worker, the analyzers' tool halves and the sync under the root build/install/worker, or the directory -Pdist names."
     into(layout.settingsDirectory.dir(providers.gradleProperty("dist").orElse("build/install/worker")))
+    val javaHome = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile.absolutePath }
+    inputs.property("javaHome", javaHome)
+    doLast {
+        destinationDir.resolve("java-home").writeText(javaHome.get() + "\n")
+    }
 }
 
 tasks.distTar {

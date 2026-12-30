@@ -501,10 +501,14 @@ class LauncherTest {
         assertThat(commands).containsExactly(listOf("ping"))
     }
 
-    private fun started(environment: Map<String, String>, built: String = "build/install/worker/lib"): List<String> {
+    private fun started(
+        environment: Map<String, String>,
+        built: String = "build/install/worker/lib",
+        java: Path = home.resolve("java"),
+        named: Boolean = true,
+    ): List<String> {
         val words = home.resolve("words")
         val listening = home.resolve("listening")
-        val java = home.resolve("java")
         Files.writeString(
             java,
             """
@@ -534,12 +538,23 @@ class LauncherTest {
                 Files.createFile(listening)
             }
 
-        val ran = run("", "start", environment = environment + ("ENTANGLER_JAVA" to java.toString()))
+        val ran = run("", "start", environment = if (named) environment + ("ENTANGLER_JAVA" to java.toString()) else environment)
 
         answering.join()
         assertThat(ran.errors).isEmpty()
         assertThat(ran.exit).isEqualTo(0)
         return Files.readAllLines(words)
+    }
+
+    @Test
+    fun `worker defaults to the JDK recorded in the installation at build time`() {
+        val jdk = home.resolve("jdk")
+        val installation = home.resolve("build/install/worker").createDirectories()
+        Files.writeString(installation.resolve("java-home"), "$jdk\n")
+
+        val words = started(emptyMap(), java = jdk.resolve("bin").createDirectories().resolve("java"), named = false)
+
+        assertThat(words).contains("com.toasttab.entangler.MainKt")
     }
 
     @Test
