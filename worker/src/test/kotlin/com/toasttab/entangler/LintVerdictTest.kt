@@ -68,15 +68,16 @@ private val fetched: Path = Files.createTempDirectory("fetched").toRealPath()
 private val LINT_JAR = fetched.resolve("lint-gradle-32.5.1.jar").also { it.writeText("") }
 private val GROOVY_JAR = fetched.resolve("groovy-4.0.jar").also { it.writeText("") }
 
-private fun project(path: String, dir: String, lint: String = "", compile: String = """"models": []"""): String =
-    """{"path": "$path", "dir": "$dir", "compile": {$compile}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
+private fun project(path: String, dir: String, lint: String = "", compile: String = """"models": []""", script: String = ""): String =
+    """{"path": "$path", "dir": "$dir"$script, "compile": {$compile}, "sections": {"lint": {"agp": "9.5.1", "classpath": ["$LINT_JAR"]$lint}}}"""
 
 private class Linted(
     lint: String = "",
     compile: String = """"models": []""",
-    rootProject: String = project(":", "")
+    rootProject: String = project(":", ""),
+    script: String = ""
 ) {
-    val engine = SyncedEngine(rootProject, project(":app", "app", lint, compile))
+    val engine = SyncedEngine(rootProject, project(":app", "app", lint, compile, script))
     val root: Path = engine.synced.main
     var compiled: ModuleClasspath = compiledAgainst(root, "app", emptyList(), "first")
     val build = SteeredBuild(engine.host.build)
@@ -423,6 +424,24 @@ class LintVerdictTest {
         val failure = assertThrows<AssertionError> { lint.run() }
 
         assertThat(failure).hasMessageThat().isEqualTo("lint gave up")
+    }
+
+    @Test
+    fun `requests a resync as replanning would if the tool fails after the module build script changes`() {
+        val lint = Linted(script = """, "script": "app/build.gradle"""")
+        lint.tools.reply = {
+            lint.root.resolve("app/build.gradle").writeText("// changed\n")
+            error("a class is gone")
+        }
+
+        val verdict = lint.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.SKIPPED)
+        assertThat(verdict.note)
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(verdict.note).isEqualTo(lint.skipped(SOURCE))
+        assertThat(verdict.sync).isTrue()
+        assertThat(verdict.unsettled).isFalse()
     }
 
     @Test

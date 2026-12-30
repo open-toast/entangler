@@ -149,6 +149,9 @@ private class Marked(
     var rebuilding = false
 
     @Volatile
+    var watch: Path? = null
+
+    @Volatile
     var failing = false
 
     val released = CopyOnWriteArrayList<String>()
@@ -187,7 +190,7 @@ private class Marked(
                     it.await()
                 }
                 if (rebuilding) {
-                    return@Run Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true)
+                    return@Run Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true, watch = watch)
                 }
                 if (failing) {
                     return@Run Verdict(Outcome.FAILED, emptyList(), "the tool could not run")
@@ -1475,19 +1478,100 @@ class GuidanceTest {
     fun `retries the same content three times before reporting a rebuild at turn end`() {
         unsettle(AFTER)
 
-        val early = holding(hook("Stop"))
         repeat(RETRIES) { quiet() }
         val waiting = ticks.waiting
-        val later = holding(hook("Stop"))
+        val during = hook("UserPromptSubmit")
+        val stopped = holding(hook("Stop"))
         val last = hook("Stop")
 
-        assertThat(early).startsWith("entangler: static analysis of $SOURCE is not finished")
         assertThat(waiting).isEqualTo(1)
-        assertThat(later).startsWith("entangler: a build was rewriting the classes ")
-        assertThat(later).contains("run ${home.launcher} check ")
-        assertThat(later).doesNotContain("could not be completed")
+        assertThat(during).doesNotContain("rewriting")
+        assertThat(stopped).startsWith("entangler: a build was rewriting the classes ")
+        assertThat(stopped).contains("run ${home.launcher} check ")
+        assertThat(stopped).doesNotContain("could not be completed")
         assertThat(last).isEqualTo(NOTHING)
         assertThat(marked.plans.count { it.first.endsWith(SOURCE) }).isAtLeast(RETRIES + 1)
+    }
+
+    @Test
+    fun `after retries stop, reports a previously unfinished file once in the next reply without blocking`() {
+        unsettle(AFTER)
+
+        val early = holding(hook("Stop"))
+        repeat(RETRIES) { quiet() }
+        val later = hook("Stop")
+        val told = said(hook("UserPromptSubmit"))
+        val again = hook("UserPromptSubmit")
+
+        assertThat(early).startsWith("entangler: static analysis of $SOURCE is not finished")
+        assertThat(later).isEqualTo(NOTHING)
+        assertThat(told).contains("entangler: a build was rewriting the classes ")
+        assertThat(told).contains(SOURCE)
+        assertThat(again).doesNotContain("rewriting")
+    }
+
+    private fun watching(watch: Path) {
+        marked.watch = watch
+        unsettle(CLEAN)
+        ticks.pass()
+        settle()
+    }
+
+    private fun plannedAgain(): Boolean {
+        val before = marked.plans.size
+        ticks.pass()
+        settle()
+        return marked.plans.size > before
+    }
+
+    @Test
+    fun `replans only after the changed class directory stays stable for one polling interval`() {
+        val classes = synced.base.resolve("out/classes")
+        val marker = classes.resolve("META-INF").createDirectories().resolve("app.kotlin_module")
+        marker.writeText("module")
+        watching(classes)
+
+        classes.resolve("A.class").writeText("first")
+        val added = plannedAgain()
+        Files.setLastModifiedTime(marker, FileTime.from(Instant.parse("2030-01-01T00:00:00Z")))
+        val compiled = plannedAgain()
+        classes.resolve("A.class").writeText("second, and longer")
+        val rewritten = plannedAgain()
+        val still = plannedAgain()
+
+        assertThat(listOf(added, compiled, rewritten)).containsExactly(false, false, false)
+        assertThat(still).isTrue()
+    }
+
+    @Test
+    fun `replans once the missing class directory returns and stabilizes`() {
+        val classes = synced.base.resolve("out/classes")
+        watching(classes)
+
+        val gone = plannedAgain()
+        classes.createDirectories().resolve("A.class").writeText("first")
+        val back = plannedAgain()
+        val still = plannedAgain()
+
+        assertThat(listOf(gone, back)).containsExactly(false, false)
+        assertThat(still).isTrue()
+    }
+
+    @Test
+    fun `replans once the missing jar returns and stays unchanged for one polling interval`() {
+        val jar = synced.base.resolve("out/classes.jar")
+        watching(jar)
+
+        val gone = plannedAgain()
+        jar.parent.createDirectories()
+        jar.writeText("first")
+        val back = plannedAgain()
+        jar.writeText("second, and longer")
+        val written = plannedAgain()
+        val still = plannedAgain()
+
+        assertThat(listOf(gone, back, written)).containsExactly(false, false, false)
+        assertThat(still).isTrue()
     }
 
     @Test

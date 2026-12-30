@@ -213,6 +213,7 @@ internal class Guidance(
                     unconfigured(session, actor),
                     if (heard && event.moment in DURING) awaiting(session, actor, event) else null,
                     if (heard && event.moment in DURING) unbuilt(session, actor, event) else null,
+                    if (heard && event.moment in DURING) rebuilt(session, actor, event) else null,
                     unchecked,
                     wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }
                 )
@@ -465,7 +466,7 @@ internal class Guidance(
         val unsaid = (edited - holding).mapNotNull { state -> unanalyzed(state)?.let { state to it } }
         record.unanalyzed = unsaid.size
         val retried = unsaid.filter { (state, found) -> found.unsettled && retrying(state) }.map { it.first }
-        val untold = unsaid.filter { (state, _) -> state.unanalyzed != state.current?.content && state !in retried }
+        val untold = unsaid.filter { (state, found) -> state.unanalyzed != state.current?.content && state !in retried && !named(state, found) }
         val reason =
             when {
                 holding.isNotEmpty() ->
@@ -505,6 +506,20 @@ internal class Guidance(
         state.delivered.clear()
         state.edited = false
         return gone
+    }
+
+    private fun named(state: FileState, found: Unanalyzed): Boolean =
+        found.unsettled && state.unfinished == state.current?.content
+
+    private fun rebuilt(session: Session, actor: String?, event: Event): String? {
+        val given =
+            mine(session, actor).filter { state ->
+                state.unanalyzed != state.current?.content && !retrying(state) && unanalyzed(state)?.let { named(state, it) } == true
+            }
+        given.forEach { it.unanalyzed = it.current?.content }
+        return given.takeIf {
+            it.isNotEmpty()
+        }?.let { wording.rebuilding(it.map { state -> state.worktree.root.resolve(state.relPath) }, event.cwd) }
     }
 
     private fun retrying(state: FileState): Boolean {
