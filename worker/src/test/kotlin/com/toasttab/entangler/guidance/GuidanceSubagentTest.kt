@@ -305,6 +305,24 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
+    fun `main agent owns changes in another checkout during its command even while a subagent runs`() {
+        sync()
+        hook("SessionStart")
+        val there = visited()
+        hook("PostToolUse", SEARCH + BY_A)
+        hook("PreToolUse", SHELL)
+        there.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val own = holding(hook("Stop"))
+        val ended = hook("SubagentStop", BY_A)
+
+        assertThat(own).isEqualTo(naming(there.resolve(OTHER).toString()))
+        assertThat(ended).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `waits while two subagents run and assigns the change to the last one to stop`() {
         sync()
         hook("SessionStart")
