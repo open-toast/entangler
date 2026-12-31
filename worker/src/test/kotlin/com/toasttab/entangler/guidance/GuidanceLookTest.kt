@@ -1,0 +1,401 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.guidance
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.FAILING_GRADLE
+import com.toasttab.entangler.Settings
+import com.toasttab.entangler.Unwatched
+import com.toasttab.entangler.builtIn
+import com.toasttab.entangler.corrupt
+import com.toasttab.entangler.git
+import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.session.Guidance
+import com.toasttab.entangler.workspace.Worktrees
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.nio.file.Files
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.readLines
+import kotlin.io.path.writeText
+
+internal class GuidanceLookTest : GuidanceSetup() {
+    @Test
+    fun `checks changed files in batches and picks up the rest on the next pass`() {
+        sync()
+        hook("SessionStart")
+        repeat(45) { synced.main.resolve("app/src/Many$it.kt").writeText(MARKED) }
+
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("Stop")
+        settle()
+        val stopped = holding(hook("Stop"))
+
+        assertThat(guidance.left("s")).hasSize(45)
+        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+    }
+
+    @Test
+    fun `processes files committed by a shell command in batches`() {
+        sync()
+        hook("SessionStart")
+        repeat(45) { synced.main.resolve("app/src/Many$it.kt").writeText(MARKED) }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "many")
+
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("Stop")
+        settle()
+        val stopped = holding(hook("Stop"))
+
+        assertThat(guidance.left("s")).hasSize(45)
+        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+    }
+
+    @Test
+    fun `matches shell changes to edits made through a checkout symlink`() {
+        sync()
+        val linked = Files.createSymbolicLink(synced.base.resolve("link"), synced.main).resolve(SOURCE)
+        val edit = ""","tool_name":"Edit","tool_input":{"file_path":"$linked","old_string":"a","new_string":"b"}"""
+        hook("PreToolUse", edit)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", edit)
+        synced.main.resolve(SOURCE).writeText(LONGER)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+
+        assertThat(lines(reason)).containsExactly(3, 4)
+    }
+
+    @Test
+    fun `withholds findings when git can't read the previous file content`() {
+        sync()
+        corrupt(synced.main, BEFORE)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", EDIT)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `uses the committed version when a file was too large to read before the edit`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(BEFORE + "// filler\n".repeat(120_000))
+        synced.git("commit", "--quiet", "-am", "large")
+
+        hook("PreToolUse", EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        val reason = held()
+
+        assertThat(reason).contains("3:1 detekt Marked")
+        assertThat(reason).doesNotContain("2:1 detekt Marked")
+    }
+
+    @Test
+    fun `ignores changes already present when the session entered the checkout`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("SessionStart")
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a session claims a file that already differed at checkout only after a later edit`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        time = Files.getLastModifiedTime(synced.main.resolve(OTHER)).toInstant() - Duration.ofMinutes(1)
+        hook("SessionStart")
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(held()).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `logs the time each event arrived`() {
+        val arrived = Instant.parse("2026-01-01T00:00:00Z")
+        time = arrived
+
+        hook("SessionStart")
+
+        assertThat(events.file.readLines().single()).contains("\"at\":${arrived.toEpochMilli()},")
+    }
+
+    @Test
+    fun `reports a shell edit once as part of the session`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+        settle()
+
+        assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `tracks layouts written by the session's shell but ignores images`() {
+        sync()
+        hook("SessionStart")
+        listOf(LAYOUT, IMAGE).forEach { synced.main.resolve(it).parent.createDirectories() }
+        synced.main.resolve(LAYOUT).writeText(MARKED_LAYOUT)
+        synced.main.resolve(IMAGE).writeText(MARKED_LAYOUT)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+
+        assertThat(reason).contains("$LAYOUT\n  2:1 detekt Marked")
+        assertThat(reason).doesNotContain(IMAGE)
+    }
+
+    @Test
+    fun `skips feedback when a shell command restores the original file`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `stops planning a file once it detects that a shell command reverted it`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        val told = hook("UserPromptSubmit")
+        val planned = marked.plans.size
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(told).contains("3:1 detekt Marked")
+        assertThat(marked.plans.drop(planned).map { it.first }).doesNotContain(synced.main.resolve(SOURCE))
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `the next shell command waits for the previous edit to be checked and gets its findings`() {
+        val patient =
+            Guidance(
+                Worktrees(Unwatched),
+                wirings,
+                scheduler,
+                builtIn,
+                sessions,
+                events,
+                Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "120000")),
+                stats,
+                home.launcher,
+                Duration.ofHours(1),
+                clock,
+                stamps,
+                read,
+                ticks,
+            )
+        sync()
+        hook("SessionStart", guidance = patient)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL, guidance = patient)
+
+        val told = hook("PreToolUse", SHELL, guidance = patient)
+
+        assertThat(said(told)).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    @Timeout(60)
+    fun `skips findings for files deleted before reporting`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val edited = hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+        synced.main.resolve(SOURCE).deleteExisting()
+        gate.countDown()
+        settle()
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `skips reporting results if the file changed after analysis`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `hides existing findings after a shell command changes a file`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+
+        assertThat(reason).contains("3:1 detekt Marked")
+        assertThat(reason).doesNotContain("2:1 detekt Marked")
+    }
+
+    @Test
+    fun `ignores files another session edited while a shell command ran`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT, session = "other")
+
+        hook("PostToolUse", SHELL)
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(held("other")).contains("3:1 detekt Marked")
+    }
+
+    @Test
+    fun `a later shell command in the same checkout does not report another session's shell edit`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL, session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(held("other")).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `only the session whose shell command edited the file gets the report in a shared checkout`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PostToolUse", SHELL)
+        val reason = held()
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+
+        assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `the first session to find an edit owns it if no shell command was running`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        val reason = held()
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+
+        assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports Gradle configuration errors once after the session changes the build`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// not allowed\n")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        hook("PostToolUse", EDIT)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val told = hook("PostToolUse", SEARCH)
+
+        assertThat(told).contains("Gradle cannot configure this build as the checkout is now")
+        assertThat(told).contains("> Not allowed here")
+        assertThat(hook("PostToolUse", SEARCH)).doesNotContain("Gradle cannot configure")
+    }
+
+    @Test
+    fun `saves Gradle configuration errors for the next reply when the turn cannot end`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// not allowed\n")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        settle()
+
+        val held = holding(hook("Stop"))
+        val told = hook("PostToolUse", SEARCH)
+
+        assertThat(held).contains(naming(SOURCE))
+        assertThat(told).contains("Gradle cannot configure this build as the checkout is now")
+    }
+
+    @Test
+    fun `the next editor inherits findings for a file changed by a shell command`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        hook("PostToolUse", EDIT, session = "other")
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(held("other")).contains("3:1 detekt Marked")
+    }
+}

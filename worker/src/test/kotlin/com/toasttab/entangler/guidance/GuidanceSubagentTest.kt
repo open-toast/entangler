@@ -1,0 +1,321 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.guidance
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.linkedTo
+import com.toasttab.entangler.parseObject
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readLines
+import kotlin.io.path.writeText
+
+internal class GuidanceSubagentTest : GuidanceSetup() {
+    @Test
+    fun `reports a subagent's edit only to that subagent`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val own = hook("PostToolUse", SEARCH)
+        val subagent = edited + hook("PostToolUse", SEARCH + BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(subagent).contains("3:1 detekt Marked")
+        assertThat(parseObject(events.file.readLines().last())!!.str("agent")).isEqualTo("a")
+    }
+
+    @Test
+    fun `plans the event file on the calling thread and other session files in that checkout off-thread`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        settle()
+        marked.plans.clear()
+
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val here = marked.plans.filter { it.second === Thread.currentThread() }.map { it.first }.distinct()
+        val elsewhere = marked.plans.filter { it.second !== Thread.currentThread() }.map { it.first }.distinct()
+        assertThat(here).containsExactly(synced.main.resolve(SOURCE))
+        assertThat(elsewhere).containsExactly(synced.main.resolve(OTHER))
+    }
+
+    @Test
+    fun `edits in one checkout skip replanning in the session's other checkouts`() {
+        sync()
+        val there = linkedTo(synced.main).root.resolve(SOURCE)
+        there.writeText(AFTER)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$there","old_string":"a","new_string":"b"}""" + BY_A)
+        settle()
+        marked.plans.clear()
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+        settle()
+
+        assertThat(marked.plans.map { it.first }.distinct()).containsExactly(synced.main.resolve(OTHER))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `answers the main agent while a subagent waits for analysis of its file before exiting`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val ended = CompletableFuture.supplyAsync { hook("SubagentStop", BY_A) }
+        marked.waiting.acquire()
+
+        val own = hook("PostToolUse", SEARCH)
+        val answered = ended.isDone
+        gate.countDown()
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(answered).isFalse()
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
+    fun `blocks the turn for the main agent's files but skips files owned by active subagents`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        val alone = hook("Stop")
+        val listed = hook("Stop", ""","background_tasks":[{"id":"a","type":"subagent","status":"running"}]""")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+
+        assertThat(alone).isEqualTo(NOTHING)
+        assertThat(listed).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `blocks a subagent once for its own files`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        val first = hook("SubagentStop", BY_A)
+        val second = hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        assertThat(first).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"${naming(SOURCE)}"}}""")
+        assertThat(second).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `reports a stopped subagent's remaining findings once on the main agent's next tool call`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT + BY_A)
+        settle()
+        assertThat(edited + hook("PostToolUse", SEARCH + BY_A)).contains("3:1 detekt Marked")
+        assertThat(holding(hook("SubagentStop", BY_A))).isNotNull()
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        val next = said(hook("PostToolUse", SEARCH))
+
+        assertThat(next).contains("$SOURCE\n  3:1 detekt Marked")
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a stopped subagent's remaining findings block the main turn`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
+    fun `treats a subagent as stopped when it leaves the running list`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+
+        assertThat(holding(hook("Stop", ""","background_tasks":[]"""))).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
+    fun `blocks each subagent for its own file and the main agent for both files after both stop`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+
+        val first = holding(hook("SubagentStop", BY_A))
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val between = holding(hook("Stop"))
+        val second = holding(hook("SubagentStop", BY_B))
+        hook("SubagentStop", BY_B + ENDING_AGAIN)
+
+        assertThat(first).isEqualTo(naming(SOURCE))
+        assertThat(between).isEqualTo(naming(SOURCE))
+        assertThat(second).isEqualTo(naming(OTHER))
+        assertThat(holding(hook("Stop")))
+            .contains("2 files have static-analysis findings from this session. Run ${home.launcher} check $SOURCE $OTHER and")
+    }
+
+    @Test
+    fun `attributes shell edits to the subagent that ran the command`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val told = said(hook("PreToolUse", SHELL + BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(told).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `a subagent takes ownership of the parent agent's file when its shell command edits it`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", EDIT.replace(SOURCE, OTHER))
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val told = said(hook("PreToolUse", SHELL + BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(told).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `a subagent owns files its shell command edits in another checkout of the same session`() {
+        sync()
+        hook("SessionStart")
+        val there = linkedTo(synced.main).root
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+        hook("PreToolUse", SHELL + BY_A)
+        there.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = hook("Stop")
+        val held = hook("SubagentStop", BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(held).contains(OTHER)
+    }
+
+    @Test
+    fun `at turn end a subagent owns edits from its still-running shell command`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SEARCH)
+
+        val own = hook("Stop")
+        hook("PostToolUse", SHELL + BY_A)
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `the main agent owns its shell edits after the subagent's command finishes`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("SubagentStop", BY_A)).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `assigns a change during a subagent run to the subagent unless the main agent's command wrote it`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val held = holding(hook("SubagentStop", BY_A))
+
+        assertThat(own).isEqualTo(NOTHING)
+        assertThat(held).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `waits while two subagents run and assigns the change to the last one to stop`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        hook("PostToolUse", SEARCH + BY_B)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val first = hook("SubagentStop", BY_A)
+        val last = holding(hook("SubagentStop", BY_B))
+
+        assertThat(listOf(own, first)).containsExactly(NOTHING, NOTHING)
+        assertThat(last).isEqualTo(naming(OTHER))
+    }
+
+    @Test
+    fun `main agent takes unassigned subagent changes once all subagents stop`() {
+        sync()
+        hook("SessionStart")
+        hook("PostToolUse", SEARCH + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        val own = hook("Stop")
+        settle()
+        val ended = hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val held = holding(hook("Stop"))
+
+        assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
+        assertThat(held).isEqualTo(naming(OTHER))
+    }
+}
