@@ -119,7 +119,8 @@ private fun Verdict.says(other: Verdict): Boolean =
         unbuilt == other.unbuilt &&
         unchecked == other.unchecked &&
         tasks == other.tasks &&
-        sync == other.sync
+        sync == other.sync &&
+        whole == other.whole
 
 private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, wait: Wait): Reading? {
     val errors = analyses[analyzer]?.getNow(null)?.verdict?.errors.orEmpty()

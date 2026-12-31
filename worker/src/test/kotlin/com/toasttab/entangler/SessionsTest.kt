@@ -358,6 +358,17 @@ class SessionsTest {
     }
 
     @Test
+    fun `analyses must agree on whole-file reporting to match`() {
+        val reporting = { whole: Boolean ->
+            val ended = CompletableFuture.completedFuture(Analysis(Verdict(Outcome.OK, listOf(magic), whole = whole), Duration.ZERO, false))
+            Snapshot(BEFORE, unwired, mapOf("spotless" to ended), builtIn)
+        }
+
+        assertThat(reporting(true).agrees(reporting(true))).isTrue()
+        assertThat(reporting(true).agrees(reporting(false))).isFalse()
+    }
+
+    @Test
     fun `moving a finding does not count as introducing it`() {
         val moved = magic.copy(line = 4)
 
