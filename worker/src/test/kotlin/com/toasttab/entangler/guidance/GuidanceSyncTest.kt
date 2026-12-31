@@ -247,6 +247,9 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         other.root.resolve("gradlew").writeText(synced.main.resolve("gradlew").readText())
         other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
         wirings.need(other, SOURCE)
+        while (!wirings.running(other)) {
+            Thread.onSpinWait()
+        }
 
         val edited = said(hook("PostToolUse", EDIT))
         settle()
@@ -256,7 +259,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         assertThat(edited)
             .startsWith(
                 "entangler: a build file changed, and the sync that asks Gradle how the build is set up now has not started: it " +
-                    "begins after the sync of ${other.root} ., which has "
+                    "begins after the sync of ${other.root} ., which has run for "
             )
         assertThat(
             edited

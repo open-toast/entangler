@@ -22,6 +22,7 @@ import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,6 +31,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -276,6 +278,47 @@ class SyncQueueTest {
         assertThat(queued.asked()).isEqualTo(2)
         assertThat(queued.synced.models()).hasSize(1)
         assertThat(queued.wirings.outdated(queued.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `keeps the build marked as syncing between a stopped sync and the next request`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        val armed = AtomicInteger(-1)
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        synced.asked = { root, arguments ->
+            if (Thread.currentThread().name == "sync" && "--others" in arguments && armed.getAndDecrement() == 0) {
+                reached.countDown()
+                release.await()
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings(gradle, { START }) {}
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+        synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        armed.set(0)
+        wirings.need(synced.worktree, SOURCE)
+        reached.await()
+        var between: Wirings.Syncing? = null
+        val asking = Thread { between = wirings.syncing(synced.worktree, SOURCE) }
+
+        asking.start()
+        while (asking.state != Thread.State.TERMINATED && asking.state != Thread.State.BLOCKED) {
+            Thread.onSpinWait()
+        }
+        val outdated = wirings.outdated(synced.worktree, SOURCE)
+        release.countDown()
+        asking.join()
+        gradle.awaitRun()
+        gradle.finish()
+        wirings.settle(synced.worktree, SOURCE, Duration.ofMinutes(2))
+
+        assertThat(outdated).isNotEmpty()
+        assertThat(between).isNotNull()
+        assertThat(gradle.stopped.get()).isEqualTo(1)
     }
 
     @Test

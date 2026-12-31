@@ -317,11 +317,19 @@ internal class Wirings(
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
-            attempts[key]?.takeIf {
-                it.running
-            }?.let {
-                Syncing(Duration.between(it.at, clock()), took[key], finishing[key] ?: it.at, waiting(key)?.let { ahead -> held(key, ahead) })
-            }
+            val attempt = lines[key]?.let { line -> synchronized(line) { attempts[key] } } ?: attempts[key]
+            attempt
+                ?.takeIf { it.running }
+                ?.let {
+                    Syncing(
+                        Duration.between(it.at, clock()),
+                        took[key],
+                        finishing[key] ?: it.at,
+                        waiting(key)?.let { ahead ->
+                            held(key, ahead)
+                        }
+                    )
+                }
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
@@ -598,10 +606,12 @@ internal class Wirings(
         val first = running?.first ?: ahead.firstOrNull() ?: return null
         val named = "the sync of ${first.substringBeforeLast('|')} ${shown(first.substringAfterLast('|'))}"
         val state =
-            running?.let { (other, sync) ->
-                val usual = took[other]?.let { " and took ${it.toSeconds()} s the last time" }.orEmpty()
-                ", which has run for ${Duration.between(sync.started, clock()).toSeconds()} s$usual"
-            } ?: ", which has not begun"
+            running
+                ?.let { (other, sync) ->
+                    val usual = took[other]?.let { " and took ${it.toSeconds()} s the last time" }.orEmpty()
+                    ", which has run for ${Duration.between(sync.started, clock()).toSeconds()} s$usual"
+                }
+                .orEmpty()
         val more = ahead.size - if (running == null) 1 else 0
         val others = if (more > 0) ", and after $more more asked for before it" else ""
         return "begins after $named$state$others"
