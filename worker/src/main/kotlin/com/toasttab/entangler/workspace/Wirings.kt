@@ -109,6 +109,9 @@ internal class Wirings(
         fun broken(said: String): Attempt =
             Attempt(at, running = false, failed = true, asked, said, failures + 1, at)
 
+        fun over(): Attempt =
+            Attempt(at, running = false, failed, asked, said, failures, ended)
+
         fun under(): Attempt =
             Attempt(at, running = true, failed, asked, said, failures, ended)
 
@@ -266,7 +269,7 @@ internal class Wirings(
 
     private val behindhand = ConcurrentHashMap<String, Int>()
 
-    private val standing = ConcurrentHashMap<String, Pair<Asked, Int>>()
+    private val stood = ConcurrentHashMap<String, Pair<Asked, Int>>()
 
     private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
@@ -799,7 +802,7 @@ internal class Wirings(
             return
         }
         val asked = asked(worktree, found, build, module)
-        if (standing["$key|$reason"]?.let { it.first == asked && it.second >= STANDING_LIMIT } == true) {
+        if (stood["$key|$reason"]?.let { it.first == asked && it.second >= STANDING_LIMIT } == true) {
             return
         }
         val line = lines.computeIfAbsent(key) { Line() }
@@ -856,7 +859,6 @@ internal class Wirings(
             log("sync of ${worktree.root} ${shown(build)} asked for: $reason${held?.let { "; it $it" }.orEmpty()}")
         }
         try {
-            synchronized(queue) { queue += key }
             begin(worktree, build, relPath, synchronized(line) { line.turn })
         } catch (failure: Throwable) {
             asks.remove(key)
@@ -868,7 +870,7 @@ internal class Wirings(
     private fun begin(worktree: Worktree, build: String, relPath: String, turn: Int) {
         val key = key(worktree, build)
         val line = lines.getValue(key)
-        val start = { syncing.execute { run(worktree, build, relPath, followUp = false) } }
+        val start = { toward(worktree, build, relPath) { enqueue(key) { run(worktree, build, relPath, followUp = false) } } }
         synchronized(line) {
             if (line.turn != turn || !line.waiting) {
                 return
@@ -876,13 +878,28 @@ internal class Wirings(
             val wait = if (line.hurried) Duration.ZERO else unsettled(worktree, build, line)
             if (wait > Duration.ZERO) {
                 line.held = start
-                val _ = expiry.schedule(syncing, { begin(worktree, build, relPath, turn) }, wait.toMillis(), TimeUnit.MILLISECONDS)
+                val later = { toward(worktree, build, relPath) { begin(worktree, build, relPath, turn) } }
+                val _ = expiry.schedule(syncing, later, wait.toMillis(), TimeUnit.MILLISECONDS)
                 return
             }
             line.held = null
             line.turn++
         }
         start()
+    }
+
+    private fun enqueue(key: String, sync: () -> Unit) {
+        synchronized(queue) {
+            queue += key
+            syncing.execute(sync)
+        }
+    }
+
+    private fun toward(worktree: Worktree, build: String, relPath: String, step: () -> Unit) {
+        guarded(worktree, build, relPath, followUp = false) {
+            step()
+            ""
+        }
     }
 
     private fun hurry(key: String) {
@@ -950,25 +967,36 @@ internal class Wirings(
         var asked: Asked? = null,
         var running: Running? = null,
         var prior: Attempt? = null,
+        var passed: String? = null,
     )
 
-    private fun run(worktree: Worktree, build: String, relPath: String?, followUp: Boolean): String {
+    private fun run(worktree: Worktree, build: String, relPath: String?, followUp: Boolean): String =
+        guarded(worktree, build, relPath, followUp) { progress -> synced(worktree, build, relPath, followUp, progress) }
+
+    private fun guarded(worktree: Worktree, build: String, relPath: String?, followUp: Boolean, sync: (Progress) -> String): String {
         val progress = Progress()
         return try {
-            synced(worktree, build, relPath, followUp, progress)
+            sync(progress)
         } catch (failure: Exception) {
-            settled(worktree, build, relPath, progress, failure)
+            settled(worktree, build, relPath, followUp, progress, failure)
         } catch (failure: Error) {
-            settled(worktree, build, relPath, progress, failure)
+            settled(worktree, build, relPath, followUp, progress, failure)
             throw failure
         }
     }
 
-    private fun settled(worktree: Worktree, build: String, relPath: String?, progress: Progress, failure: Throwable): String =
+    private fun settled(
+        worktree: Worktree,
+        build: String,
+        relPath: String?,
+        followUp: Boolean,
+        progress: Progress,
+        failure: Throwable
+    ): String =
         try {
-            broken(worktree, build, relPath, progress, failure)
+            broken(worktree, build, relPath, followUp, progress, failure)
         } catch (unsettled: Throwable) {
-            dropped(worktree, build, relPath, progress, failure, unsettled)
+            dropped(worktree, build, relPath, followUp, progress, failure, unsettled)
         }
 
     /**
@@ -979,16 +1007,26 @@ internal class Wirings(
         worktree: Worktree,
         build: String,
         relPath: String?,
+        followUp: Boolean,
         progress: Progress,
         failure: Throwable,
         unsettled: Throwable
     ): String {
         val key = key(worktree, build)
         val running = progress.running
+        val waited = relPath != null || followUp
+        if (waited) {
+            asks.remove(key)
+        }
         lines[key]?.let { line ->
             synchronized(line) {
                 if (running == null) {
-                    line.waiting = line.waiting && relPath == null
+                    if (waited) {
+                        line.waiting = false
+                        line.wanted.clear()
+                        line.hurried = false
+                        line.held = null
+                    }
                     synchronized(queue) { queue -= key }
                 }
                 if (running != null && line.running === running) {
@@ -1006,7 +1044,7 @@ internal class Wirings(
         return "$summary\n"
     }
 
-    private fun broken(worktree: Worktree, build: String, relPath: String?, progress: Progress, failure: Throwable): String {
+    private fun broken(worktree: Worktree, build: String, relPath: String?, followUp: Boolean, progress: Progress, failure: Throwable): String {
         val key = key(worktree, build)
         val line = lines.computeIfAbsent(key) { Line() }
         val running = progress.running
@@ -1014,8 +1052,13 @@ internal class Wirings(
         val asked = progress.asked ?: Asked(null, "")
         val attempt =
             synchronized(line) {
+                val waited = relPath != null || followUp
+                if (waited) {
+                    asks.remove(key)
+                }
                 if (running == null) {
-                    if (relPath != null) {
+                    if (waited) {
+                        progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
                         line.waiting = false
                         line.wanted.clear()
                         line.hurried = false
@@ -1028,7 +1071,12 @@ internal class Wirings(
                 }
                 val prior = progress.prior ?: attempts[key]
                 val failures = (prior?.failuresFor(asked) ?: 0) + 1
-                Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
+                line.follow = line.follow ?: progress.passed
+                if (followUp && prior != null) {
+                    prior.over()
+                } else {
+                    Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
+                }
             }
         quietly { followed(worktree, build, line, attempt, attempt) }
         if (relPath != null && attempt.retried) {
@@ -1069,11 +1117,10 @@ internal class Wirings(
             running.own[module.orEmpty()] = asked.own
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
-        var passed: String? = null
         val prior =
             synchronized(line) {
                 if (relPath != null || followUp) {
-                    passed = line.wanted.values.firstOrNull().takeIf { followUp }
+                    progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
                     line.waiting = false
                     line.wanted.clear()
                     line.hurried = false
@@ -1190,7 +1237,7 @@ internal class Wirings(
             log("sync of $root ${shown(build)} is run again at once, this once: $why")
             synchronized(line) { line.follow = line.follow ?: relPath }
         }
-        passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
+        progress.passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
         end(worktree, build, result != null || followUp, attempt, again, !followUp && !failed && result != null && key in unreadOnline)
         return "$summary\n"
     }
@@ -1199,7 +1246,7 @@ internal class Wirings(
         val key = key(worktree, build)
         val read = asked(worktree, find(worktree, build), build, module)
         val times =
-            standing.merge("$key|$reason", read to 1) { before, _ -> read to if (before.first == read) before.second + 1 else 1 }?.second ?: 1
+            stood.merge("$key|$reason", read to 1) { before, _ -> read to if (before.first == read) before.second + 1 else 1 }?.second ?: 1
         if (times >= STANDING_LIMIT) {
             log(
                 "sync of ${worktree.root} ${shown(build)} stored a model $times times in a row that leaves this reason to sync: $reason. " +
@@ -1305,7 +1352,7 @@ internal class Wirings(
         finishing.computeIfAbsent(key) { CompletableFuture() }
         asks[key] = FOLLOW_UP to under.ended
         quietly { log("sync of ${worktree.root} ${shown(build)} is followed by one without the network: $FOLLOW_UP") }
-        syncing.execute { run(worktree, build, null, followUp = true) }
+        enqueue(key) { run(worktree, build, null, followUp = true) }
     }
 
     private fun settle(key: String, kept: Attempt?) {

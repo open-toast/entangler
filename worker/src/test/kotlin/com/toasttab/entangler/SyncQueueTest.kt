@@ -15,10 +15,13 @@
 
 package com.toasttab.entangler
 
+import com.github.benmanes.caffeine.cache.Scheduler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.UNREAD_ONLINE
 import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.Routed
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
@@ -33,6 +36,8 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Future
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,6 +53,11 @@ import kotlin.io.path.writeText
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 private const val OTHER_SOURCE = "app/src/main/kotlin/B.kt"
 private const val OUT = "-Dentangler.out="
+private const val UNREAD_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "unread": {"compileKotlin": "$UNREAD_ONLINE"}, "sections": {}}"""
+private const val FOLLOWED = " is followed by one without the network: "
+private val QUIET = Duration.ofSeconds(2)
+private val WITHIN = Duration.ofMinutes(25)
 
 private val START = Instant.parse("2100-01-01T00:00:00Z")
 
@@ -59,6 +69,12 @@ private class Held : SyncRunner {
 
     @Volatile
     var thrown: Throwable? = null
+
+    @Volatile
+    var untold: Throwable? = null
+
+    @Volatile
+    var fetches = false
 
     @Volatile
     private var gate = CompletableFuture<Unit>()
@@ -82,9 +98,38 @@ private class Held : SyncRunner {
         if (stop.isDone) {
             stopped.incrementAndGet()
         }
+        val online = "--offline" !in command
+        if (fetches && !online && runs.get() == 1) {
+            output.writeText("No cached version of com.example:rules:1.0 available for offline mode.\n")
+            return 1
+        }
         val out = Path.of(command.first { it.startsWith(OUT) }.removePrefix(OUT))
         directory.resolve("reported").copyToRecursively(out, followLinks = false, overwrite = true)
+        if (fetches && online) {
+            out.resolve("%app.json").writeText(UNREAD_APP)
+        }
         return 0
+    }
+
+    override fun report(build: Path): Routed? {
+        untold?.let { throw it }
+        return null
+    }
+}
+
+private class Deferred : Scheduler {
+    private val tasks = CopyOnWriteArrayList<Pair<Executor, Runnable>>()
+
+    override fun schedule(executor: Executor, command: Runnable, delay: Long, unit: TimeUnit): Future<*> {
+        if (Duration.of(delay, unit.toChronoUnit()) < WITHIN) {
+            tasks += executor to command
+        }
+        return CompletableFuture.completedFuture(Unit)
+    }
+
+    fun runNext() {
+        val (executor, command) = tasks.removeAt(0)
+        executor.execute(command)
     }
 }
 
@@ -110,7 +155,12 @@ private class Queued {
         log.count { " asked for: " in it }
 }
 
-private class Fragile {
+private class Fragile(
+    private val quiet: Duration,
+    later: Scheduler,
+) {
+    constructor() : this(Duration.ZERO, Scheduler.disabledScheduler())
+
     val synced = SyncedRepository()
     val gradle = Held()
     val log = CopyOnWriteArrayList<String>()
@@ -120,6 +170,10 @@ private class Fragile {
 
     @Volatile
     var gitless = false
+    val gitFailures = AtomicInteger()
+
+    @Volatile
+    var heard: (String) -> Unit = {}
 
     @Volatile
     var timeless: () -> Boolean = { false }
@@ -129,22 +183,32 @@ private class Fragile {
     val wirings: Wirings
 
     init {
+        synced.quiet = quiet
         synced.asked = { root, arguments ->
-            check(!gitless || Thread.currentThread().name != "sync") { "git cannot run" }
+            val syncs = Thread.currentThread().name == "sync"
+            check(!syncs || (!gitless && gitFailures.getAndUpdate { maxOf(it - 1, 0) } == 0)) { "git cannot run" }
             gitOutput(root, arguments)
         }
         wirings =
-            synced.wirings(gradle, ::read) { line ->
+            synced.wirings(gradle, ::read, later) { line ->
                 if (unwritable(line)) {
                     throw IOException("the log cannot be written")
                 }
                 log += line
+                heard(line)
             }
     }
 
     private fun read(): Instant {
         check(!timeless()) { "the clock cannot be read" }
         return now
+    }
+
+    fun rewrite(content: String) {
+        val script = synced.main.resolve("app/build.gradle")
+        script.writeText(content)
+        Files.setLastModifiedTime(script, FileTime.from(now.plusSeconds(1)))
+        now = now.plusSeconds(2).plus(quiet)
     }
 
     fun need() {
@@ -162,7 +226,7 @@ private class Fragile {
         gitless = false
         timeless = { false }
         gradle.thrown = null
-        synced.main.resolve("app/build.gradle").writeText("// changed after the sync broke off\n")
+        rewrite("// changed after the sync broke off\n")
         need()
         gradle.awaitRun()
         gradle.finish()
@@ -351,7 +415,7 @@ class SyncQueueTest {
         val fragile = Fragile()
         fragile.need()
         fragile.gradle.awaitRun()
-        fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        fragile.rewrite("// changed while the sync ran\n")
         fragile.unwritable = { it.startsWith("sync of ") && " nothing was stored in " in it }
 
         fragile.need()
@@ -372,7 +436,7 @@ class SyncQueueTest {
         val fragile = Fragile()
         fragile.need()
         fragile.gradle.awaitRun()
-        fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        fragile.rewrite("// changed while the sync ran\n")
         fragile.unwritable = { " asked for: " in it }
 
         fragile.need()
@@ -385,6 +449,211 @@ class SyncQueueTest {
         assertThat(fragile.gradle.runs.get()).isEqualTo(2)
         assertThat(fragile.log.filter { "broke off" in it }).isEmpty()
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `git failure during the quiet period cancels the wait, releases waiters and allows a new sync`() {
+        val later = Deferred()
+        val fragile = Fragile(QUIET, later)
+        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.need()
+        val begun = fragile.gradle.runs.get()
+        fragile.gitless = true
+
+        later.runNext()
+        val waited = fragile.waited()
+        fragile.again()
+
+        assertThat(begun).isEqualTo(0)
+        assertThat(waited).isFalse()
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: git cannot run")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `git failure on an early start for a waiter releases waiters and allows a new sync`() {
+        val fragile = Fragile(QUIET, Deferred())
+        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.need()
+        val begun = fragile.gradle.runs.get()
+        fragile.gitless = true
+
+        fragile.wirings.settle(fragile.synced.worktree, SOURCE, Duration.ofMinutes(2))
+        val waited = fragile.waited()
+        fragile.again()
+
+        assertThat(begun).isEqualTo(0)
+        assertThat(waited).isFalse()
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: git cannot run")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `failure to log a skipped queued sync fails it, releases waiters and allows a new sync`() {
+        val later = Deferred()
+        val fragile = Fragile(QUIET, later)
+        val script = fragile.synced.main.resolve("app/build.gradle")
+        val before = script.readText()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        await { fragile.wirings.underWay() == 0 }
+        script.writeText("// changed\n")
+        Files.setLastModifiedTime(script, FileTime.from(START))
+        fragile.need()
+        script.writeText(before)
+        Files.setLastModifiedTime(script, FileTime.from(START))
+        fragile.unwritable = { " not run, " in it }
+        fragile.now = START.plus(QUIET)
+
+        later.runNext()
+        await { fragile.wirings.failed().isNotEmpty() }
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.io.IOException: the log cannot be written")
+        assertThat(fragile.log.filter { "broke off" in it }).hasSize(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.failed()).isEmpty()
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `runs the offline follow-up even if logging it fails and releases waiters when it ends`() {
+        val fragile = Fragile()
+        fragile.gradle.fetches = true
+        fragile.unwritable = { FOLLOWED in it }
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        val offline = "--offline" in fragile.gradle.commands.last()
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+
+        assertThat(offline).isTrue()
+        assertThat(waited).isFalse()
+        assertThat(fragile.log.filter { "broke off" in it }).isEmpty()
+        assertThat(fragile.gradle.runs.get()).isEqualTo(3)
+        assertThat(fragile.wirings.failed()).isEmpty()
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `an offline Gradle error releases waiters and preserves the previous sync result`() {
+        val fragile = Fragile()
+        fragile.gradle.fetches = true
+        fragile.heard = { line ->
+            if (FOLLOWED in line) {
+                fragile.gradle.thrown = LinkageError("no such class")
+            }
+        }
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed).isEmpty()
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.LinkageError: no such class")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(4)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `git failure before an offline sync releases waiters and lets the queued sync run`() {
+        val fragile = Fragile()
+        val other = linkedTo(fragile.synced.main)
+        fragile.synced.report(other.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        fragile.gradle.fetches = true
+        fragile.heard = { line ->
+            if (line.startsWith("sync of ${other.root} .: 2 projects in ")) {
+                fragile.gitFailures.set(1)
+            }
+        }
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        fragile.wirings.need(other, SOURCE)
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        fragile.rewrite("// changed while the sync without the network waited\n")
+        fragile.need()
+
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        val failed = fragile.wirings.failed()
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+
+        assertThat(waited).isFalse()
+        assertThat(failed).isEmpty()
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: git cannot run")
+        assertThat(fragile.log.filter { FOLLOWED in it }).hasSize(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(4)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `logs a command sync with its own trigger after an aborted sync`() {
+        val fragile = Fragile()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.unwritable = { it.startsWith("sync of ") }
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+        fragile.unwritable = { false }
+
+        val commanded = CompletableFuture.supplyAsync { fragile.wirings.sync(fragile.synced.worktree) }
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        commanded.get()
+
+        assertThat(waited).isFalse()
+        assertThat(fragile.synced.synced.map { it.trigger to it.queueSeconds }).containsExactly("the sync command asked for it" to 0.0)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `failure to report the route fails the sync, releases waiters and allows a new sync`() {
+        val fragile = Fragile()
+        fragile.gradle.untold = IllegalStateException("no route is known")
+        fragile.need()
+        fragile.gradle.awaitRun()
+
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.gradle.untold = null
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.IllegalStateException: no route is known")
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: no route is known")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.failed()).isEmpty()
     }
 
     @Test
