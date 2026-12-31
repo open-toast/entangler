@@ -81,7 +81,7 @@ internal class Session(
 
     val warming = mutableSetOf<Any>()
 
-    var awaited: Set<Any> = emptySet()
+    val awaited = mutableMapOf<String?, Set<Any>>()
 
     fun rest() {
         resting = true

@@ -72,6 +72,7 @@ internal class Ownership(
         session.running -= agent
         session.told.forget(agent)
         session.awaiting -= agent
+        session.awaited -= agent
         session.untoldUnchecked.keys.removeIf { it.first == agent }
         session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
         val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
@@ -92,6 +93,6 @@ internal class Ownership(
     fun answering(session: Session, state: FileState): String? =
         if (state.owner == SOME_SUBAGENT) session.running.singleOrNull() else state.owner
 
-    private fun owns(session: Session, actor: String?, state: FileState): Boolean =
+    fun owns(session: Session, actor: String?, state: FileState): Boolean =
         state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && session.running.singleOrNull() == actor)
 }

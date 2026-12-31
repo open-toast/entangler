@@ -24,6 +24,8 @@ import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
+import org.junit.jupiter.api.assertTimeoutPreemptively
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readLines
@@ -658,5 +660,118 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         assertThat(own).contains("a build file changed, and Gradle is being asked how the build is set up now")
         assertThat(own).contains(OTHER)
         assertThat(again).doesNotContain("a build file changed")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `an unread concurrent reply does not repeat another agent's pending sync notice`() {
+        changeBuild()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+        synced.main.resolve(OTHER).writeText(IGNORING)
+
+        val told = hook("PostToolUse", CALLER_EDIT + BY_B)
+        gate.countDown()
+        unread.join()
+        val again = hook("PostToolUse", SEARCH + BY_B)
+        val next = hook("PostToolUse", SEARCH + BY_A)
+        letSync()
+
+        assertThat(told).contains("a build file changed, and Gradle is being asked how the build is set up now")
+        assertThat(again).doesNotContain("a build file changed")
+        assertThat(next).contains("a build file changed, and Gradle is being asked how the build is set up now")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `an unread concurrent subagent reply does not make turn end wait for the same sync again`() {
+        changeBuild()
+        synced.main.resolve(OTHER).writeText(IGNORING)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        glance()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+        hook("Stop", guidance = brief())
+        gate.countDown()
+        unread.join()
+
+        val later = assertTimeoutPreemptively(Duration.ofSeconds(10)) { holding(hook("Stop")) }
+
+        assertThat(later).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
+    }
+
+    @Test
+    fun `ending a subagent does not make turn end wait for the same sync again`() {
+        changeBuild()
+        synced.main.resolve(OTHER).writeText(IGNORING)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        glance()
+        hook("Stop", guidance = brief())
+        hook("SubagentStop", BY_A)
+
+        val later = assertTimeoutPreemptively(Duration.ofSeconds(10)) { holding(hook("Stop")) }
+
+        assertThat(later).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `an unread concurrent reply does not repeat findings already sent to the file's new owner`() {
+        sync()
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+        synced.main.resolve(SOURCE).writeText(LACKING)
+        val edited = hook("PostToolUse", EDIT + BY_B)
+        scheduler.settle()
+
+        val told = edited + hook("PostToolUse", SEARCH + BY_B)
+        gate.countDown()
+        unread.join()
+        settle()
+        val again = hook("PostToolUse", SEARCH + BY_B)
+
+        assertThat(told).contains("$SOURCE uses classes that no worktree of this repository has built")
+        assertThat(again).doesNotContain("uses classes that no worktree")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `an unread concurrent reply does not repeat another agent's notice about unchecked rules`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(LISTING)
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("Stop")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+
+        val told = hook("PostToolUse", SEARCH)
+        gate.countDown()
+        unread.join()
+        val again = hook("PostToolUse", SEARCH)
+
+        assertThat(told).contains("cannot check ListsFiles, WalksFiles in app")
+        assertThat(again).doesNotContain("cannot check")
     }
 }

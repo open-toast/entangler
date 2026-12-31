@@ -121,9 +121,9 @@ internal class Guidance(
             if (session.resting) {
                 wake(session)
             }
-            val before = Before(session)
-            val concerned = enter(session, event)
             val actor = event.agent
+            val before = Before(session, actor)
+            val concerned = enter(session, event)
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
             val roots = (concerned.map { it.worktree } + named).map { it.root }
             val near = { ownership.mine(session, actor).filter { it.worktree.root in roots } }
@@ -221,7 +221,7 @@ internal class Guidance(
             record.unsent = outlasted(event, steady() - arrived)
             if (record.unsent || !heard) {
                 session.carried = session.carried ?: carrying
-                before.restore(session, actor, record)
+                before.restore(session, record) { ownership.owns(session, actor, it) }
                 record.delivered.forEach { (state, finding, key) ->
                     state.delivered -= key
                     state.current?.untold?.add(finding to key)
@@ -286,17 +286,22 @@ internal class Guidance(
     }
 
     private class Before(
-        session: Session
+        session: Session,
+        private val actor: String?,
     ) {
         private val noted = session.files.values.associateWith { it.noted() }
-        private val awaiting = session.awaiting
-        private val awaited = session.awaited
-        private val unchecked = session.untoldUnchecked.toMap()
+        private val awaiting = actor in session.awaiting
+        private val awaited = session.awaited[actor]
+        private val unchecked = session.untoldUnchecked.filterKeys { it.first == actor }
 
-        fun restore(session: Session, actor: String?, record: Record) {
-            noted.forEach { (state, noted) -> state.renote(noted) }
-            session.awaiting = awaiting
-            session.awaited = awaited
+        fun restore(session: Session, record: Record, own: (FileState) -> Boolean) {
+            noted.filterKeys(own).forEach { (state, noted) -> state.renote(noted) }
+            session.awaiting = if (awaiting) session.awaiting + actor else session.awaiting - actor
+            if (awaited == null) {
+                session.awaited -= actor
+            } else {
+                session.awaited[actor] = awaited
+            }
             val later = session.untoldUnchecked.toMap()
             session.untoldUnchecked.clear()
             session.untoldUnchecked += unchecked
@@ -565,7 +570,7 @@ internal class Guidance(
         }
         val planned = steady()
         stats.record("planning at stop µs", planned - rewired)
-        val waited = if (held) emptyList() else settle(session, mine(), deadline)
+        val waited = if (held) emptyList() else settle(session, actor, mine(), deadline)
         val synced = steady()
         stats.record("sync wait at stop µs", synced - planned)
         val second = wired(session, mine().map { it.worktree }, deadline)
@@ -906,10 +911,11 @@ internal class Guidance(
             event.cwd,
         )
 
-    private fun settle(session: Session, states: List<FileState>, deadline: Duration): List<FileState> {
+    private fun settle(session: Session, actor: String?, states: List<FileState>, deadline: Duration): List<FileState> {
         val syncing = states.mapNotNull { state -> syncing(state)?.let { state to it } }
-        val waited = syncing.filter { (_, sync) -> sync.pending in session.awaited || outlasts(sync, deadline) }.map { it.first }
-        session.awaited = syncing.map { it.second.pending }.toSet()
+        val before = session.awaited.values.flatten()
+        val waited = syncing.filter { (_, sync) -> sync.pending in before || outlasts(sync, deadline) }.map { it.first }
+        session.awaited[actor] = syncing.map { it.second.pending }.toSet()
         session.away {
             syncing
                 .filter { (state, _) -> state !in waited }
