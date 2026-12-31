@@ -681,7 +681,11 @@ internal class Guidance(
                 unsettled
                     .takeIf { it.isNotEmpty() }
                     ?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
-                failed.takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event.cwd) },
+                failed
+                    .groupBy { (state, found) -> found.said to state.worktree.root }
+                    .values
+                    .joinToString("") { unanalyzed(it, event.cwd) }
+                    .takeIf { it.isNotEmpty() },
             )
         return notices.joinToString("")
     }

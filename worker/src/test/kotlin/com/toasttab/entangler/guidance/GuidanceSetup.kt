@@ -201,6 +201,9 @@ internal class Marked(
                 if (failing) {
                     return@Run Verdict(Outcome.FAILED, emptyList(), "the tool could not run")
                 }
+                if ("unparsed" in target.content) {
+                    return@Run Verdict(Outcome.FAILED, emptyList(), "could not parse it")
+                }
                 Verdict(
                     if ("broken" in target.content) Outcome.DEGRADED else Outcome.OK,
                     target.content.lines().mapIndexedNotNull { index, line ->

@@ -429,6 +429,21 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `reports each unanalyzed file with its own analyzer's reason at turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
+        hook("PostToolUse", EDIT)
+        synced.main.resolve(OTHER).writeText(UNCOMPILED)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+
+        val held = holding(hook("Stop"))
+
+        assertThat(held).contains("static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(held).contains("static analysis could not be completed here for $OTHER. When")
+    }
+
+    @Test
     fun `repeated analyzer failures block turn end only once while the file stays unchanged`() {
         sync()
         marked.failing = true
