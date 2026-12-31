@@ -2,6 +2,17 @@
 
 The `regression` module runs entangler against [todo](todo), a small Android app with Android lint, detekt, detekt with type resolution and Spotless, with baselines for the tools that support them. The app compiles with the parcelize compiler plugin and an opt-in for the whole module. The app's debug classpath includes `debugtools`. No classpath includes `labels` until `against-gradle` adds it. The app has a string resource, test fixtures and an Android library that ships annotations. `todo` has its own Gradle build outside entangler's.
 
+Beside the app, `todo` holds one of each shape of build that entangler once answered wrongly for:
+
+| Shape | Where |
+|---|---|
+| An Android library with a resource its Kotlin names, a Kotlin source directory of another name (`src/main/code`) and a call of a library API kept to its group | `notes` |
+| Test fixtures with a dependency only they have, whose `internal` declarations the module's tests call | `notes`, on `clock` |
+| A test suite with sources in two packages, a source directory the build adds (`src/journeyTest/shared`), the module's test fixtures and a component annotation processing generates | `notes`, `journeyTest` |
+| Lint checks held by a project of the build, one of which lists the module's files | `checks`, through `lintChecks` of `notes` |
+| A JVM module with the lint plugin and test fixtures, used by another JVM module's unit tests | `clock`, `agenda` |
+| A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
+
 `./gradlew check` runs every command but the unscripted `agent-session`, as the JUnit suite `:regression:regressionTest`:
 
 - Each check is a separate test with the same name the command prints.
@@ -41,6 +52,26 @@ Commands refuse worktrees with existing changes or scratch files and remove thei
 | `against-gradle` | Runs the app module's own Gradle tasks and compares their findings with entangler's. Does not call a model | An Android SDK, and the time those tasks take |
 
 `agent-session` costs model usage unless it is scripted. Save the harness output with `--transcript` and read it before treating a failure as a regression.
+
+## The shapes of a build
+
+`ShapesTest` runs with the suite, in a worktree of its own (`var/regression/todo-shapes`) so that what a failed case leaves behind is not in the way of the commands. It builds the shapes but for the test suite, which it leaves unbuilt, and syncs.
+
+Each case puts the build in the state an answer was wrong in and reads what `check` prints:
+
+| Case | Holds when |
+|---|---|
+| Internal declarations of test fixtures | A unit test and a suite file that call them compile |
+| A dependency's test fixtures | A JVM module's unit test that imports them compiles |
+| A string added after the resource class was generated | The file is `not analyzed yet`, with the task that generates the class |
+| Another package of an unbuilt suite, and a source directory the build adds to it | A suite file that imports from either compiles |
+| What annotation processing generates for the suite | The file is `not built here`, with the task that builds the suite |
+| A library API kept to its group | Lint reports `RestrictedApi` |
+| Lint checks of a project of the build | Lint reports the planted issue |
+| A check that lists the module's files | Its issue is reported in a file where it listed none, and withheld and named with the lint task where it did |
+| A build script a checkout changed, whose sync fails | Lint and detekt with type resolution skip the file and say when the sync failed |
+
+The rest compare, for one compile task of each shape, what the worker's `classpath` command says of a file with what Gradle gives the task: its libraries, friend paths, output directory and source files, which an init script has a task print without compiling. An entry of one is in the other when it is the same file or when the other holds all its classes among the worktree's own. Every difference is a sentence that names the entry. The differences found when the comparisons were written are listed at the end of `ShapesTest.kt`, and a comparison fails on any other.
 
 ## A scripted agent session
 

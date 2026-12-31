@@ -1,0 +1,352 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.regression
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.client.Installation
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.MethodOrderer
+import org.junit.jupiter.api.Order
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestMethodOrder
+import java.nio.file.Files
+import kotlin.io.path.appendText
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+private const val LIVE_PORT = "47912"
+private const val SOURCES = "notes/src/main/code/com/example/todo/notes"
+private const val SUITE = "notes/src/journeyTest/kotlin/com/example/todo/notes"
+private const val FIXTURES = "notes/src/testFixtures/kotlin/com/example/todo/notes"
+private const val NOTE_TEST = "notes/src/test/kotlin/com/example/todo/notes/NoteTest.kt"
+private const val AGENDA_TEST = "agenda/src/test/kotlin/com/example/todo/agenda/AgendaTest.kt"
+private const val FIXED_CLOCK = "clock/src/testFixtures/kotlin/com/example/todo/clock/FixedClock.kt"
+private const val STRINGS = "notes/src/main/res/values/strings.xml"
+private const val SCRIPT = "notes/build.gradle.kts"
+private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
+private const val TYPED = "detekt-tr"
+private const val LINT = "lint"
+private const val OK = "OK"
+private const val SKIPPED = "SKIPPED"
+private const val RESCRIPTED = "a build script changed since the build was synced"
+
+private val shapes = Shapes(Installation.current(), System.getenv(), System.getProperty("user.home"))
+
+@TestMethodOrder(MethodOrderer.OrderAnnotation::class)
+class ShapesTest {
+    private fun scratch(file: String, content: String, work: () -> Unit) {
+        val written = shapes.worktree.resolve(file)
+        written.writeText(content)
+        try {
+            work()
+        } finally {
+            written.deleteIfExists()
+        }
+    }
+
+    private fun differences(file: String, project: String, task: String): List<String> =
+        shapes.differences(shapes.assembled(file), shapes.given(project, task))
+
+    @Test
+    @Order(1)
+    fun `unit tests and test suites can compile against internal members of their module's test fixtures`() {
+        val suite = "$SUITE/BlankNote.kt"
+
+        val said = shapes.check(NOTE_TEST, suite)
+
+        assertWithMessage(said.getValue(NOTE_TEST).getValue(TYPED).note).that(said.getValue(NOTE_TEST).getValue(TYPED).outcome).isEqualTo(OK)
+        assertWithMessage(said.getValue(suite).getValue(TYPED).note).that(said.getValue(suite).getValue(TYPED).outcome).isEqualTo(OK)
+    }
+
+    @Test
+    @Order(2)
+    fun `unit tests in a JVM module compile against a dependency's test fixtures`() {
+        val said = shapes.check(AGENDA_TEST).getValue(AGENDA_TEST).getValue(TYPED)
+
+        assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+    }
+
+    @Test
+    @Order(3)
+    fun `defers analysis and names the resource generation task for a string added since generation`() {
+        val file = "$SOURCES/EmptyNotes.kt"
+        val strings = shapes.worktree.resolve(STRINGS)
+        val held = strings.readText()
+        strings.writeText(held.replace("</resources>", "    <string name=\"notes_empty\">No notes</string>\n</resources>"))
+        try {
+            scratch(file, EMPTY_NOTES) {
+                val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+                assertThat(said.outcome).isEqualTo("DEGRADED")
+                assertThat(said.note)
+                    .startsWith(
+                        "not analyzed yet: the debug resource class of notes is behind $STRINGS, which declares notes_empty " +
+                            "(:notes:generateDebugRFile generates it)"
+                    )
+                assertThat(said.findings).isEmpty()
+            }
+        } finally {
+            strings.writeText(held)
+        }
+    }
+
+    @Test
+    @Order(4)
+    fun `an unbuilt test suite resolves sources from another package in the suite`() {
+        val file = "$SUITE/FirstNote.kt"
+
+        val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+        assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+    }
+
+    @Test
+    @Order(5)
+    fun `test suites resolve files in source directories configured by the build`() {
+        val file = "$SUITE/SharedNote.kt"
+
+        val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+        assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+    }
+
+    @Test
+    @Order(6)
+    fun `reports the suite as unbuilt and names its build task when a test uses annotation processor output`() {
+        val file = "$SUITE/GuidedNote.kt"
+
+        val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+        assertThat(said.outcome).isEqualTo("DEGRADED")
+        assertThat(said.note)
+            .startsWith("not built here: the debugJourneyTest classes of notes (:notes:compileDebugJourneyTestJavaWithJavac builds them)")
+    }
+
+    @Test
+    @Order(7)
+    fun `lint flags calls to APIs restricted to another library group`() {
+        val file = "$SOURCES/Recent.kt"
+
+        val said = shapes.check(file).getValue(file).getValue(LINT)
+
+        assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+        assertThat(said.findings).containsExactly("RestrictedApi", "RestrictedApi")
+    }
+
+    @Test
+    @Order(8)
+    fun `lint runs checks defined by a project in the build`() {
+        val file = "$SOURCES/ShoutedNote.kt"
+        scratch(file, SHOUTED_NOTE) {
+            val said = shapes.check(file).getValue(file).getValue(LINT)
+
+            assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+            assertThat(said.findings).containsExactly("TodoShout")
+        }
+    }
+
+    @Test
+    @Order(9)
+    fun `reports findings unless the check lists module files, then names the check and lint task`() {
+        val draft = "$SOURCES/DraftNote.kt"
+        val index = "$SOURCES/NoteIndex.kt"
+        scratch(draft, DRAFT_NOTE) {
+            scratch(index, NOTE_INDEX) {
+                val said = shapes.check(draft, index)
+                val drafted = said.getValue(draft).getValue(LINT)
+                val indexed = said.getValue(index).getValue(LINT)
+
+                assertThat(drafted.outcome).isEqualTo(OK)
+                assertThat(drafted.findings).containsExactly("TodoLoose")
+                assertThat(drafted.note).isEmpty()
+                assertThat(indexed.outcome).isEqualTo(OK)
+                assertThat(indexed.findings).isEmpty()
+                assertThat(indexed.note)
+                    .isEqualTo(
+                        "lint here has one of the module's files, so it could not check TodoCrowded, TodoLoose, whose checks list them; " +
+                            ":notes:lintDebug checks them"
+                    )
+            }
+        }
+    }
+
+    @Test
+    @Order(10)
+    fun `skips the old classpath after checkout changes the module build script`() {
+        val file = "$SOURCES/Titles.kt"
+        val root = shapes.worktree
+        shapes.git(root, listOf("checkout", "--quiet", "-b", "closed"))
+        try {
+            root.resolve(SCRIPT).appendText("\nerror(\"the notes are closed\")\n")
+            shapes.git(root, listOf("commit", "--quiet", "--all", "--message", "Close the notes"))
+            shapes.git(root, listOf("checkout", "--quiet", "shapes"))
+            shapes.git(root, listOf("checkout", "--quiet", "closed"))
+            shapes.sync()
+
+            val said = shapes.check(file).getValue(file)
+
+            assertThat(listOf(LINT, TYPED).map { said.getValue(it).outcome }).containsExactly(SKIPPED, SKIPPED)
+            assertThat(said.getValue(LINT).note).startsWith("$RESCRIPTED, and the sync of it failed at ")
+            assertThat(said.getValue(TYPED).note).startsWith("$RESCRIPTED, and the sync of it failed at ")
+        } finally {
+            shapes.git(root, listOf("checkout", "--quiet", "--force", "shapes"))
+            shapes.git(root, listOf("branch", "--quiet", "-D", "closed"))
+            shapes.sync()
+        }
+    }
+
+    @Test
+    @Order(11)
+    fun `main classpath for an Android library matches the Gradle compile task`() {
+        assertThat(differences("$SOURCES/Titles.kt", ":notes", "compileDebugKotlin")).containsExactlyElementsIn(MAIN_DIFFERENCES)
+    }
+
+    @Test
+    @Order(12)
+    fun `unit test classpath for an Android library matches the Gradle compile task`() {
+        assertThat(differences(NOTE_TEST, ":notes", "compileDebugUnitTestKotlin")).containsExactlyElementsIn(UNIT_TEST_DIFFERENCES)
+    }
+
+    @Test
+    @Order(13)
+    fun `test fixture classpath for an Android library matches the Gradle compile task`() {
+        assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin"))
+            .containsExactlyElementsIn(FIXTURE_DIFFERENCES + UNLISTED_FIXTURES)
+    }
+
+    @Test
+    @Order(14)
+    fun `test fixture classpath matches the Gradle compile task even without a lint model`() {
+        val model = shapes.worktree.resolve(FIXTURES_MODEL)
+        val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
+        Files.move(model, aside)
+        try {
+            assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin"))
+                .containsExactlyElementsIn(FIXTURE_DIFFERENCES)
+        } finally {
+            Files.move(aside, model)
+        }
+    }
+
+    @Test
+    @Order(15)
+    fun `test suite classpath matches the Gradle compile task`() {
+        assertThat(differences("$SUITE/FirstNote.kt", ":notes", "compileDebugJourneyTestKotlin")).isEmpty()
+    }
+
+    @Test
+    @Order(16)
+    fun `unit test classpath for a JVM module matches the Gradle compile task`() {
+        assertThat(differences(AGENDA_TEST, ":agenda", "compileTestKotlin")).isEmpty()
+    }
+
+    @Test
+    @Order(17)
+    fun `test fixture classpath for a JVM module matches the Gradle compile task`() {
+        assertThat(differences(FIXED_CLOCK, ":clock", "compileTestFixturesKotlin")).containsExactlyElementsIn(JVM_FIXTURE_DIFFERENCES)
+    }
+
+    companion object {
+        @JvmStatic
+        @BeforeAll
+        fun prepare() {
+            val environment = System.getenv()
+            val port = environment["ENTANGLER_PORT"]
+            check(port != null && port != LIVE_PORT) { "the regression suite runs a worker on a port of its own: run it through Gradle" }
+            val lacking = lackingSdk(environment, System.getProperty("user.home"))
+            if (environment["CI"].isNullOrEmpty()) {
+                assumeTrue(lacking == null) { "skipped, because this machine lacks what the cases need: $lacking" }
+            }
+            check(lacking == null) { "this machine lacks what the cases need: $lacking" }
+            shapes.prepare()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun stop() {
+            shapes.stop()
+        }
+    }
+}
+
+private const val FIXTURES_JAR =
+    "notes/build/intermediates/compile_library_classes_jar/debugTestFixtures/bundleLibCompileToJarDebugTestFixtures/testFixtures-classes.jar"
+
+private val MAIN_DIFFERENCES =
+    listOf(
+        "the worker takes notes/build/intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar for a friend, " +
+            "which Gradle does not name"
+    )
+private val UNIT_TEST_DIFFERENCES =
+    listOf(
+        "Gradle gives the compiler " +
+            "notes/build/intermediates/compile_and_runtime_r_class_jar/debugUnitTest/generateDebugUnitTestStubRFile/R.jar, " +
+            "which the worker's classpath lacks",
+        "Gradle gives the compiler $FIXTURES_JAR, which the worker's classpath lacks",
+        "Gradle names $FIXTURES_JAR a friend, which the worker does not",
+    )
+private val FIXTURE_DIFFERENCES =
+    listOf(
+        "the worker's classpath has core-common-2.2.0.jar, which Gradle does not give the compiler",
+        "the worker's classpath has annotation-1.1.0.jar, which Gradle does not give the compiler",
+    )
+private val UNLISTED_FIXTURES =
+    listOf("Gradle compiles the files of $FIXTURES, which is under none of the worker's source directories")
+private val JVM_FIXTURE_DIFFERENCES =
+    listOf("Gradle compiles into clock/build/classes/kotlin/testFixtures, which is not on the worker's classpath")
+
+private val EMPTY_NOTES =
+    """
+    package com.example.todo.notes
+
+    import android.content.Context
+
+    /** What is shown when there are no notes. */
+    fun empty(context: Context): String =
+        context.getString(R.string.notes_empty)
+
+    """.trimIndent()
+
+private val SHOUTED_NOTE =
+    """
+    package com.example.todo.notes
+
+    /** A note that cannot wait. */
+    val urgent = Note("pay the rent!!!")
+
+    """.trimIndent()
+
+private val DRAFT_NOTE =
+    """
+    package com.example.todo.notes
+
+    /** A note still being written. */
+    class DraftNote
+
+    """.trimIndent()
+
+private val NOTE_INDEX =
+    """
+    package com.example.todo.notes
+
+    /** Where the notes are found by their words. */
+    class NoteIndex
+
+    """.trimIndent()

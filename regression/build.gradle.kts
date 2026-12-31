@@ -111,6 +111,7 @@ testing {
             useJUnitJupiter(libs.versions.junit)
             dependencies {
                 compileOnly(project())
+                compileOnly(project(":worker-client"))
                 implementation(libs.truth)
                 runtimeOnly(files(regressionInstallation.map { fileTree(it.destinationDir.resolve("programs/lib")) }))
             }
