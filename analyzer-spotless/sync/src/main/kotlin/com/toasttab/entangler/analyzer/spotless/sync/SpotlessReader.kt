@@ -23,6 +23,7 @@ import com.toasttab.entangler.sync.TaskGraph
 import com.toasttab.entangler.sync.entry
 import com.toasttab.entangler.sync.field
 import com.toasttab.entangler.sync.read
+import com.toasttab.entangler.sync.readOrNull
 import com.toasttab.entangler.sync.sha256
 import com.toasttab.entangler.sync.trees
 import groovy.json.JsonOutput
@@ -36,6 +37,8 @@ import java.util.SortedSet
 
 private const val MARK = "/@entangler-checkout@"
 private const val STATE_ID_LENGTH = 16
+
+private const val ANY = "*"
 private val SPOTLESS_JAR = Regex("(spotless|durian)-.*\\.jar")
 
 /** A reader for the project's Spotless formats, their steps and the libraries those steps use. */
@@ -80,9 +83,17 @@ private fun ProjectReader.spotless(states: MutableMap<String, String>): Entry? {
             }
             entry["targets"] = targets
             entry["excluded"] = excluded
+            format.readOrNull<String>("ratchetFrom")?.let { entry["ratchet"] = it }
+            entry["suppressed"] = (format.field("lintSuppressions") as List<*>?).orEmpty().filterNotNull().map(::suppression)
             entry
         }
     return entry("lib" to lib.toList(), "formats" to formats)
+}
+
+private fun ProjectReader.suppression(held: Any): Entry {
+    val path = held.read<String>("path")
+    val inside = if (path == ANY) path else rel(File(project.projectDir, path))
+    return entry("path" to inside, "step" to held.read<String>("step"), "code" to held.read<String>("shortCode"))
 }
 
 private fun ProjectReader.libraries(loader: ClassLoader?): List<String> =

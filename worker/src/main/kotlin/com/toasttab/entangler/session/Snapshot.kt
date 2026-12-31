@@ -96,7 +96,8 @@ internal class Snapshot(
         if (roster.establishes(analyzer, Ground.COMPILES) && now is Reading.Unreliable) {
             return uncompiled(analyzer, baseline, wait) ?: now
         }
-        if (now !is Reading.Findings || (!alone && roster.compiles(analyzer))) {
+        val whole = analyses[analyzer]?.let(AT_ONCE)?.verdict?.whole == true
+        if (now !is Reading.Findings || whole || (!alone && roster.compiles(analyzer))) {
             return now
         }
         return when (val before = baseline?.reading(analyzer, wait) ?: Reading.Findings(emptyList())) {

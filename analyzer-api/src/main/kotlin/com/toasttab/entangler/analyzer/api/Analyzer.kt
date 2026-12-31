@@ -231,6 +231,7 @@ interface AnalyzerProvider {
  * @property unchecked rules the build task checks that the analyzer couldn't check, or null if it checked them all
  * @property watch the class directory that changed or the classpath entry that disappeared during an [unsettled] run, or null
  *     if neither happened. Retrying once the path is stable may give a complete result.
+ * @property whole whether the build task reports all of [findings], including any that were present before the edit
  */
 class Verdict(
     val outcome: Outcome,
@@ -247,6 +248,7 @@ class Verdict(
     val sync: Boolean = false,
     val unchecked: Unchecked? = null,
     val watch: Path? = null,
+    val whole: Boolean = false,
 )
 
 /**

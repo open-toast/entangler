@@ -149,6 +149,9 @@ internal class Marked(
     var strict = true
 
     @Volatile
+    var whole = false
+
+    @Volatile
     var rebuilding = false
 
     @Volatile
@@ -206,7 +209,8 @@ internal class Marked(
                             line.endsWith(" ") -> Finding("detekt", UNFORMATTED, "ends in a space", index + 1, 1)
                             else -> null
                         }
-                    }
+                    },
+                    whole = whole
                 )
             }
         }

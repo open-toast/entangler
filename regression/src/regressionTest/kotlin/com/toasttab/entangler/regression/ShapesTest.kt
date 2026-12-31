@@ -41,6 +41,9 @@ private const val FIXED_CLOCK = "clock/src/testFixtures/kotlin/com/example/todo/
 private const val STRINGS = "notes/src/main/res/values/strings.xml"
 private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
+private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urgency.kt"
+private const val SPOTLESS = "spotless"
+private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
 private const val TYPED = "detekt-tr"
 private const val LINT = "lint"
 private const val OK = "OK"
@@ -261,6 +264,33 @@ class ShapesTest {
     @Order(17)
     fun `test fixture classpath for a JVM module matches the Gradle compile task`() {
         assertThat(differences(FIXED_CLOCK, ":clock", "compileTestFixturesKotlin")).containsExactlyElementsIn(JVM_FIXTURE_DIFFERENCES)
+    }
+
+    @Test
+    @Order(18)
+    fun `skips files unchanged since the Spotless ratchet commit just as the check task does`() {
+        val said = shapes.check(URGENCY).getValue(URGENCY).getValue(SPOTLESS)
+
+        assertThat(shapes.passes(SPOTLESS_CHECK)).isTrue()
+        assertThat(said.outcome).isEqualTo(OK)
+        assertThat(said.findings).isEmpty()
+    }
+
+    @Test
+    @Order(19)
+    fun `checks the whole file if it differs from the Spotless ratchet commit, except for suppressed lints`() {
+        val written = shapes.worktree.resolve(URGENCY)
+        val held = written.readText()
+        written.writeText("$held\n/** How many days ahead the agenda looks. */\nconst val DAYS_AHEAD = 7\n")
+        try {
+            val said = shapes.check(URGENCY).getValue(URGENCY).getValue(SPOTLESS)
+
+            assertThat(shapes.passes(SPOTLESS_CHECK)).isFalse()
+            assertThat(said.outcome).isEqualTo(OK)
+            assertThat(said.findings).containsExactly("format")
+        } finally {
+            written.writeText(held)
+        }
     }
 
     companion object {

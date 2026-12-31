@@ -37,6 +37,19 @@ import kotlin.io.path.writeText
 
 internal class GuidanceFindingsTest : GuidanceSetup() {
     @Test
+    fun `reports existing findings when the analyzer says the build checks the whole changed file`() {
+        sync()
+        marked.whole = true
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+
+        val reason = held()
+
+        assertThat(reason).contains("2:1 detekt Marked")
+        assertThat(reason).contains("3:1 detekt Marked")
+    }
+
+    @Test
     fun `hides existing typed findings while the file is the session's only change`() {
         typed.on = true
         sync()

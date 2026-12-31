@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Tree
 import com.toasttab.entangler.analyzer.api.TreeReport
 import com.toasttab.entangler.analyzer.api.reported
+import com.toasttab.entangler.analyzer.spotless.settings.ANY
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,8 @@ class SpotlessStep(
  * @property targets files the format targets before exclusions
  * @property steps formatting steps in execution order
  * @property unable why the sync couldn't read the steps, or null if it read them
+ * @property ratchet the build's name for the commit Spotless ratchets from, or null if it checks every file
+ * @property suppressed findings the build tells Spotless to suppress
  */
 class SpotlessFormat(
     val name: String,
@@ -52,10 +55,27 @@ class SpotlessFormat(
     private val excluded: List<Tree>,
     val steps: List<SpotlessStep>,
     val unable: String?,
+    val ratchet: String?,
+    val suppressed: List<Suppression>,
 ) {
     /** Returns true if the format reads the file at [relPath]. */
     fun covers(relPath: String): Boolean =
         targets.any { it.covers(relPath) } && excluded.none { it.covers(relPath) }
+
+    /** Returns the lint codes Spotless suppresses for [step] in the file at [relPath]. A `*` matches all codes. */
+    fun unreported(relPath: String, step: String): List<String> =
+        suppressed.filter { it.path in setOf(ANY, relPath) && it.step in setOf(ANY, step) }.map { it.code }
+}
+
+/**
+ * A Spotless suppression for lint [code] from [step] in the file at checkout-relative [path]. A `*` in any field matches all
+ * values for that field.
+ */
+@Serializable
+class Suppression @SkippedByGeneratedSerializer constructor() {
+    val path: String = ANY
+    val step: String = ANY
+    val code: String = ANY
 }
 
 /**
@@ -112,6 +132,8 @@ internal object SpotlessSections : SectionParser {
                     excluded = sharing.trees(format.excluded),
                     steps = format.steps.map { SpotlessStep(sharing.text(it.name), sharing.text(it.state.orEmpty())) },
                     unable = format.unable,
+                    ratchet = format.ratchet,
+                    suppressed = format.suppressed,
                 )
             },
         )
@@ -141,6 +163,8 @@ private class FormatReport @SkippedByGeneratedSerializer constructor() {
     val excluded: List<TreeReport> = emptyList()
     val steps: List<StepReport> = emptyList()
     val unable: String? = null
+    val ratchet: String? = null
+    val suppressed: List<Suppression> = emptyList()
 }
 
 @Serializable

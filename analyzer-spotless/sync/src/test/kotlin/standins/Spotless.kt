@@ -33,7 +33,15 @@ internal class FormatExtension(
     private val target: Any?,
     private val targetExclude: Any?,
     private val lineEndings: String?,
-    private val encoding: Charset?
+    private val encoding: Charset?,
+    val ratchetFrom: String? = null,
+    private val lintSuppressions: List<LintSuppression> = emptyList()
+)
+
+internal class LintSuppression(
+    val path: String,
+    val step: String,
+    val shortCode: String
 )
 
 internal abstract class SpotlessTask : DefaultTask() {

@@ -113,6 +113,9 @@ internal class Shapes(
         check(ran.status == 0) { "${command.joinToString(" ")} ended with ${ran.status}:\n${(ran.output + ran.errors).takeLast(OUTPUT_KEPT)}" }
     }
 
+    fun passes(arguments: List<String>): Boolean =
+        run(GRADLE + arguments, worktree, environment = environment).status == 0
+
     fun check(vararg files: String): Map<String, Map<String, Said>> {
         val printed = worker.launcher("check", *files.map { worktree.resolve(it).toString() }.toTypedArray())
         val said = mutableMapOf<String, MutableMap<String, Said>>()

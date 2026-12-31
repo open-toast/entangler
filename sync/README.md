@@ -54,7 +54,7 @@ Register a reader in `META-INF/services/com.toasttab.entangler.sync.SectionReade
 | Lint jars | `lintTool.classpath` of the project's first lint task. The Android Gradle plugin fills this from its `androidLintTool` configuration (`com.android.tools.lint:lint-gradle`). If there is no lint task, the sync reads that configuration directly |
 | Libraries and their bundled lint checks when the build script is newer than the lint model. The sync records project dependencies by name and adds `fixtures:<path>` when sources use their test fixtures. It also records the current project when sources use its own fixtures | The compile classpaths |
 | Differences between the compile classpaths of an Android project's usual variant and another variant it lints, for main sources and unit tests | Both variants' compile classpaths, resolved only when the configurations behind them declare different dependencies. The sync omits a variant if Gradle cannot fully resolve its classpath |
-| Spotless formats, encoding, line endings, targets, exclusions, steps and libraries | Spotless's extension and format tasks |
+| Spotless formats, encoding, line endings, targets, exclusions, steps, libraries, the commit a format ratchets from and the lints it leaves unreported | Spotless's extension, formats and format tasks, read with Spotless 8.12.0 |
 | buf executable, config, formatting requirement and generated workspace | `bufLint`, `bufFormatCheck` and `writeWorkspaceYaml` |
 | Published jars and main class directories | API-element configurations and the `main` source set |
 | Jars a project offers of its test fixtures | API-element configurations with a `-test-fixtures` capability, as Gradle and the Android Gradle plugin 9.5.1 give them |
@@ -184,7 +184,7 @@ Tests run on the wrapper's Gradle only.
 - detekt 1.x tasks are not recognized.
 - A rule jar produced by a project in the build is used as built in a worktree. Until a worktree builds it, analysis is skipped with a note.
 - Lint classpath discovery depends on private Android Gradle plugin task properties and the `androidLintTool` configuration.
-- Spotless supports UTF-8 here. Git-derived line endings become `\n`, and `ratchetFrom` is ignored.
+- Spotless supports UTF-8 here. Git-derived line endings become `\n`.
 - With the protobuf plugin, buf before 1.32.0 has an unsupported workspace layout.
 - Lint task recognition does not require a task to be reachable from `check`.
 - `generates` excludes KSP 1 tasks because their type has not been verified against a plugin version. It also excludes Java compile tasks that run annotation processors: identifying those requires creating each task and resolving its processor path.

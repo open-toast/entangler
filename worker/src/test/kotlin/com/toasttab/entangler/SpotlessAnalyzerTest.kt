@@ -79,6 +79,13 @@ private fun format(more: String): String =
 
 class SpotlessAnalyzerTest {
     @Test
+    fun `cannot check a format when git lacks its ratchet commit, just like the Spotless task`() {
+        val reason = skipReason("lib.jar", format(""""ratchet": "origin/gone", "steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
+
+        assertThat(reason).isEqualTo("the build has Spotless ratchet from origin/gone, which git does not have here, so Spotless's tasks fail")
+    }
+
+    @Test
     fun `reports the first difference for files Spotless would change and nothing for formatted files`() {
         val rewrite = "Spotless's ktlint would rewrite this file, starting at this line, which would read: val two = 2"
 

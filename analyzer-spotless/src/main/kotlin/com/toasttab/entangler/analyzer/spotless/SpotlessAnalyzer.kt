@@ -47,6 +47,7 @@ internal class SpotlessAnalyzer(
         val state: StepState,
         val local: Map<String, Path>,
         val partial: String?,
+        val unreported: List<String>,
     )
 
     private class Format(
@@ -61,6 +62,7 @@ internal class SpotlessAnalyzer(
         val formats: List<Format>,
         val settings: String,
         val configs: Map<String, String>,
+        val whole: Boolean,
     )
 
     private class Result(
@@ -76,18 +78,23 @@ internal class SpotlessAnalyzer(
     override val standIn = SpotlessStandIn
     override val tooling = SpotlessTooling
     private val tools = host.tools.pool(SpotlessSettings::class.java)
+    private val ratchet = Ratchet(host)
 
     override fun plan(target: Target): Plan {
         val setup = prepare(target) { return it }
         return Plan.Run("${setup.loader}#${setup.settings}", null) {
             val results = setup.formats.map { run(setup, it, target, target.content) }
             val failed = results.firstNotNullOfOrNull { it.failed }
-            if (failed == null) Verdict(Outcome.OK, results.flatMap { it.findings }) else Verdict(Outcome.FAILED, emptyList(), failed)
+            if (failed == null) {
+                Verdict(Outcome.OK, results.flatMap { it.findings }, whole = setup.whole)
+            } else {
+                Verdict(Outcome.FAILED, emptyList(), failed)
+            }
         }
     }
 
     override fun format(target: Target): Formatting {
-        val setup = prepare(target) { return it.formatting() }
+        val setup = prepare(target) { return if (it === UNCHECKED) Formatting.Done(target.content, emptyList()) else it.formatting() }
         var content = target.content
         val uncorrected = mutableListOf<Finding>()
         for (format in setup.formats) {
@@ -112,17 +119,22 @@ internal class SpotlessAnalyzer(
                 Plan.Skip("encoding", "Spotless reads the files of its ${it.name} format as ${it.encoding}, and files are read as $UTF_8 here")
             )
         }
+        val bases = covering.mapNotNull { it.ratchet }.distinct().associateWith { ratchet.base(checkout.root, it) ?: otherwise(unknown(it)) }
+        val checked = covering.filter { bases[it.ratchet]?.let { base -> ratchet.differs(checkout.root, base, target) } != false }
+        if (checked.isEmpty()) {
+            otherwise(UNCHECKED)
+        }
         val half = disk.jars(host.tools.directory).filter { jar -> jar.name == TOOL_HALF || BESIDE.any(jar.name::startsWith) }
         if (half.none { it.name == TOOL_HALF }) {
             otherwise(Plan.Skip("tool", "the Spotless tool half is not built"))
         }
         val lib = spotless.lib.map { fetched(checkout.root, it) ?: otherwise(gone(it)) }
         val formats =
-            covering.map { format ->
+            checked.map { format ->
                 Format(
                     format.name,
                     endingOf(format),
-                    format.steps.map { step(target, wiring, it.name, it.state) ?: otherwise(missing(it.state)) }
+                    format.steps.map { step(target, wiring, format, it.name, it.state) ?: otherwise(missing(it.state)) }
                 )
             }
         val steps = formats.flatMap { it.steps }
@@ -133,25 +145,30 @@ internal class SpotlessAnalyzer(
         }
         val local = steps.flatMap { it.local.values }.distinct()
         val named =
-            formats.joinToString(",") { format -> "${format.name}:${format.ending.map(Char::code)}:${format.steps.joinToString("+") { it.id }}" }
+            formats.joinToString(",") { format ->
+                "${format.name}:${format.ending.map(Char::code)}:${format.steps.joinToString("+") { "${it.id}${it.unreported}" }}"
+            }
+        val whole = checked.any { it.ratchet != null }
         val configs = editorConfigs(checkout.root.resolve(target.relPath)).associate { it.toString() to disk.identity(listOf(it)) }
         return Setup(
             loaded = lib + half,
             loader = "${disk.stamp(lib + half)}#${disk.identity(local.filter(::isJar))}",
             formats = formats,
-            settings = "$named#${disk.identity(local.filterNot(::isJar))}#${configs.values.joinToString("|")}",
+            settings = "$named#${disk.identity(local.filterNot(::isJar))}#${configs.values.joinToString("|")}#$whole",
             configs = configs,
+            whole = whole,
         )
     }
 
-    private fun step(target: Target, wiring: Synced, name: String, id: String): Step? {
+    private fun step(target: Target, wiring: Synced, format: SpotlessFormat, name: String, id: String): Step? {
         val state = wiring.state(id) ?: return null
         val root = target.checkout.root
         val jars = state.local.filter { it.endsWith(JAR) }
         val built = jars.mapNotNull { inside -> host.build.built(target.checkout, inside)?.let { inside to it } }
         val copies = built.associate { (inside, jar) -> inside to host.build.whole(jar) }
         val local = state.local.associateWith { inside -> copies[inside] ?: root.resolve(inside) }
-        return Step(name, id, state, local, copies.entries.firstOrNull { it.value == null }?.key)
+        val partial = copies.entries.firstOrNull { it.value == null }?.key
+        return Step(name, id, state, local, partial, format.unreported(target.relPath, name))
     }
 
     private fun run(setup: Setup, format: Format, target: Target, content: String): Result =
@@ -168,7 +185,8 @@ internal class SpotlessAnalyzer(
                 steps =
                 format.steps.map {
                     val local = it.local.mapValues { (_, file) -> file.toString() }
-                    SpotlessSettings.Step(it.name, it.id, it.state.bytes, local, copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString())
+                    val file = copy?.takeIf { _ -> it.name in READ_THE_FILE }?.toString()
+                    SpotlessSettings.Step(it.name, it.id, it.state.bytes, local, file, it.unreported)
                 },
                 configs = setup.configs,
             )
@@ -214,6 +232,9 @@ internal class SpotlessAnalyzer(
     private fun isJar(file: Path): Boolean =
         file.name.endsWith(JAR)
 
+    private fun unknown(ref: String): Plan =
+        Plan.Skip("ratchet", "the build has Spotless ratchet from $ref, which git does not have here, so Spotless's tasks fail")
+
     private fun gone(jar: String): Plan =
         Plan.Skip("jars", "${jar.substringAfterLast('/')} that Gradle fetched for Spotless is gone: run bin/entangle sync", sync = true)
 
@@ -225,6 +246,8 @@ internal fun editorConfigs(file: Path): List<Path> =
     generateSequence(file.parent) { it.parent }.map { it.resolve(EDITORCONFIG) }.toList()
 
 internal const val SPOTLESS = "spotless"
+
+private val UNCHECKED: Plan = Plan.Run("unchecked", null) { Verdict(Outcome.OK, emptyList()) }
 
 private const val COST = 10
 private const val TOOL_HALF = "analyzer-spotless-tool.jar"

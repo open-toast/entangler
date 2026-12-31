@@ -17,6 +17,7 @@ plugins {
     id("org.jetbrains.kotlin.jvm")
     id("com.android.lint")
     id("dev.detekt")
+    id("com.diffplug.spotless")
     id("todo.tested")
 }
 
@@ -27,6 +28,18 @@ kotlin {
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootProject.file("config/detekt.yml"))
+}
+
+spotless {
+    ratchetFrom = "main"
+    kotlin {
+        ktlint("1.8.0")
+        target("src/**/*.kt")
+        suppressLintsFor {
+            step = "ktlint"
+            shortCode = "standard:max-line-length"
+        }
+    }
 }
 
 tasks.named("check") {

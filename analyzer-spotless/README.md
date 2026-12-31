@@ -21,6 +21,18 @@ A run’s identity includes its steps, referenced files and every possible `.edi
 - If a reply is `UNABLE` or reports a failed step, the check returns `FAILED` and withholds the file’s findings.
 - `format` applies each format in turn and keeps the lints that formatting cannot correct.
 
+### A ratchet
+
+A format the build has Spotless `ratchetFrom` a commit is checked as Spotless 8.12.0 checks it.
+
+- The commit to compare with is where the named commit's history and the checked-out commit's part, or the named commit when they share none. If git has no commit by that name, the worker skips Spotless with a note: the build's Spotless tasks fail too.
+- A file whose content is what that commit has for it is not checked and has no findings, and `format` leaves it as it is. So is a file git neither tracks nor would, being told to ignore it.
+- Any other file is checked whole, as its task checks it. Its verdict says so, and the worker then reports every finding in it, [including those it held before the change](../worker/README.md#findings).
+
+### Suppressions
+
+A lint the build has a format leave unreported with `suppressLintsFor` is not a finding. The sync reads each suppression's step, code and file, and the tool half drops the matching lints of a step. A step that fails on a file still fails the check here, though the build may leave that unreported too.
+
 ## Tool half
 
 `SpotlessTool` runs the steps of one format inside the build's own Spotless libraries. [Sync](../sync/README.md#spotless-steps) serializes the steps; the tool half reads them back with their versions, properties and rule sets.

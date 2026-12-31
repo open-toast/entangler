@@ -222,10 +222,15 @@ private class Exhausting : FormatterStep {
 
 private const val FILE = "/checkout/src/A.kt"
 
-private fun step(made: FormatterStep, local: Map<String, String> = emptyMap(), file: String? = null): SpotlessSettings.Step {
+private fun step(
+    made: FormatterStep,
+    local: Map<String, String> = emptyMap(),
+    file: String? = null,
+    unreported: List<String> = emptyList()
+): SpotlessSettings.Step {
     val bytes = ByteArrayOutputStream()
     ObjectOutputStream(bytes).use { it.writeObject(made) }
-    return SpotlessSettings.Step(made.name, made.name, bytes.toByteArray(), local, file)
+    return SpotlessSettings.Step(made.name, made.name, bytes.toByteArray(), local, file, unreported)
 }
 
 private fun request(content: String, steps: List<SpotlessSettings.Step>, root: Path, ending: String, configs: Map<String, String> = emptyMap()) =
@@ -265,6 +270,19 @@ class SpotlessToolTest {
 
         assertThat(reply.rewrite!!.content).isEqualTo("one\r\ntwo\r\n")
         assertThat(ask("one\r\ntwo\r\n", listOf(step(TrimTrailingWhitespaceStep.create()))).rewrite!!.content).isEqualTo("one\ntwo\n")
+    }
+
+    @Test
+    fun `omits findings suppressed by code or by entire step`() {
+        val lint = ReplaceRegexStep.lint("no-todo", "TODO", "finish it")
+
+        val coded = ask("TODO later\n", listOf(step(lint, unreported = listOf("TODO"))))
+        val whole = ask("TODO later\n", listOf(step(lint, unreported = listOf("*"))))
+        val other = ask("TODO later\n", listOf(step(lint, unreported = listOf("FIXME"))))
+
+        assertThat(coded.lints).isEmpty()
+        assertThat(whole.lints).isEmpty()
+        assertThat(other.lints).hasSize(1)
     }
 
     @Test
@@ -351,7 +369,7 @@ class SpotlessToolTest {
 
     @Test
     fun `returns only the failure when a step cannot be read`() {
-        val unread = SpotlessSettings.Step("ktlint", "ktlint", ByteArray(4), emptyMap(), null)
+        val unread = SpotlessSettings.Step("ktlint", "ktlint", ByteArray(4), emptyMap(), null, emptyList())
 
         val reply = ask("fine\n", listOf(unread))
 

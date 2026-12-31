@@ -37,6 +37,7 @@ class SpotlessSettings(
      * @property local a map from each checkout-relative path the step references to the file to read in its place
      * @property file a file containing the supplied content for steps that read from disk, or null for steps that use the
      *     content directly
+     * @property unreported codes the build suppresses for this step in this file, or `*` to suppress all codes
      */
     class Step(
         val name: String,
@@ -44,6 +45,7 @@ class SpotlessSettings(
         val bytes: ByteArray,
         val local: Map<String, String>,
         val file: String?,
+        val unreported: List<String>,
     )
 }
 
@@ -52,3 +54,6 @@ const val UNCORRECTED = "uncorrected"
 
 /** The severity of a finding that names the step that couldn't process the content and explains why it failed. */
 const val FAILED = "failed"
+
+/** The wildcard Spotless 8.12.0 uses to match any file, step or lint code in a suppression. */
+const val ANY = "*"

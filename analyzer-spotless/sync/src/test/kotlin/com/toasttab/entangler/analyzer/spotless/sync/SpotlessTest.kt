@@ -50,6 +50,27 @@ class SpotlessTest {
     }
 
     @Test
+    fun `reports the ratchet commit and suppressions with file paths relative to the checkout`() {
+        val beside = checkout.child("beside")
+        val left = listOf(LintSuppression("*", "ktlint", "standard:max-line-length"), LintSuppression("src/Long.kt", "*", "*"))
+        beside.extensions.add("spotless", SpotlessExtension(mapOf("kotlin" to FormatExtension("src", null, null, null, "origin/main", left))))
+        spotless("notes" to FormatExtension("notes", null, null, null))
+
+        val ratcheted = checkout.reported(beside).at("sections").at("spotless").all("formats").single()
+        val plain = checkout.reported().at("sections").at("spotless").all("formats").single()
+
+        assertThat(ratcheted["ratchet"]).isEqualTo("origin/main")
+        assertThat(ratcheted["suppressed"]).isEqualTo(
+            listOf(
+                mapOf("path" to "*", "step" to "ktlint", "code" to "standard:max-line-length"),
+                mapOf("path" to "beside/src/Long.kt", "step" to "*", "code" to "*")
+            )
+        )
+        assertThat(plain).doesNotContainKey("ratchet")
+        assertThat(plain["suppressed"]).isEqualTo(emptyList<Any>())
+    }
+
+    @Test
     fun `reports format steps, targets, exclusions, line endings and encoding`() {
         val kotlin = FormatExtension(project.fileTree("src") { it.include("**/*.kt") }, project.files("src/generated"), null, null)
         val notes = FormatExtension("notes", null, "WINDOWS", Charsets.ISO_8859_1)

@@ -100,7 +100,8 @@ internal val detektRepository: Path by lazy {
 
 internal class FormattedBuild(
     ruleSet: String,
-    elsewhere: String? = null
+    elsewhere: String? = null,
+    more: String = ""
 ) {
     val root: Path = Files.createTempDirectory("formatted").toRealPath()
 
@@ -147,7 +148,7 @@ internal class FormattedBuild(
 
             tasks.register('analyze') { dependsOn 'detekt', 'spotlessCheck' }
             tasks.register('everything') { dependsOn 'detekt', ':other:prepare' }
-            """.trimIndent()
+            """.trimIndent() + more
         )
         root.resolve("header.txt").writeText(HEADER)
         root.resolve(".editorconfig").writeText("root = true\n\n[*.kt]\nktlint_standard_filename = disabled\n")
@@ -189,14 +190,23 @@ internal class FormattedBuild(
         parseObject(reported.resolve("shared/spotless/$id.json").readText())!!
 }
 
-internal class FormattedRepository {
-    val build = FormattedBuild(RULES)
+internal class FormattedRepository(
+    val build: FormattedBuild = FormattedBuild(RULES),
+    tagged: String? = null,
+    vararg ignored: String
+) {
     val worktree = Worktree(build.root, Repo(build.root, Unwatched))
     val host: AnalyzerHost
 
     init {
-        build.sync().build()
-        commitSynced(build.root, "built/")
+        if (tagged == null) {
+            build.sync().build()
+            commitSynced(build.root, "built/", *ignored)
+        } else {
+            commitSynced(build.root, "built/", *ignored)
+            git(build.root, listOf("tag", tagged))
+            build.sync().build()
+        }
         host = hostOf(worktree)
     }
 

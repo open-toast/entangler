@@ -25,6 +25,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.spotless.settings.ANY
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import com.toasttab.entangler.analyzer.spotless.settings.UNCORRECTED
@@ -58,7 +59,8 @@ class SpotlessTool :
         val name: String,
         val key: String,
         val step: FormatterStep,
-        val file: File?
+        val file: File?,
+        val unreported: List<String>
     )
 
     private val idle = ConcurrentHashMap<String, ConcurrentLinkedQueue<FormatterStep>>()
@@ -94,7 +96,7 @@ class SpotlessTool :
                         val note = "${step.name}: ${unlessFatal(failure)}"
                         return ToolReply(ToolOutcome.UNABLE, note, emptyList(), emptyList(), null, false)
                     }
-                asked += Asked(step.name, key, thawed, step.file?.let(::File))
+                asked += Asked(step.name, key, thawed, step.file?.let(::File), step.unreported)
             }
             return run(asked, request.content, File(request.path), request.settings.ending)
         } finally {
@@ -140,7 +142,7 @@ class SpotlessTool :
                 }
             when {
                 told != null ->
-                    told.forEach {
+                    told.filter { ANY !in one.unreported && it.shortCode !in one.unreported }.forEach {
                         lints += ToolFinding(it.shortCode, it.detail.replace('\n', ' '), file.path, it.lineStart, 0, UNCORRECTED)
                     }
 
