@@ -74,6 +74,10 @@ internal class Shapes(
     lateinit var worktree: Path
         private set
 
+    /**
+     * Fetch the notes test suite's compile dependencies before sync even though the suite stays unbuilt. Sync silently
+     * skips jars Gradle hasn't downloaded.
+     */
     fun prepare() {
         val sdk = todoSdk(environment, home)
         val fixture = installation.home.resolve("regression/todo")
@@ -92,6 +96,7 @@ internal class Shapes(
         worktree = linked.toRealPath()
         SUITE_BUILT.forEach { deleteTree(worktree.resolve(it)) }
         gradle(BUILT)
+        scripted(FETCHED) { gradle(listOf("--no-configuration-cache", "-I", it.toString(), ":notes:fetched", "-Pcompiles=$SUITE_COMPILE")) }
         worker.start()
         val sync = listOf(installation.launcher.toString(), "sync", worktree.toString())
         run(sync, environment = environment).orFail(sync)
@@ -138,16 +143,25 @@ internal class Shapes(
     }
 
     fun given(project: String, task: String): Given {
-        val script = Files.createTempFile("compiler-inputs", ".init.gradle")
         val written = Files.createTempFile("compiler-inputs", ".txt")
         try {
-            script.writeText(COMPILER_INPUTS)
-            gradle(listOf("--no-configuration-cache", "-I", script.toString(), "$project:compilerInputs", "-Pcompiles=$task", "-Pinto=$written"))
+            scripted(COMPILER_INPUTS) {
+                gradle(listOf("--no-configuration-cache", "-I", it.toString(), "$project:compilerInputs", "-Pcompiles=$task", "-Pinto=$written"))
+            }
             val lines = written.readLines().map { it.substringBefore(' ') to Path.of(it.substringAfter(' ')) }
             val of = { kind: String -> lines.filter { it.first == kind }.map { it.second } }
             return Given(of("library"), of("friend"), of("output").single(), of("source"))
         } finally {
-            Files.deleteIfExists(script)
+            Files.deleteIfExists(written)
+        }
+    }
+
+    private fun scripted(script: String, work: (Path) -> Unit) {
+        val written = Files.createTempFile("shapes", ".init.gradle")
+        try {
+            written.writeText(script)
+            work(written)
+        } finally {
             Files.deleteIfExists(written)
         }
     }
@@ -242,6 +256,7 @@ private val BUILT =
         ":clock:generateJvmMainLintModel",
     )
 private val SUITE_BUILT = listOf("notes/build/intermediates/built_in_kotlinc/debugJourneyTest", "notes/build/generated/ksp/debugJourneyTest")
+private const val SUITE_COMPILE = "compileDebugJourneyTestKotlin"
 private const val OUTPUT_KEPT = 2000
 private const val CLASS = ".class"
 private const val TRANSFORMED = "/transformed/"
@@ -263,6 +278,18 @@ private val COMPILER_INPUTS =
                 lines << "output " + compile.destinationDirectory.get().asFile
                 compile.sources.files.each { lines << "source " + it }
                 new File(into).text = lines.join("\n") + "\n"
+            }
+        }
+    }
+    """.trimIndent()
+
+private val FETCHED =
+    """
+    allprojects { project ->
+        def named = project.providers.gradleProperty("compiles").orNull
+        project.tasks.register("fetched") {
+            doLast {
+                project.tasks.getByName(named).libraries.files.size()
             }
         }
     }

@@ -55,7 +55,7 @@ Commands refuse worktrees with existing changes or scratch files and remove thei
 
 ## The shapes of a build
 
-`ShapesTest` runs with the suite, in a worktree of its own (`var/regression/todo-shapes`) so that what a failed case leaves behind is not in the way of the commands. It builds the shapes but for the test suite, which it leaves unbuilt, and syncs.
+`ShapesTest` runs with the suite, in a worktree of its own (`var/regression/todo-shapes`) so that what a failed case leaves behind is not in the way of the commands. It builds the shapes but for the test suite, which it leaves unbuilt, has Gradle fetch what the suite compiles against, and syncs. Without the fetch, an offline sync on a machine that never resolved the suite's classpath leaves those jars out of the model without saying so, and the suite's comparison names them.
 
 Each case puts the build in the state an answer was wrong in and reads what `check` prints:
 
