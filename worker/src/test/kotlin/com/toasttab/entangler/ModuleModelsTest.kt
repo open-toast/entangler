@@ -1473,7 +1473,7 @@ private class TypedModule(
     private val app =
         """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},
             "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$cli"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
+            {"name": "detektMain", "typed": true, "checked": true, "unknown": "the sync ran online", "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
     private val engine = SyncedEngine("""{"path": ":", "dir": "", "script": "build.gradle"}""", app)
     private val steered =
         object : Build by engine.host.build {

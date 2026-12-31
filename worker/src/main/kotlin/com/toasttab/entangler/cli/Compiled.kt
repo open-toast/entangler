@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.cli
 
+import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Plan
@@ -30,17 +31,24 @@ internal class Compiled(
     private val worktrees: Worktrees,
     private val synced: (Worktree, String) -> Unit,
     private val host: Host,
+    private val analyzers: List<Analyzer>,
 ) {
     fun print(path: Path, lint: Boolean): String {
         val (worktree, relPath) = worktrees.find(path) ?: return outside(path)
         synced(worktree, relPath)
         val target = Target(worktree, relPath, "")
         val owner = host.build.wiring(worktree).owner(relPath)
-        val task = owner?.compiling(relPath)?.firstOrNull()?.takeIf { !lint }
-        owner?.dir?.let { host.build.reread(worktree, it, sourcesOf(relPath, it), task) }
+        val tasks = if (lint) listOf(null) else owner?.compiling(relPath).orEmpty().ifEmpty { listOf(null) }
+        owner?.dir?.let { module -> tasks.forEach { host.build.reread(worktree, module, sourcesOf(relPath, module), it) } }
+        val against = if (lint) null else analyzers.firstNotNullOfOrNull { it.against(target) }
         val none = { skip: Plan.Skip -> "$relPath\n  none ${skip.reason}\n" }
-        val classpath = if (lint) host.classpath(target) { return none(it) } else host.compiled(target) { return none(it) }
-        return "$relPath\n" + facts(classpath).joinToString("") { "  $it\n" }
+        val classpath =
+            when {
+                lint -> host.classpath(target) { return none(it) }
+                against != null -> host.compiled(target, against.tasked) { return none(it) }
+                else -> host.compiled(target) { return none(it) }
+            }
+        return "$relPath\n" + (facts(classpath) + listOfNotNull(against?.note?.let { "stands $it" })).joinToString("") { "  $it\n" }
     }
 
     private fun facts(classpath: ModuleClasspath): List<String> =

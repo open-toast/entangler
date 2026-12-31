@@ -40,7 +40,7 @@ class CompiledTest {
     private val module: Path = engine.synced.worktree.root.resolve("app")
     private val file: Path = module.resolve("src/main/kotlin").createDirectories().resolve("A.kt")
     private val asked = mutableListOf<Pair<Worktree, String>>()
-    private val compiled = Compiled(Worktrees(Unwatched), { worktree, relPath -> asked += worktree to relPath }, engine.host)
+    private val compiled = Compiled(Worktrees(Unwatched), { worktree, relPath -> asked += worktree to relPath }, engine.host, emptyList())
 
     private fun model(): Path {
         val model = module.resolve("build/model/debug").createDirectories()
@@ -104,7 +104,7 @@ class CompiledTest {
         val tasked = SyncedEngine(ROOT, tasked(jar))
         val root = tasked.synced.worktree.root
         val source = root.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
-        val read = Compiled(Worktrees(Unwatched), { _, _ -> }, tasked.host)
+        val read = Compiled(Worktrees(Unwatched), { _, _ -> }, tasked.host, emptyList())
 
         val said = read.print(source, lint = false)
         val linted = read.print(source, lint = true)

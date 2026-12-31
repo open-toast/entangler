@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.analyzer.detekt
 
+import com.toasttab.entangler.analyzer.api.Dated
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Patterns
 import com.toasttab.entangler.analyzer.api.ProjectWiring
@@ -38,10 +39,11 @@ import java.nio.file.Path
  * @property baseline the baseline whose findings the task excludes, or null if there's no baseline
  * @property buildUponDefaultConfig whether the task extends detekt's default configuration
  * @property jvmTarget the JVM target for type resolution, or null for detekt's default
- * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't
- *     report them
- * @property compile the name of the Kotlin compile task for the same sources that provides detekt's classpath for type
- *     resolution, or null if the sync didn't name one
+ * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't report
+ *     them
+ * @property compile the name of the Kotlin compile task whose classpath matches the one detekt uses for type resolution, as
+ *     determined from the task configuration, or null if the sync found none
+ * @property unknown why the sync found no matching compile task, or null if it found one or the worker didn't look
  */
 class DetektTask(
     val name: String,
@@ -53,6 +55,7 @@ class DetektTask(
     val jvmTarget: String?,
     val compiler: CompilerSettings?,
     val compile: String?,
+    val unknown: String?,
     private val sources: List<Tree>,
     private val patterns: Patterns,
 ) {
@@ -118,7 +121,7 @@ class DetektWiring(
     val pluginClasspath: List<String>,
     val unable: String?,
     tasks: List<DetektTask>
-) {
+) : Dated {
     private val untyped = tasks.filter { !it.typed }.sortedBy { it.name }
 
     /** Tasks without type resolution that `check` runs, or all tasks without type resolution if it runs none of them. */
@@ -140,6 +143,11 @@ class DetektWiring(
      */
     fun tasks(relPath: String, typed: Boolean): List<DetektTask> =
         tasks(typed).filter { it.covers(relPath) }
+
+    override fun lacks(relPath: String): String? =
+        tasks(relPath, true)
+            .firstOrNull { it.compile == null && it.unknown == null }
+            ?.let { "what ${it.name} resolves types against" }
 
     /**
      * Returns true if all tasks of the selected kind have the same configuration, so any task covering a file can check it.
@@ -178,6 +186,7 @@ internal object DetektSections : SectionParser {
                     jvmTarget = task.jvmTarget?.let(sharing::text),
                     compiler = task.compiler?.let { compiler(it, sharing) },
                     compile = task.compile?.let(sharing::text),
+                    unknown = task.unknown?.let(sharing::text),
                     sources = sharing.trees(task.sources),
                     patterns = sharing.patterns(task.includes, task.excludes),
                 )
@@ -222,6 +231,7 @@ private class DetektTaskReport @SkippedByGeneratedSerializer constructor() {
     val jvmTarget: String? = null
     val compiler: CompilerReport? = null
     val compile: String? = null
+    val unknown: String? = null
     val sources: List<TreeReport> = emptyList()
     val includes: List<String> = emptyList()
     val excludes: List<String> = emptyList()

@@ -150,7 +150,7 @@ class LibrariesTest {
 
     @Test
     fun `reports the class and missing member when Gradle internals prevent a classpath read`() {
-        val lacking = NAMES.indices.map { renamed(it, "gone") }
+        val lacking = NAMES.indices.filter { NAMES[it] != GRADLE.upstream }.map { renamed(it, "gone") }
         step(IdentityTransform::class.java, "jar", "processed")
         step(IdentityTransform::class.java, "processed", CLASSES)
         val given = classpath(beside)
@@ -178,6 +178,20 @@ class LibrariesTest {
         assertThat(failure).isInstanceOf(Unavailable::class.java)
         assertThat(failure).hasMessageThat().endsWith("ArtifactVisitor has no visitFile")
     }
+
+    @Test
+    fun `identifies a provider's task unless it has none or Gradle stores the link elsewhere`() {
+        val task = checkout.project.tasks.register("compileKotlin")
+        val made = task.map { it }.flatMap { checkout.project.provider { it.name } }
+        val plain = checkout.project.provider { "none" }
+
+        assertThat(producer(made, GRADLE)).isEqualTo("compileKotlin")
+        assertThat(producer(task, GRADLE)).isEqualTo("compileKotlin")
+        assertThat(producer("build/classes", GRADLE)).isNull()
+        assertThat(runCatching { producer(plain, GRADLE) }.exceptionOrNull()).isInstanceOf(Unavailable::class.java)
+        assertThat(runCatching { producer(made, renamed(10, "upstream")) }.exceptionOrNull()?.message)
+            .isEqualTo("org.gradle.api.internal.provider.FlatMapProvider has no upstream")
+    }
 }
 
 private val NAMES =
@@ -192,9 +206,10 @@ private val NAMES =
         "transformStep",
         "transform",
         "implementationClass",
+        "provider",
     )
 
 internal fun renamed(index: Int, name: String): Members {
     val names = NAMES.mapIndexed { at, held -> if (at == index) name else held }
-    return Members(names[0], names[1], names[2], names[3], names[4], names[5], names[6], names[7], names[8], names[9])
+    return Members(names[0], names[1], names[2], names[3], names[4], names[5], names[6], names[7], names[8], names[9], names[10])
 }

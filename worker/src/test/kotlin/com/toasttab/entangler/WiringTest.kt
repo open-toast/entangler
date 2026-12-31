@@ -67,10 +67,10 @@ private const val BUILD =
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/test/kotlin"}], "includes": ["**/*.kt"]},
         {"name": "detektTestFixturesSourceSet", "typed": false, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/testFixtures/kotlin"}]},
-        {"name": "detektDebug", "typed": true, "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}],
+        {"name": "detektDebug", "typed": true, "compile": "compileDebugKotlin", "configs": ["config/typed.yml"], "baseline": "config/typed-baseline.xml", "jvmTarget": "21", "sources": [{"path": "app/src/main/kotlin"}],
          "compiler": {"languageVersion": "2.3", "apiVersion": null, "arguments": ["-Xcontext-parameters"], "optIn": ["app.Risky", "app.Other"], "explicitApi": "strict",
           "plugins": ["/gradle/cache/kotlin-parcelize-compiler-2.5.0.jar", "plugin/build/libs/plugin.jar"], "pluginOptions": ["plugin:app.plugin:report=<checkout>/build/report"]}},
-        {"name": "detektRelease", "typed": true, "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
+        {"name": "detektRelease", "typed": true, "compile": "compileReleaseKotlin", "configs": ["config/detekt.yml"], "baseline": "config/baseline.xml", "buildUponDefaultConfig": true,
          "sources": [{"path": "app/src/main/kotlin"}, {"path": "app/src/release/kotlin"}]}
       ]},
       "lint": {"agp": "9.5.1", "checks": ["rules/build/libs/lint-checks.jar"], "config": "config/lint.xml", "baseline": "config/lint-baseline.xml", "classpath": ["/gradle/cache/lint-gradle-32.5.1.jar"]},
@@ -292,6 +292,22 @@ class WiringTest {
     }
 
     @Test
+    fun `marks a file stale if its typed detekt task was synced before type resolution inputs were recorded`() {
+        val typed = { more: String ->
+            BUILD.replace(
+                """"name": "detektDebug", "typed": true, "compile": "compileDebugKotlin", """,
+                """"name": "inspect", "typed": true, $more"""
+            )
+        }
+
+        assertThat(Synced(typed("")).wiring.outdated(SOURCE, "app"))
+            .containsExactly("" to "app/build.gradle was synced by a worker that did not read what inspect resolves types against")
+        assertThat(Synced(typed("")).wiring.outdated("app/src/test/kotlin/A.kt", "app")).isEmpty()
+        assertThat(Synced(typed(""""compile": "compileDebugKotlin", """)).wiring.outdated(SOURCE, "app")).isEmpty()
+        assertThat(Synced(typed(""""unknown": "the sync ran online", """)).wiring.outdated(SOURCE, "app")).isEmpty()
+    }
+
+    @Test
     fun `marks the file outdated when the missing input that blocked sync of its compile task appears`() {
         val waiting =
             BUILD.replace(
@@ -400,7 +416,7 @@ class WiringTest {
 
     @Test
     fun `excludes detekt tasks from coverage when the project configures tasks of that type differently`() {
-        val release = "{\"name\": \"detektRelease\", \"typed\": true, \"configs\": [\"config/detekt.yml\"]"
+        val release = "\"compile\": \"compileReleaseKotlin\", \"configs\": [\"config/detekt.yml\"]"
 
         val tasks = Synced(build = BUILD.replace(release, release.replace("detekt.yml", "release.yml"))).wiring.tasks
 

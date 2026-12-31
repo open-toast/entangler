@@ -80,13 +80,49 @@ class ProjectReader(
     /** The project's compile dependencies. */
     val compilation: Compilation by lazy { compilation() }
 
+    /** The sorted names of project tasks that compile Kotlin or Java for a source set. */
+    val compiles: List<String> by lazy { types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted() }
+
+    private val compiled: Compiled by lazy { classpaths(compiles) }
+
+    /** The Kotlin compile classpaths the project could read, keyed by task name. */
+    val classpaths: Map<String, List<String>> by lazy { compiled.read }
+
+    /** The reasons the project couldn't read Kotlin compile classpaths, keyed by task name. */
+    val unread: Map<String, String> by lazy { compiled.unread }
+
+    /** The source directories the project reports for each Kotlin compile task, keyed by task name. */
+    val sources: Map<String, List<String>> by lazy { sources(compiles) }
+
+    /** The class output directory the project reports for each compile task, keyed by task name. */
+    val outputs: Map<String, String> by lazy { outputs(compiles) }
+
+    /**
+     * Returns the files in [libraries] in collection order, using the same paths as [classpaths]. Reads analysis and
+     * compile classpaths the same way, without building anything. Throws if the files can't be read this way.
+     */
+    fun held(libraries: FileCollection): List<String> =
+        files(libraries, members).map(::rel)
+
+    /**
+     * Returns the task name if [held] is a task provider or a mapping of one. Returns null if [held] isn't a provider.
+     * Throws if the task can't be identified from the provider on this version of Gradle.
+     */
+    fun producer(held: Any?): String? =
+        producer(held, members)
+
+    /** Returns a summary of the read error [failure] in the format used by [unread]. */
+    fun why(failure: Throwable): String {
+        val causes = generateSequence(failure) { it.cause }.take(CAUSES).toList()
+        val said = causes.map { it.message.orEmpty().lineSequence().first() }.filter { it.isNotEmpty() }
+        return listOfNotNull(said.firstOrNull(), said.lastOrNull()).distinct().joinToString(" ").take(UNABLE_LENGTH)
+    }
+
     /** Returns the model reported by this project. */
     fun read(): Model {
         val sections = READERS.mapNotNull { reader -> reader.read(this)?.let { reader.id to it } }
         val graph = TaskGraph(this)
         val offers = offers(compilation.usual, false)
-        val compiles = types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted()
-        val compiled = classpaths(compiles)
         val reported =
             entry(
                 "path" to project.path,
@@ -103,12 +139,12 @@ class ProjectReader(
                 "umbrellas" to graph.umbrellas,
                 "compiles" to compiles,
                 "friends" to friends(compiles),
-                "sources" to sources(compiles),
+                "sources" to sources,
                 "classpaths" to compiled.read,
                 "unread" to compiled.unread,
                 "awaited" to compiled.awaited,
                 "unvisited" to compiled.unvisited,
-                "outputs" to outputs(compiles),
+                "outputs" to outputs,
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
             )
@@ -246,12 +282,6 @@ class ProjectReader(
             }
         }
         return Compiled(read, unread, awaited, unvisited)
-    }
-
-    private fun why(failure: Throwable): String {
-        val causes = generateSequence(failure) { it.cause }.take(CAUSES).toList()
-        val said = causes.map { it.message.orEmpty().lineSequence().first() }.filter { it.isNotEmpty() }
-        return listOfNotNull(said.firstOrNull(), said.lastOrNull()).distinct().joinToString(" ").take(UNABLE_LENGTH)
     }
 
     private fun outputs(compiles: List<String>): Map<String, String> =

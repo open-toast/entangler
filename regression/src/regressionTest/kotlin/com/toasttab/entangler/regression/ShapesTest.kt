@@ -55,6 +55,9 @@ private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urge
 private const val SPOTLESS = "spotless"
 private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
 private const val TYPED = "detekt-tr"
+private const val STALL = "stall/src/main/kotlin/com/example/stall/Stall.kt"
+private const val STALL_RESOURCES =
+    "stall/build/intermediates/compile_r_class_jar/harborAudit/generateHarborAuditRFile/R.jar"
 private const val LINT = "lint"
 private const val OK = "OK"
 private const val SKIPPED = "SKIPPED"
@@ -481,6 +484,28 @@ class ShapesTest {
         } finally {
             shapes.worktree.resolve(added).parent.deleteIfExists()
         }
+    }
+
+    @Test
+    @Order(29)
+    fun `checks a module with flavors and build types using Gradle's detekt classpath for the built variant`() {
+        val said = shapes.check(STALL).getValue(STALL).getValue(TYPED)
+        val resolved = shapes.resolved(":stall", "detektHarborDebug")
+        val compiled = shapes.given(":stall", "compileHarborDebugKotlin").libraries
+        val own = shapes.worktree.resolve("stall/build")
+
+        assertThat(listOf(said.outcome, said.note))
+            .containsExactly(
+                OK,
+                "checked as :stall:detektHarborDebug does: what :stall:detektHarborAudit checks it against is not built here: " +
+                    "$STALL_RESOURCES, which stall/src/main compiles against (:stall:generateHarborAuditRFile generates it); " +
+                    "not checked for harborAudit, harborRelease, meadowAudit, meadowDebug, meadowRelease: " +
+                    "the harborAudit classes of stall are not built here (:stall:compileHarborAuditKotlin builds them)"
+            )
+            .inOrder()
+        assertThat(said.findings).isEmpty()
+        assertThat(resolved).containsAtLeastElementsIn(compiled)
+        assertThat((resolved - compiled.toSet()).filterNot { it.startsWith(own) }).isEmpty()
     }
 
     companion object {

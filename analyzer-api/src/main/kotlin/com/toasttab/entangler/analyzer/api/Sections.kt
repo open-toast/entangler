@@ -40,6 +40,15 @@ interface SectionParser {
         entry
 }
 
+/** A project section that can report missing analyzer inputs from an older sync. */
+interface Dated {
+    /**
+     * Returns a phrase naming the input the sync missed for [relPath], or null if it collected everything the analyzer
+     * needs. Syncing with this worker collects the missing input.
+     */
+    fun lacks(relPath: String): String?
+}
+
 /** A cache that lets parsers reuse the same object for equal values within one build's model. */
 interface Sharing {
     /** Returns the same string instance for equal values of [text]. */

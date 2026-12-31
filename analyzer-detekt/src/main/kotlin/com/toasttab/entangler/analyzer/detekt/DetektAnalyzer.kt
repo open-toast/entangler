@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.analyzer.detekt
 
+import com.toasttab.entangler.analyzer.api.Against
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Checkout
@@ -26,6 +27,7 @@ import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Rewritten
 import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
@@ -85,12 +87,14 @@ internal class DetektAnalyzer(
         val compiler: DetektCompiler,
         val setup: String,
         val stands: String?,
+        val unrun: Unchecked?,
     )
 
     private class Stood(
         val task: DetektTask,
         val tasked: Tasked?,
         val note: String?,
+        val unrun: Unchecked?,
     )
 
     private class Others(
@@ -157,7 +161,7 @@ internal class DetektAnalyzer(
         }
         rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
-        val stood = if (full) stood(target, wiring, detekt.tasks(target.relPath, true)) else Stood(plain, null, null)
+        val stood = if (full) stood(target, wiring, detekt.tasks(target.relPath, true)) else Stood(plain, null, null, null)
         val task = stood.task
         val tasked = stood.tasked
         tasked?.rewriting?.let { seen -> return Plan.Run("rewriting|${seen.path}", null) { rebuilding(seen) } }
@@ -219,6 +223,7 @@ internal class DetektAnalyzer(
                 compiler,
                 setup,
                 stood.note,
+                stood.unrun,
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
@@ -249,24 +254,47 @@ internal class DetektAnalyzer(
         ) { both(inputs, others, known) }
     }
 
+    override fun against(target: Target): Against? {
+        if (!full) {
+            return null
+        }
+        val wiring = host.build.wiring(target.checkout)
+        val (detekt, _) = wiring.detekt(target.relPath, true) ?: return null
+        val stood = stood(target, wiring, detekt.tasks(target.relPath, true))
+        return Against(stood.tasked, stood.note)
+    }
+
     private fun stood(target: Target, wiring: Synced, tasks: List<DetektTask>): Stood {
         val first = tasks.first()
-        val tasked = host.tasked(target, first.compile)
-        val skip = tasked?.skip
-        if (first.compile == null || skip == null || skip.sync || tasked.rewriting != null) {
-            return Stood(first, tasked, null)
-        }
         val owner = wiring.owner(target.relPath)
         val named = { task: DetektTask -> owner?.named(task.name) ?: task.name }
+        val tasked = tasked(target, first, named(first), owner)
+        val skip = tasked?.skip
+        if (skip == null || skip.sync || tasked.rewriting != null) {
+            return Stood(first, tasked, null, null)
+        }
+        val why = if (first.compile == null) skip.reason else "what ${named(first)} checks it against is ${skip.reason}"
         return tasks
             .drop(1)
             .filter { it.compile != null }
             .firstNotNullOfOrNull { other ->
-                host.tasked(target, other.compile)?.takeIf { it.classpath != null }?.let { built ->
-                    Stood(other, built, "checked as ${named(other)} does: what ${named(first)} checks it against is ${skip.reason}")
+                val built = host.tasked(target, other.compile)
+                built?.classpath?.let { classpath ->
+                    val unrun = Unchecked(classpath.module, listOf("what ${named(first)} $STOOD_FOR"), named(first))
+                    Stood(other, built, "checked as ${named(other)} does: $why", unrun)
                 }
             }
-            ?: Stood(first, tasked, null)
+            ?: Stood(first, tasked, null, null)
+    }
+
+    private fun tasked(target: Target, task: DetektTask, named: String, owner: ProjectWiring?): Tasked? {
+        if (task.compile != null) {
+            return host.tasked(target, task.compile)
+        }
+        if (owner == null || owner.compiling(target.relPath).isEmpty()) {
+            return null
+        }
+        return Tasked(null, Plan.Skip("classpath", "what $named resolves types against is not known: ${task.unknown ?: UNLINKED}"))
     }
 
     private fun sources(root: Path, task: DetektTask): TaskSources {
@@ -447,6 +475,20 @@ internal class DetektAnalyzer(
 
     private fun both(inputs: Inputs, others: List<Variant>, known: Others): Verdict {
         val (usual, beside) = usual(inputs)
+        if (usual.outcome == Outcome.DEGRADED && inputs.stands != null) {
+            return Verdict(
+                usual.outcome,
+                usual.findings,
+                listOfNotNull(inputs.stands, usual.note).joinToString("; "),
+                usual.cold,
+                usual.errors,
+                unbuilt = usual.unbuilt,
+                against = usual.against,
+                compiler = usual.compiler,
+                doubt = usual.doubt,
+                unchecked = inputs.unrun,
+            )
+        }
         if (usual.outcome != Outcome.OK) {
             return usual
         }
@@ -476,12 +518,9 @@ internal class DetektAnalyzer(
         val classpath = inputs.classpath
         val unsure = classpath?.unsure.orEmpty()
         val uncompared = unsure.joinToString("; ").takeIf { it.isNotEmpty() }
-        val left =
-            if (classpath == null || unsure.isEmpty()) {
-                known.left
-            } else {
-                Unchecked(classpath.module, listOf(BEHIND_UNCHECKED) + known.left?.rules.orEmpty(), known.left?.task)
-            }
+        val behind = BEHIND_UNCHECKED.takeIf { unsure.isNotEmpty() }
+        val rules = inputs.unrun?.rules.orEmpty() + listOfNotNull(behind) + known.left?.rules.orEmpty()
+        val left = classpath?.takeIf { rules.isNotEmpty() }?.let { Unchecked(it.module, rules, inputs.unrun?.task ?: known.left?.task) }
         val note = listOfNotNull(inputs.stands, uncompared, known.note).joinToString("; ").takeIf { it.isNotEmpty() }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), note, cold, unchecked = left)
     }
@@ -727,6 +766,8 @@ internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LATEST_KEPT = 2
 private const val UNREAD = "the sync read no classpath of the file's compile task"
+private const val STOOD_FOR = "finds against the classes of its own variant"
+private const val UNLINKED = "its sync found no compile task that compiles against it"
 private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"

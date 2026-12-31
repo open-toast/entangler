@@ -164,6 +164,20 @@ internal class Shapes(
         }
     }
 
+    fun resolved(project: String, task: String): List<Path> {
+        val written = Files.createTempFile("detekt-libraries", ".txt")
+        try {
+            scripted(DETEKT_LIBRARIES) {
+                gradle(
+                    listOf("--no-configuration-cache", "-I", it.toString(), "$project:detektLibraries", "-Presolves=$task", "-Pinto=$written")
+                )
+            }
+            return written.readLines().map(Path::of)
+        } finally {
+            Files.deleteIfExists(written)
+        }
+    }
+
     private fun scripted(script: String, work: (Path) -> Unit) {
         val written = Files.createTempFile("shapes", ".init.gradle")
         try {
@@ -274,6 +288,7 @@ private val BUILT =
         ":agenda:generateJvmTestLintModel",
         ":clock:generateJvmMainLintModel",
         ":app:generateDebugRFile",
+        ":stall:generateHarborDebugRFile",
     )
 private val SUITE_BUILT = listOf("notes/build/intermediates/built_in_kotlinc/debugJourneyTest", "notes/build/generated/ksp/debugJourneyTest")
 private const val SUITE_COMPILE = "compileDebugJourneyTestKotlin"
@@ -298,6 +313,20 @@ private val COMPILER_INPUTS =
                 lines << "output " + compile.destinationDirectory.get().asFile
                 compile.sources.files.each { lines << "source " + it }
                 new File(into).text = lines.join("\n") + "\n"
+            }
+        }
+    }
+    """.trimIndent()
+
+private val DETEKT_LIBRARIES =
+    """
+    allprojects { project ->
+        def named = project.providers.gradleProperty("resolves").orNull
+        def into = project.providers.gradleProperty("into").orNull
+        project.tasks.register("detektLibraries") {
+            dependsOn { project.tasks.getByName(named).libraries }
+            doLast {
+                new File(into).text = project.tasks.getByName(named).libraries.files.join("\n") + "\n"
             }
         }
     }

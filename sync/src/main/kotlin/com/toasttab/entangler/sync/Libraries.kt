@@ -16,6 +16,8 @@
 package com.toasttab.entangler.sync
 
 import org.gradle.api.file.FileCollection
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.TaskProvider
 import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -32,6 +34,7 @@ internal class Members(
     val step: String,
     val transform: String,
     val implementation: String,
+    val upstream: String,
 )
 
 internal val GRADLE =
@@ -46,6 +49,7 @@ internal val GRADLE =
         step = "transformStep",
         transform = "transform",
         implementation = "implementationClass",
+        upstream = "provider",
     )
 
 /**
@@ -54,6 +58,14 @@ internal val GRADLE =
  */
 internal fun files(libraries: FileCollection, members: Members): List<File> =
     linkedSetOf<File>().also { placed(libraries, members, it) }.toList()
+
+internal fun producer(held: Any?, members: Members): String? {
+    var provider = held as? Provider<*> ?: return null
+    while (provider !is TaskProvider<*>) {
+        provider = provider.field(members.upstream) as? Provider<*> ?: throw Unavailable(provider.javaClass, members.upstream)
+    }
+    return provider.name
+}
 
 internal class Unwritten(
     val file: File

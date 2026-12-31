@@ -155,6 +155,13 @@ interface Analyzer {
     val cost: Int
         get() = 0
 
+    /**
+     * Returns the compile task classpath recorded at sync that the analyzer uses to check the target, or null if it uses
+     * no compile task classpath.
+     */
+    fun against(target: Target): Against? =
+        null
+
     /** Facts about the content that the analyzer's verdict establishes. */
     val establishes: Set<Ground>
         get() = emptySet()

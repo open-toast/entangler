@@ -180,7 +180,7 @@ internal class Worker(
             Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain, extensions) { watcher.size },
             check,
             Format(worktrees, wirings, analyzers.sortedBy { it.cost }.map { it::format }),
-            Compiled(worktrees, check::synced, host),
+            Compiled(worktrees, check::synced, host, analyzers),
             HARNESSES,
         )
     private val ended = CompletableFuture<Int>()

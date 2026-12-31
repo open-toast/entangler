@@ -98,7 +98,7 @@ class CommandsTest {
             status,
             Check(worktrees, wirings, scheduler),
             Format(worktrees, wirings, emptyList()),
-            Compiled(worktrees, { _, _ -> }, elsewhere.host),
+            Compiled(worktrees, { _, _ -> }, elsewhere.host, emptyList()),
             listOf(ClaudeCode()),
         )
 

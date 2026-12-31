@@ -33,8 +33,10 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.TASK_SOURCES
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.cli.Compiled
 import com.toasttab.entangler.engine.REREAD
 import com.toasttab.entangler.engine.WALKED
+import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
@@ -64,14 +66,14 @@ private const val TYPED_APP =
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileReleaseKotlin": ["app/src/main/kotlin"]},
         "classpaths": {"compileDebugKotlin": [], "compileReleaseKotlin": []},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+            {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
 private const val UNTASKED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
         "compile": {"models": [], "apart": {"from": "debug", "main": {"release": {"lacks": [], "has": []}}}},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+            {"name": "detektMain", "typed": true, "checked": true, "unknown": "the sync ran online", "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
 private const val TASKED_APP =
@@ -83,7 +85,7 @@ private const val TASKED_APP =
         "classpaths": {"compileDebugKotlin": ["%2${'$'}s"], "compilePreviewKotlin": ["app/build/preview/R.jar"], "compileReleaseKotlin": []},
         "outputs": {"compileReleaseKotlin": "app/build/out/release"},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%1${'$'}s"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+            {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
 private const val SUITE_APP =
@@ -93,8 +95,9 @@ private const val SUITE_APP =
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileDebugScreenTestKotlin": ["app/src/screenTest/kotlin"]},
         "classpaths": {"compileDebugKotlin": [], "compileDebugScreenTestKotlin": []},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]},
-            {"name": "detektScreenTest", "typed": true, "checked": true, "sources": [{"path": "app/src/screenTest/kotlin"}]}
+            {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "sources": [{"path": "app/src/main/kotlin"}]},
+            {"name": "detektScreenTest", "typed": true, "checked": true, "compile": "compileDebugScreenTestKotlin",
+                "sources": [{"path": "app/src/screenTest/kotlin"}]}
         ]}}}"""
 
 private const val JAR = "app/build/merged/classes.jar"
@@ -106,7 +109,7 @@ private const val JARRED_APP =
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]},
         "classpaths": {"compileDebugKotlin": ["$JAR"]},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
-            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+            {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
 private val FLAVORED = listOf("HarborAudit", "HarborDebug", "HarborRelease", "MeadowAudit", "MeadowDebug", "MeadowRelease")
@@ -1362,6 +1365,77 @@ class DetektVerdictTest {
         val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT))
 
         assertThat((plan as Plan.Skip).reason).isEqualTo("app does not run Android lint, whose model is where a classpath comes from")
+    }
+
+    @Test
+    fun `classpath shows the selected compile task, entries and variant fallback for a flavored module`() {
+        val detekt = TypedDetekt(flavored(FLAVORED))
+        detekt.build.usual = null
+        val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
+        jar.writeText("")
+        val source = detekt.root.resolve(SOURCE).also { it.parent.createDirectories() }
+        val compiled = Compiled(Worktrees(Unwatched), { _, _ -> }, detekt.engine.host, listOf(detekt.analyzer))
+
+        val said = compiled.print(source, lint = false).lines()
+
+        assertThat(said).containsAtLeast("  task compileHarborDebugKotlin", "  entry $jar").inOrder()
+        assertThat(said)
+            .contains(
+                "  stands checked as :app:detektHarborDebug does: what :app:detektHarborAudit checks it against is not built here: " +
+                    "app/build/r/harborAudit/R.jar, which app/src/main compiles against " +
+                    "(:app:compileHarborAuditKotlin builds what it compiles against)"
+            )
+    }
+
+    @Test
+    fun `reports unknown type resolution inputs when sync cannot match a detekt task to a compile task`() {
+        val unknown = "no Kotlin compile task of the project compiles against what it resolves types against"
+        val app = flavored(listOf("HarborDebug")).replace(""""compile": "compileHarborDebugKotlin"""", """"unknown": "$unknown"""")
+        val detekt = TypedDetekt(app)
+        detekt.build.usual = null
+        detekt.root.resolve(resourceClass("HarborAudit")).also { it.parent.createDirectories() }.writeText("")
+
+        val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT))
+
+        assertThat((plan as Plan.Skip).reason).isEqualTo("what :app:detektHarborDebug resolves types against is not known: $unknown")
+    }
+
+    @Test
+    fun `reports using the next built variant when the first detekt task has no known compile task`() {
+        val unknown = "compileHarborAuditKotlin and compileHarborDebugKotlin all compile against what it resolves types against"
+        val app = flavored(FLAVORED).replace(""""compile": "compileHarborAuditKotlin"""", """"unknown": "$unknown"""")
+        val detekt = TypedDetekt(app)
+        detekt.build.usual = null
+        detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }.writeText("")
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note)
+            .isEqualTo("checked as :app:detektHarborDebug does: what :app:detektHarborAudit resolves types against is not known: $unknown")
+    }
+
+    @Test
+    fun `names the skipped detekt task when checking another variant even on compiler errors`() {
+        val detekt = TypedDetekt(flavored(FLAVORED))
+        detekt.build.usual = null
+        detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }.writeText("")
+        val stands =
+            "checked as :app:detektHarborDebug does: what :app:detektHarborAudit checks it against is not built here: " +
+                "app/build/r/harborAudit/R.jar, which app/src/main compiles against " +
+                "(:app:compileHarborAuditKotlin builds what it compiles against)"
+        val left = Unchecked("app", listOf("what :app:detektHarborAudit finds against the classes of its own variant"), ":app:detektHarborAudit")
+
+        val inOrder = detekt.run()
+        detekt.tools.reply = { erring(MISMATCH) }
+        val erring = detekt.run()
+
+        assertThat(inOrder.note).isEqualTo(stands)
+        assertThat(inOrder.unchecked).isEqualTo(left)
+        assertThat(erring.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(erring.note).startsWith("$stands; 1 compiler errors, first at ")
+        assertThat(erring.unchecked).isEqualTo(left)
+        assertThat(erring.compiler).hasSize(1)
     }
 
     @Test

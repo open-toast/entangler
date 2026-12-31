@@ -18,6 +18,7 @@ package org.jetbrains.kotlin.gradle.tasks
 import org.gradle.api.DefaultTask
 import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Nested
@@ -31,6 +32,14 @@ abstract class KotlinCompile :
     abstract val compilerOptions: CompilerOptions
     abstract val pluginClasspath: ConfigurableFileCollection
     abstract val pluginOptions: ListProperty<CompilerPluginConfig>
+    abstract val libraries: ConfigurableFileCollection
+    abstract val destinationDirectory: DirectoryProperty
+
+    private val sourceFiles: ConfigurableFileCollection = project.objects.fileCollection()
+
+    fun source(vararg sources: Any) {
+        sourceFiles.from(*sources)
+    }
 }
 
 interface CompilerOptions {

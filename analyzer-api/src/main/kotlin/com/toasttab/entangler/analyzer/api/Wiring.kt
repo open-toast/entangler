@@ -268,6 +268,10 @@ class ProjectWiring(
     fun named(task: String): String =
         "${path.trimEnd(':')}:$task$elsewhere"
 
+    /** Returns the first section's description of an analyzer input the project sync missed for [relPath], or null if no section reports one. */
+    fun lacks(relPath: String): String? =
+        sections.values.firstNotNullOfOrNull { (it as? Dated)?.lacks(relPath) }
+
     /** Returns the project section parsed by the [SectionParser] with ID [id], or null if the project reported no such section. */
     fun section(id: String): Any? =
         sections[id]

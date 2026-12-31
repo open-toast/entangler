@@ -77,6 +77,18 @@ class Tasked(
 )
 
 /**
+ * The classpath information an analyzer uses to check a target after sync.
+ *
+ * @property tasked the result of [Host.tasked] for the selected compile task, or null if the analyzer uses the lint
+ *     model's classpath
+ * @property note the task whose check this one replaces, or null if there is no substitution
+ */
+class Against(
+    val tasked: Tasked?,
+    val note: String?,
+)
+
+/**
  * Returns the classpath recorded during sync for the Kotlin compile task [named], or the first task by name that compiles
  * the target if none was specified. No lint model is needed. Returns null if the sync recorded no classpath for that task.
  * No other task can substitute for [named].
