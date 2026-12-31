@@ -112,7 +112,7 @@ private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNR
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
-    of("release", entries, ClassListing.of(entries, Instant.now())).copy(task = "compileReleaseKotlin")
+    of("release", entries, ClassListing.of(entries, Instant.now())).copy(task = "compileReleaseKotlin", inputs = sources)
 
 private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
@@ -144,6 +144,17 @@ private class TypedDetekt(
     fun read() {
         compiled = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE, task = "compileDebugKotlin")
         build.usual = compiled
+    }
+
+    val lib = Unbuilt("lib", "classes", listOf(root.resolve("lib/src/main/kotlin")), ":lib:compileKotlin", "")
+
+    fun used(): String {
+        val changed = "lib/src/main/kotlin/lib/Changed.kt"
+        root.resolve(changed).also { it.parent.createDirectories() }.writeText("package lib\n")
+        val strings = root.resolve("lib/src/main/res/values").createDirectories().resolve("strings.xml")
+        strings.writeText("<resources/>")
+        Files.setLastModifiedTime(strings, FileTime.fromMillis(Files.getLastModifiedTime(root.resolve(changed)).toMillis() + 1_000))
+        return changed
     }
 
     fun run(content: String = CONTENT): Verdict =
@@ -879,6 +890,76 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `checks the other variant if dependency classes are newer than all inputs regardless of local edits`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        detekt.build.differing = listOf(detekt.used())
+        val lib = Built(detekt.lib, Long.MAX_VALUE, detekt.root, listOf(detekt.root.resolve("lib/src/main")))
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = listOf(lib)))
+        detekt.tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isNull()
+        assertThat(verdict.findings.map { it.message }).containsExactly("does not compile for release: Unresolved reference 'Api'.")
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    fun `skips the other variant if even an unchanged source is newer than its dependency's classes`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val written = Files.getLastModifiedTime(detekt.root.resolve(detekt.used())).toMillis()
+        val lib = Built(detekt.lib, written + 1, detekt.root, listOf(detekt.root.resolve("lib/src/main")), written)
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = listOf(lib)))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note)
+            .isEqualTo("not checked for release: the classes of lib were compiled before lib/src/main/res/values/strings.xml was written")
+        assertThat(verdict.unchecked).isEqualTo(Unchecked("app", listOf("compiler errors for release"), ":app:compileReleaseKotlin"))
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false)
+    }
+
+    @Test
+    fun `skips the other variant if dependency inputs or build times are unknown`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val release = detekt.compiled.release(emptyList()).copy(uses = listOf("lib"))
+        val notes =
+            listOf(listOf(Built(detekt.lib, Long.MAX_VALUE, detekt.root)), emptyList()).map { built ->
+                detekt.build.variants = mapOf("release" to release.copy(built = built))
+                detekt.run().note
+            }
+        detekt.build.variants = mapOf("release" to release.copy(uses = emptyList(), inputs = null))
+        val unread = detekt.run().note
+        detekt.build.variants = mapOf("release" to release.copy(uses = emptyList(), compiled = 0))
+
+        assertThat(notes)
+            .containsExactly(
+                "not checked for release: no sync read what the classes of lib are compiled from",
+                "not checked for release: nothing says when the classes of lib were compiled",
+            )
+            .inOrder()
+        assertThat(unread).isEqualTo("not checked for release: no sync read what compileReleaseKotlin compiles")
+        assertThat(detekt.run().note).isEqualTo("not checked for release: nothing says when its classes were compiled")
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, false, false, false)
+    }
+
+    @Test
+    fun `checks the other variant even if the file is newer than its module's classes`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        detekt.root.resolve(SOURCE).also { it.parent.createDirectories() }.writeText(CONTENT)
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(compiled = 1))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isNull()
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, true).inOrder()
+    }
+
+    @Test
     fun `skips variants from the lint model when sync read no classpath for the file's compile task`() {
         val detekt = TypedDetekt(UNTASKED_APP.format(CLI))
         detekt.build.usual = detekt.compiled.copy(task = null)
@@ -906,7 +987,10 @@ class DetektVerdictTest {
         val library = Files.createTempDirectory("library").toRealPath()
         library.resolve("lib").createDirectories().resolve("Api.class").writeText("")
         val engine = SyncedEngine(ROOT_PROJECT, TASKED_APP.format(CLI, library))
-        engine.synced.worktree.root.resolve("app/build/out/release/app").createDirectories().resolve("B.class").writeText("")
+        val release = engine.synced.worktree.root.resolve("app/build/out/release")
+        release.resolve("app").createDirectories().resolve("B.class").writeText("")
+        val marker = release.resolve("META-INF").createDirectories().resolve("app.kotlin_module").also { it.writeText("") }
+        Files.setLastModifiedTime(marker, FileTime.from(Instant.now().plusSeconds(60)))
         val tools = ScriptedTools<DetektSettings>(kept = 2)
         val analyzer = DetektAnalyzer(true, SteeredHost(engine.host, SteeredBuild(engine.host.build), tools), tools)
         tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }

@@ -46,6 +46,7 @@ private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint
 private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
 private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
 private const val FORMATTER = "app/src/main/kotlin/com/example/todo/TaskFormatter.kt"
+private const val CORE_TASK = "core/src/main/kotlin/com/example/todo/core/Task.kt"
 private const val UNBUILT_CORE = "not built here: the classes of core (:core:compileKotlin builds them)."
 private const val UNCHECKED_RELEASE =
     "not checked for release: the release classes of app are not built here (:app:compileReleaseKotlin builds them)"
@@ -429,6 +430,33 @@ class ShapesTest {
         }
     }
 
+    @Test
+    @Order(27)
+    fun `with both variants built, release flags debug-only uses even after a local dependency rebuild`() {
+        val file = "app/src/main/kotlin/com/example/todo/Probing.kt"
+        val task = shapes.worktree.resolve(CORE_TASK)
+        val held = task.readText()
+        shapes.gradle(listOf(":app:compileDebugKotlin", ":app:compileReleaseKotlin", "--offline"))
+        task.writeText("$held\n/** The number of tasks nobody counts. */\nfun uncounted(): Int = 0\n")
+        try {
+            shapes.gradle(listOf(":core:jar", "--offline"))
+            scratch(file, PROBING) {
+                val built = shapes.check(file).getValue(file).getValue(TYPED)
+                task.writeText(held)
+                val rewritten = shapes.check(file).getValue(file).getValue(TYPED)
+
+                assertThat(listOf(built.outcome, built.note)).containsExactly(OK, "").inOrder()
+                assertThat(built.findings).containsExactly("UNRESOLVED_IMPORT", "UNRESOLVED_REFERENCE")
+                assertThat(listOf(rewritten.outcome, rewritten.note))
+                    .containsExactly(OK, "not checked for release: the classes of core were compiled before $CORE_TASK was written")
+                    .inOrder()
+                assertThat(rewritten.findings).isEmpty()
+            }
+        } finally {
+            task.writeText(held)
+        }
+    }
+
     companion object {
         @JvmStatic
         @BeforeAll
@@ -500,6 +528,16 @@ private val LATE_NOTE =
     val late: Int = FixedClock.today()
 
     """.trimIndent()
+
+private val PROBING =
+    """
+    package com.example.todo
+
+    import com.example.todo.debugtools.Probe
+
+    /** The name of the build the app runs as. */
+    fun probed(): String = Probe.NAME
+    """.trimIndent() + "\n"
 
 private val PINNED_NOTE =
     """

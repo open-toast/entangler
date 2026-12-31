@@ -218,12 +218,13 @@ internal class DetektAnalyzer(
         val tasks = owner.compiling(target.relPath).filter { it != task }
         val root = target.checkout.root
         val shown = { file: Path -> if (file.startsWith(root)) root.relativize(file) else file }
+        val walked = mutableMapOf<Path, List<Pair<Path, Long>>>()
         val lacks = { classpath: ModuleClasspath ->
             classpath.unbuilt.firstOrNull()?.let { set ->
                 "${set.named} are not built here" + set.builder?.let { " ($it builds them)" }.orEmpty()
             }
                 ?: classpath.entries.firstOrNull { !host.files.exists(it) }?.let { "${shown(it)} is not built here" }
-                ?: newer(target, classpath).firstOrNull()?.let { (file, _) -> "its classes were compiled before ${shown(file)} was written" }
+                ?: behind(target, classpath, shown) { path -> walked.getOrPut(path) { latest(path) } }
         }
         val differing = {
             tasks
@@ -249,6 +250,40 @@ internal class DetektAnalyzer(
             usual.module,
             first?.let { owner.named(it.first) },
         )
+    }
+
+    private fun behind(target: Target, classpath: ModuleClasspath, shown: (Path) -> Path, latest: (Path) -> List<Pair<Path, Long>>): String? {
+        val own = target.checkout.root.resolve(target.relPath)
+        val later = { inputs: List<Path>, since: Long ->
+            inputs.flatMap(latest).firstOrNull { (file, written) -> file != own && written >= since }?.first
+        }
+        val mine = classpath.inputs ?: return "no sync read what ${classpath.task} compiles"
+        if (classpath.compiled <= 0) {
+            return "nothing says when its classes were compiled"
+        }
+        later(mine, classpath.compiled)?.let { return "its classes were compiled before ${shown(it)} was written" }
+        classpath.uses
+            .firstOrNull { module -> classpath.built.none { it.set.module == module } }
+            ?.let { return "nothing says when the classes of $it were compiled" }
+        return classpath.built.firstNotNullOfOrNull { built ->
+            val inputs = built.inputs ?: return@firstNotNullOfOrNull "no sync read what ${built.set.named} are compiled from"
+            later(inputs, built.oldest)?.let { "${built.set.named} were compiled before ${shown(it)} was written" }
+        }
+    }
+
+    private fun latest(path: Path): List<Pair<Path, Long>> {
+        if (!Files.exists(path)) {
+            return emptyList()
+        }
+        var held = emptyList<Pair<Path, Long>>()
+        val keep = { file: Path, facts: BasicFileAttributes ->
+            if (facts.isRegularFile) {
+                held = (held + (file to facts.lastModifiedTime().toMillis())).sortedByDescending { it.second }.take(LATEST_KEPT)
+            }
+            false
+        }
+        Files.find(path, Int.MAX_VALUE, keep).use { it.count() }
+        return held
     }
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
@@ -605,6 +640,7 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
+private const val LATEST_KEPT = 2
 private const val UNREAD = "the sync read no classpath of the file's compile task"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
