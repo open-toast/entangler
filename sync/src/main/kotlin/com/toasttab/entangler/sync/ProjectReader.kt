@@ -355,9 +355,6 @@ private fun unfetched(failure: Throwable, depth: Int): Boolean =
                 (failure.readOrNull<List<Throwable>>("causes") ?: listOfNotNull(failure.cause)).any { unfetched(it, depth + 1) }
             )
 
-internal const val AGENT_MARKER = "entangler.gradle.agent"
-
-
 private val READERS: List<SectionReader> =
     ServiceLoader.load(SectionReader::class.java, SectionReader::class.java.classLoader).sortedBy { it.id }
 
