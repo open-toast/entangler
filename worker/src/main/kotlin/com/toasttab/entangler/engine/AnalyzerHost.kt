@@ -146,7 +146,7 @@ internal class AnalyzerHost(
         models.asked(worktree(checkout), module, sources)
 
     override fun building(checkout: Checkout): Boolean =
-        building(checkout.root) { ProcessHandle.of(it).isPresent }
+        building(checkout.root) { ProcessHandle.of(it).isPresent } && !wirings.running(worktree(checkout))
 
     override fun built(checkout: Checkout, relPath: String): Path? =
         toolchain.built(worktree(checkout), relPath)

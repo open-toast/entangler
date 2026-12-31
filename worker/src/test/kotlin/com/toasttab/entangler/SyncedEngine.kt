@@ -21,6 +21,7 @@ import com.toasttab.entangler.engine.BaselineSlices
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.ModuleModels
+import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
@@ -34,7 +35,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
-internal fun hostOver(home: Home, worktree: Worktree): AnalyzerHost {
+internal fun hostOver(home: Home, worktree: Worktree, runner: SyncRunner = GradleProcess, made: (Wirings) -> Unit = {}): AnalyzerHost {
     home.tools.createDirectories()
     System.getProperty("entangler.tools").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.tools.resolve(it.name), it)
@@ -49,12 +50,13 @@ internal fun hostOver(home: Home, worktree: Worktree): AnalyzerHost {
             Runnable::run,
             Unwatched,
             CacheScheduler.disabledScheduler(),
-            GradleProcess,
+            runner,
             Instant::now,
             builtIn,
             {},
             ::gitOutput,
         )
+    made(wirings)
     wirings.sync(worktree)
     return AnalyzerHost(
         home,

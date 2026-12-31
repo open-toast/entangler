@@ -277,6 +277,9 @@ internal class Wirings(
         return differs || written < there.toFile().lastModified()
     }
 
+    fun running(worktree: Worktree): Boolean =
+        lines.any { (key, line) -> key.startsWith("${worktree.root}|") && synchronized(line) { line.running != null } }
+
     fun underWay(): Int =
         attempts.values.count { it.running }
 

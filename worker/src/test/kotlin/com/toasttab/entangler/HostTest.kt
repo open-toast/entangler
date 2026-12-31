@@ -22,10 +22,15 @@ import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.compiled
+import com.toasttab.entangler.engine.AnalyzerHost
+import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.SyncRunner
+import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private const val ROOT = """{"path": ":", "dir": ""}"""
@@ -302,5 +307,29 @@ class HostTest {
         assertThat(skip?.reason)
             .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
         assertThat(skip?.sync).isTrue()
+    }
+
+    @Test
+    fun `a sync holding the Gradle build lock does not count as a running build`() {
+        val synced = SyncedRepository()
+        val lock = synced.main.resolve(".gradle/buildOutputCleanup").createDirectories().resolve("buildOutputCleanup.lock")
+        lock.writeBytes(heldLock(ProcessHandle.current().pid().toString()))
+        val during = mutableListOf<Boolean>()
+        var host: AnalyzerHost? = null
+        lateinit var wirings: Wirings
+        val syncing =
+            SyncRunner { command, directory, output, limit, stop ->
+                host?.let { during += it.building(synced.worktree) }
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        val made = hostOver(synced.home, synced.worktree, syncing) { wirings = it }
+        host = made
+
+        val before = made.building(synced.worktree)
+        wirings.sync(synced.worktree)
+
+        assertThat(before).isTrue()
+        assertThat(during.distinct()).containsExactly(false)
+        assertThat(made.building(synced.worktree)).isTrue()
     }
 }

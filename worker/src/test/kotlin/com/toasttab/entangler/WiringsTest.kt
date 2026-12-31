@@ -21,6 +21,8 @@ import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.SyncRunner
+import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -870,5 +872,26 @@ class WiringsTest {
         synced.git("commit", "--quiet", "-m", "nested")
 
         assertThat(synced.wirings().describe(synced.worktree).map { it.substringBefore(':') }).containsExactly(".")
+    }
+
+    @Test
+    fun `reports a sync only in its worktree and only while Gradle runs`() {
+        val synced = SyncedRepository()
+        val other = linkedTo(synced.main)
+        val during = mutableListOf<Boolean>()
+        lateinit var wirings: Wirings
+        val syncing =
+            SyncRunner { command, directory, output, limit, stop ->
+                during += listOf(wirings.running(synced.worktree), wirings.running(other))
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        wirings = synced.wirings(syncing, Instant::now) {}
+
+        val before = wirings.running(synced.worktree)
+        wirings.sync(synced.worktree)
+
+        assertThat(before).isFalse()
+        assertThat(during.distinct()).containsExactly(true, false).inOrder()
+        assertThat(wirings.running(synced.worktree)).isFalse()
     }
 }
