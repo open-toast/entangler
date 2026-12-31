@@ -70,10 +70,15 @@ class ModelPluginTest {
 
             other.write()
             assertThat(File(out, DAEMON_AGENT).exists()).isFalse()
+            assertThat(File(out, DAEMON).exists()).isFalse()
             root.write()
+            val daemon = File(out, DAEMON).readText().split(' ')
 
             assertThat(File(out, DAEMON_AGENT).readText()).isEqualTo("7")
             assertThat(File(out, "%.json").readText()).doesNotContain("\"7\"")
+            assertThat(daemon.first().toLong()).isEqualTo(ProcessHandle.current().pid())
+            assertThat(daemon.last().toLong()).isEqualTo(ProcessHandle.current().info().startInstant().get().toEpochMilli())
+            assertThat(daemon).hasSize(2)
         } finally {
             System.clearProperty(AGENT_MARKER)
         }

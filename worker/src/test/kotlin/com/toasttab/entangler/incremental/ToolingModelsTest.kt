@@ -16,6 +16,7 @@
 package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.SyncRoute
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
@@ -64,7 +65,7 @@ private class Build(
         }
     val route =
         Route(
-            enabled = true,
+            { SyncRoute.ON },
             agent,
             root.resolveSibling("no-user-home"),
             { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } },
@@ -76,7 +77,7 @@ private class Build(
             fetches += own
             daemon.fetch(build, arguments, output, limit, stop, own)
         }
-    val runner = IncrementalRunner(counted, route, models, Instant::now, { _, _ -> }, logged::add)
+    val runner = IncrementalRunner(counted, route, models, Instant::now, { _, _ -> }, Blocks { 0 }, { 0.0 }, AUDIT_EVERY, logged::add)
 
     init {
         listOf("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {

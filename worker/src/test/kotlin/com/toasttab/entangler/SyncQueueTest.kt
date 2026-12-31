@@ -810,6 +810,9 @@ class SyncQueueTest {
         assertThat(queued.gradle.runs.get()).isEqualTo(2)
         assertThat(queued.asked()).isEqualTo(2)
         assertThat(queued.synced.models()).hasSize(1)
+        assertThat(queued.synced.synced.map { it.outcome }).containsExactly("stopped", "stored").inOrder()
+        assertThat(queued.synced.synced.map { it.triggerPath }).containsExactly(SOURCE, SOURCE)
+        assertThat(queued.synced.synced.first().failure).isNull()
         assertThat(queued.wirings.outdated(queued.synced.worktree, SOURCE)).isEmpty()
     }
 

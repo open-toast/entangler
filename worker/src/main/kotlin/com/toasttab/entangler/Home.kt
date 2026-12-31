@@ -42,6 +42,10 @@ internal class Home(
 
     val stamp: Path = run.resolve("stamp")
     val mode: Path = directories.config.resolve("mode")
+
+    val route: Path = directories.config.resolve("route")
+
+    val routeSeed: Path = directories.config.resolve("route-seed")
     val logs: Path = directories.logs
     val update: Path = directories.cache.resolve("update.json")
     val cache: Path = directories.cache

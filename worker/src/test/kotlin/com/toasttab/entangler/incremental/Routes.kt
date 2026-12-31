@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.incremental
 
+import com.toasttab.entangler.SyncRoute
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -48,13 +49,13 @@ internal class Places {
         out.resolve(DAEMON_AGENT).writeText(marker.orEmpty())
     }
 
-    fun route(enabled: Boolean = true): Route =
-        Route(enabled, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
+    fun route(setting: SyncRoute = SyncRoute.ON): Route =
+        Route({ setting }, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
 
-    fun eligible(marker: String? = "1"): Route {
+    fun eligible(marker: String? = "1", setting: SyncRoute = SyncRoute.ON): Route {
         agent("9.9.4")
         reported("9.9.4", isolated = true, marker)
-        return route().also { it.learn(build, out, TASK_ROUTE, byTask = true) }
+        return route(setting).also { it.learn(build, out, TASK_ROUTE, byTask = true) }
     }
 }
 

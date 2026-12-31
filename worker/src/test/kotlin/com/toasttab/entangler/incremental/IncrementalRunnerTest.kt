@@ -16,6 +16,7 @@
 package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.SyncRoute
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.workspace.SyncRunner
@@ -33,6 +34,9 @@ import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 
 private val LIMIT = Duration.ofMinutes(20)
+private const val SEED = 7L
+private const val LOAD = 1.5
+private const val EVERY = 2
 
 class IncrementalRunnerTest {
     private val places = Places()
@@ -82,7 +86,7 @@ class IncrementalRunnerTest {
         }
 
     private fun runner(route: Route): IncrementalRunner =
-        IncrementalRunner(task, route, models, { NOW }, { series, _ -> measured += series }, logged::add)
+        IncrementalRunner(task, route, models, { NOW }, { series, _ -> measured += series }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
 
     private fun run(runner: IncrementalRunner, stop: CompletableFuture<Unit> = CompletableFuture()): Int =
         runner.run(command, build, output, LIMIT, stop)
@@ -211,7 +215,7 @@ class IncrementalRunnerTest {
         places.agent("9.9.4")
         places.reported("9.9.4", isolated = true)
         var readable = true
-        val route = Route(true, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
+        val route = Route({ SyncRoute.ON }, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
         route.learn(build, out, TASK_ROUTE, byTask = true)
         val runner = runner(route)
         readable = false
@@ -276,7 +280,7 @@ class IncrementalRunnerTest {
                 duringTask = runner.routes()
                 error("the task could not start")
             }
-        runner = IncrementalRunner(slow, route, watched, { now }, { _, _ -> }, logged::add)
+        runner = IncrementalRunner(slow, route, watched, { now }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
 
         assertThrows<IllegalStateException> { run(runner) }
 
@@ -365,9 +369,9 @@ class IncrementalRunnerTest {
     fun `falls back to the task on timeout and retries the Tooling API after 30 minutes`() {
         val route = places.eligible()
         var now = NOW
-        val timed = Route(true, places.agent, places.userHome, { "" }) { now }
+        val timed = Route({ SyncRoute.ON }, places.agent, places.userHome, { "" }) { now }
         timed.learn(build, out, TASK_ROUTE, byTask = true)
-        val runner = IncrementalRunner(task, timed, models, { now }, { _, _ -> }, logged::add)
+        val runner = IncrementalRunner(task, timed, models, { now }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
         fetch = { throw StoppedException("took longer than 1200 s") }
 
         assertThat(run(runner)).isEqualTo(0)

@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.Routed
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
@@ -38,6 +39,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -181,6 +183,11 @@ class WiringsTest {
         val result = wirings.sync(synced.worktree)
 
         assertThat(result).startsWith(".: Gradle exit 1, see ${synced.home.logs.resolve("sync.log")} in ")
+        assertThat(synced.synced.single().outcome).isEqualTo("failed")
+        assertThat(synced.synced.single().failure).isEqualTo("Gradle exit 1, see ${synced.home.logs.resolve("sync.log")}")
+        assertThat(synced.synced.single().trigger).isEqualTo("the sync command asked for it")
+        assertThat(synced.synced.single().triggerPath).isNull()
+        assertThat(synced.synced.single().routed).isNull()
         assertThat(runs).hasSize(1)
         assertThat(synced.models()).isEmpty()
     }
@@ -1017,6 +1024,40 @@ class WiringsTest {
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
         assertThat(synced.models()).hasSize(1)
         assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(synced.synced.map { it.outcome }).containsExactly("changed", "stored").inOrder()
+    }
+
+    @Test
+    fun `logs each sync's trigger, request time, wait time, duration and runner report on one line`() {
+        val synced = SyncedRepository()
+        val ticks = AtomicLong()
+        val runner =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    GradleProcess.run(command, directory, output, limit, stop)
+
+                override fun report(build: Path): Routed =
+                    Routed(route = "the way to $build")
+            }
+        val wirings = synced.wirings(runner, { Instant.parse("2100-01-01T00:00:00Z").plusSeconds(ticks.incrementAndGet()) }) {}
+        wirings.of(synced.worktree)
+        val reason = wirings.outdated(synced.worktree, SOURCE).single().second
+
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val entry = synced.synced.single()
+
+        assertThat(entry.trigger).isEqualTo(reason)
+        assertThat(entry.triggerPath).isEqualTo(SOURCE)
+        assertThat(entry.checkout).isEqualTo("${synced.main}")
+        assertThat(entry.build).isEqualTo(".")
+        assertThat(entry.outcome).isEqualTo("stored")
+        assertThat(entry.failure).isNull()
+        assertThat(Instant.parse(entry.asked)).isLessThan(Instant.parse(entry.started))
+        assertThat(entry.queueSeconds).isEqualTo(Duration.between(Instant.parse(entry.asked), Instant.parse(entry.started)).seconds.toDouble())
+        assertThat(entry.seconds).isAtLeast(1.0)
+        assertThat(entry.routed?.route).isEqualTo("the way to ${synced.main}")
+        assertThat(GradleProcess.report(synced.main)).isNull()
     }
 
     @Test

@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.toasttab.entangler.analyzer.lint.lint
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.SyncEntry
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
@@ -163,6 +164,8 @@ internal class SyncedRepository {
 
     var asked: (Path, List<String>) -> String? = ::gitOutput
 
+    val synced = mutableListOf<SyncEntry>()
+
     fun wirings(): Wirings =
         wirings(GradleProcess, Instant::now) {}
 
@@ -181,6 +184,7 @@ internal class SyncedRepository {
             clock,
             builtIn,
             log,
+            synced::add,
             asked,
         )
 

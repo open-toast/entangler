@@ -61,7 +61,7 @@ internal class Status(
             append("sessions ${sessions.size}, MCP connections ${fronts.mcpConnections.get()}, analyzers ${scheduler.ids}, ")
             append("${scheduler.underWay()} jobs under way\n")
             append("${watched()} directories watched for changes\n")
-            append("sync through the Tooling API ${if (settings.incrementalSync) "on" else "off"}\n")
+            append("sync through the Tooling API ${settings.route().name.lowercase()}, from ${settings.routeSource()}\n")
             wirings.routes().forEach { append("  $it\n") }
             if (extensions.isNotEmpty()) {
                 append("extensions ${extensions.joinToString(", ")}\n")

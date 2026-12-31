@@ -40,6 +40,8 @@ internal const val MODEL = "com.toasttab.entangler.incremental.ProjectModel"
 
 internal const val AGENT_MARKER = "entangler.gradle.agent"
 
+internal const val DAEMON = "daemon"
+
 internal const val DAEMON_AGENT = "daemon-agent"
 
 /**
@@ -139,7 +141,10 @@ abstract class ModelTask : DefaultTask() {
     @get:OutputFile
     abstract val target: RegularFileProperty
 
-    /** Writes [model] to [target] and saves any missing entries from [shared] alongside it. If [daemonAgent] is set, writes it there too. */
+    /**
+     * Writes [model] to [target] and saves any missing entries from [shared] alongside it. If [daemonAgent] is set, writes
+     * it there along with the daemon's process ID and start time.
+     */
     @TaskAction
     fun write() {
         val file = target.get().asFile
@@ -154,6 +159,8 @@ abstract class ModelTask : DefaultTask() {
         file.writeText(model.get())
         if (daemonAgent.isPresent) {
             File(file.parentFile, DAEMON_AGENT).writeText(daemonAgent.get())
+            val process = ProcessHandle.current()
+            File(file.parentFile, DAEMON).writeText("${process.pid()} ${process.info().startInstant().map { it.toEpochMilli() }.orElse(0)}")
         }
     }
 }

@@ -48,13 +48,39 @@ class SettingsTest {
     }
 
     @Test
-    fun `sync uses the Tooling API only if the environment enables it`() {
-        val on = listOf("on", "ON", " true ", "yes", "1").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).incrementalSync }
-        val off = listOf("off", "false", "0", "").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).incrementalSync }
+    fun `uses the sync route from the environment or off for unknown values`() {
+        val on = listOf("on", "ON", " true ", "yes", "1").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).route() }
+        val off = listOf("off", "false", "no", "0", "", "sometimes").map { Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to it)).route() }
+        val half = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to " Half "))
 
-        assertThat(settings.incrementalSync).isFalse()
-        assertThat(on).containsExactly(true, true, true, true, true)
-        assertThat(off).containsExactly(false, false, false, false)
+        assertThat(settings.route()).isEqualTo(SyncRoute.OFF)
+        assertThat(settings.routeSource()).isEqualTo("the default")
+        assertThat(on.toSet()).containsExactly(SyncRoute.ON)
+        assertThat(off.toSet()).containsExactly(SyncRoute.OFF)
+        assertThat(half.route()).isEqualTo(SyncRoute.HALF)
+        assertThat(half.routeSource()).isEqualTo("ENTANGLER_INCREMENTAL_SYNC")
+    }
+
+    @Test
+    fun `a saved route applies immediately and after restart unless the environment overrides it`() {
+        val unknown = settings.route("sometimes")
+        val saved = settings.route(" HALF")
+        val later = Settings(home, emptyMap())
+        val overridden = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "off"))
+        val unreadable = Settings(home, mapOf("ENTANGLER_INCREMENTAL_SYNC" to "sometimes"))
+
+        assertThat(unknown).isNull()
+        assertThat(saved).isEqualTo(SyncRoute.HALF)
+        assertThat(home.route.readText()).isEqualTo("half\n")
+        assertThat(settings.route()).isEqualTo(SyncRoute.HALF)
+        assertThat(settings.routeSource()).isEqualTo("the saved setting")
+        assertThat(later.route()).isEqualTo(SyncRoute.HALF)
+        assertThat(overridden.route()).isEqualTo(SyncRoute.OFF)
+        assertThat(overridden.routeSource()).isEqualTo("ENTANGLER_INCREMENTAL_SYNC")
+        assertThat(overridden.route("on")).isEqualTo(SyncRoute.ON)
+        assertThat(overridden.route()).isEqualTo(SyncRoute.OFF)
+        assertThat(unreadable.route()).isEqualTo(SyncRoute.HALF)
+        assertThat(unreadable.routeSource()).isEqualTo("the saved setting")
     }
 
     @Test

@@ -20,6 +20,7 @@ import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Stats
+import com.toasttab.entangler.SyncRoute
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
@@ -66,6 +67,8 @@ internal class Commands(
 
             "mode" -> mode(words.getOrNull(1))
 
+            "route" -> route(words.getOrNull(1))
+
             "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
 
             "install" -> install(words.drop(1))
@@ -74,12 +77,19 @@ internal class Commands(
 
             "uninstall" -> said(listOf(installer().remove()))
 
-            else -> "commands: status report stats check format classpath sync mode install reinstall uninstall stop\n"
+            else -> "commands: status report stats check format classpath sync mode route install reinstall uninstall stop\n"
         }
 
     private fun mode(requested: String?): String {
         val mode = if (requested == null) settings.mode() else settings.mode(requested)
         return if (mode == null) "expected one of ${Mode.entries.joinToString(" ") { it.name.lowercase() }}\n" else "${mode.name.lowercase()}\n"
+    }
+
+    private fun route(requested: String?): String {
+        if (requested != null && settings.route(requested) == null) {
+            return "expected one of ${SyncRoute.entries.joinToString(" ") { it.name.lowercase() }}\n"
+        }
+        return "${settings.route().name.lowercase()}, from ${settings.routeSource()}\n"
     }
 
     private fun sync(path: Path): String {

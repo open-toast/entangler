@@ -107,7 +107,7 @@ class CommandsTest {
 
     @Test
     fun `lists commands when the command is missing or unknown`() {
-        val listed = "commands: status report stats check format classpath sync mode install reinstall uninstall stop\n"
+        val listed = "commands: status report stats check format classpath sync mode route install reinstall uninstall stop\n"
 
         assertThat(run("dance")).isEqualTo(listed)
         assertThat(run()).isEqualTo(listed)
@@ -135,6 +135,18 @@ class CommandsTest {
     @Test
     fun `ping returns the worker's process id`() {
         assertThat(run("ping")).isEqualTo("${ProcessHandle.current().pid()}\n")
+    }
+
+    @Test
+    fun `route shows the setting and source for eligible builds, saves valid routes and lists choices on error`() {
+        val first = run("route")
+        val set = run("route", "HALF")
+        val unknown = run("route", "sometimes")
+
+        assertThat(first).isEqualTo("off, from the default\n")
+        assertThat(set).isEqualTo("half, from the saved setting\n")
+        assertThat(run("route")).isEqualTo("half, from the saved setting\n")
+        assertThat(unknown).isEqualTo("expected one of off on half\n")
     }
 
     @Test

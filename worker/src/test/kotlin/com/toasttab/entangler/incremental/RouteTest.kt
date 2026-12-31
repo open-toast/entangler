@@ -16,6 +16,7 @@
 package com.toasttab.entangler.incremental
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.SyncRoute
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -88,10 +89,12 @@ class RouteTest {
     @Test
     fun `leaving the setting off forces the task regardless of the report`() {
         places.eligible()
-        val off = places.route(enabled = false)
+        val off = places.route(SyncRoute.OFF)
         off.learn(build, places.out, TASK_ROUTE, byTask = true)
 
-        assertThat(off.declined(build)).isEqualTo("ENTANGLER_INCREMENTAL_SYNC is not on")
+        assertThat(off.declined(build)).isEqualTo("the route is off")
+        assertThat(off.drawing).isFalse()
+        assertThat(places.route(SyncRoute.HALF).drawing).isTrue()
     }
 
     @Test
@@ -200,7 +203,7 @@ class RouteTest {
     @Test
     fun `quotes the agent argument when its directory contains a space`() {
         val spaced = places.base.resolve("Application Support").createDirectories().resolve("gradle-agent.jar")
-        val route = Route(true, spaced, places.userHome, { "" }) { NOW }
+        val route = Route({ SyncRoute.ON }, spaced, places.userHome, { "" }) { NOW }
 
         assertThat(route.argument).isEqualTo("\"-javaagent:$spaced\"")
         assertThat(places.route().argument).isEqualTo("-javaagent:${places.agent}")

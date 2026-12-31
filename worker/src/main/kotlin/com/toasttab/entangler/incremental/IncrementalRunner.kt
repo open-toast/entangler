@@ -17,6 +17,7 @@ package com.toasttab.entangler.incremental
 
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.workspace.Routed
 import com.toasttab.entangler.workspace.SyncRunner
 import java.nio.file.Path
 import java.time.Duration
@@ -27,12 +28,17 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.readLines
+import kotlin.io.path.readText
+import kotlin.io.path.relativeTo
+import kotlin.io.path.walk
 import kotlin.io.path.writeText
 
 /**
- * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`.
+ * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`. Task syncs
+ * use a separate cache entry, so the next Tooling API request must still bypass a suspect entry.
  */
 internal class IncrementalRunner(
     private val task: SyncRunner,
@@ -40,8 +46,63 @@ internal class IncrementalRunner(
     private val models: ModelSource,
     private val clock: () -> Instant,
     private val measured: (String, Duration) -> Unit,
+    private val blocks: Blocks,
+    private val load: () -> Double,
+    private val auditEvery: Int,
     private val log: (String) -> Unit,
 ) : SyncRunner {
+    private class Notes(
+        val load: Double,
+        val began: Instant,
+    ) {
+        var block: Block? = null
+        var auditTook: Duration? = null
+        var drawn = false
+        var forced: String? = null
+        var gradle: Duration? = null
+        var readAgain: Int? = null
+        var reused: Int? = null
+        var said: String? = null
+        var daemon: Long? = null
+        var daemonStarted: Long? = null
+        var afresh: Boolean? = null
+        var tooling: String? = null
+        var audit: String? = null
+        var differs: Map<String, List<String>>? = null
+
+        fun routed(how: String): Routed {
+            val up = daemonStarted?.let { began.toEpochMilli() - it }
+            return Routed(
+                route = how,
+                drawn = drawn,
+                forced = forced,
+                block = block?.index,
+                blockRoute = block?.let { if (it.tooling) TOOLING_ROUTE else TASK_ROUTE },
+                blockSeconds = block?.let { Duration.between(it.began, began).toSeconds() },
+                load = load,
+                gradleSeconds = gradle?.let { it.toMillis() / MILLIS },
+                readAgain = readAgain,
+                reused = reused,
+                gradleSaid = said,
+                daemon = daemon,
+                daemonStartedForRequest = up?.let { it < 0 },
+                daemonAgeSeconds = up?.takeIf { it >= 0 }?.let { it / MILLIS.toLong() },
+                afresh = afresh,
+                tooling = tooling?.takeIf { !it.startsWith(BEHIND) },
+                discardedProject = tooling?.takeIf { it.startsWith(BEHIND) }?.removePrefix(BEHIND)?.substringBefore(FROM_BEFORE),
+                discardedFact = tooling?.takeIf { it.startsWith(BEHIND) }?.substringAfter(FROM_BEFORE)?.substringBefore(": it lists"),
+                audited = audit != null,
+                audit = audit,
+                auditSeconds = auditTook?.let { it.toMillis() / MILLIS },
+                differs = differs,
+            )
+        }
+    }
+
+    private val notes = ConcurrentHashMap<Path, Notes>()
+    private val reports = ConcurrentHashMap<Path, Routed>()
+    private val unaudited = ConcurrentHashMap<Path, Int>()
+    private val lastStamp = ConcurrentHashMap<Path, Int>()
     private val ran = ConcurrentHashMap<Path, String>()
     private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
     private val behind = ConcurrentHashMap<Path, Int>()
@@ -51,6 +112,9 @@ internal class IncrementalRunner(
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
         val started = clock()
+        val noted = Notes(load(), started)
+        notes[asked.build] = noted
+        var how = TASK_ROUTE
         try {
             val answered =
                 try {
@@ -58,14 +122,18 @@ internal class IncrementalRunner(
                 } catch (failure: Throwable) {
                     failed(asked, failure.toString().lineSequence().first())
                 }
-            val how =
-                if (answered == Answer.YES) {
+            how =
+                if (answered == Answer.YES || answered == Answer.STOPPED) {
                     TOOLING_ROUTE
                 } else if (answered == Answer.NO) {
                     TASK_ROUTE
                 } else {
                     FALLBACK_ROUTE
                 }
+            if (answered == Answer.FAILED) {
+                noted.drawn = false
+                noted.forced = FELL_BACK
+            }
             val exit =
                 when (answered) {
                     Answer.YES -> 0
@@ -74,11 +142,18 @@ internal class IncrementalRunner(
 
                     Answer.NO, Answer.FAILED -> {
                         underWay[asked.build] = how to started
-                        task.run(command, directory, output, limit, stop)
+                        val began = clock()
+                        task.run(command, directory, output, limit, stop).also {
+                            noted.gradle = Duration.between(began, clock())
+                            daemon(asked.out, noted)
+                        }
                     }
                 }
             if (answered != Answer.YES && exit == 0) {
                 route.learn(asked.build, asked.out, how, byTask = true)
+            }
+            if (answered == Answer.YES && route.drawing && due(asked.build)) {
+                audit(asked, command, directory, output, limit, stop, noted)
             }
             if (answered == Answer.STOPPED) {
                 ran[asked.build] = TOOLING_ROUTE
@@ -89,14 +164,87 @@ internal class IncrementalRunner(
             return exit
         } finally {
             underWay.remove(asked.build)
+            notes.remove(asked.build)
+            reports[asked.build] = noted.routed(how)
         }
     }
 
+    override fun report(build: Path): Routed? =
+        reports.remove(build)
+
+    private fun due(build: Path): Boolean =
+        (unaudited.merge(build, 1) { before, one -> before + one } ?: 0) >= auditEvery
+
+    @OptIn(ExperimentalPathApi::class)
+    private fun audit(
+        asked: Asked,
+        command: List<String>,
+        directory: Path,
+        output: Path,
+        limit: Duration,
+        stop: CompletableFuture<Unit>,
+        noted: Notes,
+    ) {
+        val tooling = held(asked.out)
+        asked.out.deleteRecursively()
+        asked.out.createDirectories()
+        val began = clock()
+        underWay[asked.build] = "$TASK_ROUTE, to compare with $TOOLING_ROUTE" to began
+        val exit = runCatching { task.run(command, directory, output, limit, stop) }.getOrDefault(TIMED_OUT)
+        noted.auditTook = Duration.between(began, clock())
+        val compared = if (exit == 0 && !stop.isDone) differences(tooling, held(asked.out)) else null
+        if (exit != 0 || stop.isDone) {
+            asked.out.deleteRecursively()
+            tooling.forEach { (file, text) -> asked.out.resolve(file).also { it.parent.createDirectories() }.writeText(text) }
+        } else {
+            route.learn(asked.build, asked.out, TOOLING_ROUTE, byTask = true)
+        }
+        noted.audit =
+            if (compared == null) {
+                INCONCLUSIVE
+            } else if (compared.isEmpty()) {
+                IDENTICAL
+            } else {
+                DIFFERENT
+            }
+        if (compared != null) {
+            unaudited.remove(asked.build)
+        }
+        if (!compared.isNullOrEmpty()) {
+            noted.differs = compared
+            val named =
+                compared.entries.take(DIFFERENCES_LOGGED).joinToString("; ") { (project, facts) ->
+                    "$project in ${facts.joinToString(", ")}"
+                }
+            log("sync of ${asked.build} through the Tooling API differs from the task sync of the same in ${compared.size} projects: $named")
+        }
+    }
+
+    @OptIn(ExperimentalPathApi::class)
+    private fun held(out: Path): Map<String, String> =
+        out.walk().filter { it.name.endsWith(REPORT_ENDING) }.associate { it.relativeTo(out).toString() to it.readText() }
+
+    private fun daemon(out: Path, noted: Notes) {
+        val said = runCatching { out.resolve(DAEMON_FILE).readText().trim().split(' ') }.getOrNull() ?: return
+        noted.daemon = said.firstOrNull()?.toLongOrNull()
+        noted.daemonStarted = said.getOrNull(1)?.toLongOrNull()
+    }
+
     override fun routes(): List<String> =
-        route.describe() +
+        drawn() +
+            route.describe() +
             underWay.entries.sortedBy { it.key }.map { (build, sync) ->
                 "sync of $build: under way for ${Duration.between(sync.second, clock()).toSeconds()} s, by ${sync.first}"
             }
+
+    private fun drawn(): List<String> {
+        if (!route.drawing) {
+            return emptyList()
+        }
+        val block = blocks.at(clock())
+        val way = if (block.tooling) "go through $TOOLING_ROUTE" else "run $TASK_ROUTE"
+        return listOf("syncs that begin before ${block.ends} $way where they could do either, as drawn for this ${BLOCK.toMinutes()} min")
+    }
 
     override fun last(build: Path): String? =
         ran[build]
@@ -110,14 +258,33 @@ internal class IncrementalRunner(
     }
 
     private fun tooling(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Answer {
-        if (route.declined(asked.build) != null) {
+        val noted = notes.getValue(asked.build)
+        val block = if (route.drawing) blocks.at(noted.began) else null
+        noted.block = block
+        val declined = route.declined(asked.build)
+        if (declined != null) {
+            noted.forced = declined
             return Answer.NO
+        }
+        if (block?.tooling == false) {
+            noted.drawn = true
+            return Answer.NO
+        }
+        val stamp = suspect[asked.build] ?: 0
+        val afresh = lastStamp.put(asked.build, stamp).let { it != null && it != stamp }
+        noted.afresh = afresh
+        noted.drawn = block != null && !afresh
+        if (block == null) {
+            noted.forced = ALWAYS
+        } else if (afresh) {
+            noted.forced = ASKED_AFRESH
         }
         val own = !route.shared(asked.build)
         val daemon = if (own) OWN_DAEMON else SHARED_DAEMONS
         underWay[asked.build] = "$TOOLING_ROUTE on $daemon" to clock()
         log("sync of ${asked.build} is asked of the Tooling API, on $daemon")
         val failure = fetch(asked, afresh(asked), output, limit, stop, own)
+        noted.tooling = failure?.take(TOOLING_NOTED)
         return when {
             failure == null -> {
                 behind.remove(asked.build)
@@ -165,6 +332,7 @@ internal class IncrementalRunner(
         ((behind[build] ?: 0) + 1).also { behind[build] = it }
 
     private fun failed(asked: Asked, failure: String): Answer {
+        notes[asked.build]?.tooling = failure.take(TOOLING_NOTED)
         route.failed(asked.build, failure)
         log("sync of ${asked.build} through the Tooling API failed, so the task runs: $failure")
         return Answer.FAILED
@@ -224,6 +392,14 @@ internal class IncrementalRunner(
         val again = built.count { it >= started.toEpochMilli() }
         val said = runCatching { output.readLines().filter { CACHE in it }.joinToString("; ") }.getOrDefault("")
         counted[build] = "$again of ${built.size} projects read again"
+        notes[build]?.let {
+            it.gradle = Duration.between(started, answered)
+            it.readAgain = again
+            it.reused = built.size - again
+            it.said = said.ifEmpty { null }
+            it.daemon = fetched[DAEMON]?.toLongOrNull()
+            it.daemonStarted = fetched[DAEMON_STARTED]?.toLongOrNull()
+        }
         val up = fetched[DAEMON_STARTED]?.toLongOrNull()?.let { started.toEpochMilli() - it }
         val age = if (up == null || up < 0) "started for this request" else "up ${Duration.ofMillis(up).toMinutes()} min before it"
         log(
@@ -282,6 +458,19 @@ private const val TASK = "entanglerModel"
 
 private const val STAMP = "-Dentangler.stamp="
 private const val FAILURE_LENGTH = 600
+private const val TOOLING_NOTED = 300
+private const val MILLIS = 1000.0
+private const val REPORT_ENDING = ".json"
+private const val FROM_BEFORE = " from before "
+private const val IDENTICAL = "identical"
+private const val DIFFERENT = "different"
+private const val INCONCLUSIVE = "inconclusive"
+private const val DIFFERENCES_LOGGED = 5
+private const val ALWAYS = "the route is on"
+private const val ASKED_AFRESH = "Gradle is asked afresh, after a sync through the Tooling API that was thrown away, stopped or changed nothing"
+private const val FELL_BACK = "the Tooling API did not answer"
+
+internal const val DAEMON_FILE = "daemon"
 
 private const val CACHE = "onfiguration cache"
 
@@ -290,6 +479,8 @@ private const val BEHIND = "Gradle returned the model of "
 private const val BEHIND_LIMIT = 2
 
 private val SLOW_BACK_OFF: Duration = Duration.ofMinutes(30)
+
+internal const val AUDIT_EVERY = 10
 private const val OWN_DAEMON = "a Gradle daemon of its own"
 private const val SHARED_DAEMONS = "the build's Gradle daemons"
 

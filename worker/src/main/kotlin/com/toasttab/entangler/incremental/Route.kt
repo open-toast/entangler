@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.incremental
 
+import com.toasttab.entangler.SyncRoute
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -31,7 +32,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 
 internal class Route(
-    private val enabled: Boolean,
+    private val setting: () -> SyncRoute,
     private val agent: Path,
     private val userHome: Path,
     private val identity: (List<Path>) -> String,
@@ -54,12 +55,15 @@ internal class Route(
 
     val revision: String by lazy { listed(REVISION).firstOrNull().orEmpty() }
 
+    val drawing: Boolean
+        get() = setting() == SyncRoute.HALF
+
     val argument: String = "-javaagent:$agent".let { if (' ' in it) "\"$it\"" else it }
 
     fun declined(build: Path): String? {
         val reported = facts[build]
         return when {
-            !enabled -> "ENTANGLER_INCREMENTAL_SYNC is not on"
+            setting() == SyncRoute.OFF -> "the route is off"
 
             build in once -> "the last sync through the Tooling API left what it was asked for as it was, so the task runs once"
 

@@ -75,6 +75,7 @@ internal class Wirings(
     private val clock: () -> Instant,
     private val roster: Roster,
     private val log: (String) -> Unit,
+    private val synced: (SyncEntry) -> Unit,
     private val git: (root: Path, arguments: List<String>) -> String?,
 ) {
     @Volatile
@@ -246,6 +247,8 @@ internal class Wirings(
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
     private val retries = ConcurrentHashMap<String, Future<*>>()
+
+    private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
     private val queue = ArrayDeque<String>()
@@ -765,6 +768,7 @@ internal class Wirings(
         }
         quietly {
             val held = held(key, synchronized(queue) { queue.toList() })
+            asks[key] = reason to clock()
             log("sync of ${worktree.root} ${shown(build)} asked for: $reason${held?.let { "; it $it" }.orEmpty()}")
         }
         synchronized(queue) {
@@ -975,6 +979,29 @@ internal class Wirings(
         if (relPath != null && result != null && !failed) {
             stand(worktree, build, relPath, asked, prior?.takeIf { it.running }?.at ?: started)
         }
+        val ask = asks.remove(key)
+        val outcome =
+            when {
+                result != null && !failed -> STORED
+                result != null -> FAILED_OUTCOME
+                running.stop.isDone -> STOPPED
+                else -> CHANGED
+            }
+        synced(
+            SyncEntry(
+                asked = (ask?.second ?: started).toString(),
+                started = started.toString(),
+                queueSeconds = Duration.between(ask?.second ?: started, started).toMillis() / MILLIS,
+                checkout = root.toString(),
+                build = shown(build),
+                trigger = ask?.first ?: COMMANDED,
+                triggerPath = relPath,
+                outcome = outcome,
+                failure = if (outcome == FAILED_OUTCOME) (said ?: result)?.lineSequence()?.first()?.take(FAILURE_NOTED) else null,
+                seconds = Duration.between(started, ended).toMillis() / MILLIS,
+                routed = runner.report(root.resolve(build)),
+            )
+        )
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
         val attempt = Attempt(started, running = false, failed = failed, asked, said, failures, ended)
         if (relPath != null && result != null && attempt.retried) {
@@ -1195,6 +1222,9 @@ internal fun interface SyncRunner {
 
     fun unsatisfied(build: Path) {
     }
+
+    fun report(build: Path): Routed? =
+        null
 }
 
 internal object GradleProcess : SyncRunner {
@@ -1221,6 +1251,14 @@ internal object GradleProcess : SyncRunner {
 }
 
 internal const val WRAPPER = "gradlew"
+
+private const val COMMANDED = "the sync command asked for it"
+private const val STORED = "stored"
+private const val STOPPED = "stopped"
+private const val CHANGED = "changed"
+private const val FAILED_OUTCOME = "failed"
+private const val FAILURE_NOTED = 300
+private const val MILLIS = 1000.0
 private const val TASK = "entanglerModel"
 
 internal const val CATALOG = "gradle/libs.versions.toml"

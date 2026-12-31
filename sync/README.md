@@ -23,7 +23,7 @@ The sync runs the wrapper with:
 
 ### Through the Tooling API
 
-`ENTANGLER_INCREMENTAL_SYNC=on` enables sync through the Gradle Tooling API from a worker's second sync of a build. The build must have Isolated Projects active and use a Gradle version listed by the [Java agent](../gradle-agent/README.md). Gradle reads only the projects that a change invalidates and returns the other models from its cache. The setting is off by default.
+`bin/entangle route on` enables sync through the Gradle Tooling API from a worker's second sync of a build. The build must have Isolated Projects active and use a Gradle version listed by the [Java agent](../gradle-agent/README.md). Gradle reads only the projects that a change invalidates and returns the other models from its cache. The setting is off by default. `bin/entangle route half` [compares the two routes](#comparing-the-two-routes).
 
 These timings were measured in one day on a 1,400-project Android build. The machine was a 128 GB Mac shared with other Gradle builds. Its 1-minute load ranged from 6 to 54.
 
@@ -57,12 +57,12 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 - The worker keeps the jar in its [settings directory](../bin/README.md#state-on-disk). A rebuild or `bin/entangle update` leaves that directory alone. The worker replaces the jar by writing a new file beside it and moving that file into place. It never removes the jar. A JVM cannot start if its agent argument names a missing jar.
 - The agent does nothing unless the JVM is a daemon of a Gradle version it lists. See [what it refuses to touch](../gradle-agent/README.md#what-it-refuses-to-touch).
 - Start the worker once before adding the argument to put the jar in place.
-- The worker reads the setting from its environment at startup. When no worker is running, whichever process first needs one starts it: `bin/entangle start`, `build` or `update` from a shell, or an agent session's hook or MCP bridge. The worker inherits that process's environment. Export `ENTANGLER_INCREMENTAL_SYNC=on` where shells and agent sessions get their environment, such as a shell profile, to cover each startup route. Sessions opened before the export do not have it. `bin/entangle status` reports whether the running worker has the setting on.
+- `bin/entangle route off|on|half` saves the setting in the [settings directory](../bin/README.md#state-on-disk). It applies at once and to every worker started later, whatever starts it. `ENTANGLER_INCREMENTAL_SYNC` in the environment of the process that starts the worker overrides the saved setting for that worker. `bin/entangle route` and `status` report the setting and whether it comes from the variable, the saved setting or the default.
 - Running daemons keep their original arguments. Gradle starts new daemons for the changed arguments.
 
 #### How a sync runs
 
-1. A worker's first sync of a build runs the task. The root project's report identifies the Gradle version and whether Isolated Projects is active. The root project's task also writes the agent's daemon marker to `daemon-agent` beside the reports. That file is not part of the model. Both routes store the same model regardless of which daemon answers.
+1. A worker's first sync of a build runs the task. The root project's report identifies the Gradle version and whether Isolated Projects is active. The root project's task also writes the agent's daemon marker to `daemon-agent` beside the reports. It writes the daemon's process id and start time to `daemon`. Neither file is part of the model. Both routes store the same model regardless of which daemon answers.
 2. A later sync requests the Tooling API model `com.toasttab.entangler.incremental.ProjectModel` from every project. It uses the task sync's arguments except for the task itself, and the same environment and JVM. `model.init.gradle` registers the model builder beside the task. Both use `ProjectReader` to read the project and report the same information.
 3. Before requesting anything, the request checks inside the daemon that the agent is active there.
 4. The worker writes the models where the task would write them and stores them as in step 4 above.
@@ -84,6 +84,51 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 - The worker never enables Isolated Projects.
 - It never supplies the agent or the internal options to a build that has not reported Isolated Projects active.
 
+#### Comparing the two routes
+
+`bin/entangle route half` sends the syncs that could go through the Tooling API one way or the other, so that the [sync log](#the-sync-log) collects comparable timings of both.
+
+- Time is divided into 30-minute blocks aligned to the clock: block number = epoch seconds / 1800, rounded down.
+- Each block is drawn for the Tooling API or the task with equal probability. The draw is a hash of the block number and the seed in `route-seed` in the settings directory, so a restarted worker draws the same way and the sequence does not follow the clock.
+- Every sync that could use the Tooling API and starts in a block takes the block's route, in every checkout. A sync still running when the block ends keeps its route.
+- A sync with no choice is logged as forced with its reason and does not count for either route: a worker's first sync of a build, a build without the agent or Isolated Projects, a task sync after the Tooling API did not answer, any [back-off in the table above](#how-a-sync-runs), and a Tooling API sync that asks Gradle afresh.
+- A task block does not clear a suspect Tooling API entry. A task run uses a separate configuration cache entry and neither reads nor writes the Tooling API one. The changed sync stamp stays with the build, so its next Tooling API sync still asks afresh, however many task blocks came between.
+- `bin/entangle status` shows the current block's route and when the block ends.
+
+Every 10th Tooling API sync of a build that stored models is audited:
+
+1. The task sync of the same state runs at once.
+2. The worker compares the two sets of models project by project. It ignores the directory a Gradle distribution was unpacked into and the order of a lint section's variants.
+3. The task's models are stored.
+4. The sync's line records `audited` and `audit`: `identical`, `different` with the project paths and the names of the top-level facts that differ, or `inconclusive`. Values are never recorded. A difference is also one line in `worker.log`.
+
+- An audit is inconclusive when a project's build script differed between the two syncs, or the task sync failed or was stopped. It is not counted, and the next Tooling API sync is audited instead. After a failed or stopped task sync, the Tooling API models are stored.
+- The audit's task sync has no line of its own and does not count as a task sync. Its duration is `auditSeconds` in the audited sync's line, and that line's `seconds` include it.
+
+#### The sync log
+
+`syncs.jsonl` in the [log directory](../bin/README.md#state-on-disk) has one JSON line per sync, on any route and with any setting. It holds times, numbers, names and paths, and never file contents. A fact that is unknown or does not apply is left out.
+
+| Field | What it holds |
+|---|---|
+| `asked`, `started`, `queueSeconds` | When the sync was requested, when it began, and the wait between them behind other syncs |
+| `checkout`, `build` | The checkout and the build's directory in it, `.` for the root build |
+| `trigger`, `triggerPath` | The reason for the request and the file whose analysis made it. A sync from `bin/entangle sync` has no path |
+| `outcome`, `failure` | `stored`, `stopped` by a build file change, `changed` when a build file changed during the sync and nothing was stored, or `failed` with the first line of the cause |
+| `seconds` | The sync's duration |
+| `routed.route` | `the task`, `the Tooling API`, or `the task after the Tooling API` |
+| `routed.drawn`, `routed.forced` | Whether the sync took its block's drawn route, or the reason it had no choice |
+| `routed.block`, `routed.blockRoute`, `routed.blockSeconds` | With `half`: the block number, the block's route, and the seconds from the block's start to the sync's start |
+| `routed.load` | The 1-minute load average when the sync began |
+| `routed.gradleSeconds` | Time in Gradle: the Tooling API request, or the task's process |
+| `routed.readAgain`, `routed.reused` | Tooling API only: projects Gradle read again and projects it returned from its cache |
+| `routed.gradleSaid` | Tooling API only: Gradle's configuration cache line |
+| `routed.daemon`, `routed.daemonStartedForRequest`, `routed.daemonAgeSeconds` | The daemon's process id, and whether it started for this sync or how long it had been up. On the task route, the root project's task writes them to `daemon` beside the reports |
+| `routed.afresh` | Tooling API only: whether the sync stamp changed since the last request, so Gradle read every project |
+| `routed.tooling` | The first line of what happened to the Tooling API request when the task ran after it |
+| `routed.discardedProject`, `routed.discardedFact` | For a sync discarded by verification: the project and whether its build script or its `src` listing disagreed |
+| `routed.audited`, `routed.audit`, `routed.auditSeconds`, `routed.differs` | The [audit](#comparing-the-two-routes) |
+
 #### What the worker cannot verify
 
 - The worker can verify only what it can read from the checkout: each project's build script and the directories under its `src`.
@@ -98,6 +143,7 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 | `bin/entangle status` | The argument to add. For each synced build: the last sync route, the next sync route, the daemon, and the reason when the next route is the task. For each running sync: its route, daemon and elapsed time. For each sync requested but not started: when it was requested and which sync it waits behind. The worker runs one sync at a time. |
 | `worker.log` | A line for each Tooling API sync request, naming the daemon. Each sync's line ends with its route: `by the task`, `by the Tooling API`, or `by the task after the Tooling API` when the task ran because the Tooling API did not answer. The preceding line gives the reason. |
 | [Stats](../worker/README.md#stats) | `sync µs` under the same three names |
+| [`syncs.jsonl`](#the-sync-log) | One line per sync with its route, timings, Gradle's reuse and any audit |
 
 - Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs).
 - The worker reports each configuration failure once to sessions that changed an affected file.

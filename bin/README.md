@@ -16,13 +16,14 @@ Hooks use `bin/entangle hook <harness>` and `bin/entangle-mcp`. Supply a harness
 | `start` | Starts the worker if it is not running |
 | `stop` | Asks for the worker's pid, requests shutdown, waits five seconds, then signals it and finally kills it if necessary |
 | `ping` | Prints the worker's pid |
-| `status` | Shows the process, HTTP port, mode, the commit used to build entangler (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, [retained and released memory](../worker/README.md#memory), the heap, whether [syncs go through the Tooling API](../sync/README.md#through-the-tooling-api), the `-javaagent` argument that has a build's own Gradle daemons load the agent and, for each build synced, how it was synced last, how it will be synced next, in which daemon and why, each sync under way with how it is being done and for how long, synced builds, the analyzers each build resolved and build outputs. A build whose last sync failed, in any worktree of the repository, is shown with when it failed, the first line of what Gradle said and [when it is tried again](../sync/README.md#after-a-sync-that-failed). Warns when the worker's JDK differs from the repository's daemon toolchain |
+| `status` | Shows the process, HTTP port, mode, the commit used to build entangler (uncommitted changes do not count), the log, cache and runtime directories, MCP connections, jobs, how many directories are [watched for changes](../worker/README.md#watched-directories), the [extension jars](../extensions/README.md) the worker was started with, [retained and released memory](../worker/README.md#memory), the heap, the [sync route](../sync/README.md#through-the-tooling-api) and where it is set, while the route is `half` which way syncs go now and until when, the `-javaagent` argument that has a build's own Gradle daemons load the agent and, for each build synced, how it was synced last, how it will be synced next, in which daemon and why, each sync under way with how it is being done and for how long, synced builds, the analyzers each build resolved and build outputs. A build whose last sync failed, in any worktree of the repository, is shown with when it failed, the first line of what Gradle said and [when it is tried again](../sync/README.md#after-a-sync-that-failed). Warns when the worker's JDK differs from the repository's daemon toolchain |
 | `where` | Prints the port, the [directories](#state-on-disk) and the socket, one `name value` a line, without starting the worker |
 | `check <file or directory>...` | Runs every analyzer on the files as they are on disk and prints all findings, including ones that predate the session. For a directory, selects changed files under it that an analyzer covers, so `check .` at a checkout's root checks the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
 | `format <file or directory>...` | Applies Spotless's fixes, or buf's where Spotless does not cover the file, and prints what it could not fix. For a directory, selects the same files as `check` but requires formatter coverage, so `format .` at a checkout's root formats the whole change. See [outcomes and exit values](#what-check-and-format-say-and-how-they-exit) |
 | `classpath <file> [lint]` | Prints what the worker takes the file to compile against as the disk is now, as a sync read it from the file's compile task, or with `lint` as the lint model has it: its module, variant, lint model and compile task, then each boot, classpath and friend entry, each source directory and each source set that is not built. A file with no classpath gets the reason. A sync of the build that is under way is waited for, and none is asked for. A path that is not absolute is taken from the directory the command runs in |
 | `sync [<path>]` | Syncs eligible Gradle builds in the checkout containing the path, defaulting to the current directory. See [sync](../sync/README.md) |
 | `mode [on\|off]` | Shows or sets the mode |
+| `route [off\|on\|half]` | Shows how a build that can sync [through the Tooling API](../sync/README.md#through-the-tooling-api) is synced and where that setting comes from, or saves it first |
 | `report` | Summarizes the event log |
 | `stats [hours]` | Prints the worker's stats for the last 24 hours, or the number given. See [stats](../worker/README.md#stats) |
 
@@ -92,7 +93,7 @@ The launcher reads the exit value from the last line. Older launchers and worker
 | `on`, the default | Hooks analyze, report findings, write the event log and hold a stop once when findings remain |
 | `off` | Hooks do nothing: no analysis, no messages to the agent, no event log, no update notices |
 
-The worker saves mode changes in the [settings directory](#state-on-disk) and applies them without a restart.
+The worker saves mode and `route` changes in the [settings directory](#state-on-disk) and applies them without a restart.
 
 `report` summarizes `events.jsonl` in the [log directory](#state-on-disk):
 
@@ -119,7 +120,7 @@ The worker reads these environment variables at startup:
 | `ENTANGLER_EDIT_WAIT_MS` | 400 | How long the reply after an edit waits for analysis |
 | `ENTANGLER_STOP_WAIT_MS` | 20000 | How long a stop waits for analysis |
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
-| `ENTANGLER_INCREMENTAL_SYNC` | off | `on`, `true`, `yes` or `1` has a build with Isolated Projects active, on a Gradle version the Java agent lists, [synced through the Tooling API](../sync/README.md#through-the-tooling-api). This costs a second Gradle daemon's memory for each such build unless the build's own daemons load the agent. `bin/entangle status` prints the argument to add to `org.gradle.jvmargs` for that. The setting has to be in the environment of whatever starts the worker, [a hook included](../sync/README.md#through-the-tooling-api) |
+| `ENTANGLER_INCREMENTAL_SYNC` | The route saved by `bin/entangle route`, else off | `on`, `true`, `yes` or `1` has a build with Isolated Projects active, on a Gradle version the Java agent lists, [synced through the Tooling API](../sync/README.md#through-the-tooling-api). `half` [alternates at random](../sync/README.md#comparing-the-two-routes) between that and the task. `off`, `false`, `no` or `0` keeps every sync on the task. Any other value is ignored. While the variable names a route, it overrides the saved one. `on` and `half` cost a second Gradle daemon's memory for each such build unless the build's own daemons load the agent. `bin/entangle status` prints the argument to add to `org.gradle.jvmargs` for that |
 | `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` | 30 | How long a Gradle daemon the worker started for those syncs may go without one before it ends and gives its memory back |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
 | `ENTANGLER_JAVA` | See below | The `java` executable used to run the worker |
@@ -209,6 +210,7 @@ The launcher creates the runtime directory with access restricted to the current
 |---|---|---|
 | Logs | `events.jsonl`, `events.1.jsonl` | The current and previous event logs. The log rotates at 64 MB |
 | Logs | `stats.jsonl`, `stats.1.jsonl` | The [stats](../worker/README.md#stats) and the previous log. Rotation is at 64 MB |
+| Logs | `syncs.jsonl`, `syncs.1.jsonl` | [One line per sync](../sync/README.md#the-sync-log) and the previous log. Rotation is at 64 MB |
 | Logs | `worker.log` | Starts, errors and syncs. A line that cannot be written is dropped, and the next that can be says how many were, since when and why the first was |
 | Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. At worker startup, output over 8 MB replaces the previous output log |
 | Logs | `sync.log` | Appended Gradle output from syncs |
@@ -219,6 +221,9 @@ The launcher creates the runtime directory with access restricted to the current
 | Settings | `mode` | The saved mode, if set |
 | Runtime | `worker.sock`, `worker.lock`, `given`, `stamp`, `commands/` | The Unix socket, the single-worker lock, and harness-specific hook environment variables. The worker writes the variables at startup; the launcher reads them to suppress replies to hooks run by another harness. `stamp` is the file the worker writes to read the file system's clock, and `commands/` holds the output of each command the worker runs while it runs |
 
+
+| Settings | `route` | The sync route saved by `bin/entangle route`, if set |
+| Settings | `route-seed` | The number that the `half` route [draws each half hour's route](../sync/README.md#comparing-the-two-routes) from. The worker writes it at the first draw. Deleting it changes the draws |
 | Settings | `gradle-agent.jar` | The [Java agent](../gradle-agent/README.md), copied from the installation when the worker starts and the copy is missing or differs. Remove the `-javaagent` argument from `org.gradle.jvmargs` before deleting it: a JVM that is named a missing agent jar does not start |
 | Runtime | `worker.sock`, `worker.lock`, `given` | The Unix socket, the single-worker lock, and harness-specific hook environment variables. The worker writes the variables at startup; the launcher reads them to suppress replies to hooks run by another harness |
 

@@ -139,9 +139,9 @@ class StatusTest {
         assertThat(synced.trim()).endsWith(" s, by the Tooling API")
         assertThat(logged.last()).endsWith(" s, by the Tooling API")
 
-        assertThat(status.render().lines()).contains("sync through the Tooling API off")
+        assertThat(status.render().lines()).contains("sync through the Tooling API off, from the default")
         assertThat(status.render().lines().filter { it.startsWith("  sync of") }).isEmpty()
-        assertThat(said).contains("sync through the Tooling API on")
+        assertThat(said).contains("sync through the Tooling API on, from ENTANGLER_INCREMENTAL_SYNC")
         assertThat(
             said
         ).containsAtLeast("  the agent: add -javaagent:/kept/agent.jar", "  sync of /a/build: last synced by the task at noon").inOrder()

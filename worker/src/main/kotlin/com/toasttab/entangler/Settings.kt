@@ -26,6 +26,14 @@ internal enum class Mode {
     OFF,
 }
 
+internal enum class SyncRoute {
+    OFF,
+
+    ON,
+
+    HALF,
+}
+
 internal class Settings(
     private val home: Home,
     environment: Map<String, String>
@@ -48,7 +56,10 @@ internal class Settings(
 
     val idleLimit: Duration = Duration.ofMinutes(environment["ENTANGLER_IDLE_MINUTES"]?.toLongOrNull() ?: 120)
 
-    val incrementalSync: Boolean = environment["ENTANGLER_INCREMENTAL_SYNC"]?.trim()?.lowercase() in INCREMENTAL_ON
+    private val routeNamed: SyncRoute? = environment[ROUTE_VARIABLE]?.let(::routeNamed)
+
+    @Volatile
+    private var routeSaved: SyncRoute? = home.route.takeIf { it.exists() }?.readText()?.let(::routeNamed)
 
     val syncDaemonIdle: Duration =
         Duration.ofMinutes(environment["ENTANGLER_SYNC_DAEMON_IDLE_MINUTES"]?.toLongOrNull() ?: SYNC_DAEMON_IDLE_MINUTES)
@@ -69,11 +80,41 @@ internal class Settings(
 
     private fun named(text: String): Mode? =
         Mode.entries.firstOrNull { it.name == text.trim().uppercase() }
+
+    fun route(): SyncRoute =
+        routeNamed ?: routeSaved ?: SyncRoute.OFF
+
+    fun routeSource(): String =
+        if (routeNamed != null) {
+            ROUTE_VARIABLE
+        } else if (routeSaved != null) {
+            "the saved setting"
+        } else {
+            "the default"
+        }
+
+    fun route(requested: String): SyncRoute? {
+        val route = routeNamed(requested) ?: return null
+        home.route.parent.createDirectories()
+        home.route.writeText("${route.name.lowercase()}\n")
+        routeSaved = route
+        return route
+    }
+
+    private fun routeNamed(text: String): SyncRoute? =
+        when (text.trim().lowercase()) {
+            in ROUTE_ON -> SyncRoute.ON
+            in ROUTE_OFF -> SyncRoute.OFF
+            "half" -> SyncRoute.HALF
+            else -> null
+        }
 }
 
 private const val AGENT_IDLE_MINUTES = 20L
 
 private const val AGENT_SESSIONS = 8
 
-private val INCREMENTAL_ON = setOf("on", "true", "yes", "1")
+private const val ROUTE_VARIABLE = "ENTANGLER_INCREMENTAL_SYNC"
+private val ROUTE_ON = setOf("on", "true", "yes", "1")
+private val ROUTE_OFF = setOf("off", "false", "no", "0")
 private const val SYNC_DAEMON_IDLE_MINUTES = 30L

@@ -79,6 +79,8 @@ class HomeTest {
         assertThat(distribution.shippedAgent).isEqualTo(unpacked.resolve("agent/gradle-agent.jar"))
         assertThat(checkout.agent).isEqualTo(checkout.mode.resolveSibling("gradle-agent.jar"))
         assertThat(distribution.agent).isEqualTo(checkout.agent)
+        assertThat(checkout.route).isEqualTo(checkout.mode.resolveSibling("route"))
+        assertThat(checkout.routeSeed).isEqualTo(checkout.mode.resolveSibling("route-seed"))
     }
 
     @Test

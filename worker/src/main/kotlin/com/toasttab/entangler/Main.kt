@@ -41,12 +41,15 @@ import com.toasttab.entangler.harness.Moment
 
 import com.toasttab.entangler.incremental.AGENT_RECORD
 
+import com.toasttab.entangler.incremental.AUDIT_EVERY
+import com.toasttab.entangler.incremental.Blocks
 import com.toasttab.entangler.incremental.CANCEL_GRACE
 import com.toasttab.entangler.incremental.IncrementalRunner
 import com.toasttab.entangler.incremental.Route
 import com.toasttab.entangler.incremental.ToolingModels
 import com.toasttab.entangler.incremental.gradleUserHome
 import com.toasttab.entangler.incremental.installAgent
+import com.toasttab.entangler.incremental.seed
 import com.toasttab.entangler.session.DELAYED
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
@@ -81,6 +84,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.name
 import kotlin.io.path.writeText
+import kotlin.random.Random
 import kotlin.system.exitProcess
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
@@ -122,7 +126,8 @@ internal class Worker(
     }
 
     private val route =
-        Route(settings.incrementalSync, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
+        Route(settings::route, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
+    private val syncs = Journal(home.logs, "syncs")
     private val wirings =
         Wirings(
             home,
@@ -137,11 +142,15 @@ internal class Worker(
                 ToolingModels(home.agent, route.revision, settings.syncDaemonIdle, CANCEL_GRACE),
                 InstantSource.system()::instant,
                 { series, took -> stats.record(series, took) },
+                Blocks { seed(home.routeSeed, Random::nextLong) },
+                { ManagementFactory.getOperatingSystemMXBean().systemLoadAverage },
+                AUDIT_EVERY,
                 log::line,
             ),
             InstantSource.system()::instant,
             roster,
             log::line,
+            { syncs.append(it.line()) },
         ) { root, arguments -> git(root, arguments) }
     private val models =
         ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, now, InstantSource.system(), wirings::preferred, wirings::of)
