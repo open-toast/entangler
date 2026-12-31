@@ -744,6 +744,36 @@ class WiringsTest {
     }
 
     @Test
+    fun `another module's file gets the same build sync failure without a retry`() {
+        val synced = SyncedRepository()
+        val other = "lib/src/main/kotlin/B.kt"
+        synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
+        synced.main.resolve("lib/build.gradle").writeText("// lib\n")
+        synced.git("add", "-A")
+        synced.git("commit", "-q", "-m", "lib")
+        val wirings = synced.wirings()
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val once = synced.runs(synced.main)
+
+        wirings.need(synced.worktree, other)
+        wirings.settle(synced.worktree, other, SYNC_LIMIT)
+        val again = synced.runs(synced.main)
+        val said = wirings.failure(synced.worktree, other)
+        val first = wirings.failure(synced.worktree, SOURCE)
+        synced.main.resolve("lib/build.gradle").writeText("// lib, changed\n")
+        wirings.need(synced.worktree, other)
+        wirings.settle(synced.worktree, other, SYNC_LIMIT)
+
+        assertThat(once).isEqualTo(1)
+        assertThat(again).isEqualTo(1)
+        assertThat(said).startsWith("A problem occurred configuring project ':app'.")
+        assertThat(first).startsWith("A problem occurred configuring project ':app'.")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
     fun `retries lock failures after 15 seconds and increases the delay on later retries`() {
         val synced = SyncedRepository()
         val later = Later()

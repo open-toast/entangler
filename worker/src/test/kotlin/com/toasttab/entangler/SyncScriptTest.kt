@@ -29,6 +29,7 @@ import com.toasttab.entangler.analyzer.spotless.spotless
 import com.toasttab.entangler.workspace.ProjectReport
 import com.toasttab.entangler.workspace.WiringReader
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -151,14 +152,24 @@ class SyncScriptTest {
         val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
 
         val first = build.sync(*flags).build()
-        val reported = build.reportedFiles()
+        val reported = build.reportedFiles(first.output)
         build.reported.toFile().deleteRecursively()
         val second = build.sync(*flags).build()
 
         assertThat(first.output).contains(CONFIGURED)
         assertThat(second.output).doesNotContain(CONFIGURED)
         assertThat(reported.keys).containsAtLeast("%.json", "%other.json")
-        assertThat(build.reportedFiles()).isEqualTo(reported)
+        assertThat(build.reportedFiles(second.output)).isEqualTo(reported)
+    }
+
+    @Test
+    fun `includes build directory contents and Gradle output in the failure when sync reports are missing`() {
+        val build = FormattedBuild(RULES)
+
+        val failure = assertThrows<AssertionError> { build.reportedFiles("what Gradle printed") }
+
+        assertThat(failure).hasMessageThat().startsWith("${build.reported} is not there after the sync. ${build.root} holds [")
+        assertThat(failure).hasMessageThat().endsWith("Gradle printed: what Gradle printed")
     }
 
     @Test

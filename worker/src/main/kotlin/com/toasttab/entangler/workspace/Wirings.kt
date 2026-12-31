@@ -417,7 +417,8 @@ internal class Wirings(
         }
         val build = of(worktree).owner(relPath)?.build.orEmpty()
         val attempt = attempts[key(worktree, build)]?.takeIf { it.said != null } ?: return null
-        return attempt.saidFor(asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath)))
+        val module = worktree.moduleOf(relPath)
+        return attempt.said.takeIf { covers(attempt, asked(worktree, find(worktree, build), build, module), worktree.root, build, module) }
     }
 
     fun failed(worktree: Worktree, relPath: String): Failed? {
@@ -427,8 +428,11 @@ internal class Wirings(
         val build = of(worktree).owner(relPath)?.build.orEmpty()
         val attempt = attempts[key(worktree, build)]?.takeIf { it.failed && !it.running } ?: return null
         val asked = asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath))
-        return if (attempt.asked == asked) failed(worktree.root, build, attempt) else null
+        return if (covers(attempt, asked, worktree.root, build, worktree.moduleOf(relPath))) failed(worktree.root, build, attempt) else null
     }
+
+    private fun covers(attempt: Attempt, asked: Asked, root: Path, build: String, module: String?): Boolean =
+        attempt.asked == asked || (attempt.failed && attempt.asked.logic == asked.logic && !written(root, own(build, module), attempt.at))
 
     fun failed(): List<Failed> =
         attempts.entries
@@ -765,7 +769,8 @@ internal class Wirings(
                 return
             }
             val until = last?.takeIf { it.failed }?.let { it.ended.plus(it.rest()) }
-            if (last != null && until != null && last.asked == asked && !retry && now < until) {
+            val covered = last != null && covers(last, asked, worktree.root, build, module)
+            if (last != null && until != null && covered && !retry && now < until) {
                 if (rested.put(key, last.at) != last.at) {
                     quietly {
                         log(

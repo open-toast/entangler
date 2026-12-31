@@ -26,6 +26,7 @@ import kotlinx.serialization.json.JsonObject
 import org.gradle.testkit.runner.GradleRunner
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.jar.JarOutputStream
 import kotlin.io.path.createDirectories
@@ -176,8 +177,19 @@ internal class FormattedBuild(
         syncOf(root, reported, *more)
 
     fun reportedFiles(): Map<String, String> =
-        Files.walk(reported).use { files ->
-            files.filter(Files::isRegularFile).toList().associate { reported.relativize(it).toString() to it.readText() }
+        reportedFiles("not kept")
+
+    fun reportedFiles(printed: String): Map<String, String> =
+        try {
+            Files.walk(reported).use { files ->
+                files.filter(Files::isRegularFile).toList().associate { reported.relativize(it).toString() to it.readText() }
+            }
+        } catch (failure: NoSuchFileException) {
+            val held = runCatching { Files.walk(root).use { files -> files.map { root.relativize(it).toString() }.sorted().toList() } }
+            throw AssertionError(
+                "${failure.file} is not there after the sync. $root holds ${held.getOrNull()}. Gradle printed: $printed",
+                failure
+            )
         }
 
     fun rootProject(): ProjectWiring =
