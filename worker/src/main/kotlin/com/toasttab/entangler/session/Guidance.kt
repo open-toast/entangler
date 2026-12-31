@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.session
 
+import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Roster
@@ -33,7 +34,6 @@ import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.log.StopSteps
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wiring
@@ -54,7 +54,6 @@ import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -78,7 +77,8 @@ internal class Guidance(
     private val clock: InstantSource,
     private val stamps: InstantSource,
     private val read: (root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>) -> Survey?,
-    private val timer: Timer,
+    private val steady: () -> Duration,
+    private val deadlines: Deadlines,
 ) {
     private val wording = Wording(launcher)
     private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording)
@@ -96,10 +96,10 @@ internal class Guidance(
             return Answer()
         }
         val session = sessions.get(event.session)
-        val arrived = monotonic()
+        val arrived = steady()
         val at = stamps.instant()
         session.turn.withLock {
-            val started = monotonic()
+            val started = steady()
             val heard = started - arrived < heardWithin && (event.moment != Moment.BEFORE_TOOL || event.harness.hearsBeforeTools)
             val record = Record()
             record.heard = heard
@@ -134,7 +134,7 @@ internal class Guidance(
                         }
                     }
                     if (event.command != null && heard) {
-                        val deadline = monotonic() + settings.editWait
+                        val deadline = steady() + settings.editWait
                         fold(session, concerned, deadline)
                         val found = gather(session, deadline, record, { mine(session, actor) }, near)
                         val advised = session.away { gradle.advise(session, event) }
@@ -145,11 +145,11 @@ internal class Guidance(
                 }
 
                 Moment.AFTER_TOOL -> {
-                    fold(session, concerned, monotonic())
+                    fold(session, concerned, steady())
                     val edited = after(session, event)
                     if (heard) {
                         val wait = if (edited) settings.editWait else Duration.ZERO
-                        fresh += gather(session, monotonic() + wait, record, { mine(session, actor) }, near)
+                        fresh += gather(session, steady() + wait, record, { mine(session, actor) }, near)
                     }
                     if (edited && record.analyzed) {
                         stats.record(
@@ -161,7 +161,7 @@ internal class Guidance(
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
-                        commands(session, concerned, actor, ended = monotonic())
+                        commands(session, concerned, actor, ended = steady())
                         concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
                         if (actor == null) {
                             concerned.forEach { session.own[it.worktree.root]?.ended(at) }
@@ -176,8 +176,8 @@ internal class Guidance(
                         if (!session.greeted) {
                             advice = greet(session, concerned)?.let { SAID_STANDING to it }
                         }
-                        fold(session, concerned, monotonic())
-                        fresh += gather(session, monotonic(), record, { mine(session, actor) }, near)
+                        fold(session, concerned, steady())
+                        fresh += gather(session, steady(), record, { mine(session, actor) }, near)
                     }
                 }
 
@@ -206,7 +206,7 @@ internal class Guidance(
             val unchecked = if (during) unchecked(session, record) else null
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
             record.notices += notes.map { it.first }
-            log.append(record.entry(event, at, started, fresh, blocked != null).line())
+            log.append(record.entry(event, at, steady() - started, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             if (blocked != null) {
@@ -360,7 +360,7 @@ internal class Guidance(
         val span = Span.current()
         val known = worktrees.distinct().associateWith(wirings::known)
         val reads = known.filterValues { it == null }.mapValues { (worktree, _) -> reading(worktree, span) }
-        val read = session.away { reads.mapValues { (_, wiring) -> await(wiring, deadline) } }
+        val read = session.away { reads.mapValues { (_, wiring) -> await(wiring, deadline, steady) } }
         return (known + read).mapNotNull { (worktree, wiring) -> wiring?.let { worktree to it } }.toMap()
     }
 
@@ -412,7 +412,7 @@ internal class Guidance(
         Span().use { span -> span.during { ended(session, event, record, fresh, span) } }
 
     private fun ended(session: Session, event: Event, record: Record, fresh: MutableList<Told>, span: Span): String? {
-        val asked = monotonic()
+        val asked = steady()
         val deadline = asked + settings.stopWait
         val actor = event.agent
         val looks =
@@ -421,14 +421,14 @@ internal class Guidance(
                 val taken = if (known) checkout.taken.takeIf { checkout.survey != null } else look(session, checkout, null)
                 taken?.let { checkout to it }
             }
-        session.away { looks.forEach { (_, taken) -> await(taken, deadline) } }
+        session.away { looks.forEach { (_, taken) -> await(taken, deadline, steady) } }
         val unlooked = looks.filter { (_, taken) -> !taken.isDone }.map { it.first.worktree.root }
-        val looked = monotonic()
+        val looked = steady()
         stats.record("tree state at stop µs", looked - asked)
         val owned = { mine(session, actor) }
         val first = wired(session, owned().map { it.worktree }, deadline)
         rewire(session, owned(), first)
-        val rewired = monotonic()
+        val rewired = steady()
         stats.record("wiring at stop µs", rewired - looked)
         val read = owned().filter { it.worktree in first }
         val alone = alone(session)
@@ -443,16 +443,16 @@ internal class Guidance(
         if (!held) {
             finish(session, deadline, analyses = false) { awaited(mine()) }
         }
-        val planned = monotonic()
+        val planned = steady()
         stats.record("planning at stop µs", planned - rewired)
         val waited = if (held) emptyList() else settle(session, mine(), deadline)
-        val synced = monotonic()
+        val synced = steady()
         stats.record("sync wait at stop µs", synced - planned)
         val second = wired(session, mine().map { it.worktree }, deadline)
         rewire(session, mine(), second)
         val known = { mine().filter { it.worktree in second } }
         fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
-        val gathered = monotonic()
+        val gathered = steady()
         stats.record("gather at stop µs", gathered - synced)
         val edited = known()
         record.steps =
@@ -569,7 +569,7 @@ internal class Guidance(
 
     private fun arm() {
         if (armed.compareAndSet(false, true)) {
-            timer.schedule(background, ::tick, SETTLE)
+            deadlines.after(SETTLE, ::tick)
         }
     }
 
@@ -642,13 +642,13 @@ internal class Guidance(
         session.away {
             syncing
                 .filter { (state, _) -> state !in waited }
-                .forEach { (state, _) -> wirings.settle(state.worktree, state.relPath, (deadline - monotonic()).coerceAtLeast(Duration.ZERO)) }
+                .forEach { (state, _) -> wirings.settle(state.worktree, state.relPath, (deadline - steady()).coerceAtLeast(Duration.ZERO)) }
         }
         return waited
     }
 
     private fun outlasts(sync: Wirings.Syncing, deadline: Duration): Boolean =
-        sync.usual?.let { it - sync.elapsed > deadline - monotonic() } == true
+        sync.usual?.let { it - sync.elapsed > deadline - steady() } == true
 
     private fun answered(session: Session): Set<Path> =
         session.files.values.filter { it.edited }.mapTo(mutableSetOf()) { it.worktree.root }
@@ -740,7 +740,6 @@ internal class Guidance(
         awaited: () -> Collection<FileState>,
     ): List<Told> {
         finish(session, deadline, analyses = true, awaited)
-        val now = monotonic()
         val fresh = mutableListOf<Told>()
         val alone = alone(session)
         val unsettled = session.checkouts.values.any { it.survey != null }
@@ -760,7 +759,7 @@ internal class Guidance(
                     record.late += analyzer
                     continue
                 }
-                when (val reading = current.introduced(analyzer, state.baseline, now, alone)) {
+                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone)) {
                     Reading.Pending -> {
                         record.pending++
                         record.late += analyzer
@@ -805,7 +804,7 @@ internal class Guidance(
     private fun finish(session: Session, deadline: Duration, analyses: Boolean, states: () -> Collection<FileState>) {
         while (true) {
             val waited = states().flatMap { state -> if (analyses) state.outstanding() else listOf(state.upkeep).filter { !it.isDone } }
-            val remaining = deadline - monotonic()
+            val remaining = deadline - steady()
             if (waited.isEmpty() || !remaining.isPositive) {
                 return
             }
@@ -841,9 +840,8 @@ internal class Guidance(
 
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
-        val now = monotonic()
         val said = if (unsynced(state, current)) current.analyses.keys.filterNot(::resolves) else current.analyses.keys
-        return said.associateWith { (current.introduced(it, state.baseline, now, alone) as? Reading.Findings)?.list.orEmpty() }
+        return said.associateWith { (current.introduced(it, state.baseline, AT_ONCE, alone) as? Reading.Findings)?.list.orEmpty() }
     }
 
     private fun unsynced(state: FileState, current: Snapshot): Boolean =
@@ -857,8 +855,7 @@ internal class Guidance(
 
     private fun resolved(state: FileState, present: Map<String, List<Finding>>): Int {
         val current = state.current
-        val now = monotonic()
-        val saying = current?.analyses?.keys.orEmpty().filter { current?.reading(it, now) is Reading.Findings }
+        val saying = current?.analyses?.keys.orEmpty().filter { current?.reading(it, AT_ONCE) is Reading.Findings }
         val lines = current?.content?.lines().orEmpty()
         val there = present.flatMapTo(mutableSetOf()) { (analyzer, findings) -> keys(analyzer, findings, lines) }
         val gone = state.delivered.filter { key -> key !in there && (current == null || saying.any { key.startsWith("$it|") }) }
@@ -875,7 +872,7 @@ internal class Guidance(
         session.checkouts.getOrPut(worktree.root) { Checkout(worktree, stamps.instant()).also { it.commit = readHead(worktree.root) } }
 
     private fun look(session: Session, checkout: Checkout, series: String?): CompletableFuture<Unit> {
-        val asked = monotonic()
+        val asked = steady()
         val answered = answered(session)
         val span = Span.current()
         val look = survey(checkout)
@@ -883,7 +880,7 @@ internal class Guidance(
         val taken =
             look.thenApplyAsync(
                 { _ ->
-                    series?.let { stats.record(it, monotonic() - asked) }
+                    series?.let { stats.record(it, steady() - asked) }
                     within(span) {
                         if (wired(checkout, look, answered)) {
                             wirings.of(checkout.worktree)
@@ -900,7 +897,7 @@ internal class Guidance(
     private fun fold(session: Session, concerned: List<Checkout>, deadline: Duration) {
         for (checkout in concerned) {
             val look = checkout.survey ?: continue
-            if (look.isDone || session.away { await(look, deadline) } != null) {
+            if (look.isDone || session.away { await(look, deadline, steady) } != null) {
                 fold(session, checkout, look)
             }
         }
@@ -915,7 +912,7 @@ internal class Guidance(
 
     private fun survey(checkout: Checkout): CompletableFuture<Survey?> {
         checkout.looked = true
-        checkout.lookStarted = monotonic()
+        checkout.lookStarted = steady()
         val since = checkout.commit
         val seen = checkout.seen.toMap()
         val entered = FileTime.from(checkout.entered)
@@ -1086,13 +1083,6 @@ internal val SETTLE: Duration = Duration.ofSeconds(2)
 internal const val RETRIES = 3
 
 internal val RETRY_LIMIT: Duration = Duration.ofMinutes(5)
-
-internal fun interface Timer {
-    fun schedule(executor: Executor, task: Runnable, delay: Duration)
-}
-
-internal val DELAYED =
-    Timer { executor, task, delay -> CompletableFuture.delayedExecutor(delay.toMillis(), TimeUnit.MILLISECONDS, executor).execute(task) }
 
 private const val PLANS_AT_ONCE = 4
 

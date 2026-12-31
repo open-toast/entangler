@@ -68,6 +68,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 clock,
                 stamps,
                 read,
+                steady,
                 ticks,
             )
         hook("PostToolUse", EDIT)
@@ -103,6 +104,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 clock,
                 stamps,
                 read,
+                steady,
                 ticks,
             )
         hook("PostToolUse", EDIT)
@@ -133,6 +135,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 clock,
                 stamps,
                 read,
+                steady,
                 ticks,
             )
         hook("PostToolUse", EDIT)

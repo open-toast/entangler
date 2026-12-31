@@ -514,10 +514,14 @@ internal class GuidanceStopTest : GuidanceSetup() {
                 settings,
                 stats,
                 home.launcher,
-                Duration.ZERO,
+                Duration.ofSeconds(4),
                 clock,
-                stamps,
+                {
+                    ahead += Duration.ofSeconds(5)
+                    stamps.instant()
+                },
                 read,
+                steady,
                 ticks,
             )
         synced.main.resolve(SOURCE).writeText(AFTER)

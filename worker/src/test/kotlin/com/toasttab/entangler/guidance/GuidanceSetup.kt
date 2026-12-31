@@ -16,6 +16,8 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.Deadline
+import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.FileClock
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.GRADLE_STAND_IN
@@ -56,7 +58,6 @@ import com.toasttab.entangler.run
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.SETTLE
 import com.toasttab.entangler.session.Sessions
-import com.toasttab.entangler.session.Timer
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
@@ -73,7 +74,6 @@ import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executor
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
@@ -304,19 +304,20 @@ internal class Paused : Watching {
     }
 }
 
-internal class Ticks : Timer {
-    private val tasks = CopyOnWriteArrayList<Runnable>()
+internal class Ticks : Deadlines {
+    private val tasks = CopyOnWriteArrayList<() -> Unit>()
 
-    override fun schedule(executor: Executor, task: Runnable, delay: Duration) {
+    override fun after(delay: Duration, task: () -> Unit): Deadline {
         check(delay == SETTLE)
         tasks += task
+        return Deadline {}
     }
 
     val waiting: Int
         get() = tasks.size
 
     fun pass() {
-        tasks.removeAt(0).run()
+        tasks.removeAt(0)()
     }
 }
 
@@ -357,7 +358,9 @@ internal abstract class GuidanceSetup {
         )
     protected val events = Journal(home.logs, "events")
 
+    @Volatile
     protected var ahead = Duration.ZERO
+    protected val steady = { monotonic() + ahead }
 
     protected var time: Instant? = null
     protected val clock = InstantSource { time ?: Instant.now() }
@@ -371,7 +374,7 @@ internal abstract class GuidanceSetup {
         readSurvey(root, since, entered, seen)
     }
     protected val ticks = Ticks()
-    protected val sessions = Sessions(Duration.ofHours(1), IDLE, { monotonic() + ahead }, clock, Never, scheduler::released)
+    protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =
         Guidance(
             Worktrees(Unwatched),
@@ -387,6 +390,7 @@ internal abstract class GuidanceSetup {
             clock,
             stamps,
             read,
+            steady,
             ticks,
         )
 
@@ -470,6 +474,7 @@ internal abstract class GuidanceSetup {
             clock,
             stamps,
             read,
+            steady,
             ticks,
         )
 

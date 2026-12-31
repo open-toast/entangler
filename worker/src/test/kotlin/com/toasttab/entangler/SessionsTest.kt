@@ -25,6 +25,7 @@ import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.session.Shells
 import com.toasttab.entangler.session.Snapshot
+import com.toasttab.entangler.session.await
 import com.toasttab.entangler.session.introduced
 import com.toasttab.entangler.session.keys
 import com.toasttab.entangler.workspace.Repo
@@ -369,14 +370,14 @@ class SessionsTest {
 
     @Test
     fun `counts compiler errors as new if the formatter handled the new file`() {
-        val reading = uncompiled(Outcome.OK).introduced("detekt-tr", null, soon, true)
+        val reading = uncompiled(Outcome.OK).introduced("detekt-tr", null, { await(it, soon, ::monotonic) }, true)
 
         assertThat((reading as Reading.Findings).list).containsExactly(missing)
     }
 
     @Test
     fun `treats compiler errors as unreliable if formatting failed`() {
-        val reading = uncompiled(Outcome.FAILED).introduced("detekt-tr", null, soon, true)
+        val reading = uncompiled(Outcome.FAILED).introduced("detekt-tr", null, { await(it, soon, ::monotonic) }, true)
 
         assertThat(reading).isInstanceOf(Reading.Unreliable::class.java)
     }

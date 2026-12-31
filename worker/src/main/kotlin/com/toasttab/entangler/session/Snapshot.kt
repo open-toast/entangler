@@ -20,7 +20,6 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.engine.Analysis
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.Wiring
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -76,27 +75,31 @@ internal class Snapshot(
                     (now != null && then != null && now.outcome == then.outcome && now.findings == then.findings && now.errors == then.errors)
             }
 
-    fun reading(analyzer: String, deadline: Duration): Reading {
-        val said = (await(analyses[analyzer] ?: return Reading.Unreliable(0), deadline) ?: return Reading.Pending).verdict
-        val grounded = grounded(analyzer, deadline) ?: return Reading.Pending
+    fun reading(analyzer: String, wait: Wait): Reading {
+        val said = (wait(analyses[analyzer] ?: return Reading.Unreliable(0)) ?: return Reading.Pending).verdict
+        val grounded = grounded(analyzer, wait) ?: return Reading.Pending
         return if (said.outcome == Outcome.OK && grounded) Reading.Findings(said.findings) else Reading.Unreliable(said.findings.size)
     }
 
-    fun grounded(analyzer: String, deadline: Duration): Boolean? =
+    fun grounded(analyzer: String, wait: Wait): Boolean? =
         roster
             .under(analyzer)
-            .mapNotNull { (ground, by) -> analyses[by]?.let { ground to (await(it, deadline) ?: return null).verdict.outcome } }
+            .mapNotNull { (ground, by) -> analyses[by]?.let { ground to (wait(it) ?: return null).verdict.outcome } }
             .all { (ground, outcome) -> ground.holds(outcome) }
 
-    fun introduced(analyzer: String, baseline: Snapshot?, deadline: Duration, alone: Boolean): Reading {
-        val now = reading(analyzer, deadline)
+    /**
+     * Type resolution uses the current contents of other files even for [baseline]. Unless this file is [alone] among the edits,
+     * a finding in both versions may have come from another edit.
+     */
+    fun introduced(analyzer: String, baseline: Snapshot?, wait: Wait, alone: Boolean): Reading {
+        val now = reading(analyzer, wait)
         if (roster.establishes(analyzer, Ground.COMPILES) && now is Reading.Unreliable) {
-            return uncompiled(analyzer, baseline, deadline) ?: now
+            return uncompiled(analyzer, baseline, wait) ?: now
         }
         if (now !is Reading.Findings || (!alone && roster.compiles(analyzer))) {
             return now
         }
-        return when (val before = baseline?.reading(analyzer, deadline) ?: Reading.Findings(emptyList())) {
+        return when (val before = baseline?.reading(analyzer, wait) ?: Reading.Findings(emptyList())) {
             Reading.Pending -> before
             is Reading.Unreliable -> Reading.Unreliable(now.list.size)
             is Reading.Findings -> Reading.Findings(introduced(now.list, content, before.list, baseline?.content))
@@ -104,20 +107,24 @@ internal class Snapshot(
     }
 }
 
-private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, deadline: Duration): Reading? {
+private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, wait: Wait): Reading? {
     val errors = analyses[analyzer]?.getNow(null)?.verdict?.errors.orEmpty()
     if (errors.isEmpty()) {
         return null
     }
-    if (!(grounded(analyzer, deadline) ?: return Reading.Pending)) {
+    if (!(grounded(analyzer, wait) ?: return Reading.Pending)) {
         return null
     }
-    val before = baseline?.let { await(it.analyses[analyzer] ?: return null, deadline) ?: return Reading.Pending }
+    val before = baseline?.let { wait(it.analyses[analyzer] ?: return null) ?: return Reading.Pending }
     return if (baseline == null || before?.verdict?.outcome == Outcome.OK) Reading.Findings(errors) else null
 }
 
-internal fun <T : Any> await(future: CompletableFuture<out T?>, deadline: Duration): T? {
-    val remaining = deadline - monotonic()
+internal typealias Wait = (CompletableFuture<Analysis>) -> Analysis?
+
+internal val AT_ONCE: Wait = { analysis -> runCatching { analysis.getNow(null) }.getOrNull() }
+
+internal fun <T : Any> await(future: CompletableFuture<out T?>, deadline: Duration, now: () -> Duration): T? {
+    val remaining = deadline - now()
     return runCatching { if (remaining.isPositive) future.get(remaining.toNanos(), TimeUnit.NANOSECONDS) else future.getNow(null) }
         .getOrNull()
 }

@@ -34,7 +34,7 @@ class RecordTest {
         record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.FAILED, emptyList(), said), Duration.ZERO, false), null)
 
         val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
-        val noted = record.entry(event, Instant.EPOCH, monotonic(), emptyList(), false).analyses.single().note
+        val noted = record.entry(event, Instant.EPOCH, Duration.ZERO, emptyList(), false).analyses.single().note
 
         assertThat(noted).isEqualTo(said.take(300))
     }
@@ -52,7 +52,7 @@ class RecordTest {
         record.note("app/A.kt", "detekt", Analysis(Verdict(Outcome.OK, emptyList()), Duration.ZERO, false), 2)
 
         val event = ClaudeCode().event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
-        val logged = record.entry(event, Instant.EPOCH, monotonic(), emptyList(), false)
+        val logged = record.entry(event, Instant.EPOCH, Duration.ZERO, emptyList(), false)
 
         assertThat(logged.analyses.map { it.against }).containsExactly(against, null).inOrder()
         assertThat(logged.analyses.map { it.retries }).containsExactly(null, 2).inOrder()

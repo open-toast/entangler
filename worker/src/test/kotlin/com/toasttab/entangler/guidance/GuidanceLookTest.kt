@@ -227,6 +227,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
                 clock,
                 stamps,
                 read,
+                steady,
                 ticks,
             )
         sync()

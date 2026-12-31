@@ -354,6 +354,7 @@ The worker does not poll on a timer. `Timers` manages all deadlines on one threa
 | A run's five-minute limit | When the run starts | Set again for each JIT warm-up repeat, cancelled when the run ends |
 | Worker exit after `ENTANGLER_IDLE_MINUTES` | At start | Reset by each hook event. If the deadline expires while an MCP connection is open, the worker stays running. Closing a connection resets the deadline |
 | Mark an agent session idle after `ENTANGLER_AGENT_IDLE_MINUTES` | At the session's first event | Moved by each of its events, cancelled when the session is forgotten |
+| Look at the files whose analyses [a build unsettled](#a-build-rewriting-a-files-classes) | Two seconds after a run comes back unsettled | Set again after each look while a file still waits |
 | Close compiler sessions and cached trees unused for `ENTANGLER_SESSION_IDLE_MINUTES` | That long after each hook event and each run's end, rounded up to half a minute | Events within one half minute share a deadline |
 
 Event-driven work with no deadline:

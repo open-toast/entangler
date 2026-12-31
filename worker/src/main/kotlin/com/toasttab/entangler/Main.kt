@@ -31,7 +31,6 @@ import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.Moment
-import com.toasttab.entangler.session.DELAYED
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -149,7 +148,8 @@ internal class Worker(
             InstantSource.system(),
             FileClock(home.stamp),
             ::readSurvey,
-            DELAYED,
+            now,
+            deadlines,
         )
     private val updates =
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {

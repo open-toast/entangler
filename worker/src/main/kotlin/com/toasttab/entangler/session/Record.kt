@@ -23,7 +23,6 @@ import com.toasttab.entangler.log.LoggedEvent
 import com.toasttab.entangler.log.StopSteps
 import com.toasttab.entangler.log.TasksAsked
 import com.toasttab.entangler.log.ToldFinding
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import java.time.Duration
 import java.time.Instant
@@ -85,7 +84,7 @@ internal class Record {
             )
     }
 
-    fun entry(event: Event, at: Instant, started: Duration, fresh: List<Told>, blocked: Boolean): LoggedEvent =
+    fun entry(event: Event, at: Instant, took: Duration, fresh: List<Told>, blocked: Boolean): LoggedEvent =
         LoggedEvent(
             at = at.toEpochMilli(),
             session = event.session,
@@ -93,7 +92,7 @@ internal class Record {
             event = event.moment.label,
             agent = event.agent,
             tool = event.tool,
-            micros = (monotonic() - started).toMicros(),
+            micros = took.toMicros(),
             pending = pending,
             withheld = withheld,
             later = later,
