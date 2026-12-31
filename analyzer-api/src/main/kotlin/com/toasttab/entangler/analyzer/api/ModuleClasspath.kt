@@ -233,6 +233,8 @@ data class ResourceClass(
  *     model
  * @property inputs all inputs used to build the module's own classes, as reported by [madeFrom] for [task], or null if sync
  *     didn't read the task's sources
+ * @property absent jars in [entries] under this checkout that were missing when the classpath was read
+ * @property vanished jars in [absent] that existed the previous time the classpath was read
  */
 data class ModuleClasspath(
     val module: String,
@@ -263,6 +265,8 @@ data class ModuleClasspath(
     val assumed: String?,
     val task: String? = null,
     val inputs: List<Path>? = null,
+    val absent: List<Path> = emptyList(),
+    val vanished: List<Path> = emptyList(),
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

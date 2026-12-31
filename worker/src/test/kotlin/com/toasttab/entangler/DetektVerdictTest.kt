@@ -82,6 +82,18 @@ private const val TASKED_APP =
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
+private const val JAR = "app/build/merged/classes.jar"
+private const val UNBUILT_JAR =
+    "not built here: $JAR, which app/src/main compiles against (:app:compileDebugKotlin builds what it compiles against)"
+private const val JARRED_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compiles": ["compileDebugKotlin"],
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]},
+        "classpaths": {"compileDebugKotlin": ["$JAR"]},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+        ]}}}"""
+
 private const val COMPILING =
     """"baseline": "app/detekt-baseline.xml", "compiler": {"languageVersion": "2.3", "apiVersion": "2.2", "arguments": ["-Xcontext-parameters"],
         "optIn": ["kotlin.RequiresOptIn"], "explicitApi": "strict", "plugins": ["%s"], "pluginOptions": ["plugin:parcelize:out=<checkout>/app/build"]}, """
@@ -980,6 +992,29 @@ class DetektVerdictTest {
 
         assertThat(verdict.note)
             .isEqualTo("not checked for release: the sync could not read what compileDebugKotlin compiles against: the sync ran online")
+    }
+
+    @Test
+    fun `retries when a compile jar disappears between classpath reads during a possible rebuild`() {
+        val detekt = TypedDetekt(JARRED_APP.format(CLI))
+        detekt.build.usual = null
+        val jar = detekt.root.resolve(JAR).also { it.parent.createDirectories() }
+        jar.writeText("")
+        val target = detekt.engine.target(SOURCE, CONTENT)
+
+        val built = detekt.analyzer.plan(target)
+        jar.deleteExisting()
+        val gone = detekt.analyzer.plan(target)
+        val after = detekt.analyzer.plan(target)
+
+        assertThat(built).isInstanceOf(Plan.Run::class.java)
+        val verdict = (gone as Plan.Run).body()
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.unsettled).isTrue()
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.watch).isEqualTo(jar)
+        assertThat(verdict.against).isEqualTo("$JAR is gone, which was there when what the file compiles against was last read")
+        assertThat((after as Plan.Skip).reason).isEqualTo(UNBUILT_JAR)
     }
 
     @Test

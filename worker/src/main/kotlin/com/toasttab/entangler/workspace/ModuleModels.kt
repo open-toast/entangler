@@ -791,12 +791,15 @@ internal class ModuleModels(
         val listed = ClassListing.of(entries, clock.instant())
         val generated = generated(worktree, entries)
         val written = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) }.map { it.toFile().lastModified() }
+        val absent = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) && !it.exists() }
+        val vanished = absent.filter { last != null && it in last.entries && it !in last.absent }
         val stamp =
             listOf(
                 task,
                 reported.hashCode(),
                 entries.hashCode(),
                 written.hashCode(),
+                vanished.hashCode(),
                 standing.values.map { listOf(it.entries, it.written) }.hashCode(),
                 stale.map { it to it.toFile().lastModified() }.hashCode(),
                 unbuilt.hashCode(),
@@ -838,6 +841,8 @@ internal class ModuleModels(
             assumed = null,
             task = task,
             inputs = project.sources?.get(task)?.let { made(root, project, it) },
+            absent = absent,
+            vanished = vanished,
         )
     }
 

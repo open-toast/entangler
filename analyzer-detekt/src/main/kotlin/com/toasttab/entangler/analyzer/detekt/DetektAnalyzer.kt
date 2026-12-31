@@ -43,6 +43,7 @@ import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.steady
+import com.toasttab.entangler.analyzer.api.tasked
 import com.toasttab.entangler.analyzer.api.tool.CompileError
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
@@ -133,7 +134,9 @@ internal class DetektAnalyzer(
         }
         rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
-        val classpath = if (full) host.compiled(target) { return it } else null
+        val tasked = if (full) host.tasked(target) else null
+        tasked?.rewriting?.let { seen -> return Plan.Run("rewriting|${seen.path}", null) { rebuilding(seen) } }
+        val classpath = if (full) host.compiled(target, tasked) { return it } else null
         val configs = task.configs.map { checkout.root.resolve(it) }
         configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
