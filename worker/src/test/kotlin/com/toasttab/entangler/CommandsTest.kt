@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Commands
+import com.toasttab.entangler.cli.Compiled
 import com.toasttab.entangler.cli.Format
 import com.toasttab.entangler.cli.Status
 import com.toasttab.entangler.engine.Holders
@@ -84,6 +85,7 @@ class CommandsTest {
             Toolchain(Duration.ZERO),
             emptyList(),
         ) { 0 }
+    private val elsewhere = SyncedEngine("""{"path": ":", "dir": ""}""", """{"path": ":app", "dir": "app"}""")
     private val commands =
         Commands(
             home,
@@ -96,6 +98,7 @@ class CommandsTest {
             status,
             Check(worktrees, wirings, scheduler),
             Format(worktrees, wirings, emptyList()),
+            Compiled(worktrees, { _, _ -> }, elsewhere.host),
             listOf(ClaudeCode()),
         )
 
@@ -104,7 +107,7 @@ class CommandsTest {
 
     @Test
     fun `lists commands when the command is missing or unknown`() {
-        val listed = "commands: status report stats check format sync mode install reinstall uninstall stop\n"
+        val listed = "commands: status report stats check format classpath sync mode install reinstall uninstall stop\n"
 
         assertThat(run("dance")).isEqualTo(listed)
         assertThat(run()).isEqualTo(listed)
@@ -118,6 +121,15 @@ class CommandsTest {
         assertThat(stopped.text).isEqualTo("stopping\n")
         assertThat(stopped.exit).isEqualTo(0)
         assertThat(pinged.exit).isNull()
+    }
+
+    @Test
+    fun `classpath shows the file's compile classpath or usage if no file is given`() {
+        val file = elsewhere.synced.main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
+
+        assertThat(run("classpath", file.toString()))
+            .isEqualTo("app/src/main/kotlin/A.kt\n  none app does not run Android lint, whose model is where a classpath comes from\n")
+        assertThat(run("classpath")).isEqualTo("usage: classpath <file>\n")
     }
 
     @Test

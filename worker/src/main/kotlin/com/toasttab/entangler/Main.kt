@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.toasttab.entangler.analyzer.api.AnalyzerProvider
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Commands
+import com.toasttab.entangler.cli.Compiled
 import com.toasttab.entangler.cli.Format
 import com.toasttab.entangler.cli.Status
 import com.toasttab.entangler.engine.AnalyzerHost
@@ -169,6 +170,7 @@ internal class Worker(
             Status(home, settings, updates, sessions, fronts, scheduler, cache, worktrees, wirings, toolchain, extensions) { watcher.size },
             check,
             Format(worktrees, wirings, analyzers.sortedBy { it.cost }.map { it::format }),
+            Compiled(worktrees, check::synced, host),
             HARNESSES,
         )
     private val ended = CompletableFuture<Int>()

@@ -37,6 +37,7 @@ internal class Commands(
     private val status: Status,
     private val check: Check,
     private val format: Format,
+    private val compiled: Compiled,
     private val harnesses: List<Harness>,
 ) {
     fun run(words: List<String>): Reply =
@@ -59,6 +60,8 @@ internal class Commands(
 
             "format" -> format.rewrite(words.drop(1).map(Path::of))
 
+            "classpath" -> words.getOrNull(1)?.let { compiled.print(Path.of(it)) } ?: "usage: classpath <file>\n"
+
             "mode" -> mode(words.getOrNull(1))
 
             "sync" -> words.getOrNull(1)?.let { sync(Path.of(it)) } ?: "usage: sync <path in the repository>\n"
@@ -69,7 +72,7 @@ internal class Commands(
 
             "uninstall" -> said(listOf(installer().remove()))
 
-            else -> "commands: status report stats check format sync mode install reinstall uninstall stop\n"
+            else -> "commands: status report stats check format classpath sync mode install reinstall uninstall stop\n"
         }
 
     private fun mode(requested: String?): String {

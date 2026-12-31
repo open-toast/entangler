@@ -24,6 +24,7 @@ import com.toasttab.entangler.log.TimedAnalysis
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.toMicros
 import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.isSource
 import java.nio.file.Path
@@ -43,6 +44,11 @@ internal class Check(
         val tally = Tally()
         val printed = paths.joinToString("") { print(it, tally) }
         return printed + tally.line()
+    }
+
+    fun synced(worktree: Worktree, relPath: String) {
+        wirings.need(worktree, relPath)
+        wirings.settle(worktree, relPath, LIMIT)
     }
 
     private fun print(path: Path, tally: Tally): String {
@@ -72,8 +78,7 @@ internal class Check(
         }
         val (worktree, relPath) = found
         if (named || isSource(relPath) || wirings.outdated(worktree, relPath).isNotEmpty()) {
-            wirings.need(worktree, relPath)
-            wirings.settle(worktree, relPath, LIMIT)
+            synced(worktree, relPath)
         }
         val analyses =
             scheduler.submit(Target(worktree, relPath, content)).map { (analyzer, future) ->
