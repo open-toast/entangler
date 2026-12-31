@@ -42,6 +42,17 @@ class LibrariesTest {
         }
     }
 
+    private fun read(libraries: FileCollection): List<File> =
+        files(libraries, GRADLE)
+
+    private fun step(transform: Class<out TransformAction<*>>, from: String, to: String) {
+        @Suppress("UNCHECKED_CAST")
+        project.dependencies.registerTransform(transform as Class<TransformAction<TransformParameters.None>>) {
+            it.from.attribute(TYPE, from)
+            it.to.attribute(TYPE, to)
+        }
+    }
+
     private fun handed(absent: Boolean) {
         project.dependencies.registerTransform(IdentityTransform::class.java) {
             it.from.attribute(TYPE, "jar")
@@ -65,7 +76,7 @@ class LibrariesTest {
         val after = checkout.child("after").also { it.pluginManager.apply("java-library") }
         val written = checkout.file("after/build/libs/after.jar")
 
-        val read = files(project.files("/sdk/android.jar", classpath(library("first.jar"), beside, after)))
+        val read = read(project.files("/sdk/android.jar", classpath(library("first.jar"), beside, after)))
 
         assertThat(read).containsExactly(File("/sdk/android.jar"), File(checkout.root, "libs/first.jar"), jar, written).inOrder()
     }
@@ -77,7 +88,7 @@ class LibrariesTest {
         val given = classpath(beside)
 
         assertThat(given.files.map { it.name }).containsExactly("empty")
-        assertThat(files(given)).containsExactly(jar)
+        assertThat(read(given)).containsExactly(jar)
     }
 
     @Test
@@ -88,15 +99,15 @@ class LibrariesTest {
 
         val given = classpath(library("first.jar"), beside)
 
-        assertThat(files(given).map { it.name }).containsExactly("stamped-first.jar", "stamped-beside.jar").inOrder()
-        assertThat(files(given)).isEqualTo(given.files.toList())
+        assertThat(read(given).map { it.name }).containsExactly("stamped-first.jar", "stamped-beside.jar").inOrder()
+        assertThat(read(given)).isEqualTo(given.files.toList())
     }
 
     @Test
     fun `fails if Gradle would transform a missing jar into a different file`() {
         transformed(StampTransform::class.java)
 
-        val failure = runCatching { files(classpath(beside)) }.exceptionOrNull()
+        val failure = runCatching { read(classpath(beside)) }.exceptionOrNull()
 
         assertThat(failure).isInstanceOf(Unwritten::class.java)
         assertThat(failure).hasMessageThat().isEqualTo("$jar is not written, and what Gradle transforms it to is not known until it is")
@@ -108,7 +119,7 @@ class LibrariesTest {
         jar.parentFile.mkdirs()
         jar.writeText("classes")
 
-        val failure = runCatching { files(classpath(beside)) }.exceptionOrNull()
+        val failure = runCatching { read(classpath(beside)) }.exceptionOrNull()
 
         assertThat(failure).hasMessageThat().startsWith("Failed to transform beside.jar (project ':beside') to match attributes")
     }
@@ -117,8 +128,73 @@ class LibrariesTest {
     fun `a missing project jar does not hide an unresolved dependency`() {
         handed(false)
 
-        val failure = runCatching { files(classpath("lib:missing:1.0", beside)) }.exceptionOrNull()
+        val failure = runCatching { read(classpath("lib:missing:1.0", beside)) }.exceptionOrNull()
 
         assertThat(failure).hasMessageThat().contains("lib:missing:1.0")
     }
+
+    @Test
+    fun `accepts a missing jar through identity transforms only until a transform changes the output file`() {
+        step(IdentityTransform::class.java, "jar", "processed")
+        step(IdentityTransform::class.java, "processed", CLASSES)
+        step(StampTransform::class.java, "processed", "stamped")
+        val classpath = project.configurations.create("releaseCompileClasspath")
+        project.dependencies.add(classpath.name, beside)
+
+        val handed = read(classpath.incoming.artifactView { it.attributes.attribute(TYPE, CLASSES) }.files)
+        val stamped = runCatching { read(classpath.incoming.artifactView { it.attributes.attribute(TYPE, "stamped") }.files) }.exceptionOrNull()
+
+        assertThat(handed).containsExactly(jar)
+        assertThat(stamped).hasMessageThat().startsWith("Failed to transform beside.jar (project ':beside') to match attributes")
+    }
+
+    @Test
+    fun `reports the class and missing member when Gradle internals prevent a classpath read`() {
+        val lacking = NAMES.indices.map { renamed(it, "gone") }
+        step(IdentityTransform::class.java, "jar", "processed")
+        step(IdentityTransform::class.java, "processed", CLASSES)
+        val given = classpath(beside)
+
+        val failures = lacking.map { members -> runCatching { files(project.files(given), members) }.exceptionOrNull() }
+
+        assertThat(failures.map { it?.javaClass }.distinct()).containsExactly(Unavailable::class.java)
+        assertThat(
+            failures.map {
+                it?.message?.substringAfterLast(' ')
+            }
+        ).containsExactly("gone", "gone", "gone", "gone", "gone", "gone", "gone", "gone", "gone", "gone")
+        assertThat(
+            failures.first()
+        ).hasMessageThat().isEqualTo("org.gradle.api.internal.file.collections.DefaultConfigurableFileCollection has no gone")
+    }
+
+    @Test
+    fun `reports Unavailable when ArtifactVisitor lacks visitFile`() {
+        val shaped = renamed(2, "visitArtifacts")
+        handed(false)
+
+        val failure = runCatching { files(classpath(beside), shaped) }.exceptionOrNull()
+
+        assertThat(failure).isInstanceOf(Unavailable::class.java)
+        assertThat(failure).hasMessageThat().endsWith("ArtifactVisitor has no visitFile")
+    }
+}
+
+private val NAMES =
+    listOf(
+        "visitChildren",
+        "artifacts",
+        "visitFiles",
+        "transformedArtifacts",
+        "inputArtifact",
+        "file",
+        "previousTransformStepNode",
+        "transformStep",
+        "transform",
+        "implementationClass",
+    )
+
+internal fun renamed(index: Int, name: String): Members {
+    val names = NAMES.mapIndexed { at, held -> if (at == index) name else held }
+    return Members(names[0], names[1], names[2], names[3], names[4], names[5], names[6], names[7], names[8], names[9])
 }

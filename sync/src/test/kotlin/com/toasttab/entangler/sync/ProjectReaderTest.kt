@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.sync
 
+import com.android.build.gradle.internal.dependency.IdentityTransform
 import com.android.build.gradle.internal.dependency.StampTransform
 import com.google.common.truth.Truth.assertThat
 import com.google.devtools.ksp.gradle.KspAATask
@@ -53,6 +54,7 @@ class ProjectReaderTest {
             "classpaths", emptyMap<String, Any>(),
             "unread", emptyMap<String, Any>(),
             "awaited", emptyMap<String, Any>(),
+            "unvisited", null,
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
@@ -159,6 +161,50 @@ class ProjectReaderTest {
                 )
             )
         assertThat(reported["awaited"]).isEqualTo(mapOf("compileDebugKotlin" to "beside/build/libs/beside.jar"))
+    }
+
+    @Test
+    fun `falls back to Gradle resolution for every task on an incompatible Gradle version`() {
+        project.gradle.startParameter.isOffline = true
+        val beside = checkout.child("beside").also { it.pluginManager.apply("java-library") }
+        val type = Attribute.of("artifactType", String::class.java)
+        project.dependencies.registerTransform(IdentityTransform::class.java) {
+            it.from.attribute(type, "jar")
+            it.to.attribute(type, "android-classes-jar")
+        }
+        val classpath = project.configurations.create("debugCompileClasspath")
+        project.dependencies.add(classpath.name, beside)
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) {
+            it.libraries.from(classpath.incoming.artifactView { view -> view.attributes.attribute(type, "android-classes-jar") }.files)
+        }
+        project.tasks.register("compileKotlin", KotlinCompile::class.java) { it.libraries.from("/sdk/android.jar") }
+        val reader = checkout.reader()
+        reader.members = renamed(4, "gone")
+
+        val unwritten = parsed(reader.read().project)
+        checkout.file("beside/build/libs/beside.jar")
+        val written = parsed(reader.read().project)
+
+        assertThat(unwritten["classpaths"]).isEqualTo(mapOf("compileKotlin" to listOf("/sdk/android.jar")))
+        assertThat((unwritten["unread"] as Map<*, *>).keys).containsExactly("compileDebugKotlin")
+        assertThat(unwritten["unread"].toString()).contains("File/directory does not exist")
+        assertThat(unwritten["unvisited"])
+            .isEqualTo("org.gradle.api.internal.artifacts.transform.TransformStepNode\$InitialTransformStepNode has no gone")
+        assertThat(written["unvisited"]).isEqualTo(unwritten["unvisited"])
+    }
+
+    @Test
+    fun `falls back to Gradle resolution when inspecting a task's libraries fails`() {
+        project.gradle.startParameter.isOffline = true
+        project.tasks.register("compileKotlin", KotlinCompile::class.java) { it.libraries.from("/sdk/android.jar") }
+        val reader = checkout.reader()
+        reader.members = renamed(0, "getFrom")
+
+        val reported = parsed(reader.read().project)
+
+        assertThat(reported["classpaths"]).isEqualTo(mapOf("compileKotlin" to listOf("/sdk/android.jar")))
+        assertThat(reported["unread"]).isEqualTo(emptyMap<String, Any>())
+        assertThat(reported["unvisited"]).isNotNull()
     }
 
     @Test

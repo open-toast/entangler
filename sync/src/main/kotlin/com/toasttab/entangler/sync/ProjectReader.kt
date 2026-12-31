@@ -75,6 +75,8 @@ class ProjectReader(
 
     internal val owned: List<String> = READERS.flatMap { it.owns }
 
+    internal var members: Members = GRADLE
+
     /** The project's compile dependencies. */
     val compilation: Compilation by lazy { compilation() }
 
@@ -105,6 +107,7 @@ class ProjectReader(
                 "classpaths" to compiled.read,
                 "unread" to compiled.unread,
                 "awaited" to compiled.awaited,
+                "unvisited" to compiled.unvisited,
                 "outputs" to outputs(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
@@ -214,22 +217,35 @@ class ProjectReader(
     private fun classpaths(compiles: List<String>): Compiled {
         val tasks = compiles.filter { implements(classes[it], KOTLIN_COMPILE) }
         if (!project.gradle.startParameter.isOffline) {
-            return Compiled(emptyMap(), tasks.associateWithTo(sortedMapOf()) { ONLINE }, emptyMap())
+            return Compiled(emptyMap(), tasks.associateWithTo(sortedMapOf()) { ONLINE }, emptyMap(), null)
         }
         val read = sortedMapOf<String, List<String>>()
         val unread = sortedMapOf<String, String>()
         val awaited = sortedMapOf<String, String>()
+        var unvisited: String? = null
         for (name in tasks) {
             try {
-                read[name] = files(task(name).read("libraries")).map(::rel)
-            } catch (failure: Unwritten) {
-                unread[name] = why(failure)
-                awaited[name] = rel(failure.file)
-            } catch (failure: Exception) {
+                val libraries = task(name).read<FileCollection>("libraries")
+                val placed = runCatching { files(libraries, members) }
+                val failure = placed.exceptionOrNull()
+                if (failure is Unwritten) {
+                    unread[name] = why(failure)
+                    awaited[name] = rel(failure.file)
+                } else {
+                    if (failure is Unavailable) {
+                        unvisited = unvisited ?: why(failure)
+                    }
+                    val whole = placed.getOrNull() ?: libraries.files.toList()
+                    if (failure != null) {
+                        unvisited = unvisited ?: why(failure)
+                    }
+                    read[name] = whole.map(::rel)
+                }
+            } catch (failure: Throwable) {
                 unread[name] = why(failure)
             }
         }
-        return Compiled(read, unread, awaited)
+        return Compiled(read, unread, awaited, unvisited)
     }
 
     private fun why(failure: Throwable): String {
@@ -263,6 +279,7 @@ private class Compiled(
     val read: Map<String, List<String>>,
     val unread: Map<String, String>,
     val awaited: Map<String, String>,
+    val unvisited: String?,
 )
 
 /** The reason recorded in each compile task's `unread` entry when an online sync skips all classpaths. */

@@ -297,10 +297,13 @@ class WiringTest {
             BUILD.replace(
                 """"scriptHash": "one", "synced": 2,""",
                 """"scriptHash": "one", "synced": 2, "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileDebugUnitTestKotlin": ["app/src/test/kotlin"]},
-                    "awaited": {"compileDebugKotlin": "core/build/libs/core.jar", "compileDebugUnitTestKotlin": "core/build/libs/core.jar"},"""
+                    "awaited": {"compileDebugKotlin": "core/build/libs/core.jar", "compileDebugUnitTestKotlin": "core/build/libs/core.jar"},
+                    "unvisited": "FileCollection has no visitChildren","""
             )
 
         assertThat(Synced(waiting).wiring.outdated(SOURCE, "app")).isEmpty()
+        assertThat(Synced(waiting).wiring.at("app")!!.unvisited).isEqualTo("FileCollection has no visitChildren")
+        assertThat(Synced().wiring.at("app")!!.unvisited).isNull()
         assertThat(Synced(waiting, written = mapOf("core/build/libs/core.jar" to 1)).wiring.outdated(SOURCE, "app"))
             .containsExactly(
                 "" to

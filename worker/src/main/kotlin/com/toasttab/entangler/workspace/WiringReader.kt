@@ -100,6 +100,7 @@ internal class WiringReader(
             outputs = report.outputs,
             unread = report.unread,
             awaited = report.awaited,
+            unvisited = report.unvisited,
         )
 
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
@@ -242,6 +243,7 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
     val outputs: Map<String, String> = emptyMap()
     val unread: Map<String, String> = emptyMap()
     val awaited: Map<String, String> = emptyMap()
+    val unvisited: String? = null
 
     companion object {
         fun of(project: JsonObject): ProjectReport =

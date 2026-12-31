@@ -198,6 +198,9 @@ private const val LINT_MODEL = "LintModel"
  *     error message or, for every task in an online sync, [UNREAD_ONLINE].
  * @property awaited file the build must write before a sync can read each classpath, keyed by Kotlin compile task name. Paths
  *     inside the checkout are relative to its root.
+ * @property unvisited first reason the sync fell back to resolving a Kotlin compile classpath as a whole through Gradle, or
+ *     null if it read every classpath one file set at a time. When reading by file set, the sync marks a task's classpath as
+ *     unread if the build hasn't produced a file it depends on.
  */
 class ProjectWiring(
     val build: String,
@@ -224,6 +227,7 @@ class ProjectWiring(
     val outputs: Map<String, String> = emptyMap(),
     val unread: Map<String, String> = emptyMap(),
     val awaited: Map<String, String> = emptyMap(),
+    val unvisited: String? = null,
 ) {
     /**
      * Returns the names of Kotlin compile tasks in this project whose source directories contain [relPath] and whose
