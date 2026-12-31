@@ -190,6 +190,13 @@ interface Build {
     fun differing(checkout: Checkout): List<String>
 
     /**
+     * Returns all Kotlin files at or under [path] with their last modification times in epoch milliseconds, or an empty
+     * list if [path] doesn't exist. Reads the listing once per span and on every request outside a span. There is no
+     * time-based cache.
+     */
+    fun kotlin(path: Path): List<Pair<Path, Long>>
+
+    /**
      * Returns the latest modification time of the code generation inputs for the module at [directory], in epoch
      * milliseconds, or 0 if there are no inputs. Inputs include the build scripts and all directories and non-Kotlin files
      * under `src`.

@@ -113,6 +113,35 @@ class HostTest {
     }
 
     @Test
+    fun `lists Kotlin files under a path once per span and on every request outside a span`() {
+        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val sources = engine.synced.worktree.root.resolve("app/src/main").createDirectories()
+        val first = sources.resolve("kotlin").createDirectories().resolve("A.kt")
+        first.writeText("class A\n")
+        Files.setLastModifiedTime(first, FileTime.fromMillis(WRITTEN))
+        sources.resolve("strings.xml").writeText("<resources/>")
+        val second = sources.resolve("kotlin/B.kt")
+        val build = engine.host.build
+
+        val before = build.kotlin(sources)
+        val during =
+            Span().use { span ->
+                span.during {
+                    val seen = build.kotlin(sources)
+                    second.writeText("class B\n")
+                    seen + build.kotlin(sources)
+                }
+            }
+        val after = build.kotlin(sources).map { it.first }
+
+        assertThat(before).containsExactly(first to WRITTEN)
+        assertThat(during).containsExactly(first to WRITTEN, first to WRITTEN)
+        assertThat(after).containsExactly(first, second)
+        assertThat(build.kotlin(first)).containsExactly(first to WRITTEN)
+        assertThat(build.kotlin(sources.resolve("gone"))).isEmpty()
+    }
+
+    @Test
     fun `suggests syncing when a module has no classpath and its build script changed since sync`() {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},

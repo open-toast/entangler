@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.detekt
 
 import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
@@ -330,12 +331,26 @@ internal class DetektAnalyzer(
                     }
                 found.getOrDefault(emptyList())
             }
+        val made =
+            classpath.built.flatMap { built ->
+                (built.inputs ?: built.set.sources)
+                    .flatMap(host.build::kotlin)
+                    .filter { (file, written) -> file != own && written >= built.oldest && (built.root == root || lent(root, file, built)) }
+                    .map { (file, written) -> file to FileTime.fromMillis(written) }
+            }
+        val untimed = classpath.uses.filter { module -> classpath.built.none { it.set.module == module } }
         val used =
             host.build
                 .differing(target.checkout)
-                .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && classpath.uses.any { file.startsWith("$it/") } }
+                .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && untimed.any { file.startsWith("$it/") } }
                 .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
-        return (beside + used).distinctBy { it.first }.sortedByDescending { it.second }
+        return (beside + made + used).distinctBy { it.first }.sortedByDescending { it.second }
+    }
+
+    private fun lent(root: Path, file: Path, built: Built): Boolean {
+        val copy = built.root.resolve(root.relativize(file))
+        val written = runCatching { Files.getLastModifiedTime(copy).toMillis() }.getOrDefault(Long.MAX_VALUE)
+        return written >= built.oldest || host.files.identity(listOf(file)) != host.files.identity(listOf(copy))
     }
 
     private fun edited(target: Target, classpath: ModuleClasspath): List<Pair<Path, FileTime>> {

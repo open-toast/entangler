@@ -48,6 +48,7 @@ import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
@@ -70,6 +71,7 @@ internal class AnalyzerHost(
     private val differing = Fresh<Path, List<String>>(FRESH)
     private val written = Fresh<Path, Long>(FRESH)
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
+    private val kotlin = Fresh<Path, List<Pair<Path, Long>>>(Duration.ZERO)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
     private val pools = CopyOnWriteArrayList<Loaders<*>>()
 
@@ -144,6 +146,21 @@ internal class AnalyzerHost(
 
     override fun differing(checkout: Checkout): List<String> =
         differing.get(checkout.root) { readTreeState(it)?.present.orEmpty() }
+
+    override fun kotlin(path: Path): List<Pair<Path, Long>> =
+        kotlin.get(path) { under ->
+            val found = mutableListOf<Pair<Path, Long>>()
+            val keep = { file: Path, facts: BasicFileAttributes ->
+                if (facts.isRegularFile && file.toString().endsWith(KOTLIN)) {
+                    found += file to facts.lastModifiedTime().toMillis()
+                }
+                false
+            }
+            if (Files.exists(under)) {
+                Files.find(under, Int.MAX_VALUE, keep).use { it.count() }
+            }
+            found
+        }
 
     override fun generatedFrom(directory: Path): Long =
         written.get(directory) { module ->

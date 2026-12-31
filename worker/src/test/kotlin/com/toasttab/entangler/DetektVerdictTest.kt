@@ -480,11 +480,7 @@ class DetektVerdictTest {
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.note).isNull()
-        assertThat(
-            detekt.tools.requests.map { request ->
-                request.settings.beside.map { it.relPath }
-            }
-        ).containsExactly(emptyList<String>(), listOf(ORDERS)).inOrder()
+        assertThat(detekt.tools.requests.map { request -> request.settings.beside.map { it.relPath } }).containsExactly(listOf(ORDERS))
     }
 
     @Test
@@ -657,7 +653,7 @@ class DetektVerdictTest {
                     "give the compiler page: the compiler knows a package from the classes it has of it, and has none of fresh.pages. " +
                     "Check again once they are compiled."
             )
-        assertThat(detekt.tools.requests).hasSize(2)
+        assertThat(detekt.tools.requests).hasSize(1)
     }
 
     @Test
@@ -684,39 +680,115 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `looks up a member in a changed checkout file even if nothing else references that file`() {
+    fun `looks up a member in source newer than its module's classes even if only the member is named`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/kotlin")
         val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
         deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
         val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
-        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
-        val three = CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
-        detekt.tools.reply = { request -> if (request.path.endsWith("Deep.kt")) error("the tool failed") else erring(three) }
-        val content = "package app\n\nfun three(): Int = made().three()\n"
-
-        val unchanged = detekt.run(content)
-        val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, Long.MAX_VALUE, detekt.root)))
         detekt.build.differing =
             listOf(
                 "lib/src/main/kotlin/lib/deep/Deep.kt",
                 "lib/src/main/kotlin/lib/deep/Gone.kt",
                 "lib/src/main/kotlin/lib/deep/notes.md",
-                "other/src/main/kotlin/Other.kt"
+                "other/src/main/kotlin/Other.kt",
             )
+        val three = CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.path.endsWith("Deep.kt")) error("the tool failed") else erring(three) }
+        val content = "package app\n\nfun three(): Int = made().three()\n"
+
+        val compiled = detekt.run(content)
+        val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
         val after = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
-        val changed = after.body()
+        val behind = after.body()
         detekt.tools.reply = { request -> if (request.settings.beside.isEmpty()) erring(three) else told() }
         val resolved = detekt.run(content)
 
-        assertThat(unchanged.note).isEqualTo("1 compiler errors, first at 3:27 Unresolved reference 'three'.")
-        assertThat(changed.note)
+        assertThat(compiled.note).isEqualTo("1 compiler errors, first at 3:27 Unresolved reference 'three'.")
+        assertThat(behind.note)
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/deep/Deep.kt, which declares three. " +
                     "Read as source, lib/src/main/kotlin/lib/deep/Deep.kt did not give the compiler three. Check again once they are compiled."
             )
         assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
         assertThat(resolved.outcome).isEqualTo(Outcome.OK)
+    }
+
+    @Test
+    fun `uses another module's source if newer than its classes even when git reports no change`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        val deep = sources.resolve("lib/deep").createDirectories().resolve("Deep.kt")
+        deep.writeText("package lib.deep\n\nclass Deep {\n    fun three() = 3\n}\n")
+        val written = Files.getLastModifiedTime(deep).toMillis()
+        val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
+        val built = Built(lib, written + 1, detekt.root, listOf(detekt.root.resolve("lib/src/main")), written)
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(built))
+        val three = CompileError(3, 27, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.settings.beside.isEmpty()) erring(three) else told() }
+
+        val verdict = detekt.run("package app\n\nfun three(): Int = made().three()\n")
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly("lib/src/main/kotlin/lib/deep/Deep.kt")
+    }
+
+    @Test
+    fun `skips git changes as source when the module's classes are newer`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        sources.resolve("lib").createDirectories().resolve("Api.kt").writeText("package lib\n\nobject Api\n")
+        val lib = Unbuilt("lib", "classes", listOf(sources), null, "")
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, Long.MAX_VALUE, detekt.root)))
+        detekt.build.differing = listOf("lib/src/main/kotlin/lib/Api.kt")
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.beside).isEmpty()
+    }
+
+    @Test
+    fun `uses source if the other checkout's copy differs or is newer than the classes it built`() {
+        val detekt = TypedDetekt()
+        val lender = Files.createTempDirectory("lender").toRealPath()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        val copies =
+            listOf("Same", "Changed", "Later", "Alone").associateWith { name ->
+                val relPath = "lib/src/main/kotlin/lib/$name.kt"
+                detekt.root.resolve(relPath).also { it.parent.createDirectories() }.writeText("package lib\n\nclass $name\n")
+                lender.resolve(relPath).also { it.parent.createDirectories() }
+            }
+        copies.getValue("Same").writeText("package lib\n\nclass Same\n")
+        copies.getValue("Changed").writeText("package lib\n\nclass Changed {\n    fun was() = 1\n}\n")
+        copies.getValue("Later").writeText("package lib\n\nclass Later\n")
+        listOf("Same", "Changed").forEach { Files.setLastModifiedTime(copies.getValue(it), FileTime.fromMillis(COMPILED - 1)) }
+        val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "")
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, COMPILED, lender)))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath })
+            .containsExactly("lib/src/main/kotlin/lib/Alone.kt", "lib/src/main/kotlin/lib/Changed.kt", "lib/src/main/kotlin/lib/Later.kt")
+            .inOrder()
+    }
+
+    @Test
+    fun `uses git changes to main Kotlin sources when the module's compile time is unknown`() {
+        val detekt = TypedDetekt()
+        val api = "lib/src/main/kotlin/lib/Api.kt"
+        detekt.root.resolve(api).also { it.parent.createDirectories() }.writeText("package lib\n\nobject Api\n")
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"))
+        detekt.build.differing =
+            listOf(api, "lib/src/test/kotlin/lib/ApiTest.kt", "lib/src/main/kotlin/lib/Gone.kt", "other/src/main/kotlin/Other.kt")
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(api)
     }
 
     @Test
