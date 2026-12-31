@@ -80,18 +80,59 @@ internal class Span : AutoCloseable {
     }
 }
 
+private class Reads<K : Any, V> {
+    class Read<V> {
+        private val done = CompletableFuture<Result<V>>()
+
+        @Volatile
+        var changed = false
+
+        val value: V
+            get() = done.join().getOrThrow()
+
+        fun run(read: () -> V): Read<V> {
+            done.complete(runCatching(read))
+            return this
+        }
+    }
+
+    private val under = ConcurrentHashMap<K, Read<V>>()
+
+    fun of(key: K, read: () -> V, keep: (Read<V>) -> Unit): Read<V> {
+        val mine = Read<V>()
+        val begun = under.compute(key) { _, last -> if (last == null || last.changed) mine else last } ?: mine
+        if (begun !== mine) {
+            begun.value
+            return begun
+        }
+        try {
+            mine.run(read).value
+            keep(mine)
+        } finally {
+            under.remove(key, mine)
+        }
+        return mine
+    }
+
+    fun changed(key: K) {
+        under[key]?.changed = true
+    }
+
+    fun changed() {
+        under.values.forEach { it.changed = true }
+    }
+}
+
 internal class Fresh<K : Any, V>(
     interval: Duration
 ) : Memo<K, V> {
-    private class Answer<V>(
-        val value: V
-    )
-
-    private val answers = Caffeine.newBuilder().expireAfterWrite(interval).executor(Runnable::run).build<K, Answer<V>>()
-    private val held = ConcurrentHashMap<Span, ConcurrentHashMap<K, Answer<V>>>()
+    private val answers = Caffeine.newBuilder().expireAfterWrite(interval).executor(Runnable::run).build<K, Reads.Read<V>>()
+    private val held = ConcurrentHashMap<Span, ConcurrentHashMap<K, Reads.Read<V>>>()
+    private val reads = Reads<K, V>()
+    private val changes = AtomicInteger()
 
     override fun get(key: K, read: (K) -> V): V {
-        val span = Span.current() ?: return answers.get(key) { Answer(read(it)) }.value
+        val span = Span.current() ?: return answer(key, read).value
         return within(span, key, read)
     }
 
@@ -105,15 +146,31 @@ internal class Fresh<K : Any, V>(
         if (added) {
             span.onClose { held.remove(span) }
         }
-        return kept.computeIfAbsent(key) { _ -> answers.get(key) { Answer(read(it)) } }.value
+        kept[key]?.let { return it.value }
+        val before = changes.get()
+        val answer = answer(key, read)
+        return (kept.compute(key) { _, last -> last ?: answer.takeIf { !it.changed && changes.get() == before } } ?: answer).value
+    }
+
+    private fun answer(key: K, read: (K) -> V): Reads.Read<V> =
+        answers.getIfPresent(key) ?: reads.of(key, { read(key) }) { keep(key, it) }
+
+    private fun keep(key: K, answer: Reads.Read<V>) {
+        answers.asMap().compute(key) { _, last -> if (answer.changed) last else answer }
     }
 
     fun forget(key: K) {
+        reads.changed(key)
+        changes.incrementAndGet()
+        answers.getIfPresent(key)?.changed = true
         answers.invalidate(key)
         held.values.forEach { it.remove(key) }
     }
 
     fun clear() {
+        reads.changed()
+        changes.incrementAndGet()
+        answers.asMap().values.forEach { it.changed = true }
         answers.invalidateAll()
         held.values.forEach { it.clear() }
     }
@@ -201,7 +258,7 @@ internal class Refreshed<K : Any, V : Any>(
     unused: Duration,
     refresher: Executor,
     now: () -> Duration,
-    read: (K, V?) -> V
+    private val read: (K, V?) -> V
 ) {
     private val answers =
         Caffeine
@@ -219,16 +276,23 @@ internal class Refreshed<K : Any, V : Any>(
                         read(key, oldValue)
                 }
             )
+    private val reads = Reads<K, V>()
 
     fun get(key: K): V =
-        answers.get(key)
+        answers.getIfPresent(key) ?: reads.of(key, { read(key, null) }) { keep(key, it) }.value
+
+    private fun keep(key: K, first: Reads.Read<V>) {
+        answers.asMap().compute(key) { _, last -> if (first.changed) last else first.value }
+    }
 
     fun again(key: K): V {
+        reads.changed(key)
         answers.invalidate(key)
-        return answers.get(key)
+        return get(key)
     }
 
     fun clear() {
+        reads.changed()
         answers.invalidateAll()
     }
 }

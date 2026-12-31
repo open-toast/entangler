@@ -17,8 +17,13 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 private val INTERVAL = Duration.ofMillis(20)
 
@@ -111,4 +116,75 @@ class RefreshedTest {
         assertThat(refreshed.get("a")).isEqualTo(1)
         assertThat(reads).containsExactly("a" to null, "a" to null)
     }
+
+    @Test
+    @Timeout(60)
+    fun `the first read serves concurrent requests for the same key without blocking other keys`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val refreshed =
+            Refreshed<String, Int>(INTERVAL, UNUSED, later::add, { now }) { key, _ ->
+                if (key == "slow") {
+                    begun.countDown()
+                    held.await()
+                }
+                key.length
+            }
+        val slow = CompletableFuture.supplyAsync { refreshed.get("slow") }
+        begun.await()
+
+        val others = CompletableFuture.supplyAsync { (1..KEYS).map { refreshed.get("key $it") } }
+        val answered = runCatching { others.get(WAIT, TimeUnit.SECONDS) }
+        val same = CompletableFuture.supplyAsync { refreshed.get("slow") }
+        held.countDown()
+
+        assertThat(answered.getOrThrow()).hasSize(KEYS)
+        assertThat(listOf(slow.join(), same.join())).containsExactly(4, 4)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a refresh during the first read reads the key once more and caches the new result`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val read = AtomicInteger()
+        val refreshed =
+            Refreshed<String, Int>(INTERVAL, UNUSED, later::add, { now }) { _, _ ->
+                read.incrementAndGet().also {
+                    if (it == 1) {
+                        begun.countDown()
+                        held.await()
+                    }
+                }
+            }
+        val first = CompletableFuture.supplyAsync { refreshed.get("a") }
+        begun.await()
+
+        val again = CompletableFuture.supplyAsync { refreshed.again("a") }
+        val reread = runCatching { again.get(WAIT, TimeUnit.SECONDS) }
+        held.countDown()
+
+        assertThat(reread.getOrThrow()).isEqualTo(2)
+        assertThat(first.join()).isEqualTo(1)
+        assertThat(refreshed.get("a")).isEqualTo(2)
+    }
+
+    @Test
+    fun `a failed first read fails the request and the next request retries`() {
+        var failing = true
+        val refreshed =
+            Refreshed<String, Int>(INTERVAL, UNUSED, later::add, { now }) { _, _ ->
+                check(!failing) { "cannot be read" }
+                7
+            }
+
+        val failed = runCatching { refreshed.get("a") }
+        failing = false
+
+        assertThat(failed.exceptionOrNull()).hasMessageThat().isEqualTo("cannot be read")
+        assertThat(refreshed.get("a")).isEqualTo(7)
+    }
 }
+
+private const val KEYS = 64
+private const val WAIT = 20L

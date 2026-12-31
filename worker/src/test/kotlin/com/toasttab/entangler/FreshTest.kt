@@ -17,7 +17,11 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class FreshTest {
     private val reads = mutableListOf<String>()
@@ -109,4 +113,93 @@ class FreshTest {
         assertThat(inner.counted("plans")).isEqualTo(2)
         assertThat(outer.counted("plans")).isEqualTo(0)
     }
+
+    @Test
+    @Timeout(60)
+    fun `reading one key never blocks another key inside or outside a span`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(2)
+        val slow = { _: String ->
+            begun.countDown()
+            held.await()
+            0
+        }
+        val span = Span()
+        val keys = (1..KEYS).map { "key $it" }
+        val outside = CompletableFuture.supplyAsync { fresh.get("slow", slow) }
+        val inside = CompletableFuture.supplyAsync { span.during { fresh.get("slow within", slow) } }
+        begun.await()
+
+        val others = CompletableFuture.supplyAsync { keys.map { fresh.get(it) { 1 } } + span.during { keys.map { fresh.get(it) { 2 } } } }
+        val answered = runCatching { others.get(WAIT, TimeUnit.SECONDS) }
+        held.countDown()
+
+        assertThat(answered.getOrThrow()).isEqualTo(keys.map { 1 } + keys.map { 2 })
+        assertThat(listOf(outside.join(), inside.join())).containsExactly(0, 0)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `concurrent requests for the same key share one read`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val kept = Fresh<String, Int>(Duration.ofHours(1))
+        val first =
+            CompletableFuture.supplyAsync {
+                kept.get("a") {
+                    begun.countDown()
+                    held.await()
+                    1
+                }
+            }
+        begun.await()
+
+        val second = CompletableFuture.supplyAsync { Span().during { kept.get("a") { 2 } } }
+        held.countDown()
+
+        assertThat(listOf(first.join(), second.join())).containsExactly(1, 1)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a change during a read forces the next request to reread the key inside or outside the span`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val span = Span()
+        val kept = Fresh<String, Int>(Duration.ofHours(1))
+        val first =
+            CompletableFuture.supplyAsync {
+                span.during {
+                    kept.get("a") {
+                        begun.countDown()
+                        held.await()
+                        1
+                    }
+                }
+            }
+        begun.await()
+
+        val told = CompletableFuture.runAsync { kept.forget("a") }
+        val forgot = runCatching { told.get(WAIT, TimeUnit.SECONDS) }
+        held.countDown()
+
+        assertThat(forgot.isSuccess).isTrue()
+        assertThat(first.join()).isEqualTo(1)
+        assertThat(span.during { kept.get("a") { 2 } }).isEqualTo(2)
+        assertThat(kept.get("a") { 3 }).isEqualTo(2)
+    }
+
+    @Test
+    fun `a failed read fails the request and the next request retries`() {
+        val kept = Fresh<String, Int>(Duration.ofHours(1))
+
+        val failed = runCatching { kept.get("a") { error("unreadable") } }
+
+        assertThat(failed.exceptionOrNull()).hasMessageThat().isEqualTo("unreadable")
+        assertThat(kept.get("a") { 1 }).isEqualTo(1)
+        assertThat(kept.get("a") { 2 }).isEqualTo(1)
+    }
 }
+
+private const val KEYS = 64
+private const val WAIT = 20L
