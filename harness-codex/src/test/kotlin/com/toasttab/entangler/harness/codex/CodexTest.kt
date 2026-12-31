@@ -34,6 +34,18 @@ private fun event(tool: String, input: String): Event =
 
 class CodexTest {
     @Test
+    fun `tags tool events with the tool call when present and leaves others untagged`() {
+        fun marked(event: String, more: String): String? =
+            CODEX.event(HookPayload.read("""{"event":"$event","session_id":"s"$more}""")!!)!!.mark
+
+        assertThat(marked("PreToolUse", ""","tool_name":"Bash","tool_use_id":"t"""")).isEqualTo("t")
+        assertThat(marked("PostToolUse", ""","tool_name":"Bash","tool_use_id":"t"""")).isEqualTo("t")
+        assertThat(marked("PostToolUse", ""","tool_name":"Bash"""")).isNull()
+        assertThat(marked("PostToolUse", ""","tool_name":"Bash","tool_use_id":7""")).isNull()
+        assertThat(marked("Stop", "")).isNull()
+    }
+
+    @Test
     fun `worker discovers the harness through its service entry`() {
         assertThat(ServiceLoader.load(Harness::class.java).map { it.name }).containsExactly("codex")
     }

@@ -35,6 +35,9 @@ abstract class HookHarness : Harness {
     protected open fun mark(payload: HookPayload): String? =
         null
 
+    protected fun toolCall(payload: HookPayload): String? =
+        payload.raw?.let { decode(Called.serializer(), it) }?.id
+
     protected fun <T> decode(shape: DeserializationStrategy<T>, input: JsonObject): T? =
         try {
             FORMAT.decodeFromJsonElement(shape, input)
@@ -129,6 +132,12 @@ abstract class HookHarness : Harness {
             }
         return output.copy(systemMessage = answer.notice).print()
     }
+}
+
+@Serializable
+private class Called @SkippedByGeneratedSerializer constructor() {
+    @SerialName("tool_use_id")
+    val id: String? = null
 }
 
 @Serializable

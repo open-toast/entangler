@@ -44,6 +44,18 @@ class ClaudeCodeTest {
     }
 
     @Test
+    fun `tags tool events with the tool call when present and leaves others untagged`() {
+        fun marked(event: String, more: String): String? =
+            CLAUDE.event(HookPayload.read("""{"hook_event_name":"$event","session_id":"s"$more}""")!!)!!.mark
+
+        assertThat(marked("PreToolUse", ""","tool_name":"Edit","tool_use_id":"t"""")).isEqualTo("t")
+        assertThat(marked("PostToolUse", ""","tool_name":"Edit","tool_use_id":"t"""")).isEqualTo("t")
+        assertThat(marked("PostToolUse", ""","tool_name":"Edit"""")).isNull()
+        assertThat(marked("PostToolUse", ""","tool_name":"Edit","tool_use_id":7""")).isNull()
+        assertThat(marked("Stop", "")).isNull()
+    }
+
+    @Test
     fun `returns turn and subagent block reasons as context without a user-visible decision`() {
         val stop = CLAUDE.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s"}""")!!)!!
         val ending =

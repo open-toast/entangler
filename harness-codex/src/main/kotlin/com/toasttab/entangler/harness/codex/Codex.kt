@@ -18,6 +18,7 @@ package com.toasttab.entangler.harness.codex
 import com.toasttab.entangler.harness.Command
 import com.toasttab.entangler.harness.Hook
 import com.toasttab.entangler.harness.HookHarness
+import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.McpTool
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.Server
@@ -47,6 +48,9 @@ class Codex : HookHarness() {
             server = Server("config.toml", SERVER),
             changed = TRUST,
         )
+
+    override fun mark(payload: HookPayload): String? =
+        toolCall(payload)
 
     override fun call(tool: String, input: JsonObject): ToolCall =
         when (tool) {
