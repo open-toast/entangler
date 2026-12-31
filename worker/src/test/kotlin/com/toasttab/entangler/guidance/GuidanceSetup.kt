@@ -59,6 +59,7 @@ import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.SyncRunner
+import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
@@ -185,6 +186,8 @@ internal class Marked(
     val shared = Fresh<String, Int>(Duration.ZERO)
     val reads = AtomicInteger()
 
+    val setups = CopyOnWriteArrayList<Pair<Wiring, Thread>>()
+
     override fun release(environments: Collection<String>): Int {
         released += environments
         return environments.size
@@ -197,7 +200,13 @@ internal class Marked(
             it.await()
         }
         shared.get("rules") { reads.incrementAndGet() }
-        return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
+        val wiring = wirings.of(target.checkout as Worktree)
+        synchronized(setups) {
+            if (setups.none { it.first === wiring }) {
+                setups += wiring to Thread.currentThread()
+            }
+        }
+        return if (wiring.models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
             Plan.Skip("classpath", "nothing is built yet", builders)

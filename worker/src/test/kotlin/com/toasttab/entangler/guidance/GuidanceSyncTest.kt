@@ -50,6 +50,31 @@ internal class GuidanceSyncTest : GuidanceSetup() {
     }
 
     @Test
+    @Timeout(60)
+    fun `the Stop hook immediately after sync reuses the build setup from planning at sync completion`() {
+        changeBuild()
+        hook("PostToolUse", EDIT)
+        settle()
+        val before = marked.setups.size
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        letSync()
+        marked.held.acquire()
+        marked.planning = null
+        gate.countDown()
+        guidance.settle()
+        val paid = marked.setups.toList()
+        marked.plans.clear()
+
+        hook("Stop")
+        val planned = marked.plans.map { it.first }
+
+        assertThat(paid).hasSize(before + 1)
+        assertThat(planned).contains(synced.main.resolve(SOURCE))
+        assertThat(marked.setups).isEqualTo(paid)
+    }
+
+    @Test
     fun `defers type resolution findings during a build script sync and tells the agent once`() {
         changeBuild()
 
