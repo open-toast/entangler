@@ -466,6 +466,22 @@ class SessionsTest {
     }
 
     @Test
+    fun `an unread reply undoes the first turn-end report of unfinished planning`() {
+        val state = changed("s")
+        state.current = Snapshot("$BEFORE\n", unwired, mapOf("detekt" to CompletableFuture()), builtIn)
+        state.unfinished()
+        val noted = state.noted()
+        state.upkeep = CompletableFuture()
+        state.unfinished()
+        val slow = state.passable()
+
+        state.renote(noted)
+
+        assertThat(slow).isTrue()
+        assertThat(state.passable()).isFalse()
+    }
+
+    @Test
     fun `only treats planning as unfinished since turn end while it still runs on unchanged content`() {
         val state = changed("s")
         val planning = CompletableFuture<Unit>()

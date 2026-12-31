@@ -109,6 +109,16 @@ class OwnershipTest {
     }
 
     @Test
+    fun `stops counting a main agent's command as running for both the agent and session when it ends`() {
+        ownership.began(session, listOf(checkout), null, BEGAN)
+        ownership.ended(session, listOf(checkout), null, BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+
+        assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(3))).isTrue()
+        assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+        assertThat(session.own.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+    }
+
+    @Test
     fun `a prompt or Stop ends commands with no completion event`() {
         ownership.began(session, listOf(checkout), null, BEGAN)
         val running = session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))
