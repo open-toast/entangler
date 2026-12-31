@@ -1225,13 +1225,27 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `checks another variant even when its classpath has no classes from a module it uses`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = emptyList()))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note.orEmpty()).doesNotContain("not checked for release")
+        assertThat(verdict.unchecked).isNull()
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).contains(true)
+    }
+
+    @Test
     fun `skips the other variant if dependency inputs or build times are unknown`() {
         val detekt = TypedDetekt()
         detekt.onlyForDebug()
         val release = detekt.compiled.release(emptyList()).copy(uses = listOf("lib"))
+        val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
         val notes =
-            listOf(listOf(Built(detekt.lib, Long.MAX_VALUE, detekt.root)), emptyList()).map { built ->
-                detekt.build.variants = mapOf("release" to release.copy(built = built))
+            listOf(release.copy(built = listOf(Built(detekt.lib, Long.MAX_VALUE, detekt.root))), release.copy(unsure = listOf(untimed))).map {
+                detekt.build.variants = mapOf("release" to it)
                 detekt.run().note
             }
         detekt.build.variants = mapOf("release" to release.copy(uses = emptyList(), inputs = null))
@@ -1241,7 +1255,7 @@ class DetektVerdictTest {
         assertThat(notes)
             .containsExactly(
                 "not checked for release: no sync read what the classes of lib are compiled from",
-                "not checked for release: nothing says when the classes of lib were compiled",
+                "not checked for release: $untimed",
             )
             .inOrder()
         assertThat(unread).isEqualTo("not checked for release: no sync read what compileReleaseKotlin compiles")

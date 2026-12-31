@@ -387,9 +387,7 @@ internal class DetektAnalyzer(
             return "nothing says when its classes were compiled"
         }
         later(mine, classpath.compiled)?.let { return "its classes were compiled before ${shown(it)} was written" }
-        classpath.uses
-            .firstOrNull { module -> classpath.built.none { it.set.module == module } }
-            ?.let { return "nothing says when the classes of $it were compiled" }
+        classpath.unsure.firstOrNull()?.let { return it }
         return classpath.built.firstNotNullOfOrNull { built ->
             val inputs = built.inputs ?: return@firstNotNullOfOrNull "no sync read what ${built.set.named} are compiled from"
             later(inputs, built.oldest)?.let { "${built.set.named} were compiled before ${shown(it)} was written" }
