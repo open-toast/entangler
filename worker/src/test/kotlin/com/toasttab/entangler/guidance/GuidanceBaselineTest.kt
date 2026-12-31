@@ -56,6 +56,24 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
     }
 
     @Test
+    fun `blocks turn end again after idle if the file still cannot be analyzed`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        val second = hook("Stop")
+        ahead += IDLE + Duration.ofMinutes(1)
+        sessions.rest()
+
+        val returned = holding(hook("Stop"))
+
+        assertThat(first).startsWith("entangler: static analysis could not be completed here for ")
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(returned).isEqualTo(first)
+    }
+
+    @Test
     fun `on resume skips files whose committed contents git can no longer read`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
