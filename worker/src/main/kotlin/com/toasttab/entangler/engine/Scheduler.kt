@@ -62,8 +62,11 @@ internal class Scheduler(
         }
 
         @Synchronized
-        fun end() {
+        fun rest() {
             limit.cancel()
+        }
+
+        fun end() {
             ended.complete(Unit)
         }
     }
@@ -192,9 +195,10 @@ internal class Scheduler(
                     }
                 }
             } finally {
+                started.rest()
+                attempt(ended)
                 unfinished -= started
                 started.end()
-                attempt(ended)
             }
         }
         return flight

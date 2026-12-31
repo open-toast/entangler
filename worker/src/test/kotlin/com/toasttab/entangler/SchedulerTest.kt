@@ -98,6 +98,9 @@ class SchedulerTest {
     private val stalled = ConcurrentLinkedQueue<String>()
     private val ended = AtomicInteger()
 
+    @Volatile
+    private var atEnd: () -> Unit = {}
+
     private fun pass() {
         clock.updateAndGet { it + RUN }
     }
@@ -116,7 +119,10 @@ class SchedulerTest {
             deadlines,
             LIMIT,
             { stalled += it },
-            { ended.incrementAndGet() },
+            {
+                ended.incrementAndGet()
+                atEnd()
+            },
             onError,
         )
 
@@ -321,6 +327,20 @@ class SchedulerTest {
         counting.release.countDown()
         hung.join()
         scheduler.settle()
+    }
+
+    @Test
+    fun `reports completion while still running with no timeout pending`() {
+        val scheduler = scheduler(0) { _, _ -> }
+        val seen = ConcurrentLinkedQueue<List<Int>>()
+        atEnd = { seen += listOf(scheduler.underWay(), deadlines.size) }
+        val run = scheduler.submit(target("wait")).getValue("counting")
+
+        counting.release.countDown()
+        run.join()
+        scheduler.settle()
+
+        assertThat(seen).containsExactly(listOf(1, 0))
     }
 
     @Test
