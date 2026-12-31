@@ -16,6 +16,8 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 | A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
 | Spotless that ratchets from a commit and leaves a lint unreported, over a file that commit has with a violation and such a lint | `agenda` |
 
+Gradle configures `todo` with projects isolated from each other (`-Dorg.gradle.unsafe.isolated-projects=true`), which `ShapesTest` holds it to: no build script reads another project.
+
 `./gradlew check` runs every command but the unscripted `agent-session`, as the JUnit suite `:regression:regressionTest`:
 
 - Each check is a separate test with the same name the command prints.

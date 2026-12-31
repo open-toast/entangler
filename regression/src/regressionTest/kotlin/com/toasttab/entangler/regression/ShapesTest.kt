@@ -44,6 +44,7 @@ private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
 private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
 private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
+private const val ISOLATED = "-Dorg.gradle.unsafe.isolated-projects=true"
 private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urgency.kt"
 private const val SPOTLESS = "spotless"
 private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
@@ -379,6 +380,12 @@ class ShapesTest {
                 .isEqualTo("not checked for release: the release classes of notes are not built here (:notes:compileReleaseKotlin builds them)")
             assertThat(said.findings).isEmpty()
         }
+    }
+
+    @Test
+    @Order(25)
+    fun `configures every project with Gradle project isolation enabled`() {
+        assertThat(shapes.passes(listOf("tasks", "--all", "--offline", "-q", "--configuration-cache", ISOLATED))).isTrue()
     }
 
     companion object {
