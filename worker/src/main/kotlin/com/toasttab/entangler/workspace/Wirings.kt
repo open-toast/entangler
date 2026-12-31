@@ -29,6 +29,7 @@ import com.toasttab.entangler.Watching
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.SectionParser
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.UNREAD_ONLINE
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseObject
@@ -260,6 +261,8 @@ internal class Wirings(
     private val finishing = ConcurrentHashMap<String, CompletableFuture<Unit>>()
     private val took = ConcurrentHashMap<String, Duration>()
     private val retries = ConcurrentHashMap<String, Future<*>>()
+
+    private val unreadOnline = ConcurrentHashMap.newKeySet<String>()
 
     private val behindhand = ConcurrentHashMap<String, Int>()
 
@@ -591,7 +594,7 @@ internal class Wirings(
             val submitted =
                 synchronized(queue) {
                     queue += key(worktree, build)
-                    syncing.submit<String> { run(worktree, build, null) }
+                    syncing.submit<String> { run(worktree, build, null, followUp = false) }
                 }
             submitted.get()
         }
@@ -860,7 +863,7 @@ internal class Wirings(
     private fun begin(worktree: Worktree, build: String, relPath: String, turn: Int) {
         val key = key(worktree, build)
         val line = lines.getValue(key)
-        val start = { syncing.execute { run(worktree, build, relPath) } }
+        val start = { syncing.execute { run(worktree, build, relPath, followUp = false) } }
         synchronized(line) {
             if (line.turn != turn || !line.waiting) {
                 return
@@ -944,10 +947,10 @@ internal class Wirings(
         var prior: Attempt? = null,
     )
 
-    private fun run(worktree: Worktree, build: String, relPath: String?): String {
+    private fun run(worktree: Worktree, build: String, relPath: String?, followUp: Boolean): String {
         val progress = Progress()
         return try {
-            synced(worktree, build, relPath, progress)
+            synced(worktree, build, relPath, followUp, progress)
         } catch (failure: Exception) {
             settled(worktree, build, relPath, progress, failure)
         } catch (failure: Error) {
@@ -1007,7 +1010,12 @@ internal class Wirings(
         val attempt =
             synchronized(line) {
                 if (running == null) {
-                    line.waiting = line.waiting && relPath == null
+                    if (relPath != null) {
+                        line.waiting = false
+                        line.wanted.clear()
+                        line.hurried = false
+                        line.held = null
+                    }
                     synchronized(queue) { queue -= key }
                 }
                 if (running != null && line.running === running) {
@@ -1038,13 +1046,13 @@ internal class Wirings(
     }
 
     @OptIn(ExperimentalPathApi::class)
-    private fun synced(worktree: Worktree, build: String, relPath: String?, progress: Progress): String {
+    private fun synced(worktree: Worktree, build: String, relPath: String?, followUp: Boolean, progress: Progress): String {
         val root = worktree.root
         val key = key(worktree, build)
         val line = lines.computeIfAbsent(key) { Line() }
         val found = find(worktree, build)
         val module = relPath?.let(worktree::moduleOf)
-        val asked = relPath?.let { asked(worktree, found, build, module) } ?: Asked(null, "")
+        val asked = relPath?.let { asked(worktree, found, build, module) } ?: attempts[key]?.asked?.takeIf { followUp } ?: Asked(null, "")
         progress.asked = asked
         val started = clock()
         val running = Running(started, found.files.orEmpty())
@@ -1056,9 +1064,11 @@ internal class Wirings(
             running.own[module.orEmpty()] = asked.own
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
+        var passed: String? = null
         val prior =
             synchronized(line) {
-                if (relPath != null) {
+                if (relPath != null || followUp) {
+                    passed = line.wanted.values.firstOrNull().takeIf { followUp }
                     line.waiting = false
                     line.wanted.clear()
                     line.hurried = false
@@ -1081,7 +1091,7 @@ internal class Wirings(
                 out.createDirectories()
                 val offline = gradle(root, build, out, offline = true, running.stop)
                 val ran =
-                    if (offline.exit != 0 && OFFLINE in offline.output && !running.stop.isDone) {
+                    if (offline.exit != 0 && OFFLINE in offline.output && !running.stop.isDone && !followUp) {
                         gradle(root, build, out, offline = false, running.stop)
                     } else {
                         offline
@@ -1157,7 +1167,12 @@ internal class Wirings(
             )
         )
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
-        val attempt = Attempt(started, running = false, failed = failed, asked, said, failures, ended)
+        val attempt =
+            if (followUp && failed && prior != null) {
+                Attempt(prior.at, running = false, prior.failed, prior.asked, prior.said, prior.failures, prior.ended)
+            } else {
+                Attempt(started, running = false, failed = failed, asked, said, failures, ended)
+            }
         if (relPath != null && result != null && attempt.retried) {
             val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
             retries.put(key, retry)?.cancel(false)
@@ -1167,7 +1182,8 @@ internal class Wirings(
             log("sync of $root ${shown(build)} is run again at once, this once: Gradle answered from before a build script changed")
             synchronized(line) { line.follow = line.follow ?: relPath }
         }
-        end(worktree, build, result != null, attempt, again)
+        passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
+        end(worktree, build, result != null || followUp, attempt, again, !followUp && !failed && result != null && key in unreadOnline)
         return "$summary\n"
     }
 
@@ -1210,25 +1226,31 @@ internal class Wirings(
         }?.let { (_, reason) -> request(worktree, build, relPath, reason, retry = true) }
     }
 
-    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt, retry: Boolean) {
+    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt, retry: Boolean, unread: Boolean) {
         val line = lines.getValue(key(worktree, build))
         synchronized(line) { line.running = null }
-        followed(worktree, build, line, attempt.takeIf { kept }, attempt, retry)
+        followed(worktree, build, line, attempt.takeIf { kept }, attempt, retry, unread)
     }
 
-    private fun followed(worktree: Worktree, build: String, line: Line, kept: Attempt?, ended: Attempt, retry: Boolean = false) {
+    private fun followed(
+        worktree: Worktree,
+        build: String,
+        line: Line,
+        kept: Attempt?,
+        ended: Attempt,
+        retry: Boolean = false,
+        unread: Boolean = false
+    ) {
         val key = key(worktree, build)
+        val under = kept?.under() ?: Attempt(ended.at, running = true, failed = false, Asked(null, ""), null, 0, ended.at)
         val follow =
             synchronized(line) {
                 val follow = line.follow.takeIf { !line.waiting }
                 line.follow = null
                 when {
                     line.waiting -> attempts[key] = ended.under()
-
-                    follow != null ->
-                        attempts[key] =
-                            kept?.under() ?: Attempt(ended.at, running = true, failed = false, Asked(null, ""), null, 0, ended.at)
-
+                    follow != null -> attempts[key] = under
+                    unread -> trailed(worktree, build, line, under)
                     else -> settle(key, kept)
                 }
                 follow
@@ -1240,10 +1262,28 @@ internal class Wirings(
         } finally {
             synchronized(line) {
                 if (!line.waiting) {
-                    settle(key, kept)
+                    if (unread) {
+                        trailed(worktree, build, line, under)
+                    } else {
+                        settle(key, kept)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Hold the lock on [line] until the follow-up sync is queued so other requests see the pending state and the queue
+     * change together.
+     */
+    private fun trailed(worktree: Worktree, build: String, line: Line, under: Attempt) {
+        val key = key(worktree, build)
+        line.waiting = true
+        attempts[key] = under
+        finishing.computeIfAbsent(key) { CompletableFuture() }
+        asks[key] = FOLLOW_UP to under.ended
+        quietly { log("sync of ${worktree.root} ${shown(build)} is followed by one without the network: $FOLLOW_UP") }
+        syncing.execute { run(worktree, build, null, followUp = true) }
     }
 
     private fun settle(key: String, kept: Attempt?) {
@@ -1318,6 +1358,11 @@ internal class Wirings(
             val written = Instant.ofEpochMilli(root.resolve(later).toFile().lastModified())
             log("sync of $root ${shown(build)} began at $started and stores nothing: $later was written at $written")
             return null
+        }
+        if (reported.any { UNREAD_ONLINE in it.unread.values }) {
+            unreadOnline.add(key(worktree, build))
+        } else {
+            unreadOnline.remove(key(worktree, build))
         }
         if (behind(root, build, reported, started)) {
             behindhand.merge(key(worktree, build), 1, Int::plus)
@@ -1464,6 +1509,8 @@ internal object GradleProcess : SyncRunner {
 internal const val WRAPPER = "gradlew"
 
 private const val COMMANDED = "the sync command asked for it"
+
+private const val FOLLOW_UP = "a sync with the network left compile classpaths unread"
 private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"

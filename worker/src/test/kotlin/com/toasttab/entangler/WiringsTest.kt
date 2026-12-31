@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.UNREAD_ONLINE
 import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
 import com.toasttab.entangler.harness.await
@@ -80,6 +81,32 @@ private class Later : CacheScheduler {
 }
 private val SYNC_LIMIT = Duration.ofMinutes(2)
 private val QUIET = Duration.ofSeconds(2)
+
+private class Following(
+    fetched: Boolean
+) {
+    val synced = SyncedRepository()
+    val offline = CopyOnWriteArrayList<Boolean>()
+    val logged = CopyOnWriteArrayList<String>()
+    val wirings: Wirings =
+        synced.wirings(
+            { command, directory, output, limit, stop ->
+                val without = "--offline" in command
+                offline += without
+                if (without && (offline.size == 1 || !fetched)) {
+                    output.writeText("No cached version of com.example:rules:1.0 available for offline mode.\n")
+                    1
+                } else {
+                    val unread = if (without) "" else "\"compileKotlin\": \"$UNREAD_ONLINE\""
+                    val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "unread": {$unread}, "sections": {}}"""
+                    synced.report(synced.main, """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}""", app, emptyMap())
+                    GradleProcess.run(command, directory, output, limit, stop)
+                }
+            },
+            Instant::now,
+            logged::add,
+        )
+}
 
 private class Quieted {
     val synced = SyncedRepository()
@@ -197,6 +224,40 @@ class WiringsTest {
         assertThat(result).startsWith(".: 2 projects in ")
         assertThat(offline).containsExactly(true, false).inOrder()
         assertThat(synced.agp(synced.wirings())).isEqualTo("9.5.1")
+    }
+
+    @Test
+    fun `an offline sync reads classpaths left unread by the online sync`() {
+        val following = Following(fetched = true)
+
+        following.wirings.sync(following.synced.worktree)
+        await { following.offline.size == 3 && following.wirings.underWay() == 0 }
+        following.wirings.need(following.synced.worktree, SOURCE)
+
+        assertThat(following.offline).containsExactly(true, false, true).inOrder()
+        assertThat(following.wirings.of(following.synced.worktree).at("app")?.unread).isEmpty()
+        assertThat(following.synced.synced.map { it.trigger to it.outcome })
+            .containsExactly("the sync command asked for it" to "stored", "a sync with the network left compile classpaths unread" to "stored")
+            .inOrder()
+        assertThat(following.logged).contains(
+            "sync of ${following.synced.main} . is followed by one without the network: a sync with the network left compile classpaths unread"
+        )
+    }
+
+    @Test
+    fun `a failed offline follow-up preserves the online sync result without retrying`() {
+        val following = Following(fetched = false)
+
+        following.wirings.sync(following.synced.worktree)
+        await { following.offline.size == 3 && following.wirings.underWay() == 0 }
+        following.wirings.need(following.synced.worktree, SOURCE)
+
+        assertThat(following.offline).containsExactly(true, false, true).inOrder()
+        assertThat(following.wirings.of(following.synced.worktree).at("app")?.unread).containsExactly("compileKotlin", UNREAD_ONLINE)
+        assertThat(following.synced.synced.map { it.outcome }).containsExactly("stored", "failed").inOrder()
+        assertThat(following.wirings.failed()).isEmpty()
+        assertThat(following.wirings.outdated(following.synced.worktree, SOURCE)).isEmpty()
+        assertThat(following.wirings.underWay()).isEqualTo(0)
     }
 
     @Test
