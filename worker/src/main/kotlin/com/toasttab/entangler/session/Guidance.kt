@@ -172,7 +172,7 @@ internal class Guidance(
                 Moment.PROMPT -> {
                     (session.shells.values + session.own.values).forEach { it.rested(at) }
                     if (heard) {
-                        if (!session.greeted) {
+                        if (!session.told.said(Once.STANDING, "")) {
                             advice = greet(session, concerned)?.let { SAID_STANDING to it }
                         }
                         fold(session, concerned, steady())
@@ -275,7 +275,7 @@ internal class Guidance(
 
     private fun unconfigured(session: Session, actor: String?): String? {
         val said = mine(session, actor).firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
-        return if (session.unconfigured.add(said)) wording.unconfigured(said) else null
+        return if (session.told.first(Once.UNCONFIGURED, said)) wording.unconfigured(said) else null
     }
 
     private fun syncing(state: FileState): Wirings.Syncing? =
@@ -304,7 +304,7 @@ internal class Guidance(
         if (lacking.isEmpty()) {
             return null
         }
-        lacking.forEach { it.unanalyzed = it.current?.content }
+        lacking.forEach { it.mark(Mark.UNANALYZED) }
         return wording.unbuilt(lacking.map { it.worktree.root.resolve(it.relPath) }, lacking.flatMap { it.lacking }.distinct(), event.cwd)
     }
 
@@ -318,7 +318,7 @@ internal class Guidance(
     private fun unchecked(session: Session, analyzer: String, analysis: Analysis) {
         val unchecked = analysis.verdict.unchecked ?: return
         val key = "$analyzer|${unchecked.module}|${unchecked.rules.joinToString(",")}"
-        if (session.unchecked.add(key)) {
+        if (session.told.first(Once.UNCHECKED, key)) {
             session.untoldUnchecked[key] = analyzer to unchecked
         }
     }
@@ -339,7 +339,7 @@ internal class Guidance(
             .firstOrNull()
             ?.let { wirings.of(it.worktree).tasks }
             ?.let { tasks -> wording.standing(tasks.common(), tasks.also(), tasks.exceptions()) }
-            ?.also { session.greeted = true }
+            ?.also { session.told.first(Once.STANDING, "") }
 
     private fun recheck(session: Session, concerned: List<Worktree>, states: () -> Collection<FileState>) {
         val checkouts = (concerned + states().map { it.worktree }).distinct()
@@ -436,7 +436,7 @@ internal class Guidance(
         (suspects + (read - suspects.toSet())).forEach { refreshLater(session, it) }
         record.resolved = read.filter { it.current != null && it.current === it.baseline }.sumOf { restored(it) }
         val mine = { owned().filter { it.worktree in first } }
-        val awaited = { states: List<FileState> -> states.filter { it.unfinished == null || it.unfinished != it.current?.content } }
+        val awaited = { states: List<FileState> -> states.filter { it.at(Mark.UNFINISHED) == null || !it.marked(Mark.UNFINISHED) } }
         finish(session, deadline, analyses = false) { awaited(suspects) }
         val held = suspects.any { it.edited && it.upkeep.isDone && holds(it) }
         if (!held) {
@@ -488,10 +488,10 @@ internal class Guidance(
                     gone = state in gone,
                     unanalyzed = found,
                     retrying = found?.unsettled == true && retrying(state),
-                    told = state.unanalyzed == state.current?.content,
+                    told = state.marked(Mark.UNANALYZED),
                 )
             }
-        val ending = conclude(facts, replanning + record.unfinished) { it.unfinished == it.current?.content }
+        val ending = conclude(facts, replanning + record.unfinished) { it.marked(Mark.UNFINISHED) }
         record.unanalyzed = ending.unanalyzed
         val reason =
             when {
@@ -513,7 +513,7 @@ internal class Guidance(
             }
         val undone = ending.undone
         record.passed = ending.passed
-        ending.late.forEach { it.unfinished = it.current?.content }
+        ending.late.forEach { it.mark(Mark.UNFINISHED) }
         val unwired = owned().map { it.worktree }.distinct().filter { it !in second }.map { it.root }
         val unread = (unlooked + unwired).distinct()
         record.unread = unread.size
@@ -544,14 +544,14 @@ internal class Guidance(
     }
 
     private fun named(state: FileState, found: Unanalyzed): Boolean =
-        found.unsettled && state.unfinished == state.current?.content
+        found.unsettled && state.marked(Mark.UNFINISHED)
 
     private fun rebuilt(session: Session, actor: String?, event: Event): String? {
         val given =
             mine(session, actor).filter { state ->
-                state.unanalyzed != state.current?.content && !retrying(state) && unanalyzed(state)?.let { named(state, it) } == true
+                !state.marked(Mark.UNANALYZED) && !retrying(state) && unanalyzed(state)?.let { named(state, it) } == true
             }
-        given.forEach { it.unanalyzed = it.current?.content }
+        given.forEach { it.mark(Mark.UNANALYZED) }
         return given.takeIf {
             it.isNotEmpty()
         }?.let { wording.rebuilding(it.map { state -> state.worktree.root.resolve(state.relPath) }, event.cwd) }
@@ -665,10 +665,10 @@ internal class Guidance(
         checkout.worktree.root in answered || look.getNow(null)?.changed?.isNotEmpty() == true
 
     private fun settled(session: Session, untold: List<Pair<FileState, Unanalyzed>>): List<Pair<FileState, Unanalyzed>> {
-        val candidates = untold.filter { (state, _) -> state.spared != state.current?.content }
+        val candidates = untold.filter { (state, _) -> !state.marked(Mark.SPARED) }
         val rewritten = candidates.map { it.first.worktree.root }.distinct().filter(::rewriting)
         val spared = candidates.filter { it.first.worktree.root in rewritten }
-        spared.forEach { (state, _) -> state.spared = state.current?.content }
+        spared.forEach { (state, _) -> state.mark(Mark.SPARED) }
         rewritten.forEach { session.checkouts[it]?.rewritten = true }
         return untold - spared.toSet()
     }
@@ -685,7 +685,7 @@ internal class Guidance(
         state.current?.let { current -> current.unanalyzed(::resolves) { unsynced(state, current) } }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, record: Record): String {
-        untold.forEach { (state, _) -> state.unanalyzed = state.current?.content }
+        untold.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
         val (unsettled, failed) = untold.partition { it.second.unsettled }
         if (unsettled.isNotEmpty()) {
             record.hold += SAID_REBUILDING

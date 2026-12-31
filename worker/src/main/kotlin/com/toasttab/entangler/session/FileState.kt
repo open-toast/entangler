@@ -42,11 +42,21 @@ internal class FileState(
     var current: Snapshot? = null
     var edited = false
 
-    var unanalyzed: String? = null
+    private val marks = mutableMapOf<Mark, String?>()
 
-    var unfinished: String? = null
+    fun at(kind: Mark): String? =
+        marks[kind]
 
-    var spared: String? = null
+    fun marked(kind: Mark): Boolean =
+        marks[kind] == current?.content
+
+    fun mark(kind: Mark) {
+        marks[kind] = current?.content
+    }
+
+    fun unmark() {
+        marks.clear()
+    }
 
     var lacking: List<Unbuilt> = emptyList()
 

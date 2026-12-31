@@ -51,7 +51,7 @@ internal class Session(
     @Volatile
     var lastEvent: Instant = Instant.EPOCH
 
-    val reviewed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    val told = Ledger()
 
     val checkouts = mutableMapOf<Path, Checkout>()
 
@@ -63,13 +63,7 @@ internal class Session(
 
     var left: List<Told> = emptyList()
 
-    var greeted = false
-
-    val unconfigured = mutableSetOf<String>()
-
     var awaiting = false
-
-    val unchecked = mutableSetOf<String>()
 
     val untoldUnchecked = linkedMapOf<String, Pair<String, Unchecked>>()
 
@@ -82,9 +76,7 @@ internal class Session(
             state.baseline = null
             state.baselineKnown = false
             state.current = null
-            state.spared = null
-            state.unanalyzed = null
-            state.unfinished = null
+            state.unmark()
         }
         for (checkout in checkouts.values) {
             checkout.survey = null
