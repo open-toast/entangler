@@ -190,6 +190,62 @@ class FreshTest {
     }
 
     @Test
+    @Timeout(60)
+    fun `a second request in the span reuses the read even if the first request pauses anywhere after it`() {
+        val span = Span()
+        val spanned = Fresh<Stalling, Int>(Duration.ZERO)
+
+        val seen = stalled(read = true) { key, read -> spanned.within(span, key) { read() } }
+
+        assertThat(seen.distinct()).containsExactly(listOf(1, 1, 1))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a request paused anywhere before reading reuses a concurrent read of the same key`() {
+        val span = Span()
+        val spanned = Fresh<Stalling, Int>(Duration.ZERO)
+        val kept = Fresh<Stalling, Int>(Duration.ofHours(1))
+
+        val within = stalled(read = false) { key, read -> spanned.within(span, key) { read() } }
+        val outside = stalled(read = false) { key, read -> kept.get(key) { read() } }
+
+        assertThat(within.distinct()).containsExactly(listOf(1, 1, 1))
+        assertThat(outside.distinct()).containsExactly(listOf(1, 1, 1))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a failed read fails all waiters in the span and the next request retries`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val span = Span()
+        val first =
+            CompletableFuture.supplyAsync {
+                runCatching {
+                    fresh.within(span, "a") {
+                        begun.countDown()
+                        held.await()
+                        error("unreadable")
+                    }
+                }
+            }
+        begun.await()
+
+        val second = CompletableFuture<Result<Int>>()
+        val waiting = Thread { second.complete(runCatching { fresh.within(span, "a") { 2 } }) }
+        waiting.start()
+        while (waiting.state == Thread.State.RUNNABLE) {
+            Thread.onSpinWait()
+        }
+        held.countDown()
+
+        assertThat(second.join().exceptionOrNull()).hasMessageThat().isEqualTo("unreadable")
+        assertThat(first.join().exceptionOrNull()).hasMessageThat().isEqualTo("unreadable")
+        assertThat(fresh.within(span, "a") { 3 }).isEqualTo(3)
+    }
+
+    @Test
     fun `a failed read fails the request and the next request retries`() {
         val kept = Fresh<String, Int>(Duration.ofHours(1))
 

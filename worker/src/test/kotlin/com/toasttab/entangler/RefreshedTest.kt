@@ -144,6 +144,21 @@ class RefreshedTest {
 
     @Test
     @Timeout(60)
+    fun `a first request paused anywhere before reading reuses a concurrent read of the same key`() {
+        val reading = ThreadLocal<() -> Int>()
+        val refreshed = Refreshed<Stalling, Int>(Duration.ofHours(1), UNUSED, later::add, { now }) { _, _ -> reading.get()() }
+
+        val seen =
+            stalled(read = false) { key, read ->
+                reading.set(read)
+                refreshed.get(key)
+            }
+
+        assertThat(seen.distinct()).containsExactly(listOf(1, 1, 1))
+    }
+
+    @Test
+    @Timeout(60)
     fun `a refresh during the first read reads the key once more and caches the new result`() {
         val held = CountDownLatch(1)
         val begun = CountDownLatch(1)
