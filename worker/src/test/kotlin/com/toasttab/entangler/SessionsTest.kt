@@ -18,9 +18,12 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
+import com.toasttab.entangler.session.AT_ONCE
 import com.toasttab.entangler.session.FileState
+import com.toasttab.entangler.session.Mark
 import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.session.Shells
@@ -388,6 +391,95 @@ class SessionsTest {
         val copy = magic.copy(line = 3)
 
         assertThat(introduced(listOf(magic, copy), after, listOf(magic), BEFORE)).containsExactly(copy)
+    }
+
+    @Test
+    fun `counts only the third copy of a finding as new if the file already had two`() {
+        val before = "${BEFORE}fun b() = 2\n"
+        val after = "${before}fun b() = 2\n"
+        val second = magic.copy(line = 3)
+        val third = magic.copy(line = 4)
+
+        assertThat(introduced(listOf(magic, second, third), after, listOf(magic, second), before)).containsExactly(third)
+    }
+
+    @Test
+    fun `waits to plan a snapshot until it has analyses`() {
+        val snapshot = Snapshot(BEFORE, unwired, null, builtIn)
+        val before = snapshot.planned
+
+        snapshot.plan(emptyMap())
+
+        assertThat(before).isFalse()
+        assertThat(snapshot.planned).isTrue()
+        assertThat(Snapshot(BEFORE, unwired, emptyMap(), builtIn).planned).isTrue()
+    }
+
+    @Test
+    fun `withholds findings and compiler errors until the formatter the analyzer depends on finishes`() {
+        val waiting =
+            Snapshot(
+                BEFORE,
+                unwired,
+                mapOf(
+                    "detekt" to CompletableFuture.completedFuture(Analysis(Verdict(Outcome.OK, listOf(magic)), Duration.ZERO, false)),
+                    "detekt-tr" to finished(Outcome.DEGRADED, listOf(missing)),
+                    "spotless" to CompletableFuture(),
+                ),
+                builtIn,
+            )
+
+        assertThat(waiting.reading("detekt", AT_ONCE)).isEqualTo(Reading.Pending)
+        assertThat(waiting.introduced("detekt-tr", null, AT_ONCE, true)).isEqualTo(Reading.Pending)
+    }
+
+    @Test
+    fun `restores which one-time messages the agent saw for a file if the reply goes unread`() {
+        val state = changed("s")
+        val planning = CompletableFuture<Unit>()
+        val running = CompletableFuture<Analysis>()
+        val lacked = listOf(Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", ""))
+        state.current = Snapshot("$BEFORE\n", unwired, mapOf("detekt" to running), builtIn)
+        state.mark(Mark.UNANALYZED)
+        state.unfinished()
+        state.upkeep = planning
+        state.unfinished()
+        state.lacking = lacked
+        state.unplaced += "told"
+        val noted = state.noted()
+        state.unmark()
+        state.lacking = emptyList()
+        state.unplaced.clear()
+        val forgotten = listOf(state.marked(Mark.UNANALYZED), state.passable(), state.unplanned())
+
+        state.renote(noted)
+        val planned = state.unplanned()
+        val slow = state.passable()
+        planning.complete(Unit)
+
+        assertThat(forgotten).containsExactly(false, false, false)
+        assertThat(state.marked(Mark.UNANALYZED)).isTrue()
+        assertThat(listOf(planned, slow)).containsExactly(true, true)
+        assertThat(listOf(state.unplanned(), state.passable())).containsExactly(false, true)
+        assertThat(state.lacking).isEqualTo(lacked)
+        assertThat(state.unplaced).containsExactly("told")
+    }
+
+    @Test
+    fun `only treats planning as unfinished since turn end while it still runs on unchanged content`() {
+        val state = changed("s")
+        val planning = CompletableFuture<Unit>()
+        state.unfinished()
+        val done = state.unplanned()
+        state.upkeep = planning
+        state.unfinished()
+        val under = state.unplanned()
+        state.current = Snapshot("$BEFORE\n\n", unwired, emptyMap(), builtIn)
+        val changed = state.unplanned()
+        state.current = null
+        state.unfinished()
+
+        assertThat(listOf(done, under, changed, state.unplanned())).containsExactly(false, true, false, false).inOrder()
     }
 
     @Test
