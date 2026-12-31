@@ -29,7 +29,7 @@ internal fun files(libraries: FileCollection): List<File> =
     linkedSetOf<File>().also { placed(libraries, it) }.toList()
 
 internal class Unwritten(
-    file: File
+    val file: File
 ) : Exception("$file is not written, and what Gradle transforms it to is not known until it is")
 
 private fun placed(collection: FileCollection, into: MutableSet<File>) {

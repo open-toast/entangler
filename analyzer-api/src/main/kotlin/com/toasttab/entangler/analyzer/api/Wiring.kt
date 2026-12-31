@@ -196,6 +196,8 @@ private const val LINT_MODEL = "LintModel"
  *     them.
  * @property unread reason the sync couldn't read each classpath, keyed by Kotlin compile task name. Each value is Gradle's
  *     error message or, for every task in an online sync, [UNREAD_ONLINE].
+ * @property awaited file the build must write before a sync can read each classpath, keyed by Kotlin compile task name. Paths
+ *     inside the checkout are relative to its root.
  */
 class ProjectWiring(
     val build: String,
@@ -221,6 +223,7 @@ class ProjectWiring(
     val classpaths: Map<String, List<String>> = emptyMap(),
     val outputs: Map<String, String> = emptyMap(),
     val unread: Map<String, String> = emptyMap(),
+    val awaited: Map<String, String> = emptyMap(),
 ) {
     /**
      * Returns the names of Kotlin compile tasks in this project whose source directories contain [relPath] and whose
@@ -239,6 +242,17 @@ class ProjectWiring(
      */
     fun unread(relPath: String): Pair<String, String>? =
         unread.entries
+            .filter { (task, _) -> sources?.get(task).orEmpty().any { relPath.startsWith("$it/") } }
+            .minByOrNull { it.key }
+            ?.toPair()
+
+    /**
+     * Returns a Kotlin compile task's name and the path the build must write before the sync can read its classpath. Picks
+     * the first task by name among those that compile [relPath] and are waiting for a file, or returns null if there are
+     * none.
+     */
+    fun awaited(relPath: String): Pair<String, String>? =
+        awaited.entries
             .filter { (task, _) -> sources?.get(task).orEmpty().any { relPath.startsWith("$it/") } }
             .minByOrNull { it.key }
             ?.toPair()

@@ -15,8 +15,10 @@
 
 package com.toasttab.entangler.sync
 
+import com.android.build.gradle.internal.dependency.StampTransform
 import com.google.common.truth.Truth.assertThat
 import com.google.devtools.ksp.gradle.KspAATask
+import org.gradle.api.attributes.Attribute
 import org.gradle.jvm.tasks.Jar
 import org.jetbrains.kotlin.gradle.internal.KaptWithoutKotlincTask
 import org.jetbrains.kotlin.gradle.tasks.FriendlessCompile
@@ -50,6 +52,7 @@ class ProjectReaderTest {
             "sources", emptyMap<String, Any>(),
             "classpaths", emptyMap<String, Any>(),
             "unread", emptyMap<String, Any>(),
+            "awaited", emptyMap<String, Any>(),
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
@@ -128,6 +131,34 @@ class ProjectReaderTest {
                         "No cached version of com.example:missing:1.0 available for offline mode."
                 )
             )
+    }
+
+    @Test
+    fun `marks the task unread and names the missing file when Gradle cannot determine its transform output`() {
+        project.gradle.startParameter.isOffline = true
+        val beside = checkout.child("beside").also { it.pluginManager.apply("java-library") }
+        val type = Attribute.of("artifactType", String::class.java)
+        project.dependencies.registerTransform(StampTransform::class.java) {
+            it.from.attribute(type, "jar")
+            it.to.attribute(type, "stamped")
+        }
+        val classpath = project.configurations.create("debugCompileClasspath")
+        project.dependencies.add(classpath.name, beside)
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) {
+            it.libraries.from(classpath.incoming.artifactView { view -> view.attributes.attribute(type, "stamped") }.files)
+        }
+
+        val reported = checkout.reported()
+
+        assertThat(reported["classpaths"]).isEqualTo(emptyMap<String, Any>())
+        assertThat(reported["unread"])
+            .isEqualTo(
+                mapOf(
+                    "compileDebugKotlin" to
+                        "${checkout.root}/beside/build/libs/beside.jar is not written, and what Gradle transforms it to is not known until it is"
+                )
+            )
+        assertThat(reported["awaited"]).isEqualTo(mapOf("compileDebugKotlin" to "beside/build/libs/beside.jar"))
     }
 
     @Test

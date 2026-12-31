@@ -104,6 +104,7 @@ class ProjectReader(
                 "sources" to sources(compiles),
                 "classpaths" to compiled.read,
                 "unread" to compiled.unread,
+                "awaited" to compiled.awaited,
                 "outputs" to outputs(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
@@ -213,18 +214,22 @@ class ProjectReader(
     private fun classpaths(compiles: List<String>): Compiled {
         val tasks = compiles.filter { implements(classes[it], KOTLIN_COMPILE) }
         if (!project.gradle.startParameter.isOffline) {
-            return Compiled(emptyMap(), tasks.associateWithTo(sortedMapOf()) { ONLINE })
+            return Compiled(emptyMap(), tasks.associateWithTo(sortedMapOf()) { ONLINE }, emptyMap())
         }
         val read = sortedMapOf<String, List<String>>()
         val unread = sortedMapOf<String, String>()
+        val awaited = sortedMapOf<String, String>()
         for (name in tasks) {
             try {
                 read[name] = files(task(name).read("libraries")).map(::rel)
+            } catch (failure: Unwritten) {
+                unread[name] = why(failure)
+                awaited[name] = rel(failure.file)
             } catch (failure: Exception) {
                 unread[name] = why(failure)
             }
         }
-        return Compiled(read, unread)
+        return Compiled(read, unread, awaited)
     }
 
     private fun why(failure: Throwable): String {
@@ -257,6 +262,7 @@ class ProjectReader(
 private class Compiled(
     val read: Map<String, List<String>>,
     val unread: Map<String, String>,
+    val awaited: Map<String, String>,
 )
 
 /** The reason recorded in each compile task's `unread` entry when an online sync skips all classpaths. */

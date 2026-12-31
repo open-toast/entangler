@@ -292,6 +292,26 @@ class WiringTest {
     }
 
     @Test
+    fun `marks the file outdated when the missing input that blocked sync of its compile task appears`() {
+        val waiting =
+            BUILD.replace(
+                """"scriptHash": "one", "synced": 2,""",
+                """"scriptHash": "one", "synced": 2, "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileDebugUnitTestKotlin": ["app/src/test/kotlin"]},
+                    "awaited": {"compileDebugKotlin": "core/build/libs/core.jar", "compileDebugUnitTestKotlin": "core/build/libs/core.jar"},"""
+            )
+
+        assertThat(Synced(waiting).wiring.outdated(SOURCE, "app")).isEmpty()
+        assertThat(Synced(waiting, written = mapOf("core/build/libs/core.jar" to 1)).wiring.outdated(SOURCE, "app"))
+            .containsExactly(
+                "" to
+                    "core/build/libs/core.jar was written since the sync, which could not say what compileDebugKotlin compiles against without it"
+            )
+        assertThat(
+            Synced(waiting, written = mapOf("core/build/libs/core.jar" to 1)).wiring.outdated("app/src/androidTest/kotlin/A.kt", "app")
+        ).isEmpty()
+    }
+
+    @Test
     fun `uses the last model and marks a never-synced build script outdated`() {
         val edited = Synced(appScript = "edited").wiring
 
