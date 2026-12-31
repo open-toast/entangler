@@ -58,7 +58,10 @@ kotlin {
 
 detekt {
     buildUponDefaultConfig = true
-    config.setFrom(isolated.rootProject.projectDirectory.file("config/detekt.yml"))
+    config.setFrom(
+        isolated.rootProject.projectDirectory.file("config/detekt.yml"),
+        isolated.rootProject.projectDirectory.file("config/detekt-app.yml"),
+    )
     baseline = file("detekt-baseline.xml")
 }
 
@@ -75,6 +78,8 @@ dependencies {
     implementation(libs.androidx.exifinterface)
 
     debugImplementation(project(":debugtools"))
+
+    detektPlugins(project(":rules"))
 }
 
 tasks.named("check") {

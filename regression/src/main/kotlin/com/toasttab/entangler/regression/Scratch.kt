@@ -195,6 +195,15 @@ internal object Scratch {
     const val FIXTURE =
         "package $PACKAGE\n\n/** Starts a test from no reminders. */\nclass $FIXTURE_NAME {\n" +
             "    /** Forgets what [reminders] counted. */\n    fun fresh(reminders: Reminders) = reminders.reset()\n}\n"
+    const val ORIGIN_NAME = NAME + "Origin"
+    const val ORIGIN_RELATIVE = "$SOURCE_DIRECTORY/$ORIGIN_NAME.kt"
+
+    const val ORIGIN =
+        "package $PACKAGE\n\nimport com.example.todo.core.Task\n\n/** Shows what was typed. */\nclass $ORIGIN_NAME {\n" +
+            "    /** The text of the draft written last. */\n    fun draft(): String = Drafts.newest().rawText()\n\n" +
+            "    /** The title of [task]. */\n    fun title(task: Task): String = task.rawTitle()\n}\n"
+    const val ORIGIN_RULE = "RawCallOutsideSourceSet"
+    const val ORIGIN_LINE = 11
     val CHECK_TASKS = listOf("spotlessCheck", "detekt")
 
     val ANALYZERS = listOf("lint", "detekt-tr", "detekt", "spotless")

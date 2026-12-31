@@ -268,6 +268,7 @@ private val BUILT =
         ":notes:generateDebugUnitTestLintModel",
         ":notes:generateDebugTestFixturesLintModel",
         ":checks:jar",
+        ":rules:jar",
         ":agenda:compileTestKotlin",
         ":agenda:generateJvmMainLintModel",
         ":agenda:generateJvmTestLintModel",

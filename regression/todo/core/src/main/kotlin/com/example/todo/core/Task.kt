@@ -26,4 +26,7 @@ data class Task(
     val id: Int,
     val title: String,
     val done: Boolean = false,
-)
+) {
+    /** The title as it was typed, for a list that shows it unchanged. */
+    fun rawTitle(): String = title
+}

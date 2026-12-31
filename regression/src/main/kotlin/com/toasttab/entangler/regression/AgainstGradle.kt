@@ -85,6 +85,7 @@ internal class AgainstGradle(
                 worktree.resolve(Scratch.REFERENCE_RELATIVE).writeText(Scratch.REFERENCE)
                 worktree.resolve(Scratch.SIBLINGS_RELATIVE).writeText(Scratch.SIBLINGS)
                 worktree.resolve(Scratch.GIVEN_RELATIVE).writeText(Scratch.GIVEN)
+                worktree.resolve(Scratch.ORIGIN_RELATIVE).writeText(Scratch.ORIGIN)
                 worktree.resolve(Scratch.FIXTURE_RELATIVE).also { it.parent.createDirectories() }.writeText(Scratch.FIXTURE)
                 testPath.parent.createDirectories()
                 testPath.writeText(Scratch.PROBLEMS.replace(Scratch.NAME, TEST_NAME))
@@ -98,6 +99,7 @@ internal class AgainstGradle(
                 worktree.resolve(Scratch.REFERENCE_RELATIVE).deleteExisting()
                 worktree.resolve(Scratch.SIBLINGS_RELATIVE).deleteExisting()
                 worktree.resolve(Scratch.GIVEN_RELATIVE).deleteExisting()
+                worktree.resolve(Scratch.ORIGIN_RELATIVE).deleteExisting()
                 worktree.resolve(Scratch.FIXTURE_RELATIVE).deleteExisting()
                 Scratch.LAYOUTS.keys.forEach { worktree.resolve(it).deleteExisting() }
                 comparison.format()
@@ -190,6 +192,11 @@ internal class GradleComparison(
             val fixtures = "lint reports what Gradle's ${TASKS.getValue("lint").name} does in the scratch file among the test fixtures"
             checks.expect(unlike.isEmpty(), fixtures, unlike.joinToString("\n"))
         }
+        val outside =
+            listOf(reports["detekt-tr"]?.get(Scratch.ORIGIN_RELATIVE), said[Scratch.ORIGIN_RELATIVE]?.get("detekt-tr")?.findings)
+                .map { found -> found.orEmpty().filter { it.rule == Scratch.ORIGIN_RULE }.map { it.line } }
+        val alone = "and both report ${Scratch.ORIGIN_RULE} in $ORIGIN_CALLS, for the second alone"
+        checks.expect(outside.all { it == listOf(Scratch.ORIGIN_LINE) }, alone, outside)
     }
 
     private fun differing(
@@ -367,7 +374,9 @@ private val TEST_RELATIVE = Scratch.RELATIVE.replace("/src/main/", "/src/test/")
 private const val OWN_PROPERTY = "the scratch file that refers to its own property"
 private const val OWN_BASE = "the scratch file that extends a class of its own"
 private const val GIVEN_BESIDE = "the scratch file that uses the module's resources and a library's annotations"
-private val MAIN_SCRATCH = listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, Scratch.SIBLINGS_RELATIVE, Scratch.GIVEN_RELATIVE)
+private const val ORIGIN_CALLS = "the scratch file that calls a function of its own source set and one of another module"
+private val MAIN_SCRATCH =
+    listOf(Scratch.RELATIVE, Scratch.REFERENCE_RELATIVE, Scratch.SIBLINGS_RELATIVE, Scratch.GIVEN_RELATIVE, Scratch.ORIGIN_RELATIVE)
 private const val LATE_AMONG = "the scratch file among the tests that uses the module's resources"
 private val TEST_SCRATCH = listOf(TEST_RELATIVE, Scratch.LATE_RELATIVE, Scratch.FIXTURE_RELATIVE)
 private const val GRADLE_OUTPUT_KEPT = 4000

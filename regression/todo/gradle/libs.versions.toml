@@ -17,6 +17,7 @@ androidx-arch-core = "2.2.0"
 androidx-exifinterface = "1.3.7"
 android-lint = "32.5.1"
 dagger = "2.57.2"
+detekt = "2.0.0-alpha.8"
 junit = "6.1.3"
 
 [libraries]
@@ -26,5 +27,6 @@ androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", vers
 android-lint-api = { module = "com.android.tools.lint:lint-api", version.ref = "android-lint" }
 dagger = { module = "com.google.dagger:dagger", version.ref = "dagger" }
 dagger-compiler = { module = "com.google.dagger:dagger-compiler", version.ref = "dagger" }
+detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platformLauncher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit" }

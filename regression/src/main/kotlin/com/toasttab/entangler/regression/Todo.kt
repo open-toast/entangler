@@ -105,6 +105,6 @@ internal fun withTodo(site: Site, telling: Boolean, scratch: List<String>, work:
     return checks.finish()
 }
 
-private val BUILT = listOf(":app:compileDebugKotlin", ":app:lintDebug", ":labels:compileKotlin", "--rerun")
+private val BUILT = listOf(":app:compileDebugKotlin", ":app:lintDebug", ":labels:compileKotlin", ":rules:jar", "--rerun")
 private const val BUILD_OUTPUT_KEPT = 2000
 private const val CHANGES_SHOWN = 400

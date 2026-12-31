@@ -109,7 +109,9 @@ class TodoTest {
             assertThat(run(branch).orFail(branch).trim()).isEqualTo("regression")
             assertThat(listOf(stage.main, stage.worktree).map { it.resolve("local.properties").readText() }.distinct())
                 .containsExactly("sdk.dir=${stage.sdk}\n")
-            assertThat(stage.built()).containsExactly("--console=plain -q :app:compileDebugKotlin :app:lintDebug :labels:compileKotlin --rerun")
+            assertThat(
+                stage.built()
+            ).containsExactly("--console=plain -q :app:compileDebugKotlin :app:lintDebug :labels:compileKotlin :rules:jar --rerun")
             assertThat(stage.asked()).containsExactly("sync ${stage.worktree}")
             assertThat(stage.changed()).isEmpty()
         }

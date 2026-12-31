@@ -14,6 +14,7 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 | A test suite that uses the test fixtures of another project, in a module whose build script changes after its lint models were written | `notes`, `journeyTest`, on `clock` |
 | A JVM module without the lint plugin, with two packages | `tally` |
 | A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
+| A detekt rule held by a project of the build, which asks whether the compiler has a called function from source | `rules`, through `detektPlugins` of `app` |
 | Spotless that ratchets from a commit and leaves a lint unreported, over a file that commit has with a violation and such a lint | `agenda` |
 
 Gradle configures `todo` with projects isolated from each other (`-Dorg.gradle.unsafe.isolated-projects=true`), which `ShapesTest` holds it to: no build script reads another project.
@@ -111,7 +112,7 @@ The session must pass the unscripted session's checks and receive at least one f
 | Analyzer | Gradle task | Compared |
 |---|---|---|
 | detekt | `detekt` | Rule, line and column of every error in the task's XML report |
-| detekt with type resolution | `detektDebug` | The same |
+| detekt with type resolution | `detektDebug` | The same. A scratch file calls a function of a class of its own source set that it does not name and a function of a module the app uses: the app's own rule must be reported for the second call alone, by both |
 | Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report. Run twice more for the scratch file that depends on the manifest |
 | Spotless | `spotlessApply` | File contents after the task runs, compared with file contents after `entangle format` runs |
 | The compile check for another variant | `compileReleaseKotlin` | Line, column and message of every compiler error in a scratch file that uses debug-only dependencies. entangler reports these errors as `does not compile for release` once release is built here, and says `not checked for release` with the task while it is not |
