@@ -374,4 +374,43 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
         assertThat(held).isEqualTo(naming(OTHER, asserted(2)))
     }
+
+    @Test
+    fun `reports unchecked rules to each affected agent and again to the main agent after the subagent stops`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(LISTING)
+        val edited = hook("PostToolUse", EDIT + BY_A)
+        settle()
+        val subagent = edited + hook("PostToolUse", SEARCH + BY_A)
+        val between = hook("UserPromptSubmit")
+        synced.main.resolve(OTHER).writeText(LISTING)
+        val second = hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val own = second + hook("PostToolUse", SEARCH)
+        val repeated = hook("PostToolUse", SEARCH + BY_A) + hook("PostToolUse", SEARCH)
+        hook("SubagentStop", BY_A)
+        settle()
+        val after = hook("PostToolUse", SEARCH) + hook("PostToolUse", SEARCH)
+
+        assertThat(subagent.split("cannot check ListsFiles, WalksFiles in app")).hasSize(2)
+        assertThat(between).doesNotContain("cannot check")
+        assertThat(own.split("cannot check ListsFiles, WalksFiles in app")).hasSize(2)
+        assertThat(repeated).doesNotContain("cannot check")
+        assertThat(after).doesNotContain("cannot check")
+    }
+
+    @Test
+    fun `tells each agent once if its files need a sync`() {
+        changeBuild()
+        val subagent = hook("PostToolUse", EDIT + BY_A)
+        synced.main.resolve(OTHER).writeText(IGNORING)
+        val own = hook("PostToolUse", CALLER_EDIT)
+        val again = hook("PostToolUse", SEARCH + BY_A) + hook("PostToolUse", SEARCH)
+        letSync()
+
+        assertThat(subagent).contains("a build file changed, and Gradle is being asked how the build is set up now")
+        assertThat(own).contains("a build file changed, and Gradle is being asked how the build is set up now")
+        assertThat(own).contains(OTHER)
+        assertThat(again).doesNotContain("a build file changed")
+    }
 }

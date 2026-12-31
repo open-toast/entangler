@@ -36,15 +36,19 @@ internal enum class Mark {
 }
 
 internal class Ledger {
-    private val told = ConcurrentHashMap.newKeySet<Pair<Once, String>>()
+    private val told = ConcurrentHashMap.newKeySet<Triple<String?, Once, String>>()
 
-    fun first(kind: Once, key: String): Boolean =
-        told.add(kind to key)
+    fun first(actor: String?, kind: Once, key: String): Boolean =
+        told.add(Triple(actor, kind, key))
 
-    fun forget(kind: Once, key: String) {
-        told.remove(kind to key)
+    fun forget(actor: String?, kind: Once, key: String) {
+        told.remove(Triple(actor, kind, key))
     }
 
-    fun said(kind: Once, key: String): Boolean =
-        told.contains(kind to key)
+    fun said(actor: String?, kind: Once, key: String): Boolean =
+        told.contains(Triple(actor, kind, key))
+
+    fun forget(actor: String) {
+        told.removeIf { it.first == actor }
+    }
 }

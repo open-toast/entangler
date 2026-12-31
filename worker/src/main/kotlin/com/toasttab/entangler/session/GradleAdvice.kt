@@ -94,9 +94,9 @@ internal class GradleAdvice(
         if (findings.isEmpty()) {
             return Advice(wording.notNeeded(review.answered, review.files), emptyList(), record)
         }
-        val untold = findings.distinct().filterNot { session.told.said(Once.REVIEWED, "${it.relPath}|${it.finding}") }
+        val untold = findings.distinct().filterNot { session.told.said(event.agent, Once.REVIEWED, "${it.relPath}|${it.finding}") }
         val shown = untold.take(MAX_TOLD)
-        shown.forEach { session.told.first(Once.REVIEWED, "${it.relPath}|${it.finding}") }
+        shown.forEach { session.told.first(event.agent, Once.REVIEWED, "${it.relPath}|${it.finding}") }
         return Advice(wording.found(review.answered, shown, untold.size - shown.size).takeIf { shown.isNotEmpty() }, shown, record)
     }
 

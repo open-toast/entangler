@@ -177,7 +177,7 @@ internal class Guidance(
                 Moment.PROMPT -> {
                     ownership.rested(session, at)
                     if (heard) {
-                        if (!session.told.said(Once.STANDING, "")) {
+                        if (!session.told.said(null, Once.STANDING, "")) {
                             advice = greet(session, concerned)?.let { SAID_STANDING to it }
                         }
                         fold(session, concerned, steady())
@@ -207,7 +207,7 @@ internal class Guidance(
                     }
             }
             val during = heard && event.moment in DURING
-            val unchecked = if (during) unchecked(session, record) else null
+            val unchecked = if (during) unchecked(session, actor, record) else null
             val carrying = session.carried
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record) else emptyList()
             record.notices += notes.map { it.first }
@@ -218,7 +218,7 @@ internal class Guidance(
             record.unsent = outlasted(event, steady() - arrived)
             if (record.unsent || !heard) {
                 session.carried = session.carried ?: carrying
-                before.restore(session, record)
+                before.restore(session, actor, record)
                 record.delivered.forEach { (state, finding, key) ->
                     state.delivered -= key
                     state.current?.untold?.add(finding to key)
@@ -275,7 +275,7 @@ internal class Guidance(
 
     private fun unconfigured(session: Session, actor: String?, record: Record): String? {
         val said = ownership.mine(session, actor).firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
-        if (!session.told.first(Once.UNCONFIGURED, said)) {
+        if (!session.told.first(actor, Once.UNCONFIGURED, said)) {
             return null
         }
         record.once += Once.UNCONFIGURED to said
@@ -290,7 +290,7 @@ internal class Guidance(
         private val awaited = session.awaited
         private val unchecked = session.untoldUnchecked.toMap()
 
-        fun restore(session: Session, record: Record) {
+        fun restore(session: Session, actor: String?, record: Record) {
             noted.forEach { (state, noted) -> state.renote(noted) }
             session.awaiting = awaiting
             session.awaited = awaited
@@ -298,7 +298,7 @@ internal class Guidance(
             session.untoldUnchecked.clear()
             session.untoldUnchecked += unchecked
             session.untoldUnchecked += later
-            record.once.forEach { (kind, key) -> session.told.forget(kind, key) }
+            record.once.forEach { (kind, key) -> session.told.forget(actor, kind, key) }
         }
     }
 
@@ -308,8 +308,8 @@ internal class Guidance(
     private fun awaiting(session: Session, actor: String?, event: Event): String? {
         val waiting = ownership.mine(session, actor).mapNotNull { state -> syncing(state)?.let { state to it } }
         warm(session, waiting)
-        val told = session.awaiting
-        session.awaiting = waiting.isNotEmpty()
+        val told = actor in session.awaiting
+        session.awaiting = if (waiting.isEmpty()) session.awaiting - actor else session.awaiting + actor
         return if (told || waiting.isEmpty()) null else awaiting(waiting, event, finishing = false)
     }
 
@@ -354,18 +354,19 @@ internal class Guidance(
         return wording.unbuilt(lacking.map { it.worktree.root.resolve(it.relPath) }, lacking.flatMap { it.lacking }.distinct(), event.cwd)
     }
 
-    private fun unchecked(session: Session, record: Record): String? {
-        val due = session.untoldUnchecked.values.toList()
-        session.untoldUnchecked.clear()
+    private fun unchecked(session: Session, actor: String?, record: Record): String? {
+        val mine = session.untoldUnchecked.filterKeys { it.first == actor }
+        val due = mine.values.toList()
+        session.untoldUnchecked -= mine.keys
         record.unchecked += due.flatMap { it.second.rules }
         return due.takeIf { it.isNotEmpty() }?.joinToString("") { (analyzer, unchecked, said) -> wording.unchecked(analyzer, unchecked, said) }
     }
 
-    private fun unchecked(session: Session, analyzer: String, analysis: Analysis) {
+    private fun unchecked(session: Session, actor: String?, analyzer: String, analysis: Analysis) {
         val unchecked = analysis.verdict.unchecked ?: return
         val key = "$analyzer|${unchecked.module}|${unchecked.rules.joinToString(",")}"
-        if (session.told.first(Once.UNCHECKED, key)) {
-            session.untoldUnchecked[key] = Triple(analyzer, unchecked, analysis.verdict.note)
+        if (session.told.first(actor, Once.UNCHECKED, key)) {
+            session.untoldUnchecked[actor to key] = Triple(analyzer, unchecked, analysis.verdict.note)
         }
     }
 
@@ -385,7 +386,7 @@ internal class Guidance(
             .firstOrNull()
             ?.let { wirings.of(it.worktree).tasks }
             ?.let { tasks -> wording.standing(tasks.common(), tasks.also(), tasks.exceptions()) }
-            ?.also { session.told.first(Once.STANDING, "") }
+            ?.also { session.told.first(null, Once.STANDING, "") }
 
     private fun recheck(session: Session, concerned: List<Worktree>, states: () -> Collection<FileState>) {
         val checkouts = (concerned + states().map { it.worktree }).distinct()
@@ -563,7 +564,7 @@ internal class Guidance(
 
                 waiting.isNotEmpty() -> {
                     record.hold += SAID_SYNC
-                    awaiting(waiting, event, finishing = true).also { session.awaiting = true }
+                    awaiting(waiting, event, finishing = true).also { session.awaiting += actor }
                 }
 
                 else -> settled(session, ending.untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record.hold) }
@@ -943,7 +944,7 @@ internal class Guidance(
                 val analysis = current.analyses.getValue(analyzer).join()
                 val retries = state.retry?.takeIf { it.content == current.content && !analysis.verdict.unsettled }?.tries
                 record.note(state.relPath, analyzer, analysis, retries?.takeIf { it > 0 })
-                unchecked(session, analyzer, analysis)
+                unchecked(session, ownership.answering(session, state), analyzer, analysis)
             }
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {

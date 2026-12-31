@@ -73,9 +73,9 @@ internal class Session(
 
     var left: List<Told> = emptyList()
 
-    var awaiting = false
+    var awaiting: Set<String?> = emptySet()
 
-    val untoldUnchecked = linkedMapOf<String, Triple<String, Unchecked, String?>>()
+    val untoldUnchecked = linkedMapOf<Pair<String?, String>, Triple<String, Unchecked, String?>>()
 
     var carried: Carried? = null
 

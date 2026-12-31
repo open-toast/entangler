@@ -39,19 +39,35 @@ class LedgerTest {
     fun `marks only the first report of an item and kind per agent`() {
         val ledger = Ledger()
 
-        val told = listOf(ledger.first(Once.UNCONFIGURED, "not allowed"), ledger.first(Once.UNCONFIGURED, "not allowed"))
+        val told = listOf(ledger.first(null, Once.UNCONFIGURED, "not allowed"), ledger.first(null, Once.UNCONFIGURED, "not allowed"))
 
         assertThat(told).containsExactly(true, false).inOrder()
-        assertThat(ledger.said(Once.UNCONFIGURED, "not allowed")).isTrue()
+        assertThat(ledger.said(null, Once.UNCONFIGURED, "not allowed")).isTrue()
     }
 
     @Test
     fun `tracks reports independently by item and kind`() {
         val ledger = Ledger()
-        ledger.first(Once.UNCHECKED, "lint|app|ListsFiles")
+        ledger.first(null, Once.UNCHECKED, "lint|app|ListsFiles")
 
-        assertThat(ledger.said(Once.REVIEWED, "lint|app|ListsFiles")).isFalse()
-        assertThat(ledger.first(Once.UNCHECKED, "lint|lib|ListsFiles")).isTrue()
+        assertThat(ledger.said(null, Once.REVIEWED, "lint|app|ListsFiles")).isFalse()
+        assertThat(ledger.first(null, Once.UNCHECKED, "lint|lib|ListsFiles")).isTrue()
+    }
+
+    @Test
+    fun `tracks reports per agent in a session and forgets a subagent's reports when it stops`() {
+        val ledger = Ledger()
+        ledger.first("a", Once.UNCONFIGURED, "not allowed")
+        ledger.first("b", Once.UNCONFIGURED, "not allowed")
+        val own = ledger.said(null, Once.UNCONFIGURED, "not allowed")
+
+        ledger.forget("a")
+        ledger.forget("b", Once.UNCONFIGURED, "other")
+
+        assertThat(own).isFalse()
+        assertThat(ledger.first(null, Once.UNCONFIGURED, "not allowed")).isTrue()
+        assertThat(ledger.said("a", Once.UNCONFIGURED, "not allowed")).isFalse()
+        assertThat(ledger.said("b", Once.UNCONFIGURED, "not allowed")).isTrue()
     }
 
     @Test
