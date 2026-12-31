@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
@@ -129,14 +130,16 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         unsettle(AFTER)
 
         val early = holding(hook("Stop"))
+        settle()
         repeat(RETRIES) { quiet() }
         val later = hook("Stop")
-        val told = said(hook("UserPromptSubmit"))
+        val told = hook("UserPromptSubmit")
+        val entries = events.file.readLines().takeLast(2).joinToString("\n")
         val again = hook("UserPromptSubmit")
 
         assertThat(early).startsWith("entangler: static analysis of $SOURCE is not finished")
-        assertThat(later).isEqualTo(NOTHING)
-        assertThat(told).contains("entangler: a build was rewriting the classes ")
+        assertWithMessage(entries).that(later).isEqualTo(NOTHING)
+        assertWithMessage(entries).that(told).contains("entangler: a build was rewriting the classes ")
         assertThat(told).contains(SOURCE)
         assertThat(again).doesNotContain("rewriting")
     }
@@ -286,6 +289,7 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
 
         val first = holding(hook("Stop"))
         val second = hook("Stop")
+        settle()
         marked.rebuilding = false
         quiet()
         val third = hook("Stop")
