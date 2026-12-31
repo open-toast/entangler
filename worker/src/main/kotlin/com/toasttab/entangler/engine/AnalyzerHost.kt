@@ -95,6 +95,17 @@ internal class AnalyzerHost(
     override fun <K : Any, V> fresh(): Memo<K, V> =
         Fresh(FRESH)
 
+    override fun <K : Any, V> spanned(what: String): Memo<K, V> {
+        val kept = Fresh<K, V>(Duration.ZERO)
+        return object : Memo<K, V> {
+            override fun get(key: K, read: (K) -> V): V =
+                kept.get(key) {
+                    Span.current()?.count(what)
+                    read(it)
+                }
+        }
+    }
+
     override fun <S : Any> pool(settings: Class<S>): ToolPool<S> =
         Loaders(settings).also { pools += it }
 

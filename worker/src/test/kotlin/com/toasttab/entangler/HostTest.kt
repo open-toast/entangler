@@ -141,6 +141,26 @@ class HostTest {
     }
 
     @Test
+    fun `reads analyzer data once per span, counts it by name and rereads it on every request outside a span`() {
+        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val kept = engine.host.spanned<String, Int>("readings")
+        var reads = 0
+        val read = { key: String -> key.length + reads++ }
+
+        val before = listOf(kept.get("one", read), kept.get("one", read))
+        val (during, counted) =
+            Span().use { span ->
+                span.during { listOf(kept.get("one", read), kept.get("one", read), kept.get("three", read)) } to span.counted("readings")
+            }
+        val after = kept.get("one", read)
+
+        assertThat(before).containsExactly(3, 4).inOrder()
+        assertThat(during).containsExactly(5, 5, 8).inOrder()
+        assertThat(counted).isEqualTo(2)
+        assertThat(after).isEqualTo(7)
+    }
+
+    @Test
     fun `suggests syncing when a module has no classpath and its build script changed since sync`() {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},

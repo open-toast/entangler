@@ -44,6 +44,12 @@ interface Host {
 
     /** Creates a separate short-lived cache for values other programs can change. The next lookup after a value expires reads it again. */
     fun <K : Any, V> fresh(): Memo<K, V>
+
+    /**
+     * Creates a separate cache that reads each key once per span of work, such as the end of a turn. The span counts each
+     * read under [what]. Outside a span, every request reads the key again. The cache has no time-based retention.
+     */
+    fun <K : Any, V> spanned(what: String): Memo<K, V>
 }
 
 /** A cache keyed by request. Concurrent lookups for the same key wait for the first read to finish. */
