@@ -2886,8 +2886,9 @@ class GuidanceTest {
 
         hook("PostToolUse", SEARCH)
 
+        val told = events.file.readLines().takeLast(2).filter { """"told":[]""" !in it }
         assertThat(started).contains(""""heard":true,"notices":["standing"],"analyses"""")
-        assertThat(events.file.readLines().last()).contains(""""heard":true,"notices":["findings"],"analyses"""")
+        assertThat(told.single()).contains(""""heard":true,"notices":["findings"],"analyses"""")
     }
 
     @Test
