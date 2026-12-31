@@ -26,7 +26,6 @@ import com.toasttab.entangler.analyzer.api.COMPILER
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
-import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Scheduler
@@ -673,22 +672,8 @@ internal class Guidance(
         }
     }
 
-    private fun unanalyzed(state: FileState): Unanalyzed? {
-        val current = state.current ?: return null
-        val failed =
-            current.analyses
-                .mapNotNull { (analyzer, analysis) ->
-                    analysis
-                        .getNow(null)
-                        ?.verdict
-                        ?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }
-                        ?.let { analyzer to it }
-                }
-                .filter { (analyzer, _) -> !resolves(analyzer) || !unsynced(state, current) }
-        return failed.takeIf { it.isNotEmpty() }?.let { found ->
-            Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty(), found.any { it.second.unsettled })
-        }
-    }
+    private fun unanalyzed(state: FileState): Unanalyzed? =
+        state.current?.let { current -> current.unanalyzed(::resolves) { unsynced(state, current) } }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, record: Record): String {
         untold.forEach { (state, _) -> state.unanalyzed = state.current?.content }
@@ -722,12 +707,6 @@ internal class Guidance(
             cwd
         )
     }
-
-    private class Unanalyzed(
-        val analyzers: List<String>,
-        val said: String,
-        val unsettled: Boolean
-    )
 
     fun left(id: String): List<Told> =
         sessions.get(id).left
@@ -840,8 +819,7 @@ internal class Guidance(
 
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
-        val said = if (unsynced(state, current)) current.analyses.keys.filterNot(::resolves) else current.analyses.keys
-        return said.associateWith { (current.introduced(it, state.baseline, AT_ONCE, alone) as? Reading.Findings)?.list.orEmpty() }
+        return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves)
     }
 
     private fun unsynced(state: FileState, current: Snapshot): Boolean =

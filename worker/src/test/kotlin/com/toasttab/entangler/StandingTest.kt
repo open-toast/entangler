@@ -1,0 +1,123 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Finding
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.engine.Analysis
+import com.toasttab.entangler.session.Snapshot
+import com.toasttab.entangler.session.unanalyzed
+import com.toasttab.entangler.session.unresolved
+import com.toasttab.entangler.workspace.Wiring
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+
+private const val TEXT = "fun a() = 1\nfun b() = 2\n"
+private val plain = Finding("detekt", "MagicNumber", "magic", 2, 11)
+private val typed = Finding("detekt-tr", "Ignored", "ignores what the call returns", 1, 1)
+private val nowhere = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
+private val resolving = { analyzer: String -> analyzer == "detekt-tr" }
+
+private fun ended(outcome: Outcome, findings: List<Finding> = emptyList(), note: String? = null, unsettled: Boolean = false) =
+    CompletableFuture.completedFuture(Analysis(Verdict(outcome, findings, note, unsettled = unsettled), Duration.ZERO, false))
+
+private fun snapshot(vararg analyses: Pair<String, CompletableFuture<Analysis>>) =
+    Snapshot(TEXT, nowhere, mapOf(*analyses), builtIn)
+
+class StandingTest {
+    @Test
+    fun `groups new unresolved findings by analyzer`() {
+        val before = snapshot("detekt" to ended(Outcome.OK), "detekt-tr" to ended(Outcome.OK, listOf(typed)))
+        val now = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        val found = now.unresolved(before, alone = true, unsynced = false, resolves = resolving)
+
+        assertThat(found).containsExactly("detekt", listOf(plain), "detekt-tr", emptyList<Finding>())
+    }
+
+    @Test
+    fun `ignores findings from type-aware analyzers while the build is unsynced`() {
+        val now = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        val found = now.unresolved(null, alone = true, unsynced = true, resolves = resolving)
+
+        assertThat(found).containsExactly("detekt", listOf(plain))
+    }
+
+    @Test
+    fun `unfinished or failed analyses leave no unresolved findings`() {
+        val now = snapshot("detekt" to CompletableFuture(), "detekt-tr" to ended(Outcome.FAILED, listOf(typed)))
+
+        val found = now.unresolved(null, alone = true, unsynced = false, resolves = resolving)
+
+        assertThat(found).containsExactly("detekt", emptyList<Finding>(), "detekt-tr", emptyList<Finding>())
+    }
+
+    @Test
+    fun `lists failed or degraded analyzers with the first reason the file was unanalyzed`() {
+        val now =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt" to ended(Outcome.FAILED, note = "the tool could not run"),
+                "detekt-tr" to ended(Outcome.DEGRADED, note = "not built here"),
+            )
+
+        val found = now.unanalyzed(resolving) { false }!!
+
+        assertThat(found.analyzers).containsExactly("detekt", "detekt-tr").inOrder()
+        assertThat(found.said).isEqualTo("the tool could not run")
+        assertThat(found.unsettled).isFalse()
+    }
+
+    @Test
+    fun `successful or pending analyses do not mark the file as unanalyzed`() {
+        val now = snapshot("spotless" to ended(Outcome.OK), "detekt" to CompletableFuture(), "lint" to ended(Outcome.SKIPPED))
+
+        assertThat(now.unanalyzed(resolving) { false }).isNull()
+    }
+
+    @Test
+    fun `checks sync only for type-aware analyzers and omits their failures while unsynced`() {
+        var asked = 0
+        val unsynced = {
+            asked++
+            true
+        }
+        val typedOnly = snapshot("detekt-tr" to ended(Outcome.DEGRADED, note = "1 compiler errors"))
+        val plainOnly = snapshot("detekt" to ended(Outcome.FAILED))
+
+        val left = typedOnly.unanalyzed(resolving, unsynced)
+        val after = asked
+        val kept = plainOnly.unanalyzed(resolving, unsynced)!!
+
+        assertThat(left).isNull()
+        assertThat(after).isEqualTo(1)
+        assertThat(asked).isEqualTo(1)
+        assertThat(kept.analyzers).containsExactly("detekt")
+        assertThat(kept.said).isEmpty()
+    }
+
+    @Test
+    fun `marks a file as unsettled when a build interrupts analysis`() {
+        val now = snapshot("detekt" to ended(Outcome.FAILED, note = "a build was rewriting the classes", unsettled = true))
+
+        assertThat(now.unanalyzed(resolving) { false }!!.unsettled).isTrue()
+    }
+}
