@@ -89,7 +89,7 @@ The entry of such a stop lists under `carried` the kinds of line it would have b
 
 Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
 
-With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way, and one with a file to plan is held once for that file's planning and once more for the analyses it started, for the content the file has.
+With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way, and one with a file to plan is held once for that file's planning and once more for the analyses it started, for the content the file has. It is never held a third time while the file holds the same and its analyses are the same ones, however many times its stops plan it again.
 
 Three kinds of unfinished file pass a later stop, each having been listed once with the `check` command that waits for it: one whose same analyses are still running, one whose planning is still the planning the earlier stop found under way, and one the worker is [planning again by itself](#a-build-rewriting-a-files-classes) after a build rewrote its classes. What their analyses find reaches the agent with its next reply, or holds the next stop that finds them finished.
 

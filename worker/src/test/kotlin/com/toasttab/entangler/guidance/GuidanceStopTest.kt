@@ -469,6 +469,42 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    @Timeout(60)
+    fun `for unchanged files and analyses, Stop reports pending planning and pending analysis once each`() {
+        sync()
+        marked.strict = false
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        marked.strict = true
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        val planning = CountDownLatch(1)
+        marked.planning = planning
+        val ends = mutableListOf(holding(hook("Stop", guidance = brief())))
+        planning.countDown()
+        marked.planning = null
+        marked.waiting.acquire()
+        guidance.settle()
+        ends += holding(hook("Stop", guidance = brief()))
+        repeat(2) {
+            val again = CountDownLatch(1)
+            marked.planning = again
+            ends += holding(hook("Stop", guidance = brief()))
+            again.countDown()
+            marked.planning = null
+            guidance.settle()
+            ends += holding(hook("Stop", guidance = brief()))
+        }
+        gate.countDown()
+        settle()
+
+        assertThat(ends.take(2).map { it?.contains("static analysis of $SOURCE is not finished") }).containsExactly(true, true)
+        assertThat(ends.drop(2)).containsExactly(null, null, null, null)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
     fun `a known finding blocks turn end immediately and the reply names the file still under analysis`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)

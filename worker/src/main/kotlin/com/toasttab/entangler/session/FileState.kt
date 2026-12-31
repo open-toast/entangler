@@ -59,11 +59,14 @@ internal class FileState(
 
     fun unmark() {
         marks.clear()
-        unfinished = null
+        late = emptySet()
+        slow = false
         stalled = null
     }
 
-    private var unfinished: Set<CompletableFuture<Analysis>>? = null
+    private var late: Set<CompletableFuture<Analysis>> = emptySet()
+
+    private var slow = false
 
     private var stalled: CompletableFuture<Unit>? = null
 
@@ -73,8 +76,17 @@ internal class FileState(
             ?.flatMapTo(mutableSetOf()) { snapshot -> snapshot.analyses.values.filter { !it.isDone } }
 
     fun unfinished() {
+        if (Mark.UNFINISHED !in marks || !marked(Mark.UNFINISHED)) {
+            late = emptySet()
+            slow = false
+        }
         mark(Mark.UNFINISHED)
-        unfinished = pending()
+        val now = pending()
+        if (now == null) {
+            slow = true
+        } else {
+            late = late + now
+        }
         stalled = upkeep.takeIf { !it.isDone }
     }
 
@@ -83,27 +95,27 @@ internal class FileState(
 
     fun passable(): Boolean {
         val now = pending()
-        val then = unfinished
-        return marked(Mark.UNFINISHED) &&
-            (retry?.content == current?.content || if (now == null) then == null else then?.containsAll(now) == true)
+        return marked(Mark.UNFINISHED) && (retry?.content == current?.content || if (now == null) slow else late.containsAll(now))
     }
 
     var lacking: List<Unbuilt> = emptyList()
 
     class Noted(
         val marks: Map<Mark, String?>,
-        val unfinished: Set<CompletableFuture<Analysis>>?,
+        val late: Set<CompletableFuture<Analysis>>,
+        val slow: Boolean,
         val stalled: CompletableFuture<Unit>?,
         val lacking: List<Unbuilt>,
     )
 
     fun noted(): Noted =
-        Noted(marks.toMap(), unfinished, stalled, lacking)
+        Noted(marks.toMap(), late, slow, stalled, lacking)
 
     fun renote(noted: Noted) {
         marks.clear()
         marks += noted.marks
-        unfinished = noted.unfinished
+        late = noted.late
+        slow = noted.slow
         stalled = noted.stalled
         lacking = noted.lacking
     }
