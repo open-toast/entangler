@@ -140,7 +140,7 @@ internal const val ENDING_AGAIN = ""","stop_hook_active":true"""
 internal const val SPACED_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$SPACED","old_string":"a","new_string":"b"}"""
 
 internal class Marked(
-    internal val wirings: Wirings
+    private val wirings: Wirings
 ) : Analyzer {
     override val id = "detekt"
 
@@ -241,7 +241,7 @@ internal class Defaults : Analyzer {
 }
 
 internal class Typed(
-    internal val wirings: Wirings
+    private val wirings: Wirings
 ) : Analyzer {
     override val id = "detekt-tr"
 
@@ -285,7 +285,7 @@ internal class Paused : Watching {
     @Volatile
     var covering: (Collection<Path>) -> Unit = {}
 
-    internal val told = ConcurrentHashMap<Path, (Path?) -> Unit>()
+    private val told = ConcurrentHashMap<Path, (Path?) -> Unit>()
 
     override fun watch(skip: (Path) -> Boolean, changed: (Path?) -> Unit): Watch =
         object : Watch {
@@ -305,7 +305,7 @@ internal class Paused : Watching {
 }
 
 internal class Ticks : Timer {
-    internal val tasks = CopyOnWriteArrayList<Runnable>()
+    private val tasks = CopyOnWriteArrayList<Runnable>()
 
     override fun schedule(executor: Executor, task: Runnable, delay: Duration) {
         check(delay == SETTLE)
