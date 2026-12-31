@@ -50,7 +50,10 @@ internal class GuidanceLookTest : GuidanceSetup() {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+        assertThat(stopped).endsWith(
+            " and 40 more). Run ${home.launcher} check . and fix the findings from this session: it prints every finding it has for " +
+                "what it checks, and those from this session are listed with your next tool call."
+        )
     }
 
     @Test
@@ -69,7 +72,10 @@ internal class GuidanceLookTest : GuidanceSetup() {
 
         assertThat(guidance.left("s")).hasSize(45)
         assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
-        assertThat(stopped).endsWith(" and 40 more). Run ${home.launcher} check . and fix what it prints.")
+        assertThat(stopped).endsWith(
+            " and 40 more). Run ${home.launcher} check . and fix the findings from this session: it prints every finding it has for " +
+                "what it checks, and those from this session are listed with your next tool call."
+        )
     }
 
     @Test

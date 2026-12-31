@@ -44,7 +44,8 @@ internal class Wording(
         val checked = if (more > 0) checkouts else files
         val among = if (more > 0) " (${files.take(MAX_NAMED).joinToString(" ") { named(it, within) }} and $more more)" else ""
         return "entangler: $have static-analysis findings from this session$among. Run $command check " +
-            "${checked.joinToString(" ") { named(it, within) }} and fix what it prints."
+            "${checked.joinToString(" ") { named(it, within) }} and fix the findings from this session: it prints every finding it has " +
+            "for what it checks, and those from this session are listed with your next tool call."
     }
 
     private fun named(path: Path, within: Path?): String =
