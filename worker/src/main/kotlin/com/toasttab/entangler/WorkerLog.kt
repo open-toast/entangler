@@ -18,14 +18,38 @@ package com.toasttab.entangler
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.time.Instant
 import java.time.InstantSource
 
 internal class WorkerLog(
     private val file: Path,
     private val clock: InstantSource
 ) {
+    private class Dropped(
+        val lines: Int,
+        val since: Instant,
+        val why: String
+    )
+
+    private var dropped: Dropped? = null
+
     fun line(message: String) {
-        Files.writeString(file, "${clock.instant()} $message\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        val now = clock.instant()
+        val before = synchronized(this) { dropped.also { dropped = null } }
+        val lost =
+            before?.let {
+                "$now ${it.lines} ${if (it.lines == 1) "line was" else "lines were"} not written to this log since ${it.since}, " +
+                    "the first for ${it.why}\n"
+            }
+        try {
+            Files.writeString(file, "${lost.orEmpty()}$now $message\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        } catch (failure: Exception) {
+            synchronized(this) {
+                val later = dropped
+                val lines = (before?.lines ?: 0) + (later?.lines ?: 0) + 1
+                dropped = Dropped(lines, before?.since ?: later?.since ?: now, before?.why ?: later?.why ?: failure.toString())
+            }
+        }
     }
 
     fun failure(where: String, failure: Throwable) {

@@ -204,7 +204,7 @@ The launcher creates the runtime directory with access restricted to the current
 |---|---|---|
 | Logs | `events.jsonl`, `events.1.jsonl` | The current and previous event logs. The log rotates at 64 MB |
 | Logs | `stats.jsonl`, `stats.1.jsonl` | The [stats](../worker/README.md#stats) and the previous log. Rotation is at 64 MB |
-| Logs | `worker.log` | Starts, errors and syncs |
+| Logs | `worker.log` | Starts, errors and syncs. A line that cannot be written is dropped, and the next that can be says how many were, since when and why the first was |
 | Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. At worker startup, output over 8 MB replaces the previous output log |
 | Logs | `sync.log` | Appended Gradle output from syncs |
 | Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses), in a directory for each repository. When reading models, the worker records the repository's main checkout path in `.checkout` in that directory, at most once a day. When cleaning `tmp/`, the worker deletes model directories if their checkout no longer exists or they have had no writes for 14 days |

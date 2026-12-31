@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 
 class WorkerLogTest {
@@ -34,6 +35,29 @@ class WorkerLogTest {
         log.line("idle exit")
 
         assertThat(file.readLines()).containsExactly("2026-01-01T00:00:00Z ready", "2026-01-01T00:01:00Z idle exit").inOrder()
+    }
+
+    @Test
+    fun `silently drops unwritable log lines and includes the count in the next successful write`() {
+        val directory = file.resolveSibling("later")
+        val unwritable = WorkerLog(directory.resolve("worker.log")) { time }
+
+        unwritable.line("first")
+        time += Duration.ofMinutes(1)
+        unwritable.failure("lint on A.kt", IllegalStateException())
+        directory.createDirectories()
+        time += Duration.ofMinutes(1)
+        unwritable.line("third")
+        unwritable.line("fourth")
+
+        assertThat(directory.resolve("worker.log").readLines())
+            .containsExactly(
+                "2026-01-01T00:02:00Z 2 lines were not written to this log since 2026-01-01T00:00:00Z, the first for " +
+                    "java.nio.file.NoSuchFileException: ${directory.resolve("worker.log")}",
+                "2026-01-01T00:02:00Z third",
+                "2026-01-01T00:02:00Z fourth",
+            )
+            .inOrder()
     }
 
     @Test
