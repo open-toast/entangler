@@ -16,11 +16,13 @@
 package com.toasttab.entangler.analyzer.api
 
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -76,13 +78,28 @@ class WholeJars(
     private fun whole(jar: Path): Boolean =
         try {
             ZipFile(jar.toFile()).use { zip ->
-                zip.entries().asSequence().all { entry ->
-                    val sum = CRC32()
-                    zip.getInputStream(entry).use { held -> sum.update(held.readBytes()) }
-                    sum.value == entry.crc
-                }
+                zip.entries().asSequence().all { entry -> zip.getInputStream(entry).use { held -> listed(held, entry) } }
             }
         } catch (_: IOException) {
             false
         }
+
+    private fun listed(held: InputStream, entry: ZipEntry): Boolean {
+        val sum = CRC32()
+        val buffer = ByteArray(BUFFER)
+        var left = entry.size
+        while (true) {
+            val read = held.read(buffer)
+            if (read < 0) {
+                return left == 0L && sum.value == entry.crc
+            }
+            if (read > left) {
+                return false
+            }
+            sum.update(buffer, 0, read)
+            left -= read
+        }
+    }
 }
+
+private const val BUFFER = 8192
