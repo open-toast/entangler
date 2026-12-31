@@ -46,6 +46,10 @@ internal class ResultCache(
         }
     }
 
+    fun forget(key: String) {
+        memory.synchronous().invalidate(key)
+    }
+
     fun inMemory(): String {
         val results = memory.synchronous()
         results.cleanUp()

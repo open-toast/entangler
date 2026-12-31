@@ -127,7 +127,21 @@ internal class Scheduler(
     fun kept(): List<String> =
         analyzers.mapNotNull { analyzer -> runCatching { analyzer.kept() }.getOrNull()?.let { "${analyzer.id} $it" } }
 
-    private fun submit(analyzer: Analyzer, target: Target, holder: String?): CompletableFuture<Analysis>? {
+    private fun submit(analyzer: Analyzer, target: Target, holder: String?): CompletableFuture<Analysis>? =
+        when (val plan = planned(analyzer, target, holder)) {
+            Plan.NotApplicable -> null
+
+            is Plan.Skip ->
+                answered(
+                    analyzer,
+                    "skipped, ${plan.code}",
+                    CompletableFuture.completedFuture(Analysis(skipped(plan), Duration.ZERO, false))
+                )
+
+            is Plan.Run -> run(analyzer, target, plan, holder)
+        }
+
+    private fun planned(analyzer: Analyzer, target: Target, holder: String?): Plan {
         val asked = now()
         val plan =
             try {
@@ -141,57 +155,60 @@ internal class Scheduler(
         if (holder != null && kept != null) {
             close(holders.hold(holder, analyzer.id, kept.environments))
         }
-        return when (plan) {
-            Plan.NotApplicable -> null
-
-            is Plan.Skip ->
-                answered(
-                    analyzer,
-                    "skipped, ${plan.code}",
-                    CompletableFuture.completedFuture(Analysis(skipped(plan), Duration.ZERO, false))
-                )
-
-            is Plan.Run -> run(analyzer, target, plan)
-        }
+        return plan
     }
 
     private fun skipped(plan: Plan.Skip): Verdict =
         Verdict(Outcome.SKIPPED, emptyList(), plan.reason, tasks = plan.tasks, sync = plan.sync)
 
-    private fun run(analyzer: Analyzer, target: Target, plan: Plan.Run): CompletableFuture<Analysis> {
-        val key = sha256("${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")
+    private fun run(analyzer: Analyzer, target: Target, plan: Plan.Run, holder: String?): CompletableFuture<Analysis> {
+        val key = key(analyzer, target, plan)
         cache.known(key)?.let { return answered(analyzer, if (it.isDone) "from memory" else "shared a run", it) }
         var began = false
-        val result = cache.begin(key) { fly(analyzer, target, key, plan).also { began = true } }
+        val result = cache.begin(key) { fly(analyzer, target, key, plan, holder).also { began = true } }
         return answered(analyzer, if (began) "ran" else "shared a run", result)
     }
 
-    private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run): CompletableFuture<Analysis> {
+    private fun key(analyzer: Analyzer, target: Target, plan: Plan.Run): String =
+        sha256("${analyzer.id}|${plan.fingerprint}|${target.relPath}|${target.hash}")
+
+    private fun fly(analyzer: Analyzer, target: Target, key: String, plan: Plan.Run, holder: String?): CompletableFuture<Analysis> {
         val flight = CompletableFuture<Analysis>()
         val started = Started("${analyzer.id} on ${target.relPath}")
         unfinished += started
         executor.execute {
             try {
                 stats.record("wait for a thread µs|${analyzer.id}", now() - started.at)
-                val analysis = analyze(analyzer, target, plan)
+                val flown = current(analyzer, target, plan, holder, started)
+                val analysis = flown.analysis
                 try {
                     stats.record(
                         "analysis µs|${analyzer.id}|${analysis.verdict.outcome}|${if (analysis.cold) "new session" else "kept session"}",
                         analysis.took
                     )
-                    plan.session?.let { session ->
+                    flown.plan?.session?.let { session ->
                         history.note(session.name, session.purpose, analysis.cold)?.let { why ->
                             stats.record("sessions built|${analyzer.id}|$why", 1)
                         }
                     }
-                    cache.finish(key, analysis)
+                    if (flown.plan !== plan) {
+                        cache.forget(key)
+                    }
+                    flown.plan?.let { cache.finish(key(analyzer, target, it), analysis) }
                 } finally {
                     flight.complete(analysis)
                 }
-                if (warmUpRuns > 0 && analysis.verdict.outcome == Outcome.OK && target.relPath.endsWith(KOTLIN) && warmed.add(analyzer.id)) {
+                val ran = flown.plan
+                if (
+                    ran != null &&
+                    warmUpRuns > 0 &&
+                    analysis.verdict.outcome == Outcome.OK &&
+                    target.relPath.endsWith(KOTLIN) &&
+                    warmed.add(analyzer.id)
+                ) {
                     repeat(warmUpRuns) {
                         started.again()
-                        attempt(plan.body)
+                        attempt(ran.body)
                     }
                 }
             } finally {
@@ -202,6 +219,29 @@ internal class Scheduler(
             }
         }
         return flight
+    }
+
+    private class Flown(
+        val analysis: Analysis,
+        val plan: Plan.Run?
+    )
+
+    private fun current(analyzer: Analyzer, target: Target, plan: Plan.Run, holder: String?, started: Started): Flown {
+        val began = now()
+        var flown = Flown(analyze(analyzer, target, plan), plan)
+        var again = 0
+        while (flown.analysis.verdict.outrun && again < REPLANS) {
+            again++
+            stats.record("plans outrun|${analyzer.id}", 1)
+            started.again()
+            flown =
+                when (val next = planned(analyzer, target, holder)) {
+                    Plan.NotApplicable -> return flown
+                    is Plan.Skip -> Flown(Analysis(skipped(next), Duration.ZERO, false), null)
+                    is Plan.Run -> Flown(analyze(analyzer, target, next), next)
+                }
+        }
+        return if (again == 0) flown else Flown(Analysis(flown.analysis.verdict, now() - began, false), flown.plan)
     }
 
     private fun analyze(analyzer: Analyzer, target: Target, plan: Plan.Run): Analysis {
@@ -229,3 +269,5 @@ internal class Scheduler(
         return result
     }
 }
+
+internal const val REPLANS = 3

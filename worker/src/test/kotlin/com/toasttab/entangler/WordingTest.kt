@@ -280,6 +280,18 @@ class WordingTest {
     }
 
     @Test
+    fun `lists files repeatedly outrun by changes to other inputs with the command to recheck them`() {
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+
+        assertThat(wording.outrun(files, Path.of("/work"))).isEqualTo(
+            "entangler: source files that app/A.kt app/B.kt are analyzed beside were written each time the analyzers were about to " +
+                "run, so what they find is not known yet. Do not run their Gradle tasks for this. Once those files are no longer " +
+                "being written, run '/opt/my tools/bin/entangle' check app/A.kt app/B.kt\n"
+        )
+        assertThat(wording.outrun(files.take(1), null)).startsWith("entangler: source files that /work/app/A.kt is analyzed beside were")
+    }
+
+    @Test
     fun `the Stop hook groups remaining findings by file relative to the session directory`() {
         val files = listOf("/work/app/A.kt", "/else/B.kt").map(Path::of)
         val left =

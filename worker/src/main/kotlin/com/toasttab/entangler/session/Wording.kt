@@ -155,6 +155,16 @@ internal class Wording(
             "known yet. Do not run their Gradle tasks for this. Once the build has ended, run $command check $named\n"
     }
 
+    fun outrun(files: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
+        val them = if (files.size == 1) "$named is" else "$named${if (more > 0) " and $more more" else ""} are"
+        return "entangler: source files that $them analyzed beside were written each time the analyzers were about to run, so " +
+            "what they find is not known yet. Do not run their Gradle tasks for this. Once those files are no longer being " +
+            "written, run $command check $named\n"
+    }
+
     fun unread(checkouts: List<Path>, limit: Duration, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"

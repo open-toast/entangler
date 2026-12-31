@@ -84,6 +84,9 @@ private class Reading : Analyzer {
                                 unsettled = true
                             )
 
+                        "// outrun" in target.content ->
+                            Verdict(Outcome.FAILED, emptyList(), "Other.kt was written", unsettled = true, outrun = true)
+
                         "broken" in target.content -> Verdict(Outcome.DEGRADED, emptyList(), "not built here")
 
                         "crashes" in target.content -> Verdict(Outcome.FAILED, emptyList(), "the run ended early")
@@ -333,6 +336,9 @@ class CheckTest {
 
         assertThat(check.print(listOf(unsynced, rebuilt))).endsWith(
             "2 files not analyzed. Next: run :app:jar with Gradle; run entangle sync; let the build that is running end, then run it again.\n"
+        )
+        assertThat(check.print(listOf(source("E.kt", "// outrun\n")))).endsWith(
+            "1 file not analyzed. Next: wait until the files it names are no longer being written, then run it again.\n"
         )
         assertThat(check.print(listOf(unnamed))).endsWith("entangler: check incomplete: 1 file, 0 findings, 1 file not analyzed\n")
         assertThat(check.print(listOf(unsynced, source("D.kt", ASSERTING))))

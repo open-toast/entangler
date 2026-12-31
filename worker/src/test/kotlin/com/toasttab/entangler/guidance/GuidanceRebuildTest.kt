@@ -18,6 +18,7 @@ package com.toasttab.entangler.guidance
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.analyzer.api.list
+import com.toasttab.entangler.engine.REPLANS
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.RETRIES
@@ -125,6 +126,50 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         assertThat(stopped).doesNotContain("could not be completed")
         assertThat(last).isEqualTo(NOTHING)
         assertThat(marked.plans.count { it.first.endsWith(SOURCE) }).isAtLeast(RETRIES + 1)
+    }
+
+    @Test
+    fun `immediately replans when another input changes and reports only the retry result`() {
+        sync()
+        hook("SessionStart")
+        marked.outrun.set(1)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        val edited = hook("PostToolUse", EDIT)
+        settle()
+        val stopped = hook("Stop")
+
+        assertThat(edited + stopped).contains("3:1 detekt Marked: asserts a value is not null")
+        assertThat(edited + stopped).doesNotContain("is not finished")
+        assertThat(edited + stopped).doesNotContain("could not be completed")
+        assertThat(edited + stopped).doesNotContain("written")
+        assertThat(logged().single()).contains("\"outcome\":\"OK\"")
+        assertThat(marked.outran.get()).isEqualTo(1)
+        assertThat(ticks.waiting).isEqualTo(0)
+    }
+
+    @Test
+    fun `retries repeated outruns like an unsettled build and reports what changed once`() {
+        sync()
+        marked.outrun.set(-1)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val first = holding(hook("Stop"))
+        repeat(RETRIES) { quiet() }
+        val during = said(hook("UserPromptSubmit"))
+        val last = hook("Stop")
+
+        assertThat(first).startsWith("entangler: static analysis of $SOURCE is not finished")
+        assertThat(
+            during
+        ).contains("entangler: source files that $SOURCE is analyzed beside were written each time the analyzers were about to run")
+        assertThat(during).contains("run ${home.launcher} check ")
+        assertThat(during).doesNotContain("a build was rewriting")
+        assertThat(during).doesNotContain("could not be completed")
+        assertThat(last).isEqualTo(NOTHING)
+        assertThat(marked.outran.get()).isAtLeast((1 + RETRIES) * (1 + REPLANS))
     }
 
     @Test

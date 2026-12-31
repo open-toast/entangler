@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
@@ -23,6 +24,7 @@ import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.ResourceClass
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
@@ -34,7 +36,11 @@ import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.TASK_SOURCES
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.cli.Compiled
+import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.REREAD
+import com.toasttab.entangler.engine.ResultCache
+import com.toasttab.entangler.engine.Scheduler
+import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.WALKED
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
@@ -44,6 +50,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
@@ -681,7 +689,7 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `reports failure if another task source changes after planning and replans with its new content`() {
+    fun `reports outrun if another file in the detekt task changes and replans with the new content`() {
         val detekt = TypedDetekt()
         val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")
         helper.writeText("package app\n\nfun helper() = 1\n")
@@ -694,14 +702,53 @@ class DetektVerdictTest {
         val after = next.body()
 
         assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(listOf(verdict.outrun, verdict.unsettled)).containsExactly(true, true)
+        assertThat(verdict.watch).isNull()
         assertThat(verdict.note)
             .isEqualTo(
-                "app/src/main/kotlin/app/Helper.kt, which the file's detekt task reads with it, was written while the file waited to be " +
-                    "analyzed: check again"
+                "app/src/main/kotlin/app/Helper.kt, which the file's detekt task reads with it, was written while the file waited to be analyzed"
             )
         assertThat(asked).isEqualTo(0)
         assertThat(next.fingerprint).isNotEqualTo(planned.fingerprint)
         assertThat(after.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.own.single().content).isEqualTo("package app\n\nfun helper() = 22\n")
+    }
+
+    @Test
+    fun `uses the updated file if another file in the same detekt task changes after planning`() {
+        val detekt = TypedDetekt()
+        val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")
+        helper.writeText("package app\n\nfun helper() = 1\n")
+        val plans = AtomicInteger()
+        val written =
+            object : Analyzer by detekt.analyzer {
+                override fun plan(target: Target): Plan =
+                    detekt.analyzer.plan(target).also {
+                        if (plans.getAndIncrement() == 0) {
+                            helper.writeText("package app\n\nfun helper() = 22\n")
+                        }
+                    }
+            }
+        val scheduler =
+            Scheduler(
+                listOf(written),
+                ResultCache(10),
+                0,
+                Stats(Journal(detekt.root.resolve("build"), "stats"), InstantSource.system()) { _, failure -> throw failure },
+                SessionHistory(Duration.ofMinutes(1), InstantSource.system()),
+                Holders(8),
+                ::monotonic,
+                Never,
+                Duration.ofMinutes(5),
+                {},
+                {},
+            ) { _, failure -> throw failure }
+
+        val analysis = scheduler.submit(detekt.engine.target(SOURCE, CONTENT)).getValue(written.id).join()
+
+        assertThat(analysis.verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(analysis.verdict.note).isNull()
+        assertThat(plans.get()).isEqualTo(2)
         assertThat(detekt.tools.requests.single().settings.own.single().content).isEqualTo("package app\n\nfun helper() = 22\n")
     }
 

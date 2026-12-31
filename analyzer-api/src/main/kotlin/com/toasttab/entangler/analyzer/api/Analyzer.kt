@@ -239,6 +239,8 @@ interface AnalyzerProvider {
  * @property watch the class directory that changed or the classpath entry that disappeared during an [unsettled] run, or null
  *     if neither happened. Retrying once the path is stable may give a complete result.
  * @property whole whether the build task reports all of [findings], including any that were present before the edit
+ * @property outrun whether the analyzer skipped the run because a file read during planning was written again before execution.
+ *     The worker replans immediately. The run is also [unsettled] and stays that way if the same race exhausts the retries.
  */
 class Verdict(
     val outcome: Outcome,
@@ -256,6 +258,7 @@ class Verdict(
     val unchecked: Unchecked? = null,
     val watch: Path? = null,
     val whole: Boolean = false,
+    val outrun: Boolean = false,
 )
 
 /**

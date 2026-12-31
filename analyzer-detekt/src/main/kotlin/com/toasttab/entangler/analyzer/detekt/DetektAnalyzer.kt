@@ -497,7 +497,7 @@ internal class DetektAnalyzer(
         try {
             inputs.own.sources
         } catch (changed: Changed) {
-            return Verdict(Outcome.FAILED, emptyList(), CHANGED_SINCE.format(changed.relPath))
+            return Verdict(Outcome.FAILED, emptyList(), CHANGED_SINCE.format(changed.relPath), unsettled = true, outrun = true)
         }
         val (usual, beside) = usual(inputs)
         if (usual.outcome == Outcome.DEGRADED && inputs.stands != null) {
@@ -795,7 +795,7 @@ private const val STOOD_FOR = "finds against the classes of its own variant"
 private const val UNLINKED = "its sync found no compile task that compiles against it"
 private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
-private const val CHANGED_SINCE = "%s, which the file's detekt task reads with it, was written while the file waited to be analyzed: check again"
+private const val CHANGED_SINCE = "%s, which the file's detekt task reads with it, was written while the file waited to be analyzed"
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 
 internal const val DETEKT = "detekt"

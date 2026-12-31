@@ -57,6 +57,7 @@ If the last line reports `failed` or `incomplete`, it includes any next steps id
 | `run <tasks> with Gradle` | Analyzer notes name tasks to generate a lint model, compile a source set or build a rules jar. The summary lists each task once, up to four tasks, followed by `and N more` |
 | `run entangle sync` | An analyzer requests a new sync, or the synced build model still does not match the checkout after the check waits for sync |
 | `let the build that is running end` | An analyzer that found a build rewriting the classes it read |
+| `wait until the files it names are no longer being written` | An analyzer each of whose plans had a file it read written before the run |
 | `name paths that exist in a checkout` | A path that does not exist, is outside every checkout or cannot be read |
 | `name the files to check` | Git cannot list all changes in a directory |
 

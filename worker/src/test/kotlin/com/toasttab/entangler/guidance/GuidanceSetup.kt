@@ -167,6 +167,10 @@ internal class Marked(
     @Volatile
     var watch: Path? = null
 
+    val outrun = AtomicInteger()
+
+    val outran = AtomicInteger()
+
     @Volatile
     var failing = false
 
@@ -223,6 +227,10 @@ internal class Marked(
                 }
                 if (rebuilding) {
                     return@Run Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true, watch = watch)
+                }
+                if ("!!" in target.content && outrun.getAndUpdate { if (it > 0) it - 1 else it } != 0) {
+                    outran.incrementAndGet()
+                    return@Run Verdict(Outcome.FAILED, emptyList(), "Other.kt was written", unsettled = true, outrun = true)
                 }
                 if (failing) {
                     return@Run Verdict(Outcome.FAILED, emptyList(), "the tool could not run")

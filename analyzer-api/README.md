@@ -14,7 +14,7 @@ This module defines the contracts between the worker and its analyzers, and betw
 | `Tooling` | The tooling a build resolved for an analyzer: its tools and jars, the rule jars built in the repository, and the versions a catalog may pin |
 | `Target` | A checkout, a relative path and the content to analyze. The analyzer never reads this content from disk |
 | `Plan` | `NotApplicable`, `Skip` with a counted code and a reason, or `Run` with a fingerprint, its retained compiler session and an execution body |
-| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, confirmed compiler errors, all compiler errors with reasons the build may not report them, the Gradle tasks named in its note, whether it needed a sync, and whether its inputs changed during the run |
+| `Verdict` | An `Outcome`, findings, a note, whether the run built its session, confirmed compiler errors, all compiler errors with reasons the build may not report them, the Gradle tasks named in its note, whether it needed a sync, whether its inputs changed during the run, and whether a file its plan read was written before the run, so that the worker plans again |
 | `Formatting` | `NotCovered`, `Unable` with a reason, or `Done` with the rewritten content and any remaining problems |
 
 The worker starts the costliest analyzer first and caches a result by the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint identifies every input besides the content that affects the result.

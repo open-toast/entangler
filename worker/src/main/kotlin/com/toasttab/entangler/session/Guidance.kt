@@ -793,13 +793,20 @@ internal class Guidance(
 
     private fun rebuilt(session: Session, actor: String?, event: Event): String? {
         val given =
-            ownership.mine(session, actor).filter { state ->
-                !state.marked(Mark.UNANALYZED) && !retrying(state) && unanalyzed(session, state)?.let { named(state, it) } == true
-            }
-        given.forEach { it.mark(Mark.UNANALYZED) }
-        return given.takeIf {
-            it.isNotEmpty()
-        }?.let { wording.rebuilding(it.map { state -> state.worktree.root.resolve(state.relPath) }, event.cwd) }
+            ownership
+                .mine(session, actor)
+                .filter { state -> !state.marked(Mark.UNANALYZED) && !retrying(state) }
+                .mapNotNull { state -> unanalyzed(session, state)?.takeIf { named(state, it) }?.let { state to it } }
+        given.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
+        return given.takeIf { it.isNotEmpty() }?.let { changing(it, event) }
+    }
+
+    private fun changing(files: List<Pair<FileState, Unanalyzed>>, event: Event): String {
+        val (outrun, rebuilt) = files.partition { it.second.outrun }
+        val paths = { of: List<Pair<FileState, Unanalyzed>> -> of.map { (state, _) -> state.worktree.root.resolve(state.relPath) } }
+        val builds = rebuilt.takeIf { it.isNotEmpty() }?.let { wording.rebuilding(paths(it), event.cwd) }
+        val writes = outrun.takeIf { it.isNotEmpty() }?.let { wording.outrun(paths(it), event.cwd) }
+        return builds.orEmpty() + writes.orEmpty()
     }
 
     private fun retrying(state: FileState): Boolean {
@@ -954,9 +961,7 @@ internal class Guidance(
         }
         val notices =
             listOfNotNull(
-                unsettled
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
+                unsettled.takeIf { it.isNotEmpty() }?.let { changing(it, event) },
                 failed
                     .groupBy { (state, found) -> Triple(found.said, found.why, state.worktree.root) }
                     .values
