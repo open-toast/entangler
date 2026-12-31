@@ -1493,7 +1493,7 @@ class WiringsTest {
     }
 
     @Test
-    fun `immediately retries once if the requested file still needs a sync`() {
+    fun `retries once if the file still needs a sync and waits for input changes before retrying again`() {
         val synced = SyncedRepository()
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val app = { sets: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets], "sections": {}}""" }
@@ -1507,22 +1507,22 @@ class WiringsTest {
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
         val left = synced.runs(synced.main)
-        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        wirings.sync(synced.worktree)
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
-        val leftAgain = synced.runs(synced.main)
+        val leftAlone = synced.runs(synced.main)
         synced.report(synced.main, rootProject, app("\"extra\", \"main\""), emptyMap())
-        synced.main.resolve("app/build.gradle").writeText("// changed again\n")
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
         val satisfied = wirings.outdated(synced.worktree, added)
         synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
-        synced.main.resolve("app/build.gradle").writeText("// changed a third time\n")
+        synced.main.resolve("app/build.gradle").writeText("// changed again\n")
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
 
         assertThat(left).isEqualTo(3)
-        assertThat(leftAgain).isEqualTo(4)
+        assertThat(leftAlone).isEqualTo(4)
         assertThat(satisfied).isEmpty()
         assertThat(synced.runs(synced.main)).isEqualTo(7)
         assertThat(
@@ -1530,6 +1530,7 @@ class WiringsTest {
                 " is run again at once, this once: the model it stored still gives $added a reason to sync" in it
             }
         ).isEqualTo(2)
+        assertThat(logged.filter { " is not synced for it again until what a sync of it reads changes" in it }).hasSize(2)
     }
 
     @Test

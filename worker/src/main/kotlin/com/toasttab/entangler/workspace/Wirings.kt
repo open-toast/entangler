@@ -266,7 +266,7 @@ internal class Wirings(
 
     private val behindhand = ConcurrentHashMap<String, Int>()
 
-    private val unsatisfied = ConcurrentHashMap.newKeySet<String>()
+    private val standing = ConcurrentHashMap<String, Pair<Asked, Int>>()
 
     private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
@@ -799,6 +799,9 @@ internal class Wirings(
             return
         }
         val asked = asked(worktree, found, build, module)
+        if (standing["$key|$reason"]?.let { it.first == asked && it.second >= STANDING_LIMIT } == true) {
+            return
+        }
         val line = lines.computeIfAbsent(key) { Line() }
         val running = synchronized(line) { line.running }
         val stops = running != null && changed(running, worktree.root, found, asked, build, module)
@@ -1124,11 +1127,10 @@ internal class Wirings(
         }
         views.changed()
         val stored = !failed && result != null && relPath != null
-        val left = stored && outdated(worktree, relPath).any { it.first == build }
-        if (stored && !left) {
-            unsatisfied.remove(key)
-        }
-        val redone = left && unsatisfied.add(key)
+        val reason = relPath?.takeIf { stored }?.let { file -> outdated(worktree, file).firstOrNull { it.first == build }?.second }
+        val left = reason != null
+        val times = reason?.let { stands(worktree, build, module, it) } ?: 0
+        val redone = times == 1
         if (left) {
             runner.unsatisfied(root.resolve(build))
             log(
@@ -1195,6 +1197,20 @@ internal class Wirings(
         passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
         end(worktree, build, result != null || followUp, attempt, again, !followUp && !failed && result != null && key in unreadOnline)
         return "$summary\n"
+    }
+
+    private fun stands(worktree: Worktree, build: String, module: String?, reason: String): Int {
+        val key = key(worktree, build)
+        val read = asked(worktree, find(worktree, build), build, module)
+        val times =
+            standing.merge("$key|$reason", read to 1) { before, _ -> read to if (before.first == read) before.second + 1 else 1 }?.second ?: 1
+        if (times >= STANDING_LIMIT) {
+            log(
+                "sync of ${worktree.root} ${shown(build)} stored a model $times times in a row that leaves this reason to sync: $reason. " +
+                    "The build is not synced for it again until what a sync of it reads changes"
+            )
+        }
+        return times
     }
 
     private fun unneeded(worktree: Worktree, build: String, relPath: String, at: Instant): String {
@@ -1522,6 +1538,7 @@ private const val COMMANDED = "the sync command asked for it"
 
 private const val FOLLOW_UP = "a sync with the network left compile classpaths unread"
 private const val BEHIND_ANSWER = "Gradle answered from before a build script changed"
+private const val STANDING_LIMIT = 2
 private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"
