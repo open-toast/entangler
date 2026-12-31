@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
+import com.toasttab.entangler.analyzer.detekt.TASK_SOURCES
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.REREAD
 import com.toasttab.entangler.engine.WALKED
@@ -112,6 +113,7 @@ private const val BASELINE =
 """
 
 private const val COMPILED = 1_700_000_000_000L
+private const val SET_FILES = 40
 private const val ORDERS = "app/src/testFixtures/kotlin/app/Orders.kt"
 private const val ORDERING =
     "package app\n\nclass OrderPage {\n    fun seeTotal() = Unit\n}\n\nfun order(checks: OrderPage.() -> Unit) = OrderPage().checks()\n"
@@ -489,11 +491,16 @@ class DetektVerdictTest {
     fun `reads potentially stale declarations of used names before other referenced sources`() {
         val detekt = TypedDetekt()
         val fixtures = detekt.fixtures()
-        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        val debug = detekt.root.resolve("app/src/debug/kotlin")
         val helpers = MAX_SOURCES_BESIDE + 6
-        repeat(helpers) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        val directory = debug.resolve("app").createDirectories()
+        repeat(helpers) { directory.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
+        val usual = checkNotNull(detekt.build.usual)
         detekt.build.usual =
-            checkNotNull(detekt.build.usual).copy(stale = listOf(detekt.root.resolve(ORDERS), fixtures.sources.single().resolve("Gone.kt")))
+            usual.copy(
+                sources = usual.sources + listOf(debug),
+                stale = listOf(detekt.root.resolve(ORDERS), fixtures.sources.single().resolve("Gone.kt")),
+            )
         val content = "package app\n\nfun checks() {\n    order { }\n${(0 until helpers).joinToString("") { "    helper$it()\n" }}}\n"
 
         val verdict = detekt.run(content)
@@ -505,7 +512,7 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `resolves other packages in an unbuilt source set but leaves generated code unresolved`() {
+    fun `resolves other packages in an unbuilt source set and leaves only generated code unresolved`() {
         val detekt = TypedDetekt(TYPED_APP.format(CLI).replace("app/src/main/kotlin", "app/src/behaviorTest/kotlin"))
         val roots = detekt.root.resolve("app/src/behaviorTest/kotlin")
         roots.resolve("other").createDirectories().resolve("Drawers.kt").writeText("package other\n\nobject Drawers\n")
@@ -515,14 +522,14 @@ class DetektVerdictTest {
         detekt.build.usual = detekt.compiled.copy(sources = listOf(roots), unbuilt = listOf(set), generates = set)
         val content = "package suite\n\nimport other.Drawers\n\nval drawers = Drawers\nval graph = DaggerSuiteComponent.create()\n"
         detekt.tools.reply = { request ->
-            val read = request.settings.beside.any { it.relPath == "app/src/behaviorTest/kotlin/other/Drawers.kt" }
+            val read = request.settings.own.any { it.relPath == "app/src/behaviorTest/kotlin/other/Drawers.kt" }
             val generated = CompileError(6, 13, "Unresolved reference 'DaggerSuiteComponent'.", "UNRESOLVED_REFERENCE")
             if (read) erring(generated) else erring(CompileError(3, 14, "Unresolved reference 'Drawers'.", "UNRESOLVED_IMPORT"), generated)
         }
 
         val verdict = (detekt.analyzer.plan(detekt.engine.target(file, content)) as Plan.Run).body()
 
-        assertThat(detekt.tools.requests.last().settings.beside.map { it.relPath }).contains("app/src/behaviorTest/kotlin/other/Drawers.kt")
+        assertThat(detekt.tools.requests.last().settings.own.map { it.relPath }).contains("app/src/behaviorTest/kotlin/other/Drawers.kt")
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note)
             .startsWith(
@@ -549,7 +556,51 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `reads all 30 referenced module files alongside the file under analysis`() {
+    fun `includes all other detekt task sources in rule checks and cache keys even when unreferenced`() {
+        val detekt = TypedDetekt()
+        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        val sibling = main.resolve("Sibling.kt").also { it.writeText("package app\n\nclass Sibling {\n    fun member() = 1\n}\n") }
+        main.resolve(SOURCE.substringAfterLast('/')).writeText(CONTENT)
+        detekt.root.resolve("app/src/test/kotlin/app").createDirectories().resolve("Other.kt").writeText("package app\n\nfun other() = 2\n")
+        detekt.tools.reply = { told(emptyList()) }
+
+        val before = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+        val _ = before.body()
+        sibling.writeText("package app\n\nclass Sibling {\n    fun member() = 3\n}\n")
+        val after = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+
+        val settings = detekt.tools.requests.single().settings
+        assertThat(settings.own.map { it.relPath }).containsExactly("app/src/main/kotlin/app/Sibling.kt")
+        assertThat(settings.own.single().content).contains("fun member() = 1")
+        assertThat(settings.beside).isEmpty()
+        assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+    }
+
+    @Test
+    fun `scans detekt sources once and reads each file once at turn end, then repeats the plans next turn`() {
+        val detekt = TypedDetekt()
+        val main = "app/src/main/kotlin/app"
+        val directory = detekt.root.resolve(main).createDirectories()
+        val files = (1..SET_FILES).map { "File$it.kt" }
+        files.forEach { directory.resolve(it).writeText("package app\n\nfun ${it.removeSuffix(".kt").lowercase()}() = 1\n") }
+        val ended = {
+            Span().use { span ->
+                val planned = span.during { files.map { detekt.analyzer.plan(detekt.engine.target("$main/$it", "package app\n")) } }
+                listOf(WALKED, SOURCES, TASK_SOURCES).map(span::counted) to planned.map { (it as Plan.Run).fingerprint }
+            }
+        }
+
+        val first = ended()
+        val second = ended()
+
+        assertThat(first.first).containsExactly(1, SET_FILES, 1).inOrder()
+        assertThat(second.first).containsExactly(1, SET_FILES, 1).inOrder()
+        assertThat(second.second).isEqualTo(first.second)
+        assertThat(detekt.tools.requests).isEmpty()
+    }
+
+    @Test
+    fun `reads all 30 files referenced by the target as the detekt task does`() {
         val detekt = TypedDetekt()
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
         repeat(30) { main.resolve("Helper$it.kt").writeText("package app\n\nfun helper$it() = $it\n") }
@@ -557,9 +608,10 @@ class DetektVerdictTest {
 
         val verdict = detekt.run(content)
 
-        val beside = detekt.tools.requests.single().settings.beside.map { it.relPath }
+        val settings = detekt.tools.requests.single().settings
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
-        assertThat(beside).containsExactlyElementsIn(List(30) { "app/src/main/kotlin/app/Helper$it.kt" })
+        assertThat(settings.own.map { it.relPath }).containsExactlyElementsIn(List(30) { "app/src/main/kotlin/app/Helper$it.kt" })
+        assertThat(settings.beside).isEmpty()
     }
 
     @Test
@@ -796,9 +848,12 @@ class DetektVerdictTest {
     fun `names the file skipped because too many files declare the unresolved name`() {
         val detekt = TypedDetekt()
         detekt.fixtures()
-        val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        val debug = detekt.root.resolve("app/src/debug/kotlin")
         val declaring = MAX_SOURCES_BESIDE * 2
-        repeat(declaring) { main.resolve("Order$it.kt").writeText("package app\n\nclass Order$it {\n    fun order() = $it\n}\n") }
+        val orders = debug.resolve("app").createDirectories()
+        repeat(declaring) { orders.resolve("Order$it.kt").writeText("package app\n\nclass Order$it {\n    fun order() = $it\n}\n") }
+        val usual = checkNotNull(detekt.build.usual)
+        detekt.build.usual = usual.copy(sources = usual.sources + listOf(debug))
         detekt.tools.reply = { erring(ORDER) }
         val content = "package app\n\nfun checks() {\n    order { }\n    listOf(${(0 until declaring).joinToString { "Order$it()" }})\n}\n"
 

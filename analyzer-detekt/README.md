@@ -22,7 +22,10 @@ With type resolution:
 
 - The file uses the compiler settings of the Kotlin compile task for its sources: language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins.
 - The file may use the internal declarations of the classes the worker [found to be its compile task's friends](../worker/README.md#workspace-workspace), passed as `-Xfriend-paths`.
-- Up to 96 Kotlin files are supplied as source, a limit set by [what a supplied file costs](../bench/README.md#sources-read-beside-a-file). Only the files supplied are read. They are taken in this order:
+- Every other Kotlin file the file's detekt task reads is supplied as source, however many there are, because the task reads them as source. A rule that asks where a declaration comes from is then answered as in the build: source for a file of the task, compiled classes for everything else. The file resolves against them ahead of the classpath, so a change to one of them is seen before it is compiled.
+  - The files are listed by the same walk of a directory that serves the files a source set's classes are made from, and each is read once per task for a [stop](../worker/README.md#guidance-session), and at each plan otherwise. The result cache key includes a hash of what all of them hold, so a change to any of them analyzes the file again.
+  - Java files are not supplied. With detekt's default includes the task does not read them as source either. A task whose includes admit Java files does, and is not matched. Kotlin scripts (`.kts`) under the task's source directories are not supplied.
+- Up to 96 more Kotlin files, which the detekt task does not read, are supplied as source, a limit set by [what a supplied file costs](../bench/README.md#sources-read-beside-a-file). Of the files outside the task's own, only those supplied are read. They are taken in this order:
   1. Files the classes may be behind (those of 3 and 4, and the Kotlin files git says the checkout has changed in the other source sets on the classpath) that declare at the top level a name the target file uses, in a package it would find the name in.
   2. Files in the module that the target file references by name.
   3. Files listed in the classpath model as newer than the classes borrowed from another worktree.
@@ -84,7 +87,7 @@ The classpath stamp includes when each resource class jar was written, so a clas
 - Return unsuppressed `Error` issues after applying the request's baseline.
 - With type resolution, return syntax or compiler errors without running rules. Ignore `SEALED_INHERITOR_IN_DIFFERENT_MODULE`.
 - With type resolution, compile with the request's language and API versions, compiler arguments and compiler plugins from the Kotlin compile task covering the file’s sources.
-- If content fails to compile alongside supplied sibling sources, retry against the classpath alone and use that result if it compiles.
+- Read the files of the request's own detekt task as source in every compilation. If content fails to compile alongside the other supplied sources, retry beside the task's own files alone and use that result if it compiles. A caller of a function whose signature changed in a file of its own task keeps its error.
 - For a request with `errorsOnly` enabled, check compilation without running rules.
 
 ### Compiler plugins

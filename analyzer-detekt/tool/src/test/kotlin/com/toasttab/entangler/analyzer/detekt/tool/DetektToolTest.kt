@@ -27,6 +27,11 @@ import java.util.concurrent.Executors
 private val directory = Files.createTempDirectory("detekt-tool")
 private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
 
+private val called =
+    directory.resolve("called.jar").also {
+        write(it, directory.resolve("called"), "Api" to "public class Api { public static int one() { return 1; } }")
+    }
+
 private fun file(index: Int, baseline: String? = null): ToolRequest<DetektSettings> =
     request("shared", directory, jar, "package app\n\nfun unknown(): Int = missing${index}x()\n", "src/main/kotlin/app/File$index.kt", baseline)
 
@@ -117,6 +122,23 @@ class DetektToolTest {
 
             assertThat(reply.errors).isEmpty()
             assertThat(reply.findings.map { it.rule }).contains("EmptyFunctionBlock")
+        }
+    }
+
+    @Test
+    fun `keeps a missing argument error when task sources require the argument but stale classes don't`() {
+        DetektTool().use { tool ->
+            val caller = "package app\n\nfun one(): Int = lib.Api.one()\n"
+            val changed =
+                listOf(DetektSource("src/main/kotlin/lib/Api.kt", "package lib\n\nobject Api {\n    fun one(times: Int): Int = times\n}\n"))
+            val other = listOf(DetektSource("src/debug/kotlin/app/Other.kt", "package app\n\nfun other(): Int = 2\n"))
+
+            val compiled = tool.analyze(request("shared", directory, called, caller))
+            val reply = tool.analyze(request("shared", directory, called, caller, beside = other, own = changed))
+
+            assertThat(compiled.errors).isEmpty()
+            assertThat(reply.errors.map { it.kind }).containsExactly("NO_VALUE_FOR_PARAMETER")
+            assertThat(reply.findings).isEmpty()
         }
     }
 

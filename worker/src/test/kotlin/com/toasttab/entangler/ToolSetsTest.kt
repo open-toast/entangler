@@ -74,6 +74,7 @@ private val SETTINGS =
     DetektSettings(
         full = false,
         errorsOnly = false,
+        own = emptyList(),
         beside = emptyList(),
         configs = emptyList(),
         buildUponDefaultConfig = true,

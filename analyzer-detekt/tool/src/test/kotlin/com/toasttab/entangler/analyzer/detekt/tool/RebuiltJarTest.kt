@@ -108,6 +108,7 @@ internal fun request(
     errorsOnly: Boolean = false,
     compiler: DetektCompiler = DetektCompiler.PLAIN,
     more: List<String> = emptyList(),
+    own: List<DetektSource> = emptyList(),
 ): ToolRequest<DetektSettings> =
     ToolRequest(
         path = base.resolve(relPath).toString(),
@@ -119,6 +120,7 @@ internal fun request(
         DetektSettings(
             full = true,
             errorsOnly = errorsOnly,
+            own = own,
             beside = beside,
             configs = emptyList(),
             buildUponDefaultConfig = true,

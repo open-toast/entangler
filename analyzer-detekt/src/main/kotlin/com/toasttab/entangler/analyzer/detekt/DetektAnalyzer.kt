@@ -52,11 +52,15 @@ import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.util.Collections
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 internal class DetektAnalyzer(
     private val full: Boolean,
@@ -72,6 +76,7 @@ internal class DetektAnalyzer(
         val baseline: Path?,
         val buildUponDefaultConfig: Boolean,
         val classpath: ModuleClasspath?,
+        val own: List<DetektSource>,
         val beside: List<DetektSource>,
         val generating: Boolean?,
         val candidates: List<Path>,
@@ -92,10 +97,20 @@ internal class DetektAnalyzer(
         val left: Unchecked? = unchecked?.let { Unchecked(module, listOf("compiler errors for $it"), task) }
     }
 
+    private class TaskSources(
+        val sources: List<DetektSource>,
+        val files: Set<Path>,
+        val identity: String,
+    )
+
     private class Variant(
         val name: String,
         val inputs: Inputs
     )
+
+    private val taskSources = host.spanned<Pair<Path, DetektTask>, TaskSources>(TASK_SOURCES)
+    private val held = ConcurrentHashMap<Path, WeakReference<DetektSource>>()
+    private val hashes = Collections.synchronizedMap(WeakHashMap<DetektSource, String>())
 
     override val id = if (full) DETEKT_TYPED else DETEKT
     override val cost = if (full) TYPED_COST else COST
@@ -158,6 +173,7 @@ internal class DetektAnalyzer(
                 .joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
         val own = checkout.root.resolve(target.relPath)
+        val set = if (full) taskSources.get(checkout.root to task) { (root, reading) -> sources(root, reading) } else null
         val newer = classpath?.let { newer(target, it) }.orEmpty()
         val behind = classpath?.let { uncompiled(target, it, newer.map { (file, _) -> file }) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
@@ -169,6 +185,7 @@ internal class DetektAnalyzer(
             (first + named + lent + behind)
                 .asSequence()
                 .distinct()
+                .filter { set == null || it !in set.files }
                 .mapNotNull { source(checkout.root, it) }
                 .take(MAX_SOURCES_BESIDE)
                 .sortedBy { it.relPath }
@@ -184,6 +201,7 @@ internal class DetektAnalyzer(
                 baseline,
                 task.buildUponDefaultConfig,
                 classpath,
+                set?.sources.orEmpty().filter { it.relPath != target.relPath },
                 beside,
                 generating,
                 candidates,
@@ -199,7 +217,17 @@ internal class DetektAnalyzer(
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
         val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
-        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, sha256(times), known.note)
+        val read =
+            listOf(
+                toolStamp,
+                setups.joinToString("+"),
+                disk.identity(listOf(baseline)),
+                written,
+                generating,
+                sha256(times),
+                known.note,
+                set?.identity,
+            )
         val fingerprint = read.joinToString("#")
         return Plan.Run(
             fingerprint,
@@ -207,6 +235,18 @@ internal class DetektAnalyzer(
                 Plan.Session("detekt:$setup", "$id:${it.origin}", setups)
             }
         ) { both(inputs, others, known) }
+    }
+
+    private fun sources(root: Path, task: DetektTask): TaskSources {
+        val files = task.files(root, host.build::written).sorted()
+        val sources = files.mapNotNull { file -> host.files.source(file)?.let { shared(file, root.relativize(file).toString(), it) } }
+        val identity = sha256(sources.joinToString("|") { source -> "${source.relPath}:${hashes.getOrPut(source) { sha256(source.content) }}" })
+        return TaskSources(sources, files.toSet(), identity)
+    }
+
+    private fun shared(file: Path, relPath: String, content: String): DetektSource {
+        held[file]?.get()?.takeIf { it.relPath == relPath && it.content == content }?.let { return it }
+        return DetektSource(relPath, content).also { held[file] = WeakReference(it) }
     }
 
     private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): Others {
@@ -428,7 +468,7 @@ internal class DetektAnalyzer(
     private fun unsupplied(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): List<DetektSource> {
         val root = inputs.target.checkout.root
         val own = root.resolve(inputs.target.relPath)
-        val read = inputs.beside.mapTo(mutableSetOf()) { root.resolve(it.relPath) }
+        val read = (inputs.own + inputs.beside).mapTo(mutableSetOf()) { root.resolve(it.relPath) }
         val files = (sourced + inputs.candidates).filter { it != own && it !in read }
         return declarers(errors.map { it.message }, files, host.files::source).take(MAX_SOURCES_BESIDE).mapNotNull { source(root, it) }
     }
@@ -521,8 +561,8 @@ internal class DetektAnalyzer(
         val target = inputs.target
         val relPath = target.checkout.root.relativize(behind.file).toString()
         val content =
-            inputs.beside.firstOrNull { it.relPath == relPath }?.content
-                ?: return "$relPath was not among the ${inputs.beside.size} files read as source."
+            (inputs.own + inputs.beside).firstOrNull { it.relPath == relPath }?.content
+                ?: return "$relPath was not among the ${inputs.own.size + inputs.beside.size} files read as source."
         val read = "Read as source, $relPath did not give the compiler ${behind.name}"
         unknownPackage(target.content, content, behind.name, errors.map { it.line to it.message })?.let {
             return "$read: the compiler knows a package from the classes it has of it, and has none of $it."
@@ -607,6 +647,7 @@ internal class DetektAnalyzer(
             DetektSettings(
                 full = full,
                 errorsOnly = errorsOnly,
+                own = inputs.own,
                 beside = inputs.beside,
                 configs = inputs.configs.map { it.toString() },
                 buildUponDefaultConfig = inputs.buildUponDefaultConfig,
@@ -646,6 +687,8 @@ private const val LIGHT_SETUP_LIMIT = 4
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 
 internal const val DETEKT = "detekt"
+
+internal const val TASK_SOURCES = "detekt task sources"
 
 internal const val DETEKT_TYPED = "detekt-tr"
 private const val COST = 30

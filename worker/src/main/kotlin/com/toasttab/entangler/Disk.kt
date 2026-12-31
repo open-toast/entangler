@@ -83,8 +83,10 @@ internal class Disk(
         return if (stamp == MISSING) null else remembered(texts, file, stamp) { Files.readString(file) }
     }
 
-    override fun source(file: Path): String? =
-        readSource(file)
+    override fun source(file: Path): String? {
+        Span.current()?.count(SOURCES)
+        return readSource(file)
+    }
 
     override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
         remembered(names, file, stamp(file)) { runCatching { told(Files.readString(file)) }.getOrDefault(emptySet()) }

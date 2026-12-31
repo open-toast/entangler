@@ -20,6 +20,8 @@ package com.toasttab.entangler.analyzer.detekt.settings
  *
  * @property full whether to enable type resolution
  * @property errorsOnly whether to report only syntax and compiler errors and skip all rules. Requires type resolution.
+ * @property own the current contents of the other files the build's detekt task analyzes with this file. Rules see them as
+ *     source, and they always take precedence over all other inputs during resolution.
  * @property beside the current contents of other files in the module. These take precedence over the classpath during
  *     resolution.
  * @property configs the configuration files in the order detekt reads them
@@ -36,6 +38,7 @@ package com.toasttab.entangler.analyzer.detekt.settings
 class DetektSettings(
     val full: Boolean,
     val errorsOnly: Boolean,
+    val own: List<DetektSource>,
     val beside: List<DetektSource>,
     val configs: List<String>,
     val buildUponDefaultConfig: Boolean,

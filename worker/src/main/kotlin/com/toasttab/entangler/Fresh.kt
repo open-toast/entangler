@@ -32,6 +32,8 @@ internal val FRESH: Duration = Duration.ofSeconds(1)
 
 internal val UNUSED: Duration = Duration.ofMinutes(30)
 
+internal const val SOURCES = "sources"
+
 internal class Span : AutoCloseable {
     private val releases = ConcurrentLinkedQueue<() -> Unit>()
     private val counts = ConcurrentHashMap<String, AtomicInteger>()

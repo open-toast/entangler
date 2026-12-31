@@ -118,6 +118,7 @@ private fun planted(setup: String, config: Path = turnedOn, content: String = PL
         DetektSettings(
             full = full,
             errorsOnly = false,
+            own = emptyList(),
             beside = emptyList(),
             configs = listOf(config.toString()),
             buildUponDefaultConfig = true,
@@ -206,6 +207,7 @@ class DetektSessionsTest {
                 DetektSettings(
                     full = false,
                     errorsOnly = false,
+                    own = emptyList(),
                     beside = emptyList(),
                     configs = settings.configs,
                     buildUponDefaultConfig = true,

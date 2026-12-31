@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.analyzer.detekt
 
+import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Patterns
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.SectionParser
@@ -25,6 +26,7 @@ import com.toasttab.entangler.analyzer.api.reported
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
 
 /**
  * A project's detekt task. Paths are relative to the checkout.
@@ -54,6 +56,16 @@ class DetektTask(
     /** Returns true if the task reads the file at [relPath]. */
     fun covers(relPath: String): Boolean =
         sources.any { tree -> tree.inside(relPath)?.let(patterns::allow) == true }
+
+    /**
+     * Returns the Kotlin files the task reads in the checkout at [root]. For a given path, [written] lists every file at
+     * or below it with its last modification time.
+     */
+    fun files(root: Path, written: (Path) -> List<Pair<Path, Long>>): List<Path> =
+        sources
+            .flatMap { tree -> written(root.resolve(tree.path)).map { it.first } }
+            .distinct()
+            .filter { it.toString().endsWith(KOTLIN) && covers(root.relativize(it).toString()) }
 
     /** Returns true if this task and [other] have the same settings, ignoring their inputs. */
     fun configuredLike(other: DetektTask): Boolean =

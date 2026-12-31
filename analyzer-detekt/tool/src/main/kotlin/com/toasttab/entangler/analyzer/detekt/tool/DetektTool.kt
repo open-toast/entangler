@@ -72,9 +72,11 @@ import kotlin.concurrent.withLock
  * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
  * requests concurrently without type resolution and one at a time with type resolution.
  *
- * A function can appear twice if another source file in the request defines it and the classpath contains a compiled copy. If
- * the file fails to compile with the other sources, the analyzer retries it against the classpath alone and uses that result if
- * it compiles.
+ * Compiling files from another source set alongside the target can give different results from that source set's own compile
+ * task. If the target fails to compile, the analyzer retries with only the sources from the target's detekt task and uses the
+ * retry result if the target compiles.
+ *
+ * The analyzer always reads the files in the target's detekt task as source, as detekt does.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
@@ -168,12 +170,12 @@ class DetektTool internal constructor(
                 reused = false
                 create(request, !slot.unplugged)
             }
-        val target = setup.file(relPath, request.content, settings.beside)
+        val target = setup.file(relPath, request.content, settings.own + settings.beside)
         val errors = mutableListOf<CompileError>()
         var issues = if (settings.full) typed(setup, target, errors, settings.errorsOnly) else setup.run(target)
         if (errors.isNotEmpty() && settings.beside.isNotEmpty()) {
             val alone = mutableListOf<CompileError>()
-            val against = typed(setup, setup.file(relPath, request.content, emptyList()), alone, settings.errorsOnly)
+            val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings.errorsOnly)
             if (alone.isEmpty()) {
                 errors.clear()
                 issues = against
