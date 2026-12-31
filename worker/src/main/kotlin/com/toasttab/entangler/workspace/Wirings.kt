@@ -266,6 +266,8 @@ internal class Wirings(
 
     private val behindhand = ConcurrentHashMap<String, Int>()
 
+    private val unsatisfied = ConcurrentHashMap.newKeySet<String>()
+
     private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
@@ -1121,7 +1123,13 @@ internal class Wirings(
             runner.interrupted(root.resolve(build), rewritten(root, build, found, running))
         }
         views.changed()
-        if (!failed && result != null && relPath != null && outdated(worktree, relPath).any { it.first == build }) {
+        val stored = !failed && result != null && relPath != null
+        val left = stored && outdated(worktree, relPath).any { it.first == build }
+        if (stored && !left) {
+            unsatisfied.remove(key)
+        }
+        val redone = left && unsatisfied.add(key)
+        if (left) {
             runner.unsatisfied(root.resolve(build))
             log(
                 "sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: ${outdated(worktree, relPath).first {
@@ -1177,9 +1185,11 @@ internal class Wirings(
             val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
             retries.put(key, retry)?.cancel(false)
         }
-        val again = !failed && result != null && relPath != null && behindhand[key] == 1
+        val behind = stored && behindhand[key] == 1
+        val again = behind || redone
         if (again) {
-            log("sync of $root ${shown(build)} is run again at once, this once: Gradle answered from before a build script changed")
+            val why = if (behind) BEHIND_ANSWER else "the model it stored still gives $relPath a reason to sync"
+            log("sync of $root ${shown(build)} is run again at once, this once: $why")
             synchronized(line) { line.follow = line.follow ?: relPath }
         }
         passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
@@ -1511,6 +1521,7 @@ internal const val WRAPPER = "gradlew"
 private const val COMMANDED = "the sync command asked for it"
 
 private const val FOLLOW_UP = "a sync with the network left compile classpaths unread"
+private const val BEHIND_ANSWER = "Gradle answered from before a build script changed"
 private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"

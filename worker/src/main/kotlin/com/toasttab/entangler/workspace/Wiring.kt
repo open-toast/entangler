@@ -112,7 +112,7 @@ internal class Wiring(
         }
         owner.lacks(relPath)?.let { reasons += owner.build to "${owner.script ?: owner.dir} was synced by a worker that did not read $it" }
         val set = sourceSet(relPath, owner.dir)
-        if (owner.sets != null && set != null && set !in owner.sets) {
+        if (owner.sets != null && set != null && set !in owner.sets && modified("${owner.dir}/src/$set") > Instant.EPOCH) {
             reasons += owner.build to "${owner.dir}/src/$set was added since it was synced"
         }
         if (nearest != null && nearest != owner.dir) {
