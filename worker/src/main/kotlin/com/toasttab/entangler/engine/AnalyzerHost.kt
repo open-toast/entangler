@@ -134,6 +134,9 @@ internal class AnalyzerHost(
     override fun failedSync(checkout: Checkout, relPath: String): String? =
         wirings.failed(worktree(checkout), relPath)?.told
 
+    override fun standingSync(checkout: Checkout, relPath: String): String? =
+        wirings.standing(worktree(checkout), relPath)
+
     override fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean =
         wirings.rescripted(worktree(checkout), relPath, origin)
 

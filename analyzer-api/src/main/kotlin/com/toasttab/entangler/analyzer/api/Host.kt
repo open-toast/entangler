@@ -140,6 +140,13 @@ interface Build {
     fun failedSync(checkout: Checkout, relPath: String): String?
 
     /**
+     * Returns the reason [relPath] still needs a sync and explains why no new sync is requested. The last sync read the
+     * current checkout and left the problem unresolved. Returns null if the file needs no sync or a sync has been or will
+     * be requested for it.
+     */
+    fun standingSync(checkout: Checkout, relPath: String): String?
+
+    /**
      * Returns true if the build script for the project containing [relPath] has changed since sync and the lint model at
      * [origin] either predates the script or comes from a checkout with a different script.
      */

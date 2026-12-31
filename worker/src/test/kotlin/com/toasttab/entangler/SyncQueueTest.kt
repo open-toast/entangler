@@ -210,7 +210,7 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
-    fun `skips a sync during backoff without exposing logging failures to the caller`() {
+    fun `skips a repeat sync without exposing logging failures to the caller`() {
         val fragile = Fragile()
         val extra = "app/src/extra/kotlin/E.kt"
         fragile.synced.report(
@@ -524,7 +524,7 @@ class SyncQueueTest {
     }
 
     @Test
-    fun `logs a duplicate sync request skipped during cooldown and its retry time only once`() {
+    fun `never repeats a successful sync for an unresolved reason until sync inputs change`() {
         val queued = Queued()
         val extra = "app/src/extra/kotlin/E.kt"
         queued.synced.report(
@@ -541,15 +541,65 @@ class SyncQueueTest {
         queued.now = START.plusSeconds(600)
 
         repeat(3) { queued.need(extra) }
+        queued.now = START.plusSeconds(7200)
+        queued.need(extra)
+        val resting = queued.wirings.underWay()
+        val asked = queued.asked()
+        val told = queued.wirings.standing(queued.synced.worktree, extra)
+        val elsewhere = queued.wirings.standing(queued.synced.worktree, SOURCE)
+        queued.synced.main.resolve("app/build.gradle").writeText("// changed after the sync\n")
+        val changed = queued.wirings.standing(queued.synced.worktree, extra)
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
 
         assertThat(standing).containsExactly("app/src/extra was added since it was synced")
-        assertThat(queued.wirings.underWay()).isEqualTo(0)
-        assertThat(queued.asked()).isEqualTo(1)
+        assertThat(resting).isEqualTo(0)
+        assertThat(asked).isEqualTo(1)
+        assertThat(told)
+            .isEqualTo(
+                "app/src/extra was added since it was synced, which the sync asked for at 2100-01-01T00:00:00Z left as it is, so " +
+                    "none is asked for until what a sync reads for it changes"
+            )
+        assertThat(elsewhere).isNull()
+        assertThat(changed).isNull()
+        assertThat(queued.asked()).isEqualTo(2)
         assertThat(queued.log.filter { " is not asked for " in it })
             .containsExactly(
-                "sync of ${queued.synced.main} . is not asked for before 2100-01-01T00:30:00Z: app/src/extra was added since it was " +
-                    "synced, and what a sync reads for it is as it was for the sync asked for at 2100-01-01T00:00:00Z"
+                "sync of ${queued.synced.main} . is not asked for again: app/src/extra was added since it was synced, which the " +
+                    "sync asked for at 2100-01-01T00:00:00Z left as it is, so none is asked for until what a sync reads for it changes"
             )
+    }
+
+    @Test
+    fun `syncs immediately for a new reason even if the last successful sync had the same inputs`() {
+        val queued = Queued()
+        queued.synced.report(
+            queued.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": ["app/build/model/debug"]}}""",
+            emptyMap()
+        )
+        queued.need()
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        val settled = queued.wirings.outdated(queued.synced.worktree, SOURCE)
+        val marker = queued.synced.main.resolve("app/build/model/debug/module.xml").createParentDirectories()
+        marker.writeText("<module/>\n")
+        Files.setLastModifiedTime(marker, FileTime.from(START.plusSeconds(100)))
+        Files.setLastModifiedTime(queued.synced.main.resolve("app/build.gradle"), FileTime.from(START.plusSeconds(200)))
+        val arisen = queued.wirings.outdated(queued.synced.worktree, SOURCE).map { it.second }
+        queued.now = START.plusSeconds(600)
+
+        queued.need()
+        queued.gradle.awaitRun()
+        queued.finishAll()
+
+        assertThat(settled).isEmpty()
+        assertThat(arisen).containsExactly("app/build.gradle was written again after a build made its lint model")
+        assertThat(queued.asked()).isEqualTo(2)
+        assertThat(queued.wirings.outdated(queued.synced.worktree, SOURCE)).isEmpty()
+        assertThat(queued.wirings.standing(queued.synced.worktree, SOURCE)).isNull()
     }
 
     @Test

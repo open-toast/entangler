@@ -125,6 +125,12 @@ internal class Wirings(
         val own: String
     )
 
+    private class Standing(
+        val asked: Asked,
+        val at: Instant,
+        val reasons: Map<String, String>
+    )
+
     private class Running(
         val started: Instant,
         val before: List<String>,
@@ -222,6 +228,8 @@ internal class Wirings(
     private val queue = ArrayDeque<String>()
 
     private val rested = ConcurrentHashMap<String, Instant>()
+
+    private val standing = ConcurrentHashMap<String, Standing>()
 
     private val marked = ConcurrentHashMap<Path, Instant>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
@@ -388,6 +396,40 @@ internal class Wirings(
 
     private fun key(worktree: Worktree, build: String): String =
         "${worktree.root}|$build"
+
+    private fun module(key: String, module: String?): String =
+        "$key|${module.orEmpty()}"
+
+    private fun left(left: Standing): String =
+        "which the sync asked for at ${left.at.truncatedTo(ChronoUnit.SECONDS)} left as it is, so none is asked for until what a " +
+            "sync reads for it changes"
+
+    fun standing(worktree: Worktree, relPath: String): String? {
+        if (standing.isEmpty()) {
+            return null
+        }
+        val module = worktree.moduleOf(relPath)
+        return outdated(worktree, relPath).firstNotNullOfOrNull { (build, reason) ->
+            standing[module(key(worktree, build), module)]
+                ?.takeIf { reason in it.reasons && it.asked == asked(worktree, find(worktree, build), build, module) }
+                ?.let { "$reason, ${left(it)}" }
+        }
+    }
+
+    private fun stand(worktree: Worktree, build: String, relPath: String, asked: Asked, at: Instant) {
+        val name = module(key(worktree, build), worktree.moduleOf(relPath))
+        val before = standing[name]?.takeIf { it.asked == asked }?.reasons.orEmpty()
+        val left =
+            (before.values + relPath)
+                .distinct()
+                .flatMap { file -> outdated(worktree, file).filter { it.first == build }.map { it.second to file } }
+                .toMap()
+        if (left.isEmpty()) {
+            standing.remove(name)
+        } else {
+            standing[name] = Standing(asked, at, left)
+        }
+    }
 
     private fun asked(worktree: Worktree, found: Found, build: String, module: String?): Asked {
         val root = worktree.root
@@ -591,14 +633,21 @@ internal class Wirings(
             }
             val now = clock()
             val last = attempts[key]
-            val until = last?.let { if (it.failed) it.ended.plus(it.rest()) else it.at.plus(REST) }
+            val left = standing[module(key, module)]?.takeIf { it.asked == asked && reason in it.reasons }
+            if (left != null) {
+                if (rested.put(key, left.at) != left.at) {
+                    quietly { log("sync of ${worktree.root} ${shown(build)} is not asked for again: $reason, ${left(left)}") }
+                }
+                return
+            }
+            val until = last?.takeIf { it.failed }?.let { it.ended.plus(it.rest()) }
             if (last != null && until != null && last.asked == asked && !retry && now < until) {
                 if (rested.put(key, last.at) != last.at) {
                     quietly {
                         log(
                             "sync of ${worktree.root} ${shown(build)} is not asked for before ${until.truncatedTo(ChronoUnit.SECONDS)}: " +
                                 "$reason, and what a sync reads for it is as it was for the sync asked for at " +
-                                "${last.at.truncatedTo(ChronoUnit.SECONDS)}${if (last.failed) ", which failed" else ""}"
+                                "${last.at.truncatedTo(ChronoUnit.SECONDS)}, which failed"
                         )
                     }
                 }
@@ -825,6 +874,9 @@ internal class Wirings(
         val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
         log("sync of $root $summary")
         tally()?.let { log("before the sync of $root ${shown(build)}, $it") }
+        if (relPath != null && result != null && !failed) {
+            stand(worktree, build, relPath, asked, prior?.takeIf { it.running }?.at ?: started)
+        }
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
         val attempt = Attempt(started, running = false, failed = failed, asked, said, failures, ended)
         if (relPath != null && result != null && attempt.retried) {
@@ -1058,7 +1110,6 @@ private const val OUTPUTS = "build"
 private const val MODEL_ENDING = ".json"
 private val PLUGIN_ENDINGS = listOf(".gradle", ".gradle.kts", ".toml")
 private val LOGIC_NAMES = BUILD_SCRIPTS + SETTINGS + "gradle.properties"
-private val REST = Duration.ofMinutes(30)
 private val FAILED_RESTS = listOf(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(20), Duration.ofHours(1))
 private val LOCKED_REST = Duration.ofSeconds(15)
 

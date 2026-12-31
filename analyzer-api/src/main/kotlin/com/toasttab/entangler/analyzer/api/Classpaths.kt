@@ -30,7 +30,7 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     if (found != null && !build.rescripted(checkout, target.relPath, found.origin)) {
         return found
     }
-    val rescripted = unsynced(module, sources, build.failedSync(checkout, target.relPath))
+    val rescripted = unsynced(target, module, sources)
     val missing =
         when {
             found != null -> rescripted
@@ -72,15 +72,26 @@ fun unmodeled(module: String, sources: String, borrowed: Boolean?, writer: Strin
 }
 
 /**
- * Returns the message for a file in [module]'s [sources] source set when the synced build is out of date. Includes the result of the sync if
- * it [failed].
+ * Returns a message explaining why the classpath for [target] in source set [sources] of [module] is unknown
+ * while the build is out of sync with the checkout.
  */
-fun unsynced(module: String, sources: String, failed: String?): String =
-    if (failed == null) {
-        "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
-    } else {
-        "a build script changed since the build was synced, and the sync of it $failed: " +
-            "what $module/$sources compiles against is known once a sync goes through"
+fun Host.unsynced(target: Target, module: String, sources: String): String =
+    unsynced(module, sources, build.failedSync(target.checkout, target.relPath), build.standingSync(target.checkout, target.relPath))
+
+/**
+ * Returns the message for a file in [module]'s [sources] source set when the synced build is out of date. Includes the
+ * result of the sync if it [failed], or the reason no sync was requested and the sync that left the build in its current
+ * [standing].
+ */
+fun unsynced(module: String, sources: String, failed: String?, standing: String?): String =
+    when {
+        standing != null -> "what $module/$sources compiles against is not known: $standing"
+
+        failed != null ->
+            "a build script changed since the build was synced, and the sync of it $failed: " +
+                "what $module/$sources compiles against is known once a sync goes through"
+
+        else -> "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
     }
 
 /**
@@ -127,7 +138,7 @@ fun Host.tasked(target: Target, named: String? = null): Tasked? {
     val task = (if (named == null) read.firstOrNull() else named.takeIf(read::contains)) ?: return null
     val sources = sourcesOf(target.relPath, module)
     if (build.outdated(target)) {
-        return Tasked(null, Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
+        return Tasked(null, Plan.Skip("classpath", unsynced(target, module, sources), sync = true))
     }
     val found = build.compiled(checkout, module, task) ?: return null
     val gone =

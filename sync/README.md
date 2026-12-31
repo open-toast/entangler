@@ -141,7 +141,7 @@ The worker uses the matching model, or the newest model if none matches. Each mo
 
 A build is outdated when its logic lacks a matching model or the project's script differs. A directory absent from the model is called `X is not synced` only when `X/build.gradle(.kts)` or the build's settings script was modified after the sync.
 
-Background syncs run one at a time across all checkouts. A build of a worktree is synced at most once every 30 minutes. After a sync that failed, [the worker tries again by itself](#after-a-sync-that-failed). Changes to sync inputs (build logic, the module's build script, the settings script or the module's source sets) allow an earlier sync. A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
+Background syncs run one at a time across all checkouts. When a sync goes through and a file it was asked for still waits on one for the same reason, no other is asked for that reason until the sync inputs change (build logic, the module's build script, the settings script or the module's source sets): the file's analysis says what the sync left as it is. A reason that arises after a sync is synced for at once. After a sync that failed, [the worker tries again by itself](#after-a-sync-that-failed). A sync that stores nothing because files changed can be retried. Session starts, reads, shell paths and status do not start syncs. Gradle output is appended to `sync.log` in the [log directory](../bin/README.md#state-on-disk).
 
 ### After a sync that failed
 

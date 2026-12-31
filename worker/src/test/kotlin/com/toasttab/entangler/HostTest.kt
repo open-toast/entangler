@@ -211,6 +211,34 @@ class HostTest {
     }
 
     @Test
+    fun `explains what sync left unresolved and why it won't retry until inputs change`() {
+        val app =
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
+                "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val engine = SyncedEngine(ROOT, app)
+        engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
+        val target = engine.target("app/src/main/kotlin/A.kt", "class A\n")
+        val standing =
+            "app/build.gradle.kts changed since it was synced, which the sync asked for at 2030-01-01T00:00:00Z left as it is, so " +
+                "none is asked for until what a sync reads for it changes"
+        val build =
+            object : Build by engine.host.build {
+                override fun standingSync(checkout: Checkout, relPath: String): String? =
+                    standing.takeIf { relPath == target.relPath }
+            }
+        val host =
+            object : Host by engine.host {
+                override val build = build
+            }
+
+        val unasked = engine.host.build.standingSync(target.checkout, target.relPath)
+        val reason = run { host.classpath(target) { return@run it.reason } }.toString()
+
+        assertThat(unasked).isNull()
+        assertThat(reason).isEqualTo("what app/src/main compiles against is not known: $standing")
+    }
+
+    @Test
     fun `reports the failed sync time, cause and next retry when the module build script has since changed`() {
         val app =
             """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "compile": {"models": ["app/build/model/debug"]},
