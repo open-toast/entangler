@@ -85,6 +85,8 @@ internal class FileState(
 
     val delivered = mutableSetOf<String>()
 
+    val named = mutableSetOf<String>()
+
     var retry: Retry? = null
 
     var queued = false

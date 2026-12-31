@@ -199,11 +199,14 @@ internal class Guidance(
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
             record.notices += notes.map { it.first }
             val took = steady() - started
-            if (outlasted(event, steady() - arrived)) {
-                record.unsent = true
+            record.unsent = outlasted(event, steady() - arrived)
+            if (record.unsent || event.moment in ENDS) {
                 record.delivered.forEach { (state, finding, key) ->
                     state.delivered -= key
                     state.current?.untold?.add(finding to key)
+                    if (!record.unsent && blocked != null) {
+                        state.named += key
+                    }
                 }
                 fresh.clear()
             }
@@ -526,8 +529,9 @@ internal class Guidance(
     }
 
     private fun restored(state: FileState): Int {
-        val gone = state.delivered.size
+        val gone = (state.delivered + state.named).size
         state.delivered.clear()
+        state.named.clear()
         state.edited = false
         return gone
     }
@@ -762,6 +766,7 @@ internal class Guidance(
             }
             room.forEach { (finding, key) ->
                 state.delivered += key
+                state.named -= key
                 record.delivered += Triple(state, finding, key)
                 fresh += told(state, finding)
             }
@@ -827,8 +832,9 @@ internal class Guidance(
         val saying = current?.analyses?.keys.orEmpty().filter { current?.reading(it, AT_ONCE) is Reading.Findings }
         val lines = current?.content?.lines().orEmpty()
         val there = present.flatMapTo(mutableSetOf()) { (analyzer, findings) -> keys(analyzer, findings, lines) }
-        val gone = state.delivered.filter { key -> key !in there && (current == null || saying.any { key.startsWith("$it|") }) }
+        val gone = (state.delivered + state.named).filter { key -> key !in there && (current == null || saying.any { key.startsWith("$it|") }) }
         state.delivered -= gone.toSet()
+        state.named -= gone.toSet()
         return gone.size
     }
 

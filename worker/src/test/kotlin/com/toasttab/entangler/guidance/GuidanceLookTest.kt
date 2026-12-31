@@ -158,7 +158,27 @@ internal class GuidanceLookTest : GuidanceSetup() {
         settle()
 
         assertThat(reason).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(said(hook("UserPromptSubmit"))).contains("$OTHER\n  2:1 detekt Marked")
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `lists only files at turn end and sends the blocking findings in the next reply`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val held = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
+        val next = hook("PostToolUse", SEARCH)
+
+        assertThat(held).isEqualTo(naming(OTHER))
+        assertThat(entry).contains(""""told":[]""")
+        assertThat(next).isNotEqualTo(NOTHING)
+        assertThat(said(next)).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
     }
 
     @Test

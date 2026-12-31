@@ -142,7 +142,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
-    fun `blocks on all remaining findings and counts even those omitted for space as reported`() {
+    fun `blocks turn end on all remaining findings and sends overflow in the next reply`() {
         sync()
         synced.main.resolve(SOURCE).writeText(TWENTY)
         hook("PostToolUse", EDIT)
@@ -150,6 +150,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         hook("UserPromptSubmit")
 
         val reason = held()
+        hook("PostToolUse", SEARCH)
 
         assertThat(lines(reason)).containsExactlyElementsIn(2..21).inOrder()
         assertThat(events.file.readLines().sumOf { parseObject(it)!!.list("told").size }).isEqualTo(20)
