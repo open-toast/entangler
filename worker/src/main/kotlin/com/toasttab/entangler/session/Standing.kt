@@ -18,10 +18,18 @@ package com.toasttab.entangler.session
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Outcome
 
+internal enum class Why {
+    FAILED,
+
+    SKIPPED,
+}
+
 internal class Unanalyzed(
     val analyzers: List<String>,
     val said: String,
-    val unsettled: Boolean
+    val unsettled: Boolean,
+    val why: Why,
+    val builders: List<String>,
 )
 
 internal fun Snapshot.unresolved(
@@ -41,11 +49,17 @@ internal fun Snapshot.unanalyzed(resolves: (String) -> Boolean, unsynced: () -> 
                 analysis
                     .getNow(null)
                     ?.verdict
-                    ?.takeIf { it.outcome == Outcome.DEGRADED || it.outcome == Outcome.FAILED }
+                    ?.takeIf { it.outcome != Outcome.OK }
                     ?.let { analyzer to it }
             }
             .filter { (analyzer, _) -> !resolves(analyzer) || !unsynced() }
     return failed.takeIf { it.isNotEmpty() }?.let { found ->
-        Unanalyzed(found.map { it.first }, found.first().second.note.orEmpty(), found.any { it.second.unsettled })
+        Unanalyzed(
+            found.map { it.first },
+            found.first().second.note.orEmpty(),
+            found.any { it.second.unsettled },
+            if (found.first().second.outcome == Outcome.SKIPPED) Why.SKIPPED else Why.FAILED,
+            found.flatMap { it.second.tasks }.distinct(),
+        )
     }
 }

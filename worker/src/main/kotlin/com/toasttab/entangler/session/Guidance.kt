@@ -691,7 +691,7 @@ internal class Guidance(
                     .takeIf { it.isNotEmpty() }
                     ?.let { wording.rebuilding(it.map { (state, _) -> state.worktree.root.resolve(state.relPath) }, event.cwd) },
                 failed
-                    .groupBy { (state, found) -> found.said to state.worktree.root }
+                    .groupBy { (state, found) -> Triple(found.said, found.why, state.worktree.root) }
                     .values
                     .joinToString("") { unanalyzed(it, event.cwd) }
                     .takeIf { it.isNotEmpty() },
@@ -703,14 +703,9 @@ internal class Guidance(
         val analyzers = failed.flatMap { it.second.analyzers }.distinct()
         val table = wirings.of(failed.first().first.worktree).tasks
         val tasks = table.common().filter { task -> table.covered[task].orEmpty().any { it in analyzers } }
-        return wording.unanalyzed(
-            failed.map { (state, _) ->
-                state.worktree.root.resolve(state.relPath)
-            },
-            failed.first().second.said,
-            tasks,
-            cwd
-        )
+        val files = failed.map { (state, _) -> state.worktree.root.resolve(state.relPath) }
+        val first = failed.first().second
+        return wording.unanalyzed(files, first.said, first.why, failed.flatMap { it.second.builders }.distinct(), tasks, cwd)
     }
 
     fun left(id: String): List<Told> =

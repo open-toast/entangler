@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.lint.LintStandIn
 import com.toasttab.entangler.session.Told
+import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.Wording
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
@@ -88,14 +89,30 @@ class WordingTest {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
         val said = "2 compiler errors, first at 3:1 Unresolved reference 'x'."
 
-        assertThat(wording.unanalyzed(files, said, listOf("lint", "detektMain"), Path.of("/work"))).isEqualTo(
+        assertThat(wording.unanalyzed(files, said, Why.FAILED, emptyList(), listOf("lint", "detektMain"), Path.of("/work"))).isEqualTo(
             "entangler: static analysis could not be completed here for app/A.kt app/B.kt: 2 compiler errors, first at 3:1 " +
                 "Unresolved reference 'x'. When that is not an error in the change, the classes it names have not been built " +
                 "here, and what the analyzers would find is not known. These Gradle tasks check it: lint, detektMain.\n"
         )
-        assertThat(wording.unanalyzed(files.take(1), "", emptyList(), null)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.FAILED, emptyList(), emptyList(), null)).isEqualTo(
             "entangler: static analysis could not be completed here for /work/app/A.kt. When that is not an error in the change, " +
                 "the classes it names have not been built here, and what the analyzers would find is not known. Their " +
+                "Gradle tasks check it.\n"
+        )
+    }
+
+    @Test
+    fun `the Stop hook lists files skipped by analyzers with reasons and build tasks`() {
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+        val builders = listOf(":app:compileDebugKotlin", ":lib:compileDebugKotlin")
+
+        assertThat(wording.unanalyzed(files, "nothing is built yet.", Why.SKIPPED, builders, listOf("lint"), Path.of("/work"))).isEqualTo(
+            "entangler: static analysis did not run here on app/A.kt app/B.kt: nothing is built yet. What the analyzers would " +
+                "find is not known. These Gradle tasks build what they lack: :app:compileDebugKotlin, :lib:compileDebugKotlin. " +
+                "These Gradle tasks check it: lint.\n"
+        )
+        assertThat(wording.unanalyzed(files.take(1), "", Why.SKIPPED, emptyList(), emptyList(), null)).isEqualTo(
+            "entangler: static analysis did not run here on /work/app/A.kt. What the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
         )
     }

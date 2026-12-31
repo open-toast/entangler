@@ -147,6 +147,9 @@ internal class Marked(
     var able = true
 
     @Volatile
+    var builders = emptyList<String>()
+
+    @Volatile
     var strict = true
 
     @Volatile
@@ -188,7 +191,7 @@ internal class Marked(
         return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable
         } else if (!able) {
-            Plan.Skip("classpath", "nothing is built yet")
+            Plan.Skip("classpath", "nothing is built yet", builders)
         } else {
             val strict = strict
             Plan.Run("marked $strict", Plan.Session("marked", "marked", listOf("marked"))) {

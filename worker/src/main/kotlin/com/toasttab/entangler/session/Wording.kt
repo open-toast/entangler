@@ -114,14 +114,27 @@ internal class Wording(
             "this, which waits for it and then prints what the analyzers find: $command check $checked\n"
     }
 
-    fun unanalyzed(files: List<Path>, said: String, tasks: List<String>, cwd: Path?): String {
+    fun unanalyzed(files: List<Path>, said: String, why: Why, builders: List<String>, tasks: List<String>, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED
         val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) } + if (more > 0) " and $more more" else ""
         val reason = if (said.isEmpty()) "" else ": ${said.trimEnd('.')}"
+        val unknown =
+            when (why) {
+                Why.FAILED ->
+                    "entangler: static analysis could not be completed here for $named$reason. When that is not an error in the " +
+                        "change, the classes it names have not been built here, and what the analyzers would find is not known."
+
+                Why.SKIPPED -> "entangler: static analysis did not run here on $named$reason. What the analyzers would find is not known."
+            }
+        val build =
+            when (builders.size) {
+                0 -> ""
+                1 -> " This Gradle task builds what they lack: ${builders.single()}."
+                else -> " These Gradle tasks build what they lack: ${builders.joinToString(", ")}."
+            }
         val run = if (tasks.isEmpty()) "Their Gradle tasks check it." else "These Gradle tasks check it: ${tasks.joinToString(", ")}."
-        return "entangler: static analysis could not be completed here for $named$reason. When that is not an error in the " +
-            "change, the classes it names have not been built here, and what the analyzers would find is not known. $run\n"
+        return "$unknown$build $run\n"
     }
 
     fun unbuilt(files: List<Path>, unbuilt: List<Unbuilt>, cwd: Path?): String {

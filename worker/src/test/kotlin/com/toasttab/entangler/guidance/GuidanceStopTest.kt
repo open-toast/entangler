@@ -444,6 +444,28 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `the Stop hook blocks once for a skipped analyzer and lists the reason and build tasks`() {
+        sync()
+        marked.able = false
+        marked.builders = listOf(":app:compileDebugKotlin")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val first = holding(hook("Stop"))
+        val recorded = events.file.readLines().last()
+        val second = hook("Stop")
+
+        assertThat(first).isEqualTo(
+            "entangler: static analysis did not run here on $SOURCE: nothing is built yet. What the analyzers would find is not " +
+                "known. This Gradle task builds what they lack: :app:compileDebugKotlin. These Gradle tasks check it: detekt.\n"
+        )
+        assertThat(parseObject(recorded)!!.int("unanalyzed")).isEqualTo(1)
+        assertThat(recorded).contains(""""hold":["unanalyzed"],"analyses"""")
+        assertThat(second).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `blocks turn end again when a reverted edit that prevented analysis is reapplied`() {
         sync()
         synced.main.resolve(SOURCE).writeText(UNCOMPILED)

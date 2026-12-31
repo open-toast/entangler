@@ -18,11 +18,13 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.session.AtEnd
 import com.toasttab.entangler.session.Unanalyzed
+import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.conclude
 import org.junit.jupiter.api.Test
 
-private val failed = Unanalyzed(listOf("detekt"), "the tool could not run", unsettled = false)
-private val rebuilt = Unanalyzed(listOf("detekt"), "a build was rewriting the classes", unsettled = true)
+private val failed = Unanalyzed(listOf("detekt"), "the tool could not run", unsettled = false, why = Why.FAILED, builders = emptyList())
+private val rebuilt =
+    Unanalyzed(listOf("detekt"), "a build was rewriting the classes", unsettled = true, why = Why.FAILED, builders = emptyList())
 
 private fun file(
     name: String,

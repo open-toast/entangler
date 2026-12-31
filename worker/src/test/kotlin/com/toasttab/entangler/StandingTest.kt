@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.Snapshot
+import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.unanalyzed
 import com.toasttab.entangler.session.unresolved
 import com.toasttab.entangler.workspace.Wiring
@@ -35,8 +36,14 @@ private val typed = Finding("detekt-tr", "Ignored", "ignores what the call retur
 private val nowhere = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val resolving = { analyzer: String -> analyzer == "detekt-tr" }
 
-private fun ended(outcome: Outcome, findings: List<Finding> = emptyList(), note: String? = null, unsettled: Boolean = false) =
-    CompletableFuture.completedFuture(Analysis(Verdict(outcome, findings, note, unsettled = unsettled), Duration.ZERO, false))
+private fun ended(
+    outcome: Outcome,
+    findings: List<Finding> = emptyList(),
+    note: String? = null,
+    unsettled: Boolean = false,
+    tasks: List<String> = emptyList(),
+) =
+    CompletableFuture.completedFuture(Analysis(Verdict(outcome, findings, note, unsettled = unsettled, tasks = tasks), Duration.ZERO, false))
 
 private fun snapshot(vararg analyses: Pair<String, CompletableFuture<Analysis>>) =
     Snapshot(TEXT, nowhere, mapOf(*analyses), builtIn)
@@ -84,11 +91,29 @@ class StandingTest {
         assertThat(found.analyzers).containsExactly("detekt", "detekt-tr").inOrder()
         assertThat(found.said).isEqualTo("the tool could not run")
         assertThat(found.unsettled).isFalse()
+        assertThat(found.why).isEqualTo(Why.FAILED)
+    }
+
+    @Test
+    fun `marks a file unanalyzed when a covering analyzer skips it and lists the reason and build tasks`() {
+        val now =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "lint" to ended(Outcome.SKIPPED, note = "no worktree has built a lint model", tasks = listOf(":app:lintModel")),
+                "detekt-tr" to ended(Outcome.SKIPPED, note = "the module has no classes yet", tasks = listOf(":app:compileKotlin")),
+            )
+
+        val found = now.unanalyzed(resolving) { false }!!
+
+        assertThat(found.analyzers).containsExactly("lint", "detekt-tr").inOrder()
+        assertThat(found.said).isEqualTo("no worktree has built a lint model")
+        assertThat(found.why).isEqualTo(Why.SKIPPED)
+        assertThat(found.builders).containsExactly(":app:lintModel", ":app:compileKotlin").inOrder()
     }
 
     @Test
     fun `successful or pending analyses do not mark the file as unanalyzed`() {
-        val now = snapshot("spotless" to ended(Outcome.OK), "detekt" to CompletableFuture(), "lint" to ended(Outcome.SKIPPED))
+        val now = snapshot("spotless" to ended(Outcome.OK), "detekt" to CompletableFuture())
 
         assertThat(now.unanalyzed(resolving) { false }).isNull()
     }
