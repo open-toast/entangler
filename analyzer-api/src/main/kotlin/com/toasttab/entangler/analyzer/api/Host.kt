@@ -125,7 +125,10 @@ interface Build {
     /** Returns a snapshot of the checkout's build configuration from the last sync. Call once per plan to keep all reads consistent. */
     fun wiring(checkout: Checkout): Synced
 
-    /** Returns true if any build needed to analyze [relPath] has a stale sync for this checkout. */
+    /**
+     * Returns true if any build needed to analyze [relPath] has a stale sync for this checkout. A true result means a sync
+     * has been requested.
+     */
     fun outdated(checkout: Checkout, relPath: String): Boolean
 
     /**

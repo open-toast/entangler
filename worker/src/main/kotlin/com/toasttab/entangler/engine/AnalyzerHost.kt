@@ -74,6 +74,7 @@ internal class AnalyzerHost(
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
     private val walked = Fresh<Path, List<Pair<Path, Long>>>(Duration.ZERO)
     private val reread = Fresh<List<Any?>, Unit>(Duration.ZERO)
+    private val asked = Fresh<Pair<Path, String?>, Unit>(Duration.ZERO)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
     private val pools = CopyOnWriteArrayList<Loaders<*>>()
 
@@ -118,8 +119,17 @@ internal class AnalyzerHost(
     override fun wiring(checkout: Checkout): Synced =
         wirings.of(worktree(checkout))
 
-    override fun outdated(checkout: Checkout, relPath: String): Boolean =
-        wirings.outdated(worktree(checkout), relPath).isNotEmpty()
+    override fun outdated(checkout: Checkout, relPath: String): Boolean {
+        val worktree = worktree(checkout)
+        val outdated = wirings.outdated(worktree, relPath).isNotEmpty()
+        if (outdated) {
+            asked.get(worktree.root to worktree.moduleOf(relPath)) {
+                Span.current()?.count(SYNC_ASKED)
+                wirings.ask(worktree, relPath)
+            }
+        }
+        return outdated
+    }
 
     override fun failedSync(checkout: Checkout, relPath: String): String? =
         wirings.failed(worktree(checkout), relPath)?.told
@@ -218,3 +228,5 @@ internal class AnalyzerHost(
 internal const val WALKED = "walked"
 
 internal const val REREAD = "reread"
+
+internal const val SYNC_ASKED = "asked"

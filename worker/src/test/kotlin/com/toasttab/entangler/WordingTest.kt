@@ -41,9 +41,16 @@ class WordingTest {
     private val wording = Wording(Path.of("/opt/my tools/bin/entangle"))
 
     @Test
-    fun `lists waiting files, elapsed sync time, previous duration and the command to wait for sync`() {
+    fun `lists waiting files, current and last sync times or why sync hasn't started, and the wait command`() {
         val first = Wirings.Syncing(Duration.ofSeconds(3), null, Instant.EPOCH)
         val later = Wirings.Syncing(Duration.ofSeconds(12), Duration.ofSeconds(40), Instant.EPOCH)
+        val held =
+            Wirings.Syncing(
+                Duration.ofSeconds(12),
+                Duration.ofSeconds(40),
+                Instant.EPOCH,
+                "begins after the sync of /other ., which has run for 90 s",
+            )
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val work = listOf(Path.of("/work"))
         val changed =
@@ -58,6 +65,12 @@ class WordingTest {
             "$changed /work/app/F1.kt /work/app/F2.kt compile for every variant the build has. That took 40 s the last time and has run " +
                 "for 12 s. Before you finish, run this, which waits for it and then prints what the analyzers find: " +
                 "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt\n"
+        )
+        assertThat(wording.awaiting(files.take(1), work, held, Path.of("/work"), finishing = false)).isEqualTo(
+            "entangler: a build file changed, and the sync that asks Gradle how the build is set up now has not started: it begins after " +
+                "the sync of /other ., which has run for 90 s. Until it has run, it cannot be said whether app/F1.kt compiles for every " +
+                "variant the build has. It was asked for 12 s ago, and took 40 s the last time. What is found then reaches you with a " +
+                "later tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
         )
         assertThat(wording.awaiting(files, work, first, null, finishing = true)).contains("/work/app/F5.kt and 1 more compile for every variant")
         assertThat(wording.awaiting(files, work, first, null, finishing = true)).endsWith("'/opt/my tools/bin/entangle' check /work\n")

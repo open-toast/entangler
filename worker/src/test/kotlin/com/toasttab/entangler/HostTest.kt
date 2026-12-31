@@ -23,12 +23,14 @@ import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.engine.AnalyzerHost
+import com.toasttab.entangler.engine.SYNC_ASKED
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
@@ -331,5 +333,48 @@ class HostTest {
         assertThat(before).isTrue()
         assertThat(during.distinct()).containsExactly(false)
         assertThat(made.building(synced.worktree)).isTrue()
+    }
+
+    @Test
+    fun `a changed build script triggers sync when a file is deferred but a build lookup alone does not`() {
+        val synced = SyncedRepository()
+        lateinit var wirings: Wirings
+        val host = hostOver(synced.home, synced.worktree) { wirings = it }
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+
+        val looked = wirings.outdated(synced.worktree, "app/src/main/kotlin/A.kt").isNotEmpty()
+        val before = wirings.underWay()
+        val outdated = host.outdated(synced.worktree, "app/src/main/kotlin/A.kt")
+        val asked = wirings.underWay()
+        wirings.settle(synced.worktree, "app/src/main/kotlin/A.kt", Duration.ofMinutes(2))
+
+        assertThat(looked).isTrue()
+        assertThat(before).isEqualTo(0)
+        assertThat(outdated).isTrue()
+        assertThat(asked).isEqualTo(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(host.outdated(synced.worktree, "app/src/main/kotlin/A.kt")).isFalse()
+    }
+
+    @Test
+    fun `files deferred for the same module request sync once per span and again outside it`() {
+        val synced = SyncedRepository()
+        val host = hostOver(synced.home, synced.worktree)
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        val files = listOf("app/src/main/kotlin/A.kt", "app/src/main/kotlin/B.kt", "app/src/test/kotlin/C.kt")
+
+        val counted =
+            Span().use { span ->
+                span.during { repeat(2) { files.forEach { file -> host.outdated(synced.worktree, file) } } }
+                span.counted(SYNC_ASKED)
+            }
+        val next =
+            Span().use { span ->
+                span.during { host.outdated(synced.worktree, files.first()) }
+                span.counted(SYNC_ASKED)
+            }
+
+        assertThat(counted).isEqualTo(1)
+        assertThat(next).isEqualTo(1)
     }
 }

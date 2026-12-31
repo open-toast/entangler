@@ -142,6 +142,7 @@ internal class Wirings(
         val elapsed: Duration,
         val usual: Duration?,
         val pending: Any,
+        val held: String? = null,
     ) {
         fun whenEnded(then: () -> Unit): Boolean =
             (pending as? CompletableFuture<*>)?.thenRun(then) != null
@@ -213,6 +214,10 @@ internal class Wirings(
     private val retries = ConcurrentHashMap<String, Future<*>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
+    private val queue = ArrayDeque<String>()
+
+    private val rested = ConcurrentHashMap<String, Instant>()
+
     private val marked = ConcurrentHashMap<Path, Instant>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
 
@@ -230,6 +235,11 @@ internal class Wirings(
         if (watching == null || !watching.whole || watching.logic.holds(file)) {
             changed(worktree, file)
         }
+        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+    }
+
+    fun ask(worktree: Worktree, relPath: String) {
+        watched[worktree]?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
@@ -307,7 +317,11 @@ internal class Wirings(
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
-            attempts[key]?.takeIf { it.running }?.let { Syncing(Duration.between(it.at, clock()), took[key], finishing[key] ?: it.at) }
+            attempts[key]?.takeIf {
+                it.running
+            }?.let {
+                Syncing(Duration.between(it.at, clock()), took[key], finishing[key] ?: it.at, waiting(key)?.let { ahead -> held(key, ahead) })
+            }
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
@@ -550,15 +564,47 @@ internal class Wirings(
             }
             val now = clock()
             val last = attempts[key]
-            if (last != null && last.asked == asked && !retry && now < if (last.failed) last.ended.plus(last.rest()) else last.at.plus(REST)) {
+            val until = last?.let { if (it.failed) it.ended.plus(it.rest()) else it.at.plus(REST) }
+            if (last != null && until != null && last.asked == asked && !retry && now < until) {
+                if (rested.put(key, last.at) != last.at) {
+                    log(
+                        "sync of ${worktree.root} ${shown(build)} is not asked for before ${until.truncatedTo(ChronoUnit.SECONDS)}: " +
+                            "$reason, and what a sync reads for it is as it was for the sync asked for at " +
+                            "${last.at.truncatedTo(ChronoUnit.SECONDS)}${if (last.failed) ", which failed" else ""}"
+                    )
+                }
                 return
             }
             line.waiting = true
             attempts[key] = last?.running(now, asked) ?: Attempt(now, running = true, failed = false, asked, null, 0, now)
             finishing.computeIfAbsent(key) { CompletableFuture() }
         }
-        log("sync of ${worktree.root} ${shown(build)} asked for: $reason")
-        syncing.execute { run(worktree, build, relPath) }
+        val held = held(key, synchronized(queue) { queue.toList() })
+        log("sync of ${worktree.root} ${shown(build)} asked for: $reason${held?.let { "; it $it" }.orEmpty()}")
+        synchronized(queue) {
+            queue += key
+            syncing.execute { run(worktree, build, relPath) }
+        }
+    }
+
+    private fun waiting(key: String): List<String>? =
+        synchronized(queue) { if (key in queue) queue.takeWhile { it != key } else null }
+
+    private fun held(key: String, ahead: List<String>): String? {
+        val running =
+            lines.entries.firstNotNullOfOrNull { (other, line) ->
+                synchronized(line) { line.running }?.takeIf { other != key }?.let { other to it }
+            }
+        val first = running?.first ?: ahead.firstOrNull() ?: return null
+        val named = "the sync of ${first.substringBeforeLast('|')} ${shown(first.substringAfterLast('|'))}"
+        val state =
+            running?.let { (other, sync) ->
+                val usual = took[other]?.let { " and took ${it.toSeconds()} s the last time" }.orEmpty()
+                ", which has run for ${Duration.between(sync.started, clock()).toSeconds()} s$usual"
+            } ?: ", which has not begun"
+        val more = ahead.size - if (running == null) 1 else 0
+        val others = if (more > 0) ", and after $more more asked for before it" else ""
+        return "begins after $named$state$others"
     }
 
     @OptIn(ExperimentalPathApi::class)
@@ -578,6 +624,7 @@ internal class Wirings(
             synchronized(line) {
                 if (relPath != null) {
                     line.waiting = false
+                    synchronized(queue) { queue -= key }
                 }
                 line.running = running
                 val last = attempts[key]

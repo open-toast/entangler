@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
+import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -130,6 +131,74 @@ class SyncQueueTest {
 
         assertThat(running).isSameInstanceAs(waiting)
         assertThat(queued.wirings.syncing(queued.synced.worktree, SOURCE)).isNull()
+    }
+
+    @Test
+    fun `logs which sync a queued sync waits for and reports it on request until the queued sync starts`() {
+        val queued = Queued()
+        val main = queued.synced.worktree
+        val other = linkedTo(queued.synced.main)
+        val third = linkedTo(queued.synced.main)
+        queued.synced.report(other.root, "9.5.1")
+        queued.synced.report(third.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        third.root.resolve("settings.gradle").writeText("include ':app'\n// a third build logic\n")
+        queued.wirings.need(other, SOURCE)
+        queued.gradle.awaitRun()
+        val alone = queued.wirings.syncing(other, SOURCE)!!.held
+        queued.now = START.plusSeconds(40)
+
+        queued.need()
+        queued.wirings.need(third, SOURCE)
+        val second = queued.wirings.syncing(main, SOURCE)!!.held
+        val last = queued.wirings.syncing(third, SOURCE)!!.held
+        queued.gradle.finish()
+        queued.gradle.awaitRun()
+        val begun = queued.wirings.syncing(main, SOURCE)!!.held
+        queued.now = START.plusSeconds(100)
+        val next = queued.wirings.syncing(third, SOURCE)!!.held
+        queued.gradle.finish()
+        queued.gradle.awaitRun()
+        queued.finishAll()
+
+        val after = "begins after the sync of ${other.root} ., which has run for 40 s"
+        assertThat(alone).isNull()
+        assertThat(second).isEqualTo(after)
+        assertThat(last).isEqualTo("$after, and after 1 more asked for before it")
+        assertThat(begun).isNull()
+        assertThat(next).isEqualTo("begins after the sync of ${main.root} ., which has run for 60 s")
+        assertThat(queued.log.filter { " asked for: " in it }.map { it.substringAfter("; it ", "") })
+            .containsExactly("", after, "$after, and after 1 more asked for before it")
+            .inOrder()
+    }
+
+    @Test
+    fun `logs a duplicate sync request skipped during cooldown and its retry time only once`() {
+        val queued = Queued()
+        val extra = "app/src/extra/kotlin/E.kt"
+        queued.synced.report(
+            queued.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": ["main"]}""",
+            emptyMap()
+        )
+        queued.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        val standing = queued.wirings.outdated(queued.synced.worktree, extra).map { it.second }
+        queued.now = START.plusSeconds(600)
+
+        repeat(3) { queued.need(extra) }
+
+        assertThat(standing).containsExactly("app/src/extra was added since it was synced")
+        assertThat(queued.wirings.underWay()).isEqualTo(0)
+        assertThat(queued.asked()).isEqualTo(1)
+        assertThat(queued.log.filter { " is not asked for " in it })
+            .containsExactly(
+                "sync of ${queued.synced.main} . is not asked for before 2100-01-01T00:30:00Z: app/src/extra was added since it was " +
+                    "synced, and what a sync reads for it is as it was for the sync asked for at 2100-01-01T00:00:00Z"
+            )
     }
 
     @Test

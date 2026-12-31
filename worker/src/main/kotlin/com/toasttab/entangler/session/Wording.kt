@@ -120,6 +120,17 @@ internal class Wording(
 
     fun awaiting(files: List<Path>, checkouts: List<Path>, syncing: Wirings.Syncing, cwd: Path?, finishing: Boolean): String {
         val usual = syncing.usual?.let { "That took ${it.toSeconds()} s the last time and has" } ?: "It has"
+        val asking =
+            syncing.held?.let { "the sync that asks Gradle how the build is set up now has not started: it $it. Until it has run" }
+                ?: "Gradle is being asked how the build is set up now. Until it answers"
+        val time =
+            if (syncing.held == null) {
+                "$usual run for ${syncing.elapsed.toSeconds()} s."
+            } else {
+                "It was asked for ${syncing.elapsed.toSeconds()} s ago${syncing.usual?.let {
+                    ", and took ${it.toSeconds()} s the last time"
+                }.orEmpty()}."
+            }
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED
         val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
@@ -131,8 +142,7 @@ internal class Wording(
             } else {
                 "What is found then reaches you with a later tool call or before you finish. This waits for it and then prints it:"
             }
-        return "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, it cannot be " +
-            "said whether $them for every variant the build has. $usual run for ${syncing.elapsed.toSeconds()} s. $next " +
+        return "entangler: a build file changed, and $asking, it cannot be said whether $them for every variant the build has. $time $next " +
             "$command check $checked\n"
     }
 

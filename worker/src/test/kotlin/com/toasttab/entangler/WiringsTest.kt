@@ -561,6 +561,33 @@ class WiringsTest {
     }
 
     @Test
+    fun `the worker retries an initial sync after a lock failure in 15 seconds even without edits`() {
+        val synced = SyncedRepository()
+        val later = Later()
+        var now = Instant.parse("2030-01-01T00:00:00Z")
+        val log = mutableListOf<String>()
+        val wirings = synced.wirings(GradleProcess, { now }, later, log::add)
+        val standIn = synced.main.resolve("gradlew").readText()
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE.replace(CONFIGURING, LOCKED))
+
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val failed = wirings.failed(synced.worktree, SOURCE)
+        val reason = wirings.outdated(synced.worktree, SOURCE).map { it.second }
+        synced.main.resolve("gradlew").writeText(standIn)
+        now = now.plusSeconds(15)
+        later.runNext()
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(failed?.told).contains("and is tried again at 2030-01-01T00:00:15Z, or sooner when a build script changes")
+        assertThat(reason).containsExactly("its build logic has no synced model")
+        assertThat(later.delays).containsExactly(Duration.ofSeconds(15))
+        assertThat(log.count { " asked for: its build logic has no synced model" in it }).isEqualTo(2)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+        assertThat(wirings.failed(synced.worktree, SOURCE)).isNull()
+    }
+
+    @Test
     fun `retries after 1, 5 and 20 minutes, then only on a file edit or check after an hour`() {
         val synced = SyncedRepository()
         val later = Later()
