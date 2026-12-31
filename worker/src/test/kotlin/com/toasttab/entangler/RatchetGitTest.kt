@@ -1,0 +1,212 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Host
+import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Printed
+import com.toasttab.entangler.analyzer.api.Processes
+import com.toasttab.entangler.analyzer.api.TIMED_OUT
+import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+private const val HELD = "src/Held.kt"
+private const val ADDED_SINCE = "src/Added.kt"
+private const val AS_HELD = "class Held\n"
+private const val RATCHETING =
+    """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], """ +
+        """"ratchet": "base", "steps": [{"name": "ktlint", "state": "held"}]}"""
+private const val NO_STEP_FILES = """{"bytes": "", "local": [], "fetched": []}"""
+private const val NOT_SAID = "git did not say whether Spotless checks the file: "
+
+private enum class Question(
+    val command: String,
+    val naming: String,
+    val file: String
+) {
+    COMMIT("rev-parse", "base^{commit}", HELD),
+    PARTING("merge-base", "", HELD),
+    FILE("rev-parse", ":$HELD", HELD),
+    TRACKED("ls-files", "", ADDED_SINCE),
+    IGNORED("check-ignore", "", ADDED_SINCE),
+    CONTENT("hash-object", "", HELD);
+
+    fun asks(command: List<String>): Boolean =
+        command[GIT_COMMAND] == this.command && command.any { it.endsWith(naming) }
+}
+
+private const val GIT_COMMAND = 4
+
+private class Ratcheting {
+    val scripted = mutableMapOf<Question, () -> Printed>()
+    private val engine =
+        SyncedEngine(
+            """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETING]}}}""",
+            """{"path": ":app", "dir": "app"}""",
+            mapOf("held" to NO_STEP_FILES)
+        )
+    private val host =
+        object : Host by engine.host {
+            override val processes =
+                object : Processes by engine.host.processes {
+                    override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed =
+                        scripted.entries.firstOrNull { it.key.asks(command) }?.value?.invoke()
+                            ?: engine.host.processes.run(command, directory, input, limit)
+                }
+        }
+    private val analyzer = SpotlessAnalyzer(host)
+
+    init {
+        val file = engine.synced.main.resolve(HELD)
+        file.parent.createDirectories()
+        file.writeText(AS_HELD)
+        engine.synced.git("add", HELD)
+        engine.synced.git("commit", "--quiet", "-m", "held")
+        engine.synced.git("tag", "base")
+    }
+
+    fun plan(relPath: String, content: String = AS_HELD): Plan =
+        analyzer.plan(engine.target(relPath, content))
+
+    fun format(relPath: String): Formatting =
+        analyzer.format(engine.target(relPath, AS_HELD))
+
+    fun unanswered(question: Question, answer: () -> Printed): Verdict {
+        scripted.clear()
+        scripted[question] = answer
+        val plan = plan(question.file)
+        scripted.clear()
+        return assertInstanceOf(Plan.Run::class.java, plan, question.name).body()
+    }
+}
+
+private fun ended(exit: Int, errors: String = ""): Printed =
+    Printed(exit, ByteArray(0), errors)
+
+private fun read(plan: Plan): String =
+    when (plan) {
+        is Plan.Run -> if (plan.fingerprint == "unchecked") "left alone" else plan.body().note.orEmpty()
+        is Plan.Skip -> if (plan.code == "jars") "checked" else plan.reason
+        Plan.NotApplicable -> "not covered"
+    }
+
+private fun assertUnanswered(question: Question, verdict: Verdict, why: String) {
+    assertWithMessage(question.name).that(verdict.outcome).isEqualTo(Outcome.FAILED)
+    assertWithMessage(question.name).that(verdict.note).isEqualTo("$NOT_SAID$why")
+    assertWithMessage(
+        question.name
+    ).that(listOf(verdict.unsettled, verdict.unanswered, verdict.outrun)).containsExactly(true, true, false).inOrder()
+}
+
+class RatchetGitTest {
+    @Test
+    fun `skips files matching the ratchet commit and checks changed, new and tracked files absent from it`() {
+        val ratcheting = Ratcheting()
+
+        val same = read(ratcheting.plan(HELD))
+        val changed = read(ratcheting.plan(HELD, "class Changed\n"))
+        val added = read(ratcheting.plan(ADDED_SINCE))
+        ratcheting.scripted[Question.FILE] = { ended(1) }
+        val lacked = read(ratcheting.plan(HELD))
+
+        assertThat(listOf(same, changed, added, lacked)).containsExactly("left alone", "checked", "checked", "checked").inOrder()
+    }
+
+    @Test
+    fun `treats the ratchet commit as missing only if git's exit code says so`() {
+        val ratcheting = Ratcheting()
+        ratcheting.scripted[Question.COMMIT] = { ended(1) }
+
+        val reason = read(ratcheting.plan(HELD))
+
+        assertThat(reason).isEqualTo("the build has Spotless ratchet from base, which git does not have here, so Spotless's tasks fail")
+    }
+
+    @Test
+    fun `reports an unsettled run if any ratchet git query times out`() {
+        val ratcheting = Ratcheting()
+
+        Question.entries.forEach { question ->
+            val verdict = ratcheting.unanswered(question) { ended(TIMED_OUT) }
+
+            assertUnanswered(question, verdict, "git ${question.command} had not ended after 10 seconds")
+        }
+    }
+
+    @Test
+    fun `reports an unsettled run if git cannot start for any ratchet query`() {
+        val ratcheting = Ratcheting()
+
+        Question.entries.forEach { question ->
+            val verdict = ratcheting.unanswered(question) { throw IOException("error=23, Too many open files in system") }
+
+            assertUnanswered(question, verdict, "git ${question.command} could not be started (error=23, Too many open files in system)")
+        }
+    }
+
+    @Test
+    fun `reports git's output when any ratchet query fails`() {
+        val ratcheting = Ratcheting()
+
+        Question.entries.forEach { question ->
+            val verdict = ratcheting.unanswered(question) { ended(128, "fatal: unable to read tree\nmore\n") }
+
+            assertUnanswered(question, verdict, "git ${question.command} failed with exit 128 (fatal: unable to read tree)")
+        }
+    }
+
+    @Test
+    fun `retries git on the next plan instead of caching a missing answer`() {
+        val ratcheting = Ratcheting()
+
+        Question.entries.forEach { question ->
+            val _ = ratcheting.unanswered(question) { ended(TIMED_OUT) }
+
+            assertWithMessage(question.name).that(read(ratcheting.plan(question.file))).isEqualTo(
+                if (question.file ==
+                    HELD
+                ) {
+                    "left alone"
+                } else {
+                    "checked"
+                }
+            )
+        }
+    }
+
+    @Test
+    fun `skips formatting and explains why when git gives no answer`() {
+        val ratcheting = Ratcheting()
+        ratcheting.scripted[Question.COMMIT] = { ended(TIMED_OUT) }
+
+        val formatted = ratcheting.format(HELD)
+
+        assertThat(
+            assertInstanceOf(Formatting.Unable::class.java, formatted).reason
+        ).isEqualTo("${NOT_SAID}git rev-parse had not ended after 10 seconds")
+    }
+}

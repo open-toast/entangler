@@ -292,6 +292,19 @@ class WordingTest {
     }
 
     @Test
+    fun `lists files with repeated git failures and the command to recheck them`() {
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+
+        assertThat(wording.silent(files, Path.of("/work"))).isEqualTo(
+            "entangler: git gave no answer each time the analyzers asked it what to check app/A.kt app/B.kt against, so what they " +
+                "find is not known yet. Do not run their Gradle tasks for this. Run '/opt/my tools/bin/entangle' check app/A.kt app/B.kt\n"
+        )
+        assertThat(
+            wording.silent(files.take(1), null)
+        ).startsWith("entangler: git gave no answer each time the analyzers asked it what to check /work/app/A.kt against")
+    }
+
+    @Test
     fun `the Stop hook groups remaining findings by file relative to the session directory`() {
         val files = listOf("/work/app/A.kt", "/else/B.kt").map(Path::of)
         val left =

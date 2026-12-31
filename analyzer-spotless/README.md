@@ -25,8 +25,9 @@ A run’s identity includes its steps, referenced files and every possible `.edi
 
 A format the build has Spotless `ratchetFrom` a commit is checked as Spotless 8.12.0 checks it.
 
-- The commit to compare with is where the named commit's history and the checked-out commit's part, or the named commit when they share none. If git has no commit by that name, the worker skips Spotless with a note: the build's Spotless tasks fail too.
+- The commit to compare with is where the named commit's history and the checked-out commit's part, or the named commit when they share none. If git says it has no commit by that name, by the exit of `rev-parse --verify --quiet`, the worker skips Spotless with a note: the build's Spotless tasks fail too.
 - A file whose content is what that commit has for it is not checked and has no findings, and `format` leaves it as it is. So is a file git neither tracks nor would, being told to ignore it.
+- A git that could not be started, had not ended in ten seconds or failed has said none of this. Nothing is kept of it, the file's run fails with a note that git did not say whether Spotless checks the file, and the worker plans the file again as it does one a build unsettled. `format` says it was unable.
 - Any other file is checked whole, as its task checks it. Its verdict says so, and the worker then reports every finding in it, [including those it held before the change](../worker/README.md#findings).
 
 ### Suppressions

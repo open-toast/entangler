@@ -166,6 +166,9 @@ internal class Marked(
     var rebuilding = false
 
     @Volatile
+    var silent = false
+
+    @Volatile
     var watch: Path? = null
 
     val outrun = AtomicInteger()
@@ -232,7 +235,14 @@ internal class Marked(
                     it.await()
                 }
                 if (rebuilding) {
-                    return@Run Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true, watch = watch)
+                    return@Run Verdict(
+                        Outcome.FAILED,
+                        emptyList(),
+                        "a build was rewriting the classes",
+                        unsettled = true,
+                        watch = watch,
+                        unanswered = silent,
+                    )
                 }
                 if ("!!" in target.content && outrun.getAndUpdate { if (it > 0) it - 1 else it } != 0) {
                     outran.incrementAndGet()

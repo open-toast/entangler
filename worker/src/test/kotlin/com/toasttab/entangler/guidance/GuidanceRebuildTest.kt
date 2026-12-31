@@ -173,6 +173,37 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
     }
 
     @Test
+    fun `replans after git gives no answer and reports the finding once git responds`() {
+        marked.silent = true
+        unsettle(AFTER)
+        val during = hook("UserPromptSubmit")
+
+        marked.rebuilding = false
+        quiet()
+        val after = said(hook("UserPromptSubmit"))
+
+        assertThat(during).doesNotContain("Marked")
+        assertThat(during).doesNotContain("git gave no answer")
+        assertThat(after).contains("3:1 detekt Marked: asserts a value is not null")
+    }
+
+    @Test
+    fun `reports repeated missing git responses without blaming a build`() {
+        marked.silent = true
+        unsettle(AFTER)
+
+        repeat(RETRIES) { quiet() }
+        val stopped = holding(hook("Stop"))
+        val last = hook("Stop")
+
+        assertThat(stopped).startsWith("entangler: git gave no answer each time the analyzers asked it what to check $SOURCE against")
+        assertThat(stopped).contains("Run ${home.launcher} check ")
+        assertThat(stopped).doesNotContain("a build was rewriting")
+        assertThat(stopped).doesNotContain("could not be completed")
+        assertThat(last).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `after retries stop, reports a previously unfinished file once in the next reply without blocking`() {
         unsettle(AFTER)
 

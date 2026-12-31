@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -56,6 +57,7 @@ private val fetchedBuf: Path = Files.createTempFile("buf", ".exe")
 private class Scripted(
     exe: Path,
     more: String,
+    var git: (() -> Printed)? = null,
     ran: (List<String>) -> Printed
 ) {
     private val app = """{"path": ":app", "dir": "app", "sections": {"buf": {"dir": "app", "exe": "$exe"$more}}}"""
@@ -65,7 +67,10 @@ private class Scripted(
             override val processes =
                 object : Processes by engine.host.processes {
                     override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed =
-                        ran(command)
+                        when {
+                            command.first() != "git" -> ran(command)
+                            else -> git?.invoke() ?: engine.host.processes.run(command, directory, input, limit)
+                        }
                 }
         }
     private val target = engine.target(PROTO_FILE, "syntax = \"proto3\";\n")
@@ -107,6 +112,39 @@ class BufAnalyzerTest {
                 "buf lint could not run: exit 3",
             )
             .inOrder()
+    }
+
+    @Test
+    fun `reports no result and caches nothing if git cannot list buf inputs`() {
+        val listed = "git did not list the files buf reads with the file: git ls-files "
+        val scripted = Scripted(fetchedBuf, """, "format": true""") { ended(0, "") }
+        val silences =
+            listOf<() -> Printed>(
+                { ended(TIMED_OUT, "") },
+                { throw IOException("error=23, Too many open files in system") },
+                { ended(128, "fatal: unable to read the index\n") },
+            )
+
+        val verdicts =
+            silences.map {
+                scripted.git = it
+                assertInstanceOf(Plan.Run::class.java, scripted.plan()).body()
+            }
+        val formatting = assertInstanceOf(Formatting.Unable::class.java, scripted.format())
+        scripted.git = null
+        val answered = assertInstanceOf(Plan.Run::class.java, scripted.plan()).body()
+
+        assertThat(verdicts.map { it.outcome }.distinct()).containsExactly(Outcome.FAILED)
+        assertThat(verdicts.map { listOf(it.unsettled, it.unanswered, it.outrun) }.distinct()).containsExactly(listOf(true, true, false))
+        assertThat(verdicts.map { it.note })
+            .containsExactly(
+                "${listed}had not ended after 10 seconds",
+                "${listed}could not be started (error=23, Too many open files in system)",
+                "${listed}failed with exit 128 (fatal: unable to read the index)",
+            )
+            .inOrder()
+        assertThat(formatting.reason).isEqualTo("${listed}failed with exit 128 (fatal: unable to read the index)")
+        assertThat(listOf(answered.outcome, answered.unanswered)).containsExactly(Outcome.OK, false).inOrder()
     }
 
     @Test

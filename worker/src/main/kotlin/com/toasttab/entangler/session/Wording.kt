@@ -165,6 +165,15 @@ internal class Wording(
             "written, run $command check $named\n"
     }
 
+    fun silent(files: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
+        val them = if (files.size == 1) named else "$named${if (more > 0) " and $more more" else ""}"
+        return "entangler: git gave no answer each time the analyzers asked it what to check $them against, so what they find " +
+            "is not known yet. Do not run their Gradle tasks for this. Run $command check $named\n"
+    }
+
     fun unread(checkouts: List<Path>, limit: Duration, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"

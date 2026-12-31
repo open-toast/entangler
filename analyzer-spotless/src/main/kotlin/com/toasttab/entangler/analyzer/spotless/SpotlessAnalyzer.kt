@@ -26,12 +26,14 @@ import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
+import com.toasttab.entangler.analyzer.api.Unanswered
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
 import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import com.toasttab.entangler.analyzer.api.unanswered
 import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
@@ -80,7 +82,21 @@ internal class SpotlessAnalyzer(
     private val tools = host.tools.pool(SpotlessSettings::class.java)
     private val ratchet = Ratchet(host)
 
-    override fun plan(target: Target): Plan {
+    override fun plan(target: Target): Plan =
+        try {
+            planned(target)
+        } catch (silent: Unanswered) {
+            unanswered(UNANSWERED.format(silent.why))
+        }
+
+    override fun format(target: Target): Formatting =
+        try {
+            reformatted(target)
+        } catch (silent: Unanswered) {
+            Formatting.Unable(UNANSWERED.format(silent.why))
+        }
+
+    private fun planned(target: Target): Plan {
         val setup = prepare(target) { return it }
         return Plan.Run("${setup.loader}#${setup.settings}", null) {
             val results = setup.formats.map { run(setup, it, target, target.content) }
@@ -93,7 +109,7 @@ internal class SpotlessAnalyzer(
         }
     }
 
-    override fun format(target: Target): Formatting {
+    private fun reformatted(target: Target): Formatting {
         val setup = prepare(target) { return if (it === UNCHECKED) Formatting.Done(target.content, emptyList()) else it.formatting() }
         var content = target.content
         val uncorrected = mutableListOf<Finding>()
@@ -249,6 +265,7 @@ internal const val SPOTLESS = "spotless"
 
 private val UNCHECKED: Plan = Plan.Run("unchecked", null) { Verdict(Outcome.OK, emptyList()) }
 
+private const val UNANSWERED = "git did not say whether Spotless checks the file: %s"
 private const val COST = 10
 private const val TOOL_HALF = "analyzer-spotless-tool.jar"
 private const val EDITORCONFIG = ".editorconfig"

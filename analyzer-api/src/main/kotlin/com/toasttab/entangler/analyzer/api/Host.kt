@@ -354,10 +354,10 @@ interface Processes {
     /**
      * Runs [command] in [directory] with [input] on stdin and captures stderr. If the command hasn't both exited and closed
      * its output within [limit], terminates it and its descendants.
+     *
+     * @throws java.io.IOException if the command fails to start
      */
     fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed
-
-    fun git(root: Path, arguments: List<String>): String?
 }
 
 /** Limits set at worker startup. */

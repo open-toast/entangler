@@ -27,10 +27,13 @@ import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Unanswered
 import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.answered
 import com.toasttab.entangler.analyzer.api.formatting
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.analyzer.api.unanswered
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -75,12 +78,22 @@ internal class BufAnalyzer(
     override val tooling = BufTooling
     private val listings = host.fresh<Pair<Path, Boolean>, List<Path>>()
 
-    override fun plan(target: Target): Plan {
-        val setup = prepare(target) { return it }
-        return Plan.Run(setup.fingerprint, null) { check(setup, target.content) }
-    }
+    override fun plan(target: Target): Plan =
+        try {
+            val setup = prepare(target) { return it }
+            Plan.Run(setup.fingerprint, null) { check(setup, target.content) }
+        } catch (silent: Unanswered) {
+            unanswered(UNANSWERED.format(silent.why))
+        }
 
-    override fun format(target: Target): Formatting {
+    override fun format(target: Target): Formatting =
+        try {
+            reformatted(target)
+        } catch (silent: Unanswered) {
+            Formatting.Unable(UNANSWERED.format(silent.why))
+        }
+
+    private fun reformatted(target: Target): Formatting {
         val setup = prepare(target) { return it.formatting() }
         if (!setup.formats) {
             return Formatting.NotCovered
@@ -212,7 +225,7 @@ internal class BufAnalyzer(
             if (tracked) {
                 val wanted = listOf("*.$PROTO") + BUF_SETTINGS.flatMap { listOf(it, "*/$it") }
                 host.processes
-                    .git(directory, listOf("ls-files", "--cached", "--others", "--exclude-standard", "--") + wanted)
+                    .answered(directory, listOf("ls-files", "--cached", "--others", "--exclude-standard", "--") + wanted)
                     .orEmpty()
                     .lineSequence()
                     .filter(String::isNotEmpty)
@@ -264,6 +277,7 @@ internal class BufAnalyzer(
 }
 
 internal const val BUF = "buf"
+private const val UNANSWERED = "git did not list the files buf reads with the file: %s"
 private const val COST = 20
 private const val RANK = 60
 

@@ -801,11 +801,13 @@ internal class Guidance(
     }
 
     private fun changing(files: List<Pair<FileState, Unanalyzed>>, event: Event): String {
-        val (outrun, rebuilt) = files.partition { it.second.outrun }
+        val (silent, changed) = files.partition { it.second.unanswered }
+        val (outrun, rebuilt) = changed.partition { it.second.outrun }
         val paths = { of: List<Pair<FileState, Unanalyzed>> -> of.map { (state, _) -> state.worktree.root.resolve(state.relPath) } }
         val builds = rebuilt.takeIf { it.isNotEmpty() }?.let { wording.rebuilding(paths(it), event.cwd) }
         val writes = outrun.takeIf { it.isNotEmpty() }?.let { wording.outrun(paths(it), event.cwd) }
-        return builds.orEmpty() + writes.orEmpty()
+        val unanswered = silent.takeIf { it.isNotEmpty() }?.let { wording.silent(paths(it), event.cwd) }
+        return builds.orEmpty() + writes.orEmpty() + unanswered.orEmpty()
     }
 
     private fun retrying(state: FileState): Boolean {

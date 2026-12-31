@@ -84,6 +84,9 @@ private class Reading : Analyzer {
                                 unsettled = true
                             )
 
+                        "// unanswered" in target.content ->
+                            Verdict(Outcome.FAILED, emptyList(), "git did not say", unsettled = true, unanswered = true)
+
                         "// outrun" in target.content ->
                             Verdict(Outcome.FAILED, emptyList(), "Other.kt was written", unsettled = true, outrun = true)
 
@@ -340,6 +343,9 @@ class CheckTest {
         assertThat(check.print(listOf(source("E.kt", "// outrun\n")))).endsWith(
             "1 file not analyzed. Next: wait until the files it names are no longer being written, then run it again.\n"
         )
+        assertThat(
+            check.print(listOf(source("F.kt", "// unanswered\n")))
+        ).endsWith("1 file not analyzed. Next: see that git answers in the checkout, then run it again.\n")
         assertThat(check.print(listOf(unnamed))).endsWith("entangler: check incomplete: 1 file, 0 findings, 1 file not analyzed\n")
         assertThat(check.print(listOf(unsynced, source("D.kt", ASSERTING))))
             .endsWith("entangler: check found problems: 2 files, 2 findings, 1 file not analyzed\n")

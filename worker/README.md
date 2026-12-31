@@ -267,6 +267,13 @@ Detekt with type resolution plans a file from what the [other files of its detek
 - Once those retries are given up, the agent is told that source files the file is analyzed beside were written each time the analyzers were about to run, in place of the message about a build, and `check` ends with `wait until the files it names are no longer being written`.
 - The stat `plans outrun|<analyzer>` counts each plan made again.
 
+### A git that gave a plan no answer
+
+Spotless asks git what a [ratchet](../analyzer-spotless/README.md#a-ratchet) compares a file with, and buf asks it for the files of a module. A git that could not be started, had not ended in ten seconds or failed has answered neither question, so the plan is a run that does nothing: `FAILED`, unsettled and unanswered, with a note that names what became of the command. Nothing is kept of it.
+
+- The file is planned again [as one a build unsettled](#a-build-rewriting-a-files-classes), one period after the run. It is not planned again at once: a git that did not end in time has already cost the request its ten seconds.
+- Once those retries are given up, the agent is told that git gave no answer each time the analyzers asked it what to check the file against, in place of the message about a build, and `check` ends with `see that git answers in the checkout`.
+
 ### What an analyzer says when it cannot answer
 
 An analyzer that covers a file and returns a result other than `OK` includes a note for `check` to print. When the worker knows the next step, the note describes it and identifies the tasks or sync that `check` [repeats in its last line](../bin/README.md#what-check-and-format-say-and-how-they-exit). A stop reports each such result to the agent [once for what the file holds](#findings).

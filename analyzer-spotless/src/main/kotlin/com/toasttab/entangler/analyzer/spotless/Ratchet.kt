@@ -17,8 +17,8 @@ package com.toasttab.entangler.analyzer.spotless
 
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.answered
 import java.nio.file.Path
-import java.time.Duration
 
 internal class Ratchet(
     private val host: Host
@@ -39,13 +39,12 @@ internal class Ratchet(
             return git(root, "ls-files", "--error-unmatch", "--", target.relPath) != null ||
                 git(root, "check-ignore", "--", target.relPath) == null
         }
-        val command = listOf("git", "-C", root.toString(), "hash-object", "--stdin", "--path", target.relPath)
-        val named = host.processes.run(command, root, target.content.toByteArray(), LIMIT)
-        return named.exit != 0 || named.output.toString(Charsets.UTF_8).trim() != held
+        val arguments = listOf("hash-object", "--stdin", "--path", target.relPath)
+        return host.processes.answered(root, arguments, target.content.toByteArray())?.trim() != held
     }
 
     private fun git(root: Path, vararg arguments: String): String? =
-        host.processes.git(root, arguments.toList())?.trim()?.ifEmpty { null }
+        host.processes.answered(root, arguments.toList(), no = NO)?.trim()?.ifEmpty { null }
 }
 
-private val LIMIT = Duration.ofSeconds(10)
+private const val NO = 1

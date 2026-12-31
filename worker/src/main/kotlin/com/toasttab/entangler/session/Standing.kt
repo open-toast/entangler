@@ -35,6 +35,7 @@ internal class Unanalyzed(
     val why: Why,
     val builders: List<String>,
     val outrun: Boolean = false,
+    val unanswered: Boolean = false,
 )
 
 internal fun Snapshot.unresolved(
@@ -82,6 +83,7 @@ internal fun Snapshot.unanalyzed(resolves: (String) -> Boolean, unsynced: () -> 
             if (found.first().second.outcome == Outcome.SKIPPED) Why.SKIPPED else Why.FAILED,
             found.flatMap { it.second.tasks }.distinct(),
             found.any { it.second.outrun },
+            found.any { it.second.unanswered },
         )
     }
 }
@@ -113,6 +115,7 @@ internal fun Snapshot.unmeasured(
         before?.unsettled == true,
         Why.EARLIER,
         before?.builders.orEmpty(),
-        before?.outrun == true
+        before?.outrun == true,
+        before?.unanswered == true,
     )
 }

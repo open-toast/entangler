@@ -97,7 +97,8 @@ internal class Check(
             tally.unanalyzed++
         }
         tally.tasks += verdicts.flatMap { verdict -> verdict.tasks + verdict.unbuilt.mapNotNull { it.builder } }
-        tally.rebuilt = tally.rebuilt || verdicts.any { it.unsettled && !it.outrun }
+        tally.rebuilt = tally.rebuilt || verdicts.any { it.unsettled && !it.outrun && !it.unanswered }
+        tally.unanswered = tally.unanswered || verdicts.any { it.unanswered }
         tally.outrun = tally.outrun || verdicts.any { it.outrun }
         tally.unsynced = tally.unsynced || stale != null || verdicts.any { it.sync }
         return buildString {
@@ -157,6 +158,8 @@ private class Tally {
     var rebuilt = false
 
     var outrun = false
+
+    var unanswered = false
     private var unchecked = 0
 
     private var unlisted = false
@@ -199,6 +202,7 @@ private class Tally {
             "run entangle sync".takeIf { unsynced },
             "let the build that is running end".takeIf { rebuilt },
             "wait until the files it names are no longer being written".takeIf { outrun },
+            "see that git answers in the checkout".takeIf { unanswered },
         )
     }
 }

@@ -46,7 +46,6 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.building
 import com.toasttab.entangler.workspace.execute
-import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -218,9 +217,6 @@ internal class AnalyzerHost(
 
     override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed =
         execute(command, directory, emptyMap(), input, limit, errors = true)
-
-    override fun git(root: Path, arguments: List<String>): String? =
-        git(root, arguments, emptyMap())
 
     private fun worktree(checkout: Checkout): Worktree =
         checkout as Worktree

@@ -40,7 +40,7 @@ Analyzers access the worker only through `Host`.
 | `ToolHalves`, `ToolPool` | The directory of tool-half jars, and isolated class loaders that create and retain tool halves |
 | `Scratch`, `KeptTree` | The cache and temporary directories, an empty directory, one-off copies and trees kept per key |
 | `Baselines` | A per-file slice of a baseline, given a function that locates the baseline's entries |
-| `Processes` | Commands and git, each with a time limit |
+| `Processes` | Commands, each with a time limit. `answered` asks git through it: what git printed, null for the exit by which the command says no, and `Unanswered` when git could not be started, had not ended in ten seconds or failed, which is no answer and is not kept. `unanswered` is the plan for a file whose plan got none: a failed run that is `unsettled` and `unanswered`, which the worker plans again |
 | `Limits` | How many compiler sessions to keep |
 | `Memo` | A short-lived cache of facts another program can change |
 

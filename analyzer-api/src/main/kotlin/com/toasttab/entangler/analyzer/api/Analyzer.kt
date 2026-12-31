@@ -244,6 +244,8 @@ interface AnalyzerProvider {
  * @property whole whether the build task reports all of [findings], including any that were present before the edit
  * @property outrun whether the analyzer skipped the run because a file read during planning was written again before execution.
  *     The worker replans immediately. The run is also [unsettled] and stays that way if the same race exhausts the retries.
+ * @property unanswered whether the analyzer skipped the run because a program queried during planning, such as git, didn't
+ *     respond. The run is also [unsettled]. Replanning later may get a response.
  */
 class Verdict(
     val outcome: Outcome,
@@ -262,6 +264,7 @@ class Verdict(
     val watch: Path? = null,
     val whole: Boolean = false,
     val outrun: Boolean = false,
+    val unanswered: Boolean = false,
 )
 
 /**
