@@ -150,7 +150,7 @@ class CompileWiring(
                 set.startsWith("androidTest") -> "AndroidTest"
                 set.startsWith("testFixtures") -> "TestFixtures"
                 set.startsWith("test") -> "UnitTest"
-                "Test" in set -> return null
+                unmodeled(set) -> return null
                 else -> ""
             }
         return writers.firstOrNull { task ->
@@ -158,9 +158,27 @@ class CompileWiring(
             named != task && named.endsWith(kind) && TESTS.none { it != kind && named.endsWith(it) }
         }
     }
+
+    /**
+     * Returns whether the source set at [sources], a project-relative directory, uses the main lint model. Returns null for
+     * a source set with its own model. For tests without a model, returns true if the sync found a compile classpath named
+     * for the source set and false otherwise.
+     */
+    fun borrowed(sources: String): Boolean? {
+        val set = sources.removePrefix("src/")
+        if (MODELED_TESTS.any(set::startsWith) || !unmodeled(set)) {
+            return null
+        }
+        return libraries.keys.any { it !in MODELED && set.startsWith(it) }
+    }
+
+    private fun unmodeled(set: String): Boolean =
+        "Test" in set
 }
 
 private val TESTS = listOf("AndroidTest", "UnitTest", "TestFixtures")
+private val MODELED_TESTS = listOf("androidTest", "testFixtures", "test")
+private val MODELED = setOf("main", "test")
 private const val LINT_MODEL = "LintModel"
 
 /**

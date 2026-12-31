@@ -38,16 +38,37 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
             build.outdated(checkout, target.relPath) -> rescripted
             else -> null
         }
-    val writer = owner.compile?.writer(sources)?.let(owner::named)
-    val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
+    val borrowed = owner.compile?.borrowed(sources)
+    val writer = owner.compile?.writer(if (borrowed == true) MAIN_SOURCES else sources)?.let(owner::named)
     otherwise(
         Plan.Skip(
             "classpath",
-            missing ?: "no worktree has built a lint model that covers $module/$sources ($next)",
+            missing ?: unmodeled(module, sources, borrowed, writer),
             listOfNotNull(writer.takeIf { missing == null }),
             sync = missing != null && owner.compile != null,
         )
     )
+}
+
+/**
+ * Returns a message explaining why lint can't analyze [sources] in [module]. If [borrowed] is null, no worktree has built
+ * the source set's own model. If true, no worktree has built the main model it uses. If false, the source set has no
+ * model and the sync found no matching compile classpath to use with the main model. [writer] names the task that builds
+ * the model, if the sync identified one.
+ */
+fun unmodeled(module: String, sources: String, borrowed: Boolean?, writer: String?): String {
+    val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
+    return when (borrowed) {
+        null -> "no worktree has built a lint model that covers $module/$sources ($next)"
+
+        true ->
+            "no worktree has built a lint model that covers $module/$MAIN_SOURCES, which $module/$sources is analyzed with as no " +
+                "lint model is written for it ($next)"
+
+        false ->
+            "no lint model is written for $module/$sources, and the sync found no compile classpath named for it to analyze it " +
+                "with the model of $module/$MAIN_SOURCES"
+    }
 }
 
 /**

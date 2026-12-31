@@ -75,6 +75,30 @@ class HostTest {
     }
 
     @Test
+    fun `reports the main lint model task for tests that use that model because they have none of their own`() {
+        val compile =
+            """"compile": {"models": ["app/build/model/debug"], "writers": ["generateDebugLintModel", "generateDebugUnitTestLintModel"], """ +
+                """"libraries": {"behaviorTest": []}}"""
+        val app = """{"path": ":app", "dir": "app", $compile, "sections": {"lint": {"agp": "9.5.1"}}}"""
+
+        val suite = missing(app, "behaviorTest")
+        val unread = missing(app, "screenshotTest")
+
+        assertThat(suite?.reason)
+            .isEqualTo(
+                "no worktree has built a lint model that covers app/src/main, which app/src/behaviorTest is analyzed with as no lint " +
+                    "model is written for it (:app:generateDebugLintModel writes it)"
+            )
+        assertThat(suite?.tasks).containsExactly(":app:generateDebugLintModel")
+        assertThat(unread?.reason)
+            .isEqualTo(
+                "no lint model is written for app/src/screenshotTest, and the sync found no compile classpath named for it to " +
+                    "analyze it with the model of app/src/main"
+            )
+        assertThat(unread?.tasks).isEmpty()
+    }
+
+    @Test
     fun `if no worktree built the source set's lint model, reports the task sync identified to build it`() {
         val writers =
             listOf(
@@ -105,8 +129,6 @@ class HostTest {
         assertThat(named[4]?.reason).isEqualTo(
             "no worktree has built a lint model that covers app/src/androidTest (:app:generateDebugAndroidTestLintModel writes it)"
         )
-        assertThat(missing(app, "screenshotTest")?.reason).endsWith("app/src/screenshotTest (the sync named no task that writes one)")
-        assertThat(missing(app, "screenshotTest")?.tasks).isEmpty()
     }
 
     @Test
