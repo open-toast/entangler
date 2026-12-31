@@ -57,7 +57,9 @@ private const val GIVEN =
          "lib/build/libs/lib.jar", "app/build/generated/ksp/debugUnitTest/classes", "plain/build/classes/kotlin/main", "plain/build/classes/java/main"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/libs/lib.jar"]], "compiles": ["compileKotlin"]},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes/kotlin/main", "plain/build/classes/java/main"],
-     "compiles": ["compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin"], "sources": {"compileTestKotlin": ["plain/src/test/kotlin"]},
+     "compiles": ["compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin"],
+     "sources": {"compileKotlin": ["plain/src/main/kotlin"], "compileTestKotlin": ["plain/src/test/kotlin"]},
+     "outputs": {"compileKotlin": "plain/build/classes/kotlin/main", "compileJava": "plain/build/classes/java/main"},
      "classpaths": {"compileTestKotlin": ["plain/build/classes/kotlin/main"],
        "compileTestFixturesKotlin": ["plain/build/classes/kotlin/main", "plain/build/generated/R.jar", "plain/build/generated/classes"]}}
   ]
@@ -178,6 +180,40 @@ class GivenClasspathTest {
         val solo = checkNotNull(models.compiled(worktree, "app", "compileDebugSoloTestKotlin"))
 
         assertThat(solo.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the debugSoloTest classes of app (null)")
+    }
+
+    @Test
+    fun `an empty class directory counts as unbuilt when the task has sources`() {
+        root.resolve("app/build/out/debug").createDirectories()
+        file("app/src/main/code/app/A.kt")
+        root.resolve("plain/build/classes/kotlin/main").createDirectories()
+        file("plain/src/main/kotlin/plain/P.kt")
+
+        val main = checkNotNull(models.compiled(worktree, "app", "compileDebugKotlin"))
+        val tests = checkNotNull(models.compiled(worktree, "plain", "compileTestKotlin"))
+
+        assertThat(main.entries).doesNotContain(root.resolve("app/build/out/debug"))
+        assertThat(main.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the debug classes of app (:app:compileDebugKotlin)")
+        assertThat(tests.entries).isEmpty()
+        assertThat(tests.unbuilt.map { "${it.named} (${it.task})" })
+            .containsExactly("the classes of plain (:plain:compileKotlin)", "the unit tests of plain (:plain:compileTestKotlin)")
+    }
+
+    @Test
+    fun `a class directory counts as built if it has a class or the task has no sources in its language`() {
+        val empty = root.resolve("app/build/out/debug").createDirectories()
+        file("app/src/main/code/app/A.java")
+        val partly = file("plain/build/classes/kotlin/main/plain/P.class").parent.parent
+        file("plain/src/main/kotlin/plain/P.kt")
+        file("plain/src/main/kotlin/plain/Q.kt")
+
+        val main = checkNotNull(models.compiled(worktree, "app", "compileDebugKotlin"))
+        val tests = checkNotNull(models.compiled(worktree, "plain", "compileTestKotlin"))
+
+        assertThat(main.entries).contains(empty)
+        assertThat(main.unbuilt).isEmpty()
+        assertThat(tests.entries).containsExactly(partly)
+        assertThat(tests.unbuilt.map { it.named }).containsExactly("the unit tests of plain")
     }
 
     @Test

@@ -541,6 +541,26 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `main classes count as unbuilt if their directory is empty and the task has sources`() {
+        val written = """, "outputs": {"compileDebugKotlin": "app/build/classes"}, "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}"""
+        val checkout = Checkout(more = written)
+        val classes = checkout.root.resolve("app/build/classes")
+        val other = checkout.other()
+        other.resolve("app/build/classes").createDirectories().resolve("Main.class").writeText("")
+
+        val without = checkout.find("src/main")!!
+        checkout.file("app/src/main/kotlin/app/A.kt", COMPILED)
+        checkout.time += Duration.ofMinutes(1)
+        checkout.models.reread(checkout.worktree, "app", "src/main", null)
+        val compiling = checkout.find("src/main")!!
+
+        assertThat(without.entries).contains(classes)
+        assertThat(without.unbuilt).isEmpty()
+        assertThat(compiling.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the debug classes of app (:app:compileDebugKotlin)")
+        assertThat(compiling.entries.filter { it.startsWith(other) }).isEmpty()
+    }
+
+    @Test
     fun `does not mark unbuilt main classes as generated`() {
         val checkout = Checkout(generates = """"kspDebugKotlin"""")
         checkout.model(

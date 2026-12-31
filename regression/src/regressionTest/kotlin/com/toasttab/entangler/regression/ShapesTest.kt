@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestMethodOrder
 import java.nio.file.Files
 import kotlin.io.path.appendText
+import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -42,6 +43,7 @@ private const val STRINGS = "notes/src/main/res/values/strings.xml"
 private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
 private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
+private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
 private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urgency.kt"
 private const val SPOTLESS = "spotless"
 private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
@@ -141,6 +143,7 @@ class ShapesTest {
         assertThat(said.outcome).isEqualTo("DEGRADED")
         assertThat(said.note)
             .startsWith("not built here: the debugJourneyTest classes of notes (:notes:compileDebugJourneyTestJavaWithJavac builds them)")
+        assertThat(said.findings).isEmpty()
     }
 
     @Test
@@ -346,6 +349,22 @@ class ShapesTest {
         val differing = compiled.associate { (file, project, task) -> file to differences(file, project, task) }.filterValues { it.isNotEmpty() }
 
         assertThat(differing).isEmpty()
+    }
+
+    @Test
+    @Order(23)
+    fun `reports same-module imports as unbuilt while a build has emptied the module's class directory`() {
+        val classes = shapes.worktree.resolve("tally/build/classes/kotlin/main")
+        classes.createDirectories()
+        try {
+            val said = shapes.check(STREAK).getValue(STREAK).getValue(TYPED)
+
+            assertThat(said.outcome).isEqualTo("DEGRADED")
+            assertThat(said.note).isEqualTo("not built here: the classes of tally (:tally:compileKotlin builds them).")
+            assertThat(said.findings).isEmpty()
+        } finally {
+            classes.deleteIfExists()
+        }
     }
 
     companion object {

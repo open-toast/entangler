@@ -12,7 +12,7 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 | Lint checks held by a project of the build, one of which lists the module's files | `checks`, through `lintChecks` of `notes` |
 | A JVM module with the lint plugin and test fixtures, used by another JVM module's unit tests | `clock`, `agenda` |
 | A test suite that uses the test fixtures of another project, in a module whose build script changes after its lint models were written | `notes`, `journeyTest`, on `clock` |
-| A JVM module without the lint plugin | `tally` |
+| A JVM module without the lint plugin, with two packages | `tally` |
 | A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
 | Spotless that ratchets from a commit and leaves a lint unreported, over a file that commit has with a violation and such a lint | `agenda` |
 
@@ -76,6 +76,7 @@ Each case puts the build in the state an answer was wrong in and reads what `che
 | A build script a checkout changed, whose sync fails | Lint and detekt with type resolution skip the file and say when the sync failed |
 | A suite file that uses another project's test fixtures, once the module's changed build script is synced | Detekt with type resolution analyzes it, and reports the compiler error of a file beside it as a finding |
 | A file of a JVM module without the lint plugin | Detekt with type resolution analyzes it |
+| A file that imports another package of its module, while the module's class directory is there with no class in it, as during a build | Detekt with type resolution says the module's classes are not built here, with the compile task, and prints no compiler error |
 | A file as the commit Spotless ratchets from has it | Spotless reports nothing, and `spotlessCheck` passes |
 | The same file with a line added | Spotless reports the violation the file held before and not the lint the build leaves unreported, and `spotlessCheck` fails |
 

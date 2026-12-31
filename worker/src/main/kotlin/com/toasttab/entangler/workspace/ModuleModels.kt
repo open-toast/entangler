@@ -474,7 +474,8 @@ internal class ModuleModels(
                 }
                 .toMap()
         val here = classOutputs(worktree, worktree.root, module)
-        val ownRoot = if (here.isNotEmpty()) worktree.root else place.root
+        val compiling = here.isEmpty() && declaredOutputs(worktree, worktree.root, module).any { it.exists() }
+        val ownRoot = if (here.isNotEmpty() || compiling) worktree.root else place.root
         val outputs = place.coverage.outputs.map(ownRoot.resolve(module)::resolve)
         val mainClasses = here.ifEmpty { classOutputs(worktree, ownRoot, module) }
         val suite = beyond?.directory?.removePrefix("src/")?.let { variant + it.replaceFirstChar(Char::uppercase) }
@@ -681,14 +682,23 @@ internal class ModuleModels(
         val held = linkedMapOf<Pair<String, Boolean>, MutableList<Path>>()
         val lacked = linkedSetOf<Pair<String, Boolean>>()
         val befriended = mutableSetOf<Pair<String, Boolean>>()
+        val sets =
+            reported.filter { !it.startsWith('/') }.associateWith { path ->
+                wired.owner(path)?.takeIf { path in known(it) }?.let { owner -> owner to (owner.dir to fixtures(owner, path)) }
+            }
+        val compiling =
+            sets.mapNotNullTo(mutableSetOf()) { (path, found) ->
+                found?.takeIf { (owner, _) -> root.resolve(path).isDirectory() && !written(owner, root, root.resolve(path)) }?.second
+            }
         for (path in reported) {
             val file = if (path.startsWith('/')) Path.of(path) else root.resolve(path)
-            val owner = if (path.startsWith('/')) null else wired.owner(path)?.takeIf { path in known(it) }
-            val set = owner?.let { it.dir to fixtures(it, path) }
+            val set = sets[path]?.second
             if (set != null && path in named) {
                 befriended += set
             }
             when {
+                set in compiling -> lacked += checkNotNull(set)
+
                 path.startsWith('/') || file.exists() || (set == null && path.endsWith(JAR)) -> {
                     there.add(file)
                     set?.let { held.getOrPut(it) { mutableListOf() }.add(file) }
@@ -718,10 +728,11 @@ internal class ModuleModels(
             } else {
                 emptyList()
             }
-        val own =
+        val made =
             listOfNotNull(project.outputs[task], project.outputs["$COMPILE$middle$JAVAC"], project.outputs["$COMPILE$middle$JAVA"])
                 .map(root::resolve)
                 .filter { it.exists() }
+        val own = if (made.all { written(project, root, it) }) made else emptyList()
         val relative = mine.map { base.relativize(it).toString() }
         val suite = middle.replaceFirstChar(Char::lowercase)
         val classes =
@@ -1000,12 +1011,7 @@ internal class ModuleModels(
     }
 
     private fun holdsJava(directory: Path): Boolean =
-        runCatching {
-            Files.find(directory, Int.MAX_VALUE, { file, facts ->
-                facts.isRegularFile && file.toString().endsWith(".java")
-            }).use { it.findAny().isPresent }
-        }
-            .getOrDefault(false)
+        holds(directory, JAVA_SOURCE)
 
     private fun holds(directory: Path): Boolean =
         runCatching { Files.newDirectoryStream(directory).use { it.iterator().hasNext() } }.getOrDefault(false)
@@ -1180,8 +1186,27 @@ internal class ModuleModels(
             }
             .distinct()
 
-    private fun classOutputs(worktree: Worktree, root: Path, module: String): List<Path> =
-        declaredOutputs(worktree, root, module).filter { it.exists() }
+    private fun classOutputs(worktree: Worktree, root: Path, module: String): List<Path> {
+        val project = wiring(worktree).at(module)
+        val there = declaredOutputs(worktree, root, module).filter { it.exists() }
+        return if (there.all { written(project, root, it) }) there else emptyList()
+    }
+
+    private fun written(project: ProjectWiring?, root: Path, directory: Path): Boolean {
+        val task = project?.outputs?.entries?.firstOrNull { root.resolve(it.value) == directory }?.key ?: return true
+        val kotlin = task.endsWith(KOTLIN_TASK)
+        val beside = if (kotlin) task else COMPILE + task.removePrefix(COMPILE).removeSuffix(JAVAC).removeSuffix(JAVA) + KOTLIN_TASK
+        val sources = project.sources?.get(beside)?.map(root::resolve) ?: return true
+        return holds(directory, CLASS) || sources.none { holds(it, if (kotlin) KOTLIN_SOURCE else JAVA_SOURCE) }
+    }
+
+    private fun holds(directory: Path, suffix: String): Boolean =
+        runCatching {
+            Files.find(directory, Int.MAX_VALUE, { file, facts ->
+                facts.isRegularFile && file.toString().endsWith(suffix)
+            }).use { it.findAny().isPresent }
+        }
+            .getOrDefault(false)
 
     private fun declaredOutputs(worktree: Worktree, root: Path, module: String): List<Path> {
         val project = wiring(worktree).at(module)
@@ -1201,6 +1226,9 @@ private const val KOTLIN_TASK = "Kotlin"
 private const val JAVAC = "JavaWithJavac"
 private const val JAVA = "Java"
 private const val JAR = ".jar"
+private const val CLASS = ".class"
+private const val KOTLIN_SOURCE = ".kt"
+private const val JAVA_SOURCE = ".java"
 
 private val SET_KINDS =
     mapOf(
