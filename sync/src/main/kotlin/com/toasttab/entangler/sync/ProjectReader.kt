@@ -67,8 +67,12 @@ class ProjectReader(
     /** The canonical path to the checkout, with symbolic links resolved. */
     val checkout: String = File(root).canonicalPath
 
-    /** Task types by task name, read without creating the tasks. */
-    val classes: Map<String, Class<*>> = project.tasks.collectionSchema.elements.associate { it.name to it.publicType.concreteClass }
+    /**
+     * Task types by task name, read without creating the tasks. Tasks are sorted by name because Gradle lists them in
+     * registration order, which can vary between builds.
+     */
+    val classes: Map<String, Class<*>> =
+        project.tasks.collectionSchema.elements.sortedBy { it.name }.associate { it.name to it.publicType.concreteClass }
 
     /** Task type names keyed by task name. */
     val types: Map<String, String> = classes.mapValues { it.value.name }

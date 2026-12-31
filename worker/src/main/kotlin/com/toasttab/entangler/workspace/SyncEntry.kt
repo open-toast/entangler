@@ -60,6 +60,7 @@ internal class Routed(
     val audit: String? = null,
     val auditSeconds: Double? = null,
     val differs: Map<String, List<String>>? = null,
+    val reordered: Map<String, List<String>>? = null,
 )
 
 private val LINE =

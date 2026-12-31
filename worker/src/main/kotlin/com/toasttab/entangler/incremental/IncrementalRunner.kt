@@ -37,8 +37,8 @@ import kotlin.io.path.walk
 import kotlin.io.path.writeText
 
 /**
- * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`. Task syncs
- * use a separate cache entry, so the next Tooling API request must still bypass a suspect entry.
+ * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`. Task syncs use a separate cache
+ * entry, so the next Tooling API request must still bypass a suspect entry.
  */
 internal class IncrementalRunner(
     private val task: SyncRunner,
@@ -69,6 +69,7 @@ internal class IncrementalRunner(
         var tooling: String? = null
         var audit: String? = null
         var differs: Map<String, List<String>>? = null
+        var reordered: Map<String, List<String>>? = null
 
         fun routed(how: String): Routed {
             val up = daemonStarted?.let { began.toEpochMilli() - it }
@@ -95,6 +96,7 @@ internal class IncrementalRunner(
                 audit = audit,
                 auditSeconds = auditTook?.let { it.toMillis() / MILLIS },
                 differs = differs,
+                reordered = reordered,
             )
         }
     }
@@ -200,23 +202,28 @@ internal class IncrementalRunner(
             route.learn(asked.build, asked.out, TOOLING_ROUTE, byTask = true)
         }
         noted.audit =
-            if (compared == null) {
-                INCONCLUSIVE
-            } else if (compared.isEmpty()) {
-                IDENTICAL
-            } else {
-                DIFFERENT
+            when {
+                compared == null -> INCONCLUSIVE
+                compared.none -> IDENTICAL
+                compared.content.isEmpty() -> REORDERED
+                else -> DIFFERENT
             }
         if (compared != null) {
             unaudited.remove(asked.build)
+            noted.differs = compared.content.ifEmpty { null }
+            noted.reordered = compared.order.ifEmpty { null }
+            said(asked.build, compared.content, "differs from")
+            said(asked.build, compared.order, "is in another order than")
         }
-        if (!compared.isNullOrEmpty()) {
-            noted.differs = compared
+    }
+
+    private fun said(build: Path, found: Map<String, List<String>>, how: String) {
+        if (found.isNotEmpty()) {
             val named =
-                compared.entries.take(DIFFERENCES_LOGGED).joinToString("; ") { (project, facts) ->
+                found.entries.take(DIFFERENCES_LOGGED).joinToString("; ") { (project, facts) ->
                     "$project in ${facts.joinToString(", ")}"
                 }
-            log("sync of ${asked.build} through the Tooling API differs from the task sync of the same in ${compared.size} projects: $named")
+            log("sync of $build through the Tooling API $how the task sync of the same in ${found.size} projects: $named")
         }
     }
 
@@ -464,6 +471,7 @@ private const val REPORT_ENDING = ".json"
 private const val FROM_BEFORE = " from before "
 private const val IDENTICAL = "identical"
 private const val DIFFERENT = "different"
+private const val REORDERED = "reordered"
 private const val INCONCLUSIVE = "inconclusive"
 private const val DIFFERENCES_LOGGED = 5
 private const val ALWAYS = "the route is on"

@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test
 
 private const val ROOT = """{"path":":","script":"build.gradle","read":"aa","gradle":{"version":"9.9.4","isolated":true}}"""
 
-class AuditTest {
+class DifferencesTest {
     private fun app(plugins: String, sections: String = "{}", read: String = "bb"): String =
         """{"path":":app","script":"app/build.gradle","read":"$read","plugins":[$plugins],"sections":$sections}"""
 
@@ -28,7 +28,7 @@ class AuditTest {
     fun `identical sync results have no differences`() {
         val files = mapOf("%.json" to ROOT, "%app.json" to app("\"java\""), "shared/steps/one.json" to "[1]")
 
-        assertThat(differences(files, files.toMap())).isEmpty()
+        assertThat(differences(files, files.toMap())?.none).isTrue()
     }
 
     @Test
@@ -42,7 +42,7 @@ class AuditTest {
                 "%lib%core.json" to "{}",
             )
 
-        val found = differences(tooling, task)
+        val found = differences(tooling, task)?.content
 
         assertThat(found)
             .containsExactly(
@@ -65,9 +65,9 @@ class AuditTest {
         val reordered = """{"lint":{"variants":{"debug":["a","b"],"release":["c"]},"jar":"x"},"other":[1,2]}"""
         val plain = """{"lint":{"variants":{"debug":["a","b"],"release":["c"]},"jar":"x"},"other":[2,1]}"""
 
-        assertThat(differences(mapOf("%app.json" to app("", one)), mapOf("%app.json" to app("", other)))).isEmpty()
+        assertThat(differences(mapOf("%app.json" to app("", one)), mapOf("%app.json" to app("", other)))?.none).isTrue()
         assertThat(
-            differences(mapOf("%app.json" to app("", plain)), mapOf("%app.json" to app("", reordered)))
+            differences(mapOf("%app.json" to app("", plain)), mapOf("%app.json" to app("", reordered)))?.content
         ).containsExactly(":app", listOf("sections"))
     }
 
@@ -76,11 +76,24 @@ class AuditTest {
         val odd = listOf("[1]", """{"lint":[1]}""", """{"lint":{"variants":[1]}}""", """{"lint":{"variants":{"debug":1}}}""")
 
         odd.forEach { sections ->
-            assertThat(differences(mapOf("%app.json" to app("", sections)), mapOf("%app.json" to app("", sections)))).isEmpty()
+            assertThat(differences(mapOf("%app.json" to app("", sections)), mapOf("%app.json" to app("", sections)))?.none).isTrue()
             assertThat(
-                differences(mapOf("%app.json" to app("", sections)), mapOf("%app.json" to app("", "{}")))
+                differences(mapOf("%app.json" to app("", sections)), mapOf("%app.json" to app("", "{}")))?.content
             ).containsExactly(":app", listOf("sections"))
         }
+    }
+
+    @Test
+    fun `reports order-only changes at any depth separately from content changes`() {
+        val one = """{"tasks":{"lint":["lint"],"detekt":["detekt","typed"]},"sources":{"compileKotlin":["a","b"]},"compiles":["x"]}"""
+        val other = """{"tasks":{"detekt":["typed","detekt"],"lint":["lint"]},"sources":{"compileKotlin":["a","c"]},"compiles":["x"]}"""
+
+        val found = differences(mapOf("%app.json" to one, "%.json" to ROOT), mapOf("%app.json" to other, "%.json" to ROOT))
+
+        assertThat(found?.order).containsExactly(":app", listOf("tasks"))
+        assertThat(found?.content).containsExactly(":app", listOf("sources"))
+        assertThat(found?.none).isFalse()
+        assertThat(differences(mapOf("%app.json" to one), mapOf("%app.json" to one))?.order).isEmpty()
     }
 
     @Test

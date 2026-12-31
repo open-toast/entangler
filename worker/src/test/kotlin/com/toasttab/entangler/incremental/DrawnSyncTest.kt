@@ -290,9 +290,30 @@ class DrawnSyncTest {
 
         assertThat(audited.audit).isEqualTo("different")
         assertThat(audited.differs).containsExactly(":app", listOf("plugins"))
+        assertThat(audited.reordered).isNull()
         assertThat(out.resolve("%app.json").readText()).isEqualTo(taskApp)
         assertThat(logged.last())
             .isEqualTo("sync of $build through the Tooling API differs from the task sync of the same in 1 projects: :app in plugins")
+        assertThat(sync().audited).isFalse()
+    }
+
+    @Test
+    fun `reports order-only audit differences separately in the sync entry and log`() {
+        taskApp = """{"plugins":["java"],"read":"bb","path":":app"}"""
+        val ordered = """{"path":":app","read":"bb","plugins":["java","kotlin"]}"""
+        fetch = { answered(ordered) }
+        sync()
+        taskApp = """{"path":":app","read":"bb","plugins":["kotlin","java"]}"""
+
+        val audited = sync()
+
+        assertThat(audited.audit).isEqualTo("reordered")
+        assertThat(audited.reordered).containsExactly(":app", listOf("plugins"))
+        assertThat(audited.differs).isNull()
+        assertThat(logged.last())
+            .isEqualTo(
+                "sync of $build through the Tooling API is in another order than the task sync of the same in 1 projects: :app in plugins"
+            )
         assertThat(sync().audited).isFalse()
     }
 

@@ -134,6 +134,8 @@ class ToolingModelsTest {
 
         assertThat(third.getValue("%lib.json")).contains("\"fixtures\":[[\"lib/build/libs/lib-test-fixtures.jar\"]]")
         assertThat(third.getValue("%lib.json")).contains("\"friends\":{")
+        assertThat(third.getValue("%lib.json")).contains("\"sources\":{")
+        assertThat(byTask.getValue("%lib.json")).contains("\"sources\":{")
         assertThat(first.getValue("%lib.json")).contains("\"fixtures\":[]")
 
         assertThat(marked).isEqualTo(build.route.revision)

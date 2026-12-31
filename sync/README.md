@@ -100,7 +100,7 @@ Every 10th Tooling API sync of a build that stored models is audited:
 1. The task sync of the same state runs at once.
 2. The worker compares the two sets of models project by project. It ignores the directory a Gradle distribution was unpacked into and the order of a lint section's variants.
 3. The task's models are stored.
-4. The sync's line records `audited` and `audit`: `identical`, `different` with the project paths and the names of the top-level facts that differ, or `inconclusive`. Values are never recorded. A difference is also one line in `worker.log`.
+4. The sync's line records `audited` and `audit`: `identical`, `reordered`, `different` or `inconclusive`. `differs` lists the project paths and the names of the top-level facts whose contents differ. `reordered` lists those that hold the same in another order at any depth. Values are never recorded. Each kind is also one line in `worker.log`.
 
 - An audit is inconclusive when a project's build script differed between the two syncs, or the task sync failed or was stopped. It is not counted, and the next Tooling API sync is audited instead. After a failed or stopped task sync, the Tooling API models are stored.
 - The audit's task sync has no line of its own and does not count as a task sync. Its duration is `auditSeconds` in the audited sync's line, and that line's `seconds` include it.
@@ -127,12 +127,12 @@ Every 10th Tooling API sync of a build that stored models is audited:
 | `routed.afresh` | Tooling API only: whether the sync stamp changed since the last request, so Gradle read every project |
 | `routed.tooling` | The first line of what happened to the Tooling API request when the task ran after it |
 | `routed.discardedProject`, `routed.discardedFact` | For a sync discarded by verification: the project and whether its build script or its `src` listing disagreed |
-| `routed.audited`, `routed.audit`, `routed.auditSeconds`, `routed.differs` | The [audit](#comparing-the-two-routes) |
+| `routed.audited`, `routed.audit`, `routed.auditSeconds`, `routed.differs`, `routed.reordered` | The [audit](#comparing-the-two-routes) |
 
 #### What the worker cannot verify
 
 - The worker can verify only what it can read from the checkout: each project's build script and the directories under its `src`.
-- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars and test fixture jars, each Kotlin compile task's friend paths, the task behind each resource class, class output directories, included builds, and each analyzer reader's reports for lint, detekt, Spotless and buf.
+- Everything else in a model comes from the state Gradle configured: tasks, classpaths, published jars and test fixture jars, each Kotlin compile task's friend paths and source directories, the task behind each resource class, class output directories, included builds, and each analyzer reader's reports for lint, detekt, Spotless and buf.
 - If Gradle keeps reusing a model from before another change, the worker stores it without knowing. Examples include changes to a script plugin, a file a plugin reads or a version catalog. The task sync has not been shown to be free of this either. Both routes use Gradle's configuration cache.
 - A change the worker notices during a sync causes a fresh Gradle request next time, as described in the table. A change it does not notice is not covered.
 

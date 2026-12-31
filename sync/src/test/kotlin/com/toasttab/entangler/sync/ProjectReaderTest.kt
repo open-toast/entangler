@@ -66,6 +66,16 @@ class ProjectReaderTest {
     }
 
     @Test
+    fun `reads project tasks by name regardless of registration order`() {
+        listOf("zeta", "alpha", "midway").forEach { project.tasks.register(it) }
+
+        val read = checkout.reader().types.keys.filter { it in setOf("zeta", "alpha", "midway") }
+
+        assertThat(read).containsExactly("alpha", "midway", "zeta").inOrder()
+        assertThat(checkout.reader().types.keys).isInOrder()
+    }
+
+    @Test
     fun `reports the hash of the build script as read`() {
         checkout.file("build.gradle", "// a script")
 

@@ -19,25 +19,46 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 
-internal fun differences(tooling: Map<String, String>, task: Map<String, String>): Map<String, List<String>>? {
-    val differing = sortedMapOf<String, List<String>>()
+internal class Differences(
+    val content: Map<String, List<String>>,
+    val order: Map<String, List<String>>
+) {
+    val none: Boolean = content.isEmpty() && order.isEmpty()
+}
+
+internal fun differences(tooling: Map<String, String>, task: Map<String, String>): Differences? {
+    val content = sortedMapOf<String, List<String>>()
+    val order = sortedMapOf<String, List<String>>()
     for (file in (tooling.keys + task.keys).toSortedSet()) {
         val one = tooling[file]?.let(::facts)
         val other = task[file]?.let(::facts)
         if (one == null || other == null) {
-            differing[named(file)] = listOf(if (one == null) MISSING_TOOLING else MISSING_TASK)
+            content[named(file)] = listOf(if (one == null) MISSING_TOOLING else MISSING_TASK)
             continue
         }
         val facts = (one.keys + other.keys).filter { one[it] != other[it] }.sorted()
         if (facts.any { it in SCRIPT_FACTS }) {
             return null
         }
-        if (facts.isNotEmpty()) {
-            differing[named(file)] = facts
+        val (reordered, changed) = facts.partition { unordered(one[it]) == unordered(other[it]) }
+        if (changed.isNotEmpty()) {
+            content[named(file)] = changed
+        }
+        if (reordered.isNotEmpty()) {
+            order[named(file)] = reordered
         }
     }
-    return differing
+    return Differences(content, order)
 }
+
+private fun unordered(text: String?): String? =
+    text?.let { runCatching { unordered(READING.decodeFromString<JsonElement>(it)) }.getOrDefault(it) }
+
+private fun unordered(element: JsonElement): String =
+    runCatching { READING.decodeFromJsonElement<Map<String, JsonElement>>(element) }
+        .map { held -> held.toSortedMap().map { (name, value) -> "$name=${unordered(value)}" }.toString() }
+        .recoverCatching { READING.decodeFromJsonElement<List<JsonElement>>(element).map(::unordered).sorted().toString() }
+        .getOrDefault(element.toString())
 
 private fun facts(text: String): Map<String, String> =
     runCatching { READING.decodeFromString<Map<String, JsonElement>>(text) }
