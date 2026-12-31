@@ -160,6 +160,24 @@ class StandingTest {
         assertThat(found.analyzers).containsExactly("detekt")
         assertThat(found.said).isEqualTo("did not compile")
         assertThat(found.why).isEqualTo(Why.EARLIER)
+        assertThat(found.unsettled).isFalse()
+        assertThat(found.builders).isEmpty()
+    }
+
+    @Test
+    fun `reports the earlier type resolution failure, the build that disrupted it and the rebuild tasks`() {
+        val before =
+            snapshot(
+                "detekt-tr" to
+                    ended(Outcome.FAILED, note = "a build was rewriting the classes", unsettled = true, tasks = listOf(":app:compileKotlin"))
+            )
+        val now = snapshot("detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        val found = now.unmeasured(before, alone = true, resolves = resolving) { false }!!
+
+        assertThat(found.said).isEqualTo("a build was rewriting the classes")
+        assertThat(found.unsettled).isTrue()
+        assertThat(found.builders).containsExactly(":app:compileKotlin")
     }
 
     @Test

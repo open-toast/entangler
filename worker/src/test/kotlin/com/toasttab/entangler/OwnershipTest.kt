@@ -16,13 +16,16 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.session.Checkout
 import com.toasttab.entangler.session.Claims
 import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Ownership
 import com.toasttab.entangler.session.SOME_SUBAGENT
 import com.toasttab.entangler.session.Session
+import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -84,6 +87,125 @@ class OwnershipTest {
         assertThat(known.delivered).isEmpty()
         assertThat(between).isEqualTo(SOME_SUBAGENT)
         assertThat(session.running).isEmpty()
+    }
+
+    @Test
+    fun `stopping a subagent ends scan attribution to it and clears delivered and pending file notices`() {
+        val state = file("A.kt", changed = true, owner = "a")
+        val snapshot = Snapshot("", Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }, emptyMap(), builtIn)
+        snapshot.untold += Finding("detekt", "Marked", "says so", 1, 1) to "untold"
+        snapshot.folded += "detekt"
+        state.current = snapshot
+        state.unplaced += "unplaced"
+        session.running += "a"
+        ownership.began(session, listOf(checkout), "a", BEGAN)
+
+        ownership.release(session, "a")
+
+        assertThat(checkout.commander).isNull()
+        assertThat(state.unplaced).isEmpty()
+        assertThat(snapshot.untold).isEmpty()
+        assertThat(snapshot.folded).isEmpty()
+    }
+
+    @Test
+    fun `a prompt or Stop ends commands with no completion event`() {
+        ownership.began(session, listOf(checkout), null, BEGAN)
+        val running = session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))
+
+        ownership.rested(session, BEGAN.plusSeconds(5))
+
+        assertThat(running).isTrue()
+        assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+        assertThat(session.own.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+    }
+
+    @Test
+    fun `a subagent's command covers other session checkouts unless another subagent has a command there`() {
+        val free = Checkout(Worktree(Path.of("/free"), Repo(Path.of("/free"), Unwatched)), BEGAN)
+        val taken = Checkout(Worktree(Path.of("/taken"), Repo(Path.of("/taken"), Unwatched)), BEGAN)
+        listOf(free, taken).forEach { session.checkouts[it.worktree.root] = it }
+        taken.commander = "b"
+
+        ownership.began(session, listOf(checkout), "a", BEGAN)
+        ownership.began(session, listOf(checkout), null, BEGAN)
+        val began = listOf(checkout, free, taken).map { it.commander }
+        ownership.ended(session, listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+
+        assertThat(began).containsExactly("a", "a", "b").inOrder()
+        assertThat(
+            listOf(checkout, free, taken).map {
+                it.commandEnded
+            }
+        ).containsExactly(Duration.ofSeconds(5), Duration.ofSeconds(5), null).inOrder()
+    }
+
+    @Test
+    fun `the last scan attributed to a subagent can start just as its command ends`() {
+        session.running += "a"
+        ownership.began(session, listOf(checkout), "a", BEGAN)
+        ownership.ended(session, listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+        checkout.lookStarted = Duration.ofSeconds(5)
+
+        val first = ownership.commander(session, checkout)
+
+        assertThat(first).isEqualTo("a")
+        assertThat(ownership.commander(session, checkout)).isNull()
+    }
+
+    @Test
+    fun `forgetting a session preserves other sessions' direct edits and scanned changes`() {
+        val gone = Session("gone")
+        val kept = Session("kept")
+        val asking = Session("asking")
+        listOf(gone, kept, asking).forEach { it.lastEvent = BEGAN }
+        val claims = Claims({ BEGAN }) { listOf(gone, kept, asking) }
+        val root = tree.root
+        claims.edits(gone, root.resolve("GoneEdited.kt"))
+        claims.edits(kept, root.resolve("Edited.kt"))
+        claims.takes(gone, root, root.resolve("GoneFound.kt"), null)
+        claims.takes(kept, root, root.resolve("Found.kt"), null)
+
+        claims.forget(gone)
+
+        assertThat(claims.editedByAnother(asking, root.resolve("Edited.kt"))).isTrue()
+        assertThat(claims.heldByAnother(asking, root.resolve("Found.kt"))).isTrue()
+        assertThat(claims.heldByAnother(asking, root.resolve("GoneEdited.kt"))).isFalse()
+        assertThat(claims.heldByAnother(asking, root.resolve("GoneFound.kt"))).isFalse()
+    }
+
+    @Test
+    fun `a scan cannot claim a file another session edited directly`() {
+        val editor = Session("editor")
+        val finder = Session("finder")
+        listOf(editor, finder).forEach { it.lastEvent = BEGAN }
+        val claims = Claims({ BEGAN }) { listOf(editor, finder) }
+        val file = tree.root.resolve("A.kt")
+        claims.edits(editor, file)
+
+        val taken = claims.takes(finder, tree.root, file, null)
+
+        assertThat(taken).isFalse()
+        assertThat(claims.takes(editor, tree.root, file, null)).isTrue()
+    }
+
+    @Test
+    fun `a session keeps its files until the idle timeout since its last event expires`() {
+        val owner = Session("owner")
+        val other = Session("other")
+        owner.lastEvent = BEGAN
+        var now = BEGAN + Duration.ofMinutes(5)
+        val claims = Claims({ now }) { listOf(owner, other) }
+        val edited = tree.root.resolve("Edited.kt")
+        val found = tree.root.resolve("Found.kt")
+        claims.edits(owner, edited)
+        claims.takes(owner, tree.root, found, null)
+
+        val held = listOf(claims.editedByAnother(other, edited), claims.heldByAnother(other, found))
+        now += Duration.ofMillis(1)
+
+        assertThat(held).containsExactly(true, true)
+        assertThat(listOf(claims.editedByAnother(other, edited), claims.heldByAnother(other, found))).containsExactly(false, false)
     }
 
     @Test
