@@ -254,6 +254,7 @@ internal class Shapes(
 private val BUILT =
     listOf(
         ":notes:compileDebugUnitTestKotlin",
+        ":notes:generateReleaseRFile",
         ":notes:generateDebugLintModel",
         ":notes:generateDebugUnitTestLintModel",
         ":notes:generateDebugTestFixturesLintModel",

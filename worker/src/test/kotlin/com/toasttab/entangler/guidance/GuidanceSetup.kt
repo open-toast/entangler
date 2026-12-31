@@ -112,6 +112,7 @@ internal val SYNC_LIMIT = Duration.ofMinutes(2)
 internal val IDLE = Duration.ofMinutes(20)
 internal const val IGNORING = "class A {\n    fun use() {\n        ignored()\n    }\n}\n"
 internal const val UNCOMPILED = "class A {\n    broken\n}\n"
+internal const val DEBUG_ONLY = "class A {\n    fun use() {\n        onlyDebug()\n    }\n}\n"
 internal const val LISTING = "class A {\n    fun use() {\n        listing()\n    }\n}\n"
 internal const val ELSEWHERE = "lib/src/C.kt"
 internal const val ELSEWHERE_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$ELSEWHERE","old_string":"a","new_string":"b"}"""
@@ -268,6 +269,15 @@ internal class Typed(
                     }
                 if ("Fixture()" in target.content) {
                     Verdict(Outcome.DEGRADED, emptyList(), "not built here", unbuilt = listOf(FIXTURES))
+                } else if ("onlyDebug()" in target.content) {
+                    val module = target.relPath.substringBefore('/')
+                    val unchecked = Unchecked(module, listOf("compiler errors for release"), ":$module:compileReleaseKotlin")
+                    Verdict(
+                        Outcome.OK,
+                        emptyList(),
+                        "not checked for release: the release classes of $module are not built here",
+                        unchecked = unchecked
+                    )
                 } else if (errors.isNotEmpty()) {
                     Verdict(Outcome.DEGRADED, emptyList(), "${errors.size} compiler errors", errors = errors)
                 } else {

@@ -6,7 +6,7 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 
 | Shape | Where |
 |---|---|
-| An Android library with a resource its Kotlin names, a Kotlin source directory of another name (`src/main/code`) and a call of a library API kept to its group | `notes` |
+| An Android library with a resource its Kotlin names, two packages, a Kotlin source directory of another name (`src/main/code`) and a call of a library API kept to its group | `notes` |
 | Test fixtures with a dependency only they have, whose `internal` declarations the module's tests call | `notes`, on `clock` |
 | A test suite with sources in two packages, a source directory the build adds (`src/journeyTest/shared`), the module's test fixtures and a component annotation processing generates | `notes`, `journeyTest` |
 | Lint checks held by a project of the build, one of which lists the module's files | `checks`, through `lintChecks` of `notes` |
@@ -76,6 +76,7 @@ Each case puts the build in the state an answer was wrong in and reads what `che
 | A build script a checkout changed, whose sync fails | Lint and detekt with type resolution skip the file and say when the sync failed |
 | A suite file that uses another project's test fixtures, once the module's changed build script is synced | Detekt with type resolution analyzes it, and reports the compiler error of a file beside it as a finding |
 | A file of a JVM module without the lint plugin | Detekt with type resolution analyzes it |
+| A file that imports another package of its module, in a module whose release resource class is generated and whose release classes are not compiled | Detekt with type resolution reports nothing for release and says `not checked for release`, with the task that compiles it |
 | A file that imports another package of its module, while the module's class directory is there with no class in it, as during a build | Detekt with type resolution says the module's classes are not built here, with the compile task, and prints no compiler error |
 | A file as the commit Spotless ratchets from has it | Spotless reports nothing, and `spotlessCheck` passes |
 | The same file with a line added | Spotless reports the violation the file held before and not the lint the build leaves unreported, and `spotlessCheck` fails |
@@ -108,7 +109,7 @@ The session must pass the unscripted session's checks and receive at least one f
 | detekt with type resolution | `detektDebug` | The same |
 | Android lint | `lintDebug` | Issue, line and column of every `Error` or `Fatal` issue in the task's XML report. Run twice more for the scratch file that depends on the manifest |
 | Spotless | `spotlessApply` | File contents after the task runs, compared with file contents after `entangle format` runs |
-| The compile check for another variant | `compileReleaseKotlin` | Line, column and message of every compiler error in a scratch file that uses debug-only dependencies. entangler reports these errors as `does not compile for release` |
+| The compile check for another variant | `compileReleaseKotlin` | Line, column and message of every compiler error in a scratch file that uses debug-only dependencies. entangler reports these errors as `does not compile for release` once release is built here, and says `not checked for release` with the task while it is not |
 | The same after a build script edit | `compileReleaseKotlin` | The same for a scratch file that also uses a dependency just added to every variant in the app's build script, with no intervening lint run. The command restores the build script afterwards |
 
 Coverage:

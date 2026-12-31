@@ -32,6 +32,7 @@ import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.again
 import com.toasttab.entangler.analyzer.api.compiled
@@ -77,6 +78,18 @@ internal class DetektAnalyzer(
         val compiler: DetektCompiler,
         val setup: String,
     )
+
+    private class Others(
+        val checked: List<Pair<String, ModuleClasspath>>,
+        unchecked: String?,
+        why: String?,
+        module: String,
+        task: String?,
+    ) {
+        val note: String? = unchecked?.let { "not checked for $it: $why" }
+
+        val left: Unchecked? = unchecked?.let { Unchecked(module, listOf("compiler errors for $it"), task) }
+    }
 
     private class Variant(
         val name: String,
@@ -175,44 +188,66 @@ internal class DetektAnalyzer(
                 compiler,
                 setup,
             )
+        val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
-            if (classpath == null || generating == null) {
-                emptyList()
-            } else {
-                others(target, wiring, classpath).map { (name, other) ->
-                    Variant(name, inputs.copy(classpath = other, setup = sha256("$rest|${other.identity}")))
-                }
+            known.checked.map { (name, other) ->
+                Variant(name, inputs.copy(classpath = other, setup = sha256("$rest|${other.identity}")))
             }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
         val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
-        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, sha256(times))
+        val read = listOf(toolStamp, setups.joinToString("+"), disk.identity(listOf(baseline)), written, generating, sha256(times), known.note)
         val fingerprint = read.joinToString("#")
-        return Plan.Run(fingerprint, classpath?.let { Plan.Session("detekt:$setup", "$id:${it.origin}", setups) }) { both(inputs, others) }
+        return Plan.Run(
+            fingerprint,
+            classpath?.let {
+                Plan.Session("detekt:$setup", "$id:${it.origin}", setups)
+            }
+        ) { both(inputs, others, known) }
     }
 
-    private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
-        val owner = wiring.owner(target.relPath) ?: return emptyList()
+    private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): Others {
+        val owner = wiring.owner(target.relPath) ?: return Others(emptyList(), null, null, "", null)
+        val task = usual.task
+        if (task == null) {
+            val variants = owner.compile?.apart?.variants.orEmpty().filter { !it.equals(usual.variant, ignoreCase = true) }
+            return Others(emptyList(), variants.joinToString(", ").takeIf { it.isNotEmpty() }, UNREAD, usual.module, null)
+        }
         val lacking = { other: ModuleClasspath -> names(target.content, usual.entries - other.entries.toSet(), host.files::packages) }
-        val tasked =
-            owner
-                .compiling(target.relPath)
-                .filter { usual.task != null && it != usual.task }
-                .mapNotNull { task -> host.build.compiled(target.checkout, usual.module, task) }
-                .filter { it.variant != usual.variant && it.entries.all(host.files::exists) }
-                .map { it.variant to it }
-        val sources = sourcesOf(target.relPath, usual.module)
-        val modeled =
-            owner.compile
-                ?.apart
-                ?.variants
-                .orEmpty()
-                .filter { variant ->
-                    !variant.equals(usual.variant, ignoreCase = true) &&
-                        tasked.none { it.first.equals(variant, ignoreCase = true) }
-                }
-                .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
-        return (tasked + modeled).filter { (_, classpath) -> lacking(classpath) }
+        val tasks = owner.compiling(target.relPath).filter { it != task }
+        val root = target.checkout.root
+        val shown = { file: Path -> if (file.startsWith(root)) root.relativize(file) else file }
+        val lacks = { classpath: ModuleClasspath ->
+            classpath.unbuilt.firstOrNull()?.let { set ->
+                "${set.named} are not built here" + set.builder?.let { " ($it builds them)" }.orEmpty()
+            }
+                ?: classpath.entries.firstOrNull { !host.files.exists(it) }?.let { "${shown(it)} is not built here" }
+                ?: newer(target, classpath).firstOrNull()?.let { (file, _) -> "its classes were compiled before ${shown(file)} was written" }
+        }
+        val differing = {
+            tasks
+                .mapNotNull { other -> host.build.compiled(target.checkout, usual.module, other)?.let { other to it } }
+                .filter { (_, classpath) -> classpath.variant != usual.variant && lacking(classpath) }
+                .map { (other, classpath) -> Triple(other, classpath, lacks(classpath)) }
+        }
+        val seen = differing()
+        val read =
+            if (seen.any { it.third != null }) {
+                val sources = sourcesOf(target.relPath, usual.module)
+                seen.filter { it.third != null }.forEach { host.build.reread(target.checkout, usual.module, sources, it.first) }
+                differing()
+            } else {
+                seen
+            }
+        val (whole, partial) = read.partition { it.third == null }
+        val first = partial.firstOrNull()
+        return Others(
+            whole.map { (_, classpath, _) -> classpath.variant to classpath },
+            partial.joinToString(", ") { (_, classpath, _) -> classpath.variant }.takeIf { it.isNotEmpty() },
+            first?.third,
+            usual.module,
+            first?.let { owner.named(it.first) },
+        )
     }
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
@@ -302,7 +337,7 @@ internal class DetektAnalyzer(
     private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
         facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
 
-    private fun both(inputs: Inputs, others: List<Variant>): Verdict {
+    private fun both(inputs: Inputs, others: List<Variant>, known: Others): Verdict {
         val (usual, beside) = usual(inputs)
         if (usual.outcome != Outcome.OK) {
             return usual
@@ -330,7 +365,7 @@ internal class DetektAnalyzer(
                 }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
         val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
-        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), cold = cold)
+        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), known.note, cold, unchecked = known.left)
     }
 
     private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
@@ -569,6 +604,7 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
+private const val UNREAD = "the sync read no classpath of the file's compile task"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 

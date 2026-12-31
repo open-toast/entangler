@@ -352,6 +352,29 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
+    fun `reports an unchecked variant once per module per session without blocking Stop`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(SOURCE).writeText(DEBUG_ONLY)
+        val first = hook("PostToolUse", EDIT)
+        settle()
+        val told = first + hook("UserPromptSubmit")
+        synced.main.resolve(OTHER).writeText(DEBUG_ONLY)
+        val second = hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val again = second + hook("UserPromptSubmit")
+
+        assertThat(told).contains(
+            "entangler: detekt-tr here cannot check compiler errors for release in app: not checked for release: the release classes of " +
+                "app are not built here. Findings from those rules do not come from entangler while that is so. " +
+                "Only :app:compileReleaseKotlin reports them."
+        )
+        assertThat(told.split("cannot check")).hasSize(2)
+        assertThat(again).doesNotContain("cannot check")
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `reports unchecked rules at the next prompt if turn end reads the lint result first`() {
         sync()
         hook("SessionStart", harness = CODEX)

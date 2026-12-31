@@ -89,7 +89,9 @@ fun Host.tasked(target: Target): Tasked? {
         return Tasked(null, Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
     }
     val found = build.compiled(checkout, module, task) ?: return null
-    val gone = found.entries.firstOrNull { !files.exists(it) } ?: return Tasked(found, null)
+    val gone =
+        found.entries.firstOrNull { !files.exists(it) && (!it.startsWith(checkout.root) || it.toString().endsWith(JAR)) }
+            ?: return Tasked(found, null)
     if (!gone.startsWith(checkout.root)) {
         return Tasked(null, Plan.Skip("classpath", "$gone is gone, which $module/$sources compiles against: sync again", sync = true))
     }
@@ -192,3 +194,5 @@ fun rebuilding(seen: Rewritten): Verdict =
 val REBUILDING = Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true)
 
 private const val REBUILDING_NOTE = "a build was rewriting the classes this file compiles against: check again once the build has ended"
+
+private const val JAR = ".jar"

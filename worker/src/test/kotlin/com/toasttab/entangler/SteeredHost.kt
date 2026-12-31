@@ -102,6 +102,9 @@ internal class SteeredBuild(
     override fun classpath(checkout: Checkout, module: String, sources: String, variant: String): ModuleClasspath? =
         variants[variant]
 
+    override fun compiled(checkout: Checkout, module: String, task: String): ModuleClasspath? =
+        usual?.takeIf { it.task == task } ?: variants.values.firstOrNull { it.task == task } ?: real.compiled(checkout, module, task)
+
     override fun reread(checkout: Checkout, module: String, sources: String, task: String?) =
         real.reread(checkout, module, sources, task)
 

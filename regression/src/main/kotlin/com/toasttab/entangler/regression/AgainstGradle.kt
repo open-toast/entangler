@@ -18,6 +18,7 @@ package com.toasttab.entangler.regression
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.toasttab.entangler.client.deleteTree
 import com.toasttab.entangler.client.run
 import java.nio.file.Files
 import java.nio.file.Path
@@ -101,6 +102,7 @@ internal class AgainstGradle(
                 Scratch.LAYOUTS.keys.forEach { worktree.resolve(it).deleteExisting() }
                 comparison.format()
                 worktree.resolve(Scratch.RELATIVE).deleteExisting()
+                comparison.unbuilt()
                 comparison.variant()
                 comparison.edited()
                 listOf(Scratch.VARIANT_RELATIVE, Scratch.EDITED_RELATIVE).forEach { worktree.resolve(it).deleteIfExists() }
@@ -202,6 +204,20 @@ internal class GradleComparison(
             "$relative: ${compared(analysis, expected)}".takeIf { analysis.outcome != "OK" || analysis.findings != expected }
         }
 
+    fun unbuilt() {
+        val path = worktree.resolve(Scratch.VARIANT_RELATIVE)
+        deleteTree(worktree.resolve(MODULE_DIRECTORY).resolve(RELEASE_CLASSES))
+        path.writeText(Scratch.VARIANT)
+        val said = launcher(listOf("check", path.toString()))
+        val unchecked = "not checked for ${Scratch.VARIANT_TOLD}: " in said && TOLD.find(said) == null
+        val what =
+            "the worker says it has not checked the file that uses what only debug has for ${Scratch.VARIANT_TOLD} " +
+                "while that is not compiled here"
+        checks.expect(unchecked, what, said)
+        path.deleteExisting()
+        val _ = gradle(listOf(Scratch.VARIANT_TASK))
+    }
+
     fun variant() {
         worktree.resolve(Scratch.VARIANT_RELATIVE).writeText(Scratch.VARIANT)
         elsewhere(Scratch.VARIANT_RELATIVE, "the file that uses what only debug has")
@@ -210,8 +226,11 @@ internal class GradleComparison(
     fun edited() {
         val script = worktree.resolve(MODULE_DIRECTORY).resolve(BUILD_SCRIPT)
         val before = script.readText()
+        worktree.resolve(Scratch.VARIANT_RELATIVE).deleteIfExists()
         script.writeText(before + Scratch.ADDED)
         try {
+            val _ = gradle(listOf(Scratch.VARIANT_TASK))
+            val _ = launcher(listOf("sync", worktree.toString()))
             worktree.resolve(Scratch.EDITED_RELATIVE).writeText(Scratch.EDITED)
             elsewhere(Scratch.EDITED_RELATIVE, "after its build script gained a dependency, the file that uses that and what only debug has")
         } finally {
@@ -340,6 +359,7 @@ private val TASKS =
     )
 private val PLANTED = mapOf("detekt" to Scratch.DETEKT_RULE, "detekt-tr" to Scratch.TYPED_RULE, "lint" to Scratch.LINT_RULE)
 private val MISSING = Analysis("", "missing", emptySet())
+private const val RELEASE_CLASSES = "build/intermediates/built_in_kotlinc/release"
 private val MODULE_DIRECTORY = Scratch.SOURCE_DIRECTORY.substringBefore("/src/")
 private const val BUILD_SCRIPT = "build.gradle.kts"
 private const val TEST_NAME = Scratch.NAME + "Test"

@@ -367,6 +367,20 @@ class ShapesTest {
         }
     }
 
+    @Test
+    @Order(24)
+    fun `skips compile errors for same-module imports when the variant's classes are unbuilt`() {
+        val file = "$SOURCES/PinnedNote.kt"
+        scratch(file, PINNED_NOTE) {
+            val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+            assertThat(said.outcome).isEqualTo(OK)
+            assertThat(said.note)
+                .isEqualTo("not checked for release: the release classes of notes are not built here (:notes:compileReleaseKotlin builds them)")
+            assertThat(said.findings).isEmpty()
+        }
+    }
+
     companion object {
         @JvmStatic
         @BeforeAll
@@ -436,6 +450,20 @@ private val LATE_NOTE =
 
     /** How many days late a note is. */
     val late: Int = FixedClock.today()
+
+    """.trimIndent()
+
+private val PINNED_NOTE =
+    """
+    package com.example.todo.notes
+
+    import com.example.todo.notes.marks.Pin
+
+    /** A note kept at the top of the list. */
+    class PinnedNote(
+        val note: Note,
+        val pin: Pin
+    )
 
     """.trimIndent()
 

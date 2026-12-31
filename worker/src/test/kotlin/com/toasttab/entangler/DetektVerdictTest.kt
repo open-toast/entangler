@@ -24,6 +24,7 @@ import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.ResourceClass
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.tool.CompileError
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
@@ -55,6 +56,16 @@ private val CLI = fetched.resolve("detekt-cli-2.0.0.jar").also { it.writeText(""
 private const val TYPED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
         "compile": {"models": [], "apart": {"from": "debug", "main": {"release": {"lacks": [], "has": []}}}},
+        "compiles": ["compileDebugKotlin", "compileReleaseKotlin"],
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileReleaseKotlin": ["app/src/main/kotlin"]},
+        "classpaths": {"compileDebugKotlin": [], "compileReleaseKotlin": []},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+        ]}}}"""
+
+private const val UNTASKED_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compile": {"models": [], "apart": {"from": "debug", "main": {"release": {"lacks": [], "has": []}}}},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
@@ -66,6 +77,7 @@ private const val TASKED_APP =
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compilePreviewKotlin": ["app/src/main/kotlin"],
             "compileReleaseKotlin": ["app/src/main/kotlin"]},
         "classpaths": {"compileDebugKotlin": ["%2${'$'}s"], "compilePreviewKotlin": ["app/build/preview/R.jar"], "compileReleaseKotlin": []},
+        "outputs": {"compileReleaseKotlin": "app/build/out/release"},
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%1${'$'}s"], "tasks": [
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
@@ -100,7 +112,7 @@ private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNR
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
-    of("release", entries, ClassListing.of(entries, Instant.now()))
+    of("release", entries, ClassListing.of(entries, Instant.now())).copy(task = "compileReleaseKotlin")
 
 private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
@@ -111,7 +123,13 @@ private class TypedDetekt(
     val engine = SyncedEngine(ROOT_PROJECT, app)
     val root: Path = engine.synced.main
     val classes: Path = root.resolve("app/build/classes").createDirectories()
-    var compiled: ModuleClasspath = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE)
+    var compiled: ModuleClasspath =
+        compiledAgainst(
+            root,
+            "app",
+            listOf(classes),
+            "first"
+        ).copy(compiled = Long.MAX_VALUE, task = "compileDebugKotlin")
         private set
     val build = SteeredBuild(engine.host.build).also { it.usual = compiled }
     val tools = ScriptedTools<DetektSettings>(kept = 2)
@@ -124,7 +142,7 @@ private class TypedDetekt(
     }
 
     fun read() {
-        compiled = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE)
+        compiled = compiledAgainst(root, "app", listOf(classes), "first").copy(compiled = Long.MAX_VALUE, task = "compileDebugKotlin")
         build.usual = compiled
     }
 
@@ -816,7 +834,7 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `omits another variant's errors when its compile dependencies are missing`() {
+    fun `skips compilation and marks the other variant unchecked when classpath entries are missing`() {
         val detekt = TypedDetekt()
         detekt.onlyForDebug()
         detekt.build.variants = mapOf("release" to detekt.compiled.release(listOf(detekt.root.resolve("app/build/unbuilt"))))
@@ -826,14 +844,57 @@ class DetektVerdictTest {
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.findings).isEmpty()
-        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, true).inOrder()
+        assertThat(verdict.note).isEqualTo("not checked for release: app/build/unbuilt is not built here")
+        assertThat(verdict.unchecked).isEqualTo(Unchecked("app", listOf("compiler errors for release"), ":app:compileReleaseKotlin"))
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false)
     }
 
     @Test
-    fun `reports compile errors when another synced variant lacks a referenced symbol`() {
+    fun `marks the other variant unchecked and names the build task for its first unbuilt source set`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val main = Unbuilt("app", "release classes", emptyList(), ":app:compileReleaseKotlin", "")
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(unbuilt = listOf(main)))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note)
+            .isEqualTo("not checked for release: the release classes of app are not built here (:app:compileReleaseKotlin builds them)")
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false)
+    }
+
+    @Test
+    fun `marks the other variant unchecked when a module source is newer than its classes`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val written = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Later.kt")
+        written.writeText("package app\n")
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(compiled = 1))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note)
+            .isEqualTo("not checked for release: its classes were compiled before app/src/main/kotlin/app/Later.kt was written")
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false)
+    }
+
+    @Test
+    fun `skips variants from the lint model when sync read no classpath for the file's compile task`() {
+        val detekt = TypedDetekt(UNTASKED_APP.format(CLI))
+        detekt.build.usual = detekt.compiled.copy(task = null)
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isEqualTo("not checked for release: the sync read no classpath of the file's compile task")
+        assertThat(verdict.unchecked).isEqualTo(Unchecked("app", listOf("compiler errors for release"), null))
+    }
+
+    @Test
+    fun `reports compile errors when another built variant's synced task lacks a referenced symbol`() {
         val library = Files.createTempDirectory("library").toRealPath()
         library.resolve("lib").createDirectories().resolve("Api.class").writeText("")
         val engine = SyncedEngine(ROOT_PROJECT, TASKED_APP.format(CLI, library))
+        engine.synced.worktree.root.resolve("app/build/out/release/app").createDirectories().resolve("B.class").writeText("")
         val tools = ScriptedTools<DetektSettings>(kept = 2)
         val analyzer = DetektAnalyzer(true, SteeredHost(engine.host, SteeredBuild(engine.host.build), tools), tools)
         tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }
@@ -842,6 +903,8 @@ class DetektVerdictTest {
 
         assertThat(verdict.findings.map { "${it.analyzer} ${it.rule} ${it.line}: ${it.message}" })
             .containsExactly("kotlin UNRESOLVED_REFERENCE 3: does not compile for release: Unresolved reference 'Api'.")
+        assertThat(verdict.note)
+            .isEqualTo("not checked for preview: the preview classes of app are not built here (:app:compilePreviewKotlin builds them)")
         assertThat(tools.requests.filter { it.settings.errorsOnly }).hasSize(1)
     }
 

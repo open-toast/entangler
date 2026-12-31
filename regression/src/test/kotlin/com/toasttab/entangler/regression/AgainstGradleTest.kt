@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -116,6 +117,8 @@ private const val FORMAT_FAILED = "FAIL  the format command leaves an unformatte
 private const val VARIANT = "$SOURCES/EntanglerRegressionVariant.kt"
 private const val VARIANT_HELD =
     "ok    the worker says the file that uses what only debug has does not compile for release, as Gradle's compileReleaseKotlin does"
+private const val UNBUILT_HELD =
+    "ok    the worker says it has not checked the file that uses what only debug has for release while that is not compiled here"
 private val VARIANT_FAILED = VARIANT_HELD.replace("ok  ", "FAIL")
 private const val EDITED_HELD =
     "ok    the worker says after its build script gained a dependency, the file that uses that and what only debug has does not compile " +
@@ -653,6 +656,24 @@ class AgainstGradleTest {
     }
 
     @Test
+    fun `accepts an unchecked release variant but fails on a reported error when release is unbuilt`() {
+        val unchecked = module()
+        unchecked.workerTells =
+            "$VARIANT\n  detekt-tr  OK        31.0 ms   not checked for release: the release classes of app are not built here\n"
+        val telling = module()
+        val stale = unchecked.worktree.resolve("app/build/intermediates/built_in_kotlinc/release/classes").createDirectories()
+
+        unchecked.comparison.unbuilt()
+        telling.comparison.unbuilt()
+
+        assertThat(unchecked.printed).containsExactly(UNBUILT_HELD)
+        assertThat(telling.printed.first()).isEqualTo(UNBUILT_HELD.replace("ok  ", "FAIL"))
+        assertThat(stale.exists()).isFalse()
+        assertThat(unchecked.worktree.resolve(VARIANT).exists()).isFalse()
+        assertThat(unchecked.tasks).containsExactly(listOf("compileReleaseKotlin"))
+    }
+
+    @Test
     fun `passes when the worker reports the same release compilation errors as Gradle`() {
         val module = module()
 
@@ -691,11 +712,16 @@ class AgainstGradleTest {
         module.comparison.edited()
 
         assertThat(module.printed).containsExactly(EDITED_HELD)
-        assertThat(module.launched).containsExactly(listOf("check", module.worktree.resolve(Scratch.EDITED_RELATIVE).toString()))
+        assertThat(module.launched)
+            .containsExactly(
+                listOf("sync", module.worktree.toString()),
+                listOf("check", module.worktree.resolve(Scratch.EDITED_RELATIVE).toString()),
+            )
+            .inOrder()
         assertThat(module.scripts).containsExactly(Scratch.ADDED)
         assertThat(module.worktree.resolve(SCRIPT).readText()).isEmpty()
         assertThat(module.worktree.resolve(Scratch.EDITED_RELATIVE).readText()).isEqualTo(Scratch.EDITED)
-        assertThat(module.tasks).containsExactly(listOf("compileReleaseKotlin"))
+        assertThat(module.tasks).containsExactly(listOf("compileReleaseKotlin"), listOf("compileReleaseKotlin"))
     }
 
     @Test
