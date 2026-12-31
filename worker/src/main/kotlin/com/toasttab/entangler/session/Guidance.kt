@@ -549,7 +549,7 @@ internal class Guidance(
         started.values.forEach { analysis ->
             analysis.thenAccept {
                 if (it.verdict.unsettled) {
-                    sighted[state] = Sighting(content, it.verdict.watch)
+                    sighted.compute(state) { _, seen -> seen?.takeIf { it.of(state) } ?: Sighting(content, it.verdict.watch) }
                     arm()
                 }
             }
@@ -585,7 +585,9 @@ internal class Guidance(
         val watch: Path?
     ) {
         fun of(state: FileState): Boolean =
-            content == state.current?.content || content == state.baseline?.content
+            listOfNotNull(state.baseline, state.current).any { snapshot ->
+                snapshot.content == content && snapshot.analyses.values.any { it.getNow(null)?.verdict?.unsettled == true }
+            }
     }
 
     private fun settle(session: Session, state: FileState, now: Instant) {
