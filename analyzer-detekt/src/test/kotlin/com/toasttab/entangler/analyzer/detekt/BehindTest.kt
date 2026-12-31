@@ -136,6 +136,17 @@ class BehindTest {
     }
 
     @Test
+    fun `default lambdas in constructor parameters do not hide class members`() {
+        val declared =
+            declared(
+                "class Held(\n    val action: () -> Unit = {},\n    made: () -> Int = {\n        val one = 1\n        one\n    }\n) {\n    fun member() = 1\n}\n"
+            )
+
+        assertThat(declared.top).containsExactly("Held")
+        assertThat(declared.all).containsExactly("Held", "action", "member")
+    }
+
+    @Test
     fun `finds declarations in the same package, wildcard imports and along explicit import paths`() {
         val names = { file: Path -> declared(file.readText()).top }
         val tests = root.resolve("app/src/test/kotlin")

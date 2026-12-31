@@ -146,7 +146,8 @@ class SpotlessTool :
                         lints += ToolFinding(it.shortCode, it.detail.replace('\n', ' '), file.path, it.lineStart, 0, UNCORRECTED)
                     }
 
-                failure != null -> failed += ToolFinding(one.name, failure.toString().lineSequence().first(), file.path, 0, 0, FAILED)
+                failure != null && !excused(one, failure) ->
+                    failed += ToolFinding(one.name, failure.toString().lineSequence().first(), file.path, 0, 0, FAILED)
             }
         }
         val rewrite = Rewrite(if (ending == UNIX) content else content.replace(UNIX, ending), changed)
@@ -167,6 +168,18 @@ class SpotlessTool :
         } catch (_: LinkageError) {
             emptyList()
         }
+
+    private fun excused(one: Asked, failure: Throwable): Boolean =
+        ANY in one.unreported ||
+            try {
+                val made = Lint::class.java.getDeclaredMethod("createFromThrowable", FormatterStep::class.java, Throwable::class.java)
+                made.isAccessible = true
+                (made.invoke(null, one.step, failure) as Lint).shortCode in one.unreported
+            } catch (_: ReflectiveOperationException) {
+                false
+            } catch (_: LinkageError) {
+                false
+            }
 
     private fun lintsOf(failure: Throwable): List<Lint>? =
         try {

@@ -31,7 +31,7 @@ A format the build has Spotless `ratchetFrom` a commit is checked as Spotless 8.
 
 ### Suppressions
 
-A lint the build has a format leave unreported with `suppressLintsFor` is not a finding. The sync reads each suppression's step, code and file, and the tool half drops the matching lints of a step. A step that fails on a file still fails the check here, though the build may leave that unreported too.
+A lint the build has a format leave unreported with `suppressLintsFor` is not a finding. The sync reads each suppression's step, code and file, and the tool half drops the matching lints of a step. Spotless makes a lint of a step's failure too, under the step's name or the failure's class, and a step that fails on a file is left unreported the same way.
 
 ## Tool half
 

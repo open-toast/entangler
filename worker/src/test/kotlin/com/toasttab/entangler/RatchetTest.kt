@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
@@ -33,6 +34,8 @@ private const val KEPT = "src/main/kotlin/kept/Kept.kt"
 private val LONG = "val text = \"${"a".repeat(60)}\"\n"
 private val LONGER = "${LONG}val more = 1\n"
 private const val TOO_LONG = "standard:max-line-length"
+private const val TORN = "src/main/kotlin/Torn.kt"
+private const val CONFLICT = "<<<<<<< ours\nval one = 1\n=======\nval one = 2\n>>>>>>> theirs\n"
 
 private const val RATCHETED = """
 
@@ -43,6 +46,10 @@ spotless {
             step = 'ktlint'
             shortCode = '$TOO_LONG'
             path = '$EXCUSED'
+        }
+        suppressLintsFor {
+            step = 'ktlint'
+            path = '$TORN'
         }
     }
 }
@@ -72,6 +79,7 @@ class RatchetTest {
         root.resolve(KEPT).parent.createDirectories()
         val ignored = repository.rules(KEPT, LONG)
         val excused = repository.verdict(EXCUSED, LONGER)
+        val torn = repository.verdict(TORN, CONFLICT)
         val lenient = gradleOf(root, "spotlessCheck").build().output
         val changed = repository.verdict(OLD, LONGER)
         val added = repository.verdict(ADDED, LONG)
@@ -87,6 +95,8 @@ class RatchetTest {
         assertThat(ignored).isEmpty()
         assertThat(excused.findings).isEmpty()
         assertThat(excused.whole).isTrue()
+        assertThat(torn.outcome).isEqualTo(Outcome.OK)
+        assertThat(torn.findings).isEmpty()
         assertThat(lenient).doesNotContain(TOO_LONG)
         assertThat(changed.findings.map { it.rule to it.line }).containsExactly(TOO_LONG to 1)
         assertThat(changed.whole).isTrue()

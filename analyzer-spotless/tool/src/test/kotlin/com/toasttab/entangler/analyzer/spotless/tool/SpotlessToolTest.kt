@@ -286,6 +286,18 @@ class SpotlessToolTest {
     }
 
     @Test
+    fun `omits step failures when the build suppresses the step or its Spotless error code`() {
+        val whole = ask("text\n", listOf(step(Throwing(), unreported = listOf("*"))))
+        val coded = ask("text\n", listOf(step(Throwing(), unreported = listOf("java.lang.IllegalStateException"))))
+        val other = ask("text\n", listOf(step(Throwing(), unreported = listOf("no-todo"))))
+
+        assertThat(whole.failed).isEmpty()
+        assertThat(whole.rewrite!!.content).isEqualTo("text\n")
+        assertThat(coded.failed).isEmpty()
+        assertThat(other.failed).hasSize(1)
+    }
+
+    @Test
     fun `reports the line and code for a lint issue a step leaves unfixed`() {
         val reply = ask("fine\nTODO later\n", listOf(step(ReplaceRegexStep.lint("no-todo", "TODO", "finish it"))))
 

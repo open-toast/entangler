@@ -33,6 +33,7 @@ internal fun declared(text: String): Declared {
     val top = mutableSetOf<String>()
     val all = mutableSetOf<String>()
     val bodies = ArrayDeque<Boolean>()
+    val headers = ArrayDeque<Boolean>()
     var type = false
     var parentheses = 0
     for (line in text.replace(UNREAD) { match -> match.value.filter { it == '\n' } }.lineSequence()) {
@@ -56,13 +57,14 @@ internal fun declared(text: String): Declared {
                 ')' -> parentheses--
 
                 '{' -> {
-                    bodies.addLast(type)
+                    bodies.addLast(type && parentheses == 0)
+                    headers.addLast(type && parentheses > 0)
                     type = false
                 }
 
                 '}' -> {
                     bodies.removeLastOrNull()
-                    type = false
+                    type = headers.removeLastOrNull() == true
                 }
             }
         }
