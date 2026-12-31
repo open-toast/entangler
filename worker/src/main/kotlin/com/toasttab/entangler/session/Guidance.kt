@@ -478,10 +478,21 @@ internal class Guidance(
         session.left = unresolved
         val holding = byState.filterValues { found -> found.values.any { it.isNotEmpty() } }.keys
         val waiting = edited.mapNotNull { state -> syncing(state)?.let { state to it } }
-        val unsaid = (edited - holding).mapNotNull { state -> unanalyzed(state)?.let { state to it } }
-        record.unanalyzed = unsaid.size
-        val retried = unsaid.filter { (state, found) -> found.unsettled && retrying(state) }.map { it.first }
-        val untold = unsaid.filter { (state, found) -> state.unanalyzed != state.current?.content && state !in retried && !named(state, found) }
+        val facts =
+            edited.map { state ->
+                val found = if (state in holding) null else unanalyzed(state)
+                AtEnd(
+                    state,
+                    holding = state in holding,
+                    waiting = waiting.any { it.first === state },
+                    gone = state in gone,
+                    unanalyzed = found,
+                    retrying = found?.unsettled == true && retrying(state),
+                    told = state.unanalyzed == state.current?.content,
+                )
+            }
+        val ending = conclude(facts, replanning + record.unfinished) { it.unfinished == it.current?.content }
+        record.unanalyzed = ending.unanalyzed
         val reason =
             when {
                 holding.isNotEmpty() -> {
@@ -498,13 +509,11 @@ internal class Guidance(
                     awaiting(waiting, event, finishing = true).also { session.awaiting = true }
                 }
 
-                else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record) }
+                else -> settled(session, ending.untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record) }
             }
-        val told = holding + waiting.map { it.first } + gone
-        val late = (replanning + record.unfinished + retried).distinct()
-        val undone = late.filter { it.unfinished != it.current?.content } - told.toSet()
-        record.passed = (late - told.toSet()).size - undone.size
-        late.forEach { it.unfinished = it.current?.content }
+        val undone = ending.undone
+        record.passed = ending.passed
+        ending.late.forEach { it.unfinished = it.current?.content }
         val unwired = owned().map { it.worktree }.distinct().filter { it !in second }.map { it.root }
         val unread = (unlooked + unwired).distinct()
         record.unread = unread.size
