@@ -469,6 +469,26 @@ class WiringsTest {
     }
 
     @Test
+    fun `work that read the old model sees the new one immediately`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+
+        val outdated =
+            Span().use { span ->
+                span.during {
+                    wirings.need(synced.worktree, SOURCE)
+                    wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+                    wirings.outdated(synced.worktree, SOURCE)
+                }
+            }
+
+        assertThat(outdated).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
     fun `resyncs immediately only if the build script changed again since the last sync`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()

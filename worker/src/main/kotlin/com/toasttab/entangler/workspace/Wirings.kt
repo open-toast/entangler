@@ -746,6 +746,7 @@ internal class Wirings(
         val written = directory.resolve("$logic.json.part")
         written.writeText(model.text())
         Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        disk.changed(file)
         directory
             .listDirectoryEntries("*.json")
             .filter {
