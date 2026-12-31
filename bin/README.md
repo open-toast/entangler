@@ -166,7 +166,10 @@ The launcher uses the first available Java installation in this order:
 | `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` on JDK 24 and later | The analyzers' dependencies use unsafe and native access |
 | `--enable-final-field-mutation=ALL-UNNAMED` on JDK 26 and later | The analyzers' dependencies set final fields by reflection |
 
-When class metadata passes four fifths of `MaxMetaspaceSize`, the worker closes the compiler sessions and tool class loaders that nothing is using and writes a line to `worker.log` with what it kept. A later request builds what it needs again. The worker does so again only once the JVM has unloaded classes since, because until then the figure does not show what closing them came to.
+When class metadata passes four fifths of `MaxMetaspaceSize`, the worker closes the compiler sessions nothing is using and writes a line to `worker.log` with what it kept. A later request builds what it needs again. The worker does so again only once the JVM has unloaded classes since, because until then the figure does not show what closing them came to.
+
+- It closes a tool class loader only when no request is using it and none has asked for it since the worker last released class metadata, so the first release closes none. A loader that requests keep asking for would be made again at once, and its classes, about 75 MB of metadata for detekt's or lint's, loaded a second time before the JVM unloads the first.
+- Closed sessions free next to no class metadata. When every loader has been asked for, nothing here can release more: the line says so once, and no further line is written until a release closes a loader or class metadata falls back within four fifths.
 
 The launcher does not select a garbage collector or schedule timed collections.
 

@@ -17,6 +17,7 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Relief
+import com.toasttab.entangler.engine.Spared
 import com.toasttab.entangler.engine.metaspace
 import org.junit.jupiter.api.Test
 import java.lang.management.MemoryUsage
@@ -27,6 +28,7 @@ private const val LIMIT = 1000 * MEGABYTE
 class ReliefTest {
     private var usage: MemoryUsage? = null
     private var unloaded = 0L
+    private var spared = Spared(2, 0)
     private val said = mutableListOf<String>()
     private val done = mutableListOf<String>()
     private val relief =
@@ -35,7 +37,7 @@ class ReliefTest {
             { unloaded },
             { listOf("lint 3 sessions", "detekt 1 sessions") },
             { done += "trimmed" },
-            { 2.also { done += "shed" } },
+            { spared.also { done += "shed" } },
             said::add,
         )
 
@@ -84,6 +86,50 @@ class ReliefTest {
         assertThat(said).hasSize(2)
         assertThat(said.last()).contains("The JVM has unloaded classes since and it is still that much. A worker that runs out ends at once")
         assertThat(said.last()).contains("what each session's files held before, what each agent was told, and holds")
+    }
+
+    @Test
+    fun `logs how many loaders were kept because they were requested since the last cleanup`() {
+        spared = Spared(1, 3)
+
+        at(850)
+
+        assertThat(
+            said.single()
+        ).endsWith("and 1 tool class loaders, leaving 3 that requests have asked for since class metadata was last released")
+    }
+
+    @Test
+    fun `logs once when no more loaders can be closed while metadata pressure persists`() {
+        spared = Spared(0, 3)
+
+        at(850)
+        unloaded = 40
+        at(860)
+        unloaded = 80
+        at(870)
+
+        assertThat(done).hasSize(6)
+        assertThat(said.single()).endsWith(
+            "and no tool class loader: requests have asked for all 3 since class metadata was last released, and one closed now " +
+                "would be loaded a second time before the JVM unloads the first. Closed sessions free next to no class " +
+                "metadata, so nothing here can release more while every loader is asked for"
+        )
+    }
+
+    @Test
+    fun `logs a loader closure again after attempts that closed none`() {
+        spared = Spared(0, 3)
+        at(850)
+        unloaded = 40
+        at(860)
+        spared = Spared(1, 2)
+        unloaded = 80
+
+        at(870)
+
+        assertThat(said).hasSize(2)
+        assertThat(said.last()).contains("and 1 tool class loaders, leaving 2 that requests have asked for")
     }
 
     @Test

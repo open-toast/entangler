@@ -112,6 +112,9 @@ internal class AnalyzerHost(
     fun shed(): Int =
         pools.sumOf { it.shed() }
 
+    fun spare(): Spared =
+        pools.map { it.spare() }.fold(Spared(0, 0), Spared::plus)
+
     override fun wiring(checkout: Checkout): Synced =
         wirings.of(worktree(checkout))
 

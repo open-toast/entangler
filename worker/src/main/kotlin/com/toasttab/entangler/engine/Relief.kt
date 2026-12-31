@@ -23,16 +23,18 @@ internal class Relief(
     private val unloaded: () -> Long,
     private val kept: () -> List<String>,
     private val trim: () -> Unit,
-    private val shed: () -> Int,
+    private val shed: () -> Spared,
     private val say: (String) -> Unit,
 ) {
     private var unloadedAt: Long? = null
+    private var unreleased = false
 
     @Synchronized
     fun check() {
         val usage = metaspace() ?: return
         if (usage.max <= 0 || usage.used * WHOLE < usage.max * SHARE) {
             unloadedAt = null
+            unreleased = false
             return
         }
         val now = unloaded()
@@ -44,11 +46,22 @@ internal class Relief(
         val held = kept().joinToString(", ")
         trim()
         val loaders = shed()
+        if (loaders.closed == 0 && unreleased) {
+            return
+        }
+        unreleased = loaders.closed == 0
         say(
             "class metadata is at ${usage.used / MEGABYTE} of ${usage.max / MEGABYTE} MB, so the sessions nothing is using " +
-                "were closed (kept before: $held), and $loaders tool class loaders" + if (before != null) LOST else ""
+                "were closed (kept before: $held), and " + told(loaders) + if (before != null) LOST else ""
         )
     }
+
+    private fun told(loaders: Spared): String =
+        when {
+            loaders.closed == 0 && loaders.left > 0 -> "no tool class loader: requests have asked for all ${loaders.left} $ASKED"
+            loaders.left > 0 -> "${loaders.closed} tool class loaders, leaving ${loaders.left} $LEFT"
+            else -> "${loaders.closed} tool class loaders"
+        }
 }
 
 internal fun metaspace(): MemoryUsage? =
@@ -61,6 +74,10 @@ private const val METASPACE = "Metaspace"
 private const val MEGABYTE = 1024 * 1024
 private const val SHARE = 4
 private const val WHOLE = 5
+private const val LEFT = "that requests have asked for since class metadata was last released"
+private const val ASKED =
+    "since class metadata was last released, and one closed now would be loaded a second time before the JVM unloads the " +
+        "first. Closed sessions free next to no class metadata, so nothing here can release more while every loader is asked for"
 private const val LOST =
     ". The JVM has unloaded classes since and it is still that much. A worker that runs out ends at once and the next hook " +
         "starts another, which has none of what " +

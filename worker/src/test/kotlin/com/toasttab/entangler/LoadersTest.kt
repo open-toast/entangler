@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.engine.Loaders
+import com.toasttab.entangler.engine.Spared
 import com.toasttab.entangler.probe.Probe
 import com.toasttab.entangler.probe.ProbeSettings
 import com.toasttab.entangler.probe.Unclosable
@@ -153,6 +154,36 @@ class LoadersTest {
         assertThat(shed).isEqualTo(1 to false)
         assertThat(idle.closed).isTrue()
         assertThat(loaders.shed()).isEqualTo(1)
+    }
+
+    @Test
+    fun `keeps loaders requested since the last cleanup and closes the rest`() {
+        val steady = loaders.ask(USER, "a", listOf(jar("a"))) { it as Probe }
+        val idle = loaders.ask(USER, "b", listOf(jar("b"))) { it as Probe }
+
+        val first = loaders.spare()
+        used("a")
+        val second = loaders.spare()
+        val during = loaders.ask(USER, "a", listOf(jar("a"))) { loaders.spare() to steady.closed }
+        val last = loaders.spare()
+
+        assertThat(first).isEqualTo(Spared(0, 2))
+        assertThat(second).isEqualTo(Spared(1, 1))
+        assertThat(idle.closed).isTrue()
+        assertThat(during).isEqualTo(Spared(0, 1) to false)
+        assertThat(last).isEqualTo(Spared(1, 0))
+        assertThat(steady.closed).isTrue()
+    }
+
+    @Test
+    fun `host spares loaders in every pool it handed out`() {
+        val synced = SyncedRepository()
+        val host = hostOver(synced.home, synced.worktree)
+        val pools = List(2) { host.pool(ProbeSettings::class.java) }
+        pools.forEach { pool -> pool.ask(USER, "a", listOf(jar("a"))) {} }
+
+        assertThat(host.spare()).isEqualTo(Spared(0, 2))
+        assertThat(host.spare()).isEqualTo(Spared(2, 0))
     }
 
     @Test

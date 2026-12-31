@@ -78,6 +78,7 @@ internal class Loaders<S : Any>(
 ) : ToolPool<S> {
     private val loaders = ConcurrentHashMap<String, Hosted<S>>()
     private val requests = AtomicLong()
+    private val spared = AtomicLong()
     private val parent = SharedParent(listOf(ToolHalf::class.java.packageName, settings.packageName))
 
     private fun borrow(name: String, classpath: List<Path>): Hosted<S> {
@@ -115,6 +116,18 @@ internal class Loaders<S : Any>(
         return closing.size
     }
 
+    fun spare(): Spared {
+        val before = spared.getAndSet(requests.get())
+        val closing = mutableListOf<Hosted<S>>()
+        loaders.keys.forEach { name ->
+            loaders.computeIfPresent(name) { _, kept ->
+                if (kept.users.get() == 0 && kept.usedAt <= before) null.also { closing += kept } else kept
+            }
+        }
+        closing.forEach { it.close() }
+        return Spared(closing.size, loaders.size)
+    }
+
     override fun <T> ask(user: String, name: String, classpath: List<Path>, call: (ToolHalf<S>) -> T): T {
         val hosted = borrow(name, classpath)
         try {
@@ -133,6 +146,14 @@ internal class Loaders<S : Any>(
                 release(hosted)
             }
         }
+}
+
+internal data class Spared(
+    val closed: Int,
+    val left: Int,
+) {
+    operator fun plus(other: Spared): Spared =
+        Spared(closed + other.closed, left + other.left)
 }
 
 private class SharedParent(

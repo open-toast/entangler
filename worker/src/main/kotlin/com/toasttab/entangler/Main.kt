@@ -139,7 +139,7 @@ internal class Worker(
             },
             onError = log::failure,
         )
-    private val relief: Relief = Relief(::metaspace, ::unloaded, scheduler::kept, { scheduler.trim(Duration.ZERO) }, host::shed, log::line)
+    private val relief: Relief = Relief(::metaspace, ::unloaded, scheduler::kept, { scheduler.trim(Duration.ZERO) }, host::spare, log::line)
     private val idle: Quiet = Quiet(deadlines, settings.idleLimit, now, ::idled)
     private val events = Journal(home.logs, "events")
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, now, InstantSource.system(), deadlines, scheduler::released)
