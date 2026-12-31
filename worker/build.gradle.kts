@@ -105,6 +105,7 @@ dependencies {
 }
 
 friendOf(configurations.testRuntimeClasspath.get(), "analyzer-")
+heapReadingTests()
 
 fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val launcher = layout.settingsDirectory.file("bin/entangle")

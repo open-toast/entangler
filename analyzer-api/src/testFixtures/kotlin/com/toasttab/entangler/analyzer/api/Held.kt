@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
+import javax.management.ObjectName
 import kotlin.io.path.deleteIfExists
 
 private val numbers = AtomicLong()
@@ -32,11 +33,23 @@ class Watched(
     val number: Long = numbers.incrementAndGet()
 }
 
+/**
+ * Once the JVM has [passedOn] cleared references and the compiler has [rested], dump the heap without another GC. A new
+ * collection can leave pending references that look like leaks.
+ */
 fun held(watched: List<Watched>): List<String> {
     val directory = Files.createTempDirectory("held")
     val dump = directory.resolve("heap.hprof")
     try {
-        ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java).dumpHeap(dump.toString(), true)
+        val diagnostics = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java)
+        ManagementFactory.getMemoryMXBean().gc()
+        do {
+            dump.deleteIfExists()
+            val before = collections()
+            passedOn()
+            rested()
+            diagnostics.dumpHeap(dump.toString(), false)
+        } while (collections() != before)
         return FileChannel.open(dump).use { file ->
             Heap(file.map(FileChannel.MapMode.READ_ONLY, 0, file.size())).paths(watched.mapTo(mutableSetOf()) { it.number })
         }
@@ -44,6 +57,54 @@ fun held(watched: List<Watched>): List<String> {
         dump.deleteIfExists()
         directory.deleteIfExists()
     }
+}
+
+internal fun compiler(operation: String): String =
+    ManagementFactory
+        .getPlatformMBeanServer()
+        .invoke(ObjectName(DIAGNOSTICS), operation, arrayOf(emptyArray<String>()), arrayOf(Array<String>::class.java.name)) as String
+
+private fun collections(): Long =
+    ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionCount }
+
+/**
+ * Until the JVM enqueues the references cleared by GC, the first pending reference appears in the dump as a JNI global that
+ * keeps its class alive.
+ */
+private fun passedOn() {
+    do {
+        val passing = PASSING.invoke(REFERENCES) as Boolean
+    } while (passing)
+}
+
+/**
+ * After dequeuing a method, the compiler holds a JNI global reference to its class loader or to the class itself for a
+ * hidden class. A heap dump taken before compilation finishes can mistake that reference for a leak.
+ */
+private fun rested() {
+    if (ManagementFactory.getCompilationMXBean() == null) {
+        return
+    }
+    while (!(unqueued(compiler("compilerQueue")) && resting(compiler("threadPrint")))) {
+        Thread.onSpinWait()
+    }
+}
+
+internal fun unqueued(said: String): Boolean {
+    val lines = said.lines()
+    val queues = lines.indices.filter { lines[it].endsWith(QUEUE) }
+    check(queues.isNotEmpty()) { "no compile queue is named in: $said" }
+    return queues.all { lines.getOrNull(it + 1)?.trim() == EMPTY }
+}
+
+/**
+ * A compiler thread can report no current method while it still releases the previous one. It won't report that it's
+ * waiting until then.
+ */
+internal fun resting(said: String): Boolean {
+    val threads = said.split(BLANK).filter { it.startsWith('"') && COMPILER_THREAD in it.lineSequence().first() }
+    check(threads.isNotEmpty()) { "no compiler thread is named in: $said" }
+    return threads.all { thread -> WAITING in thread.lineSequence().first() && thread.lineSequence().any { it.trim() == UNTASKED } }
 }
 
 private class Loaded(
@@ -319,6 +380,15 @@ private class Heap(
 private fun ByteBuffer.header(): Int =
     (0 until limit()).first { get(it) == 0.toByte() } + 1
 
+private const val DIAGNOSTICS = "com.sun.management:type=DiagnosticCommand"
+private val REFERENCES: Any = Class.forName("jdk.internal.access.SharedSecrets").getMethod("getJavaLangRefAccess").invoke(null)
+private val PASSING = Class.forName("jdk.internal.access.JavaLangRefAccess").getMethod("waitForReferenceProcessing")
+private const val QUEUE = "compile queue:"
+private const val EMPTY = "Empty"
+private const val COMPILER_THREAD = "CompilerThread"
+private const val WAITING = "waiting on condition"
+private const val UNTASKED = "No compile task"
+private val BLANK = Regex("""\n\s*\n""")
 private const val ID_SIZE = 8
 private const val INT = 4
 private const val LONG = 8

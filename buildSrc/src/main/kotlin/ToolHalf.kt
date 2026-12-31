@@ -22,7 +22,7 @@ import org.gradle.kotlin.dsl.project
 /**
  * Configures this project as the tool half of its parent analyzer module. The jar name includes both project names. The tool
  * compiles against the parent module and shares its settings package and contract with the worker at runtime without bundling
- * either in the jar.
+ * either in the jar. Tests use [heapReadingTests].
  */
 fun Project.toolHalf() {
     val analyzer = path.substringBeforeLast(':')
@@ -37,4 +37,14 @@ fun Project.toolHalf() {
         "testImplementation"(project(analyzer))
         "testImplementation"(testFixtures(project(":analyzer-api")))
     }
+
+    heapReadingTests()
+}
+
+/**
+ * Configures the test JVM to let tests wait for the JVM to enqueue all references cleared by GC before checking a heap
+ * dump for references to a closed class loader.
+ */
+fun Project.heapReadingTests() {
+    testJvm("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
 }
