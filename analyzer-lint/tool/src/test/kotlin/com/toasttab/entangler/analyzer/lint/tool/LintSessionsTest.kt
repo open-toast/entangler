@@ -45,4 +45,26 @@ class LintSessionsTest {
 
         assertThat(counts).containsExactly(0, 1, 0, 1, 1, 0).inOrder()
     }
+
+    @Test
+    fun `reuses the lint environment after successful cleanup and closes it if cleanup fails`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), LateChecks::class.java)
+        val file = root.resolve("app/src/main/kotlin/Probe.kt")
+        val content = "class Probe\n"
+
+        val known =
+            withLint { half ->
+                half.lintMain(root, checks, file, content)
+                listOf(half.lintMain(root, checks, file, content).reused, half.count())
+            }
+        val unknown =
+            withLint(half = Unknowing::class.java.name) { half ->
+                half.lintMain(root, checks, file, content)
+                listOf(half.lintMain(root, checks, file, content).reused, half.count())
+            }
+
+        assertThat(known).containsExactly(true, 1).inOrder()
+        assertThat(unknown).containsExactly(false, 0).inOrder()
+    }
 }

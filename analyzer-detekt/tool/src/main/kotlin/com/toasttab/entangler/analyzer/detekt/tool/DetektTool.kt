@@ -77,12 +77,14 @@ import kotlin.concurrent.withLock
  * it compiles.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
+ * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
  */
 class DetektTool internal constructor(
-    clock: InstantSource
+    clock: InstantSource,
+    private val leftovers: Leftovers
 ) : ToolHalf<DetektSettings>,
     AutoCloseable {
-    constructor() : this(InstantSource.system())
+    constructor() : this(InstantSource.system(), Leftovers.KNOWN)
 
     private companion object {
         val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
@@ -179,6 +181,9 @@ class DetektTool internal constructor(
         }
         val kept = settings.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
         val findings = kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map { describe(it, request.path) }
+        if (!setup.released) {
+            dispose(slot)
+        }
         return ToolReply(ToolOutcome.TOLD, null, findings, errors, null, reused)
     }
 
@@ -212,7 +217,7 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, plugged)
+            return Setup(request.settings, request.checkout, plugins, plugged, leftovers)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -305,8 +310,12 @@ private class Setup(
     request: DetektSettings,
     checkout: String,
     val plugins: PluginLoader?,
-    plugged: Boolean
+    plugged: Boolean,
+    private val leftovers: Leftovers
 ) : AutoCloseable {
+    var released = true
+        private set
+
     private val base = Path.of(checkout)
     private val mode = if (request.full) AnalysisMode.Full else AnalysisMode.Light
     private val settings: ProcessingSettings
@@ -380,7 +389,7 @@ private class Setup(
      * Cleanup clears files for the whole project, including those of any concurrent request.
      */
     fun forget() {
-        Leftovers.clear(module.project)
+        released = leftovers.clear(module.project) && released
     }
 
     fun run(file: KtFile): List<Issue> =

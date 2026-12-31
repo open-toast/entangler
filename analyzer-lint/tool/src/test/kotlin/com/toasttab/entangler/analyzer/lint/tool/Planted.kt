@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.shared.Leftovers
 import java.io.File
 import java.io.InputStream
 import java.net.URL
@@ -70,8 +71,16 @@ internal fun checksJar(jar: Path, registry: Class<*>): Path {
     return jar
 }
 
+internal class Unknowing(
+    private val tool: LintTool
+) : ToolHalf<LintSettings> by tool,
+    AutoCloseable by tool {
+    constructor() : this(LintTool(Leftovers(listOf("absent.SessionCache"), emptyList())))
+}
+
 internal fun <T> withLint(
     loading: (Array<URL>) -> URLClassLoader = { URLClassLoader(it, SharedParent()) },
+    half: String? = null,
     block: (ToolHalf<LintSettings>) -> T
 ): T {
     val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
@@ -81,11 +90,13 @@ internal fun <T> withLint(
         thread.contextClassLoader = loader
         try {
             @Suppress("UNCHECKED_CAST")
-            val half = ServiceLoader.load(ToolHalf::class.java, loader).first() as ToolHalf<LintSettings>
+            val made =
+                (half?.let { loader.loadClass(it).getConstructor().newInstance() } ?: ServiceLoader.load(ToolHalf::class.java, loader).first())
+                    as ToolHalf<LintSettings>
             try {
-                block(half)
+                block(made)
             } finally {
-                (half as AutoCloseable).close()
+                (made as AutoCloseable).close()
             }
         } finally {
             thread.contextClassLoader = previous

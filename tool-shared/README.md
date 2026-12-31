@@ -6,11 +6,13 @@ The tool halves of [detekt](../analyzer-detekt/README.md) and [lint](../analyzer
 |---|---|
 | `Places` | Pool sessions by key; evict unused sessions by idle time or least recent use; defer disposal of evicted sessions until their last user finishes |
 | `kotlinFile` | Create an in-memory Kotlin file using its disk path, normalize line endings, remove a leading byte order mark and resolve references from the module's other supplied source files before using compiled classes |
-| `Leftovers` | Clear compiler caches between requests while analysis is idle in the project |
+| `Leftovers` | Clear compiler caches between requests while analysis is idle in the project, and report whether everything was cleared |
 | `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change |
 | `EventThread` | Register a retired thread as IntelliJ's dispatch thread |
 | `PlatformEnd` | Shut down the IntelliJ platform's scheduler threads and low-memory listener when a class loader's last tool half closes, so the JVM can unload the class loader |
 
-If a private cache field is missing, the helper writes one warning per cache to `worker.out` and leaves that cache uncleared. See [logs](../bin/README.md#state-on-disk).
+`Leftovers` finds the compiler's caches by name. It knows the session cache in both packages the compiler has had it in, and takes a compiler that declares no light class cache to have none to clear. If a cache is under no name it knows, the tool half closes the session after each request instead of keeping it, and `worker.out` says so once for each compiler version. See [logs](../bin/README.md#state-on-disk).
+
+`RebuiltJars` and `EventThread` write one warning to `worker.out` when the platform member they reach is missing.
 
 If the platform cannot be shut down or its threads outlast five seconds, `PlatformEnd` writes one line to `worker.out` naming what keeps the closed class loader's classes loaded.

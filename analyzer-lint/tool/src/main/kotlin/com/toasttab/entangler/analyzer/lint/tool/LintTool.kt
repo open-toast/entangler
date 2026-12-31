@@ -30,6 +30,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.shared.EventThread
+import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
@@ -46,9 +47,12 @@ import kotlin.concurrent.withLock
  * A bridge to lint's command-line interface for checking one Kotlin file at a time per compiler environment. It reuses the
  * environment for each classpath across requests. Requests for different environments can run concurrently.
  */
-class LintTool :
-    ToolHalf<LintSettings>,
+class LintTool internal constructor(
+    private val leftovers: Leftovers
+) : ToolHalf<LintSettings>,
     AutoCloseable {
+    constructor() : this(Leftovers.KNOWN)
+
     private val seats = Places(InstantSource.system(), Seat::dispose)
 
     init {
@@ -145,6 +149,7 @@ class LintTool :
             pass,
             listing,
             asks,
+            leftovers,
         )
     }
 

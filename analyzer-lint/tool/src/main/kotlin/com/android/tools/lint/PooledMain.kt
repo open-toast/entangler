@@ -75,44 +75,44 @@ import java.lang.reflect.Method
 import java.nio.file.Path
 
 /**
- * A command-line entry point for lint that caches each classpath's compiler environment in its [seat] for later runs. Lint
- * reads the Kotlin file under analysis from memory instead of the environment's source index. Lint reads resource files from
- * disk and resolves the classes they reference in the cached environment. As in the standard lint CLI, each build script loads
- * from disk in its own environment.
+ * Lint's command-line entry point with a compiler environment cached in [seat] for each classpath. Runs read the Kotlin file
+ * under analysis from memory instead of the environment's source index. They read resources from disk and resolve the classes
+ * they name in the cached environment. As in command-line lint, build scripts run in a separate environment and come from
+ * disk. Lint handles argument parsing, configuration, detectors, baselines and reporting.
  *
- * Lint handles argument parsing, configuration, detectors, baseline matching and reporting.
+ * Lint infers the scope of the run from the files listed in the project, as it does for an open file in an editor. It skips
+ * issues whose declared scopes require more files. The standard command-line entry point runs every check that doesn't require
+ * all of a project's sources, resources or classes. The scope excludes the manifest if it might differ from the one the build
+ * would merge.
  *
- * As in an editor checking an open file, lint infers the available scope from the files listed in the project. It skips checks
- * whose issues require a broader scope. The standard CLI runs every check except those that need all of a project's sources,
- * resources or classes. The scope excludes the manifest unless it is known to match the build's merged manifest.
+ * Each run records whether a check read the merged manifest and which issues rely on checks that collect data for an
+ * application-wide decision at the end of the run. Those checks have data from only one file.
  *
- * Each run records whether any check read the merged manifest and which issues collected data for an application-wide decision
- * at the end of analysis. That data covers only one file.
+ * For test sources and test fixtures, the build's lint task analyzes each separately without the module's resources. It saves
+ * unresolved findings for checks to evaluate against the main resources when generating the report. To reproduce this
+ * behavior, run [Pass.ANALYSIS] (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both passes and
+ * reads the first pass's partial results from the directory specified by the lint project.
  *
- * The build's lint task analyzes test sources and test fixtures separately without the module's resources. It saves unresolved
- * findings for the report phase, when checks can use the main sources' resources. To match that behavior, run [Pass.ANALYSIS]
- * (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both phases and reads the first phase's output
- * from the project's partial results directory during the second.
+ * Checks that query the project for its build variant and the evaluator that maps jars to libraries use the variant from the
+ * build's lint model, as they do in the build. The lint client gets no variant because it would reuse the build's directories.
+ * The run records which checks it can't evaluate because the model is missing or a check asked about a jar discovered by sync
+ * after the model was written.
  *
- * Checks that query the project for its build variant get the variant from the build's lint model, as they would during a
- * build. The evaluator uses the same variant to identify the library that owns a jar. The lint client must not receive the
- * variant because it would use the build's directories as its own. The run records checks whose results it cannot determine
- * because the model is missing or a sync discovered the requested jar after the model was written.
- *
- * @param seat cache slot for this classpath's compiler environment. The caller must hold it for the entire run.
+ * @param seat cache for this classpath's environment, held by the caller throughout the run
  * @param emptyDirectory existing empty directory to use as the cached environment's only source root
- * @param file on-disk path of the file under analysis, as listed in the lint project
- * @param beside other Kotlin files in the module, keyed by path and supplied in memory. References to them resolve against
- *     source instead of the last compiled classes.
+ * @param file path on disk of the file under analysis, as listed in the lint project
+ * @param beside other Kotlin files in the module, keyed by path and served from memory so references resolve to source instead
+ *     of the last compiled classes
  * @param checkTestSources whether to run every check on test sources too
- * @param everyResource whether the project lists all files needed by checks that read multiple resources in the module
- * @param mergedManifest whether the listed manifest matches the merged manifest the build would produce for the module
- * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
- * @param pass phase of the lint run to perform
- * @param listing record of which checks access the module's files
+ * @param everyResource whether the project lists every file the module's cross-resource checks read
+ * @param mergedManifest whether the listed manifest matches the one the build would merge for the module
+ * @param surroundings other inputs the build's lint task supplies for a Kotlin file
+ * @param pass phase of the lint run to execute
+ * @param listing record of checks that access the module's files
  * @param asks record of checks that request information unavailable from the build's lint model
+ * @param leftovers cleanup for state left in the cached environment by this run. If cleanup fails, the environment closes.
  */
-class PooledMain(
+class PooledMain internal constructor(
     private val seat: Seat,
     private val emptyDirectory: File,
     private val file: File,
@@ -125,6 +125,7 @@ class PooledMain(
     private val pass: Pass,
     private val listing: Listing,
     private val asks: ModelAsks,
+    private val leftovers: Leftovers,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -178,7 +179,9 @@ class PooledMain(
             AnsweredVariant.asking.remove()
             classes?.files = emptyList()
             classes = null
-            seat.environment?.let { Leftovers.clear(it.ideaProject) }
+            if (seat.environment?.let { leftovers.clear(it.ideaProject) } == false) {
+                seat.dispose()
+            }
             pin = null
         }
     }

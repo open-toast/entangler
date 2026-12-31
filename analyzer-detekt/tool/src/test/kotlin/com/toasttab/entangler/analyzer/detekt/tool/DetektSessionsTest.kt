@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.shared.Leftovers
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -231,7 +232,7 @@ class DetektSessionsTest {
 
     @Test
     fun `trimming closes only setups idle longer than the limit`() {
-        DetektTool { now }.use { tool ->
+        DetektTool({ now }, Leftovers.KNOWN).use { tool ->
             tool.analyze(planted("old"))
             tool.analyze(planted("old typed", full = true))
             now += Duration.ofMinutes(10)
@@ -247,5 +248,18 @@ class DetektSessionsTest {
             assertThat(tool.analyze(planted("recent")).reused).isTrue()
             assertThat(tool.analyze(planted("old")).reused).isFalse()
         }
+    }
+
+    @Test
+    fun `reuses the type resolution setup after successful cleanup and closes it if cleanup fails`() {
+        val known = DetektTool({ now }, Leftovers.KNOWN).use { tool -> listOf(tool.analyze(planted("typed", full = true)).reused, tool.count()) }
+        val unknown =
+            DetektTool({ now }, Leftovers(listOf("absent.SessionCache"), emptyList())).use { tool ->
+                tool.analyze(planted("typed", full = true))
+                listOf(tool.analyze(planted("typed", full = true)).reused, tool.count())
+            }
+
+        assertThat(known).containsExactly(false, 1).inOrder()
+        assertThat(unknown).containsExactly(false, 0).inOrder()
     }
 }
