@@ -425,12 +425,16 @@ internal class Guidance(
             val state = state(session, file) ?: continue
             val disk = readSource(file)
             if (disk != null || file.notExists()) {
-                establishBaseline(state, disk)
+                baselineLater(session, state, disk, known = true)
             }
-            event.proposed(disk)?.let { scheduler.submit(Target(state.worktree, state.relPath, it), holder = session.id) }
+            event.proposed(disk)?.let { apart { scheduler.submit(Target(state.worktree, state.relPath, it), holder = session.id) } }
         }
     }
 
+    /**
+     * Record the edit and the current file contents before planning. Planning releases the session lock, so another thread can read the session
+     * before planning finishes.
+     */
     private fun after(session: Session, event: Event): Boolean {
         event.read?.let { file ->
             val (worktree, relPath) = worktrees.find(file) ?: return@let
@@ -444,21 +448,49 @@ internal class Guidance(
             val state = state(session, file) ?: continue
             val stamped = runCatching { Files.getLastModifiedTime(state.worktree.root.resolve(state.relPath)) }.getOrNull()
             val disk = readSource(file) ?: continue
-            if (!state.baselineKnown) {
-                val committed = readCommitted(state.worktree.root, "HEAD", listOf(state.relPath))
-                state.untraced = committed == null
-                establishBaseline(state, committed?.get(state.relPath))
+            val traced = state.baselineKnown
+            if (!traced) {
+                state.baselineKnown = true
+                state.untraced = true
             }
             state.edited = true
             state.owner = event.agent
             stamped?.let { session.checkouts[state.worktree.root]?.seen?.put(state.relPath, it) }
             sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
-            wirings.need(state.worktree, state.relPath)
-            submit(state, disk)
+            if (state.current?.content != disk) {
+                state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
+            }
+            planHere(session, state, traced)
             edited += state
         }
         replan(session, edited)
         return edited.isNotEmpty()
+    }
+
+    /**
+     * The caller must hold the session lock. Both the baseline read and planning temporarily release it.
+     */
+    private fun planHere(session: Session, state: FileState, traced: Boolean) {
+        val done = CompletableFuture<Unit>()
+        state.upkeep = state.upkeep.handle { _, _ -> }.thenCombine(done) { _, _ -> }
+        try {
+            if (!traced) {
+                val committed = session.away { readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) }
+                state.untraced = committed == null
+                state.baseline = committed?.get(state.relPath)?.let { Snapshot(it, wirings.of(state.worktree), null, roster) }
+            }
+            wirings.need(state.worktree, state.relPath)
+            for (snapshot in listOfNotNull(state.baseline, state.current)) {
+                val planned =
+                    session.away {
+                        val wiring = wirings.of(state.worktree)
+                        Snapshot(snapshot.content, wiring, started(state, snapshot.content), roster)
+                    }
+                take(state, snapshot, planned)
+            }
+        } finally {
+            done.complete(Unit)
+        }
     }
 
     private fun apart(work: () -> Unit) {
@@ -978,7 +1010,7 @@ internal class Guidance(
             }
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {
-                refresh(state)
+                refreshLater(session, state)
                 continue
             }
             room.forEach { (finding, key) ->
@@ -1315,40 +1347,11 @@ internal class Guidance(
         }
     }
 
-    private fun refresh(state: FileState) {
-        val disk = readSource(state.worktree.root.resolve(state.relPath))
-        if (disk == null) {
-            state.current = null
-        } else {
-            submit(state, disk)
-        }
-    }
-
     private fun state(session: Session, file: Path): FileState? {
         val (worktree, relPath) = worktrees.find(file) ?: return null
         checkout(session, worktree)
         return session.files.getOrPut(worktree.root.resolve(relPath)) { FileState(worktree, relPath, session.id) }
     }
-
-    private fun establishBaseline(state: FileState, content: String?) {
-        if (!state.baselineKnown) {
-            state.baseline = content?.let { snapshot(state, it) }
-            state.baselineKnown = true
-        }
-    }
-
-    private fun submit(state: FileState, content: String) {
-        state.baseline = state.baseline?.let { again(state, it) }
-        state.current = state.current?.takeIf { it.content == content }?.let { again(state, it) } ?: snapshot(state, content)
-    }
-
-    private fun again(state: FileState, snapshot: Snapshot): Snapshot =
-        snapshot(state, snapshot.content).let { planned ->
-            if (snapshot.planned && planned.agrees(snapshot)) snapshot.also { it.stands(planned.wiring) } else planned
-        }
-
-    private fun snapshot(state: FileState, content: String): Snapshot =
-        Snapshot(content, wirings.of(state.worktree), started(state, content), roster)
 
     private fun told(state: FileState, finding: Finding): Told =
         Told(state.relPath, state.worktree.root.resolve(state.relPath), finding)

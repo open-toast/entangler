@@ -22,6 +22,7 @@ import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.readLines
@@ -144,6 +145,97 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         settle()
         assertThat(marked.plans.filter { it.first == synced.main.resolve(OTHER) }.map { it.second }).doesNotContain(Thread.currentThread())
         assertThat(marked.plans.map { it.first }).contains(synced.main.resolve(OTHER))
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `answers another agent's tool call and edit to a different file while the first edit awaits a plan`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val edited = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A) }
+        marked.held.acquire()
+        marked.planning = null
+
+        val searched = hook("PostToolUse", SEARCH + BY_B)
+        hook("PostToolUse", CALLER_EDIT + BY_B)
+        val answered = edited.isDone
+        gate.countDown()
+        edited.join()
+        settle()
+
+        assertThat(searched).isEqualTo(NOTHING)
+        assertThat(answered).isFalse()
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(holding(hook("SubagentStop", BY_B))).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `plans a file on one thread and reports it unfinished if turn end cannot wait for the plan`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val edited = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
+        marked.held.acquire()
+        marked.planning = null
+
+        val early = holding(hook("Stop", guidance = brief()))
+        val planners = marked.plans.map { it.second }.distinct()
+        gate.countDown()
+        edited.join()
+        settle()
+
+        assertThat(early).startsWith("entangler: static analysis of $SOURCE is not finished")
+        assertThat(planners).hasSize(1)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `the pre-edit event skips waiting for planning and sets the baseline for the edit`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+
+        val before = hook("PreToolUse", PROPOSAL + BY_A)
+        val searched = hook("PostToolUse", SEARCH + BY_B)
+        gate.countDown()
+        settle()
+        val planned = marked.plans.toList()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        assertThat(listOf(before, searched)).containsExactly(NOTHING, NOTHING)
+        assertThat(planned.map { it.first }.distinct()).containsExactly(synced.main.resolve(SOURCE))
+        assertThat(planned.map { it.second }).doesNotContain(Thread.currentThread())
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(SOURCE, asserted(4)))
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `returns without waiting if a file with pending findings changed and reports fresh findings later`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+
+        val searched = hook("PostToolUse", SEARCH)
+        gate.countDown()
+        settle()
+        val told = said(hook("PostToolUse", SEARCH))
+
+        assertThat(searched).isEqualTo(NOTHING)
+        assertThat(lines(told)).containsExactly(3, 4)
     }
 
     @Test
