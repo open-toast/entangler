@@ -61,6 +61,7 @@ private const val TYPED_APP =
 
 private const val TASKED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compile": {"models": [], "apart": {"from": "debug", "main": {"preview": {"lacks": [], "has": []}, "release": {"lacks": [], "has": []}}}},
         "compiles": ["compileDebugKotlin", "compilePreviewKotlin", "compileReleaseKotlin"],
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compilePreviewKotlin": ["app/src/main/kotlin"],
             "compileReleaseKotlin": ["app/src/main/kotlin"]},

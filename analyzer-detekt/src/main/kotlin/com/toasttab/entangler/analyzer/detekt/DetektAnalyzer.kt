@@ -194,22 +194,25 @@ internal class DetektAnalyzer(
     private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
         val owner = wiring.owner(target.relPath) ?: return emptyList()
         val lacking = { other: ModuleClasspath -> names(target.content, usual.entries - other.entries.toSet(), host.files::packages) }
-        if (usual.task != null) {
-            return owner
+        val tasked =
+            owner
                 .compiling(target.relPath)
-                .filter { it != usual.task }
+                .filter { usual.task != null && it != usual.task }
                 .mapNotNull { task -> host.build.compiled(target.checkout, usual.module, task) }
-                .filter { it.variant != usual.variant && it.entries.all(host.files::exists) && lacking(it) }
+                .filter { it.variant != usual.variant && it.entries.all(host.files::exists) }
                 .map { it.variant to it }
-        }
         val sources = sourcesOf(target.relPath, usual.module)
-        return owner.compile
-            ?.apart
-            ?.variants
-            .orEmpty()
-            .filter { !it.equals(usual.variant, ignoreCase = true) }
-            .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
-            .filter { (_, classpath) -> lacking(classpath) }
+        val modeled =
+            owner.compile
+                ?.apart
+                ?.variants
+                .orEmpty()
+                .filter { variant ->
+                    !variant.equals(usual.variant, ignoreCase = true) &&
+                        tasked.none { it.first.equals(variant, ignoreCase = true) }
+                }
+                .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
+        return (tasked + modeled).filter { (_, classpath) -> lacking(classpath) }
     }
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
