@@ -220,4 +220,20 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         assertThat(holding(stopped)).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(left.map { "${it.relPath} ${it.finding.line} ${it.finding.rule}" }).containsExactly("$SOURCE 3 Marked")
     }
+
+    @Test
+    fun `a shell edit before the first sync requests a sync and gets checked when it finishes`() {
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        guidance.settle("s")
+        val asked = wirings.syncing(synced.worktree, SOURCE) != null
+
+        letSync()
+        val stopped = hook("Stop")
+
+        assertThat(asked).isTrue()
+        assertThat(holding(stopped)).isEqualTo(naming(SOURCE, asserted(3)))
+    }
 }
