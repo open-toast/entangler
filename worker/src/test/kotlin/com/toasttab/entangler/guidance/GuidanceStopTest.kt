@@ -444,6 +444,28 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `blocks turn end again when a reverted edit that prevented analysis is reapplied`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+        hook("PostToolUse", EDIT)
+        settle()
+        val back = hook("Stop")
+        synced.main.resolve(SOURCE).writeText(UNCOMPILED)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val again = holding(hook("Stop"))
+
+        assertThat(first).startsWith("entangler: static analysis could not be completed here for $SOURCE")
+        assertThat(back).isEqualTo(NOTHING)
+        assertThat(again).isEqualTo(first)
+    }
+
+    @Test
     fun `repeated analyzer failures block turn end only once while the file stays unchanged`() {
         sync()
         marked.failing = true

@@ -522,6 +522,7 @@ internal class Guidance(
     private fun restored(state: FileState): Int {
         val gone = state.delivered.size
         state.delivered.clear()
+        state.unmark()
         state.edited = false
         return gone
     }
