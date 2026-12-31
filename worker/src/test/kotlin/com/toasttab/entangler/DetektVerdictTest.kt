@@ -366,18 +366,12 @@ class DetektVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note)
             .isEqualTo(
-                "not built here: the debug test fixtures of app ($FIXTURES_TASK builds them), the debug shared classes of app. " +
-                    "2 compiler errors, first at 3:16 Unresolved reference 'Fixture'.; 3:18 Unresolved reference 'helper'."
+                "not built here: the debug test fixtures of app ($FIXTURES_TASK builds them), the debug shared classes of app."
             )
         assertThat(verdict.unbuilt).containsExactly(filed, declaring).inOrder()
         assertThat(verdict.errors).isEmpty()
-        assertThat(verdict.compiler.map { "${it.line}:${it.column} ${it.rule}: ${it.message}" })
-            .containsExactly(
-                "3:16 UNRESOLVED_REFERENCE: Unresolved reference 'Fixture'.",
-                "3:18 UNRESOLVED_REFERENCE: Unresolved reference 'helper'."
-            )
-            .inOrder()
-        assertThat(verdict.doubt).isEqualTo("classes they name are not built here")
+        assertThat(verdict.compiler).isEmpty()
+        assertThat(verdict.doubt).isNull()
     }
 
     @Test
@@ -492,7 +486,7 @@ class DetektVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note)
             .startsWith(
-                "not built here: the debugBehaviorTest classes of app (:app:compileDebugBehaviorTestKotlin builds them). 1 compiler errors"
+                "not built here: the debugBehaviorTest classes of app (:app:compileDebugBehaviorTestKotlin builds them)."
             )
         assertThat(verdict.note).doesNotContain("Drawers'")
         assertThat(verdict.note).doesNotContain("taken to be")

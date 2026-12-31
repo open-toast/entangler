@@ -381,20 +381,12 @@ internal class DetektAnalyzer(
         val against = classpath?.described(host.files::exists)
         val messages = reply.errors.map { it.message }
         val lacked = lacked(inputs, messages)
-        val all = compilerFindings(reply.errors, generating = false)
         if (lacked.isNotEmpty()) {
             val missing = lacked.joinToString(", ") { set -> set.named + set.builder?.let { " ($it builds them)" }.orEmpty() }
-            return Verdict(
-                Outcome.DEGRADED,
-                findings,
-                "not built here: $missing. $said",
-                !reply.reused,
-                unbuilt = lacked,
-                against = against,
-                compiler = all,
-                doubt = "classes they name are not built here",
-            )
+            val assumed = classpath?.assumed?.let { " $it" }.orEmpty()
+            return Verdict(Outcome.DEGRADED, findings, "not built here: $missing.$assumed", !reply.reused, unbuilt = lacked, against = against)
         }
+        val all = compilerFindings(reply.errors, generating = false)
         val outdated =
             behind(target.checkout.root, target.content, messages, classpath?.built.orEmpty(), sourced + inputs.candidates, host.files::source)
         if (outdated.isNotEmpty()) {
