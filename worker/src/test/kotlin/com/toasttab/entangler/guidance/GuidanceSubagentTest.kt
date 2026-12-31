@@ -25,6 +25,8 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.outputStream
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
@@ -236,6 +238,105 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         assertThat(searched).isEqualTo(NOTHING)
         assertThat(lines(told)).containsExactly(3, 4)
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `a second agent editing a file during planning takes it over and keeps the original baseline`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A) }
+        marked.held.acquire()
+        marked.planning = null
+        synced.main.resolve(SOURCE).writeText(LONGER)
+
+        hook("PostToolUse", EDIT + BY_B)
+        val answered = first.isDone
+        gate.countDown()
+        val told = first.join()
+        settle()
+
+        assertThat(answered).isFalse()
+        assertThat(told).isEqualTo(NOTHING)
+        assertThat(hook("SubagentStop", BY_A)).isEqualTo(NOTHING)
+        assertThat(holding(hook("SubagentStop", BY_B))).isEqualTo(naming(SOURCE, asserted(3), asserted(4)))
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `answers a second edit while the first is still being planned and waits for both at turn end`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
+        marked.held.acquire()
+        marked.planning = null
+
+        hook("PostToolUse", CALLER_EDIT)
+        val answered = first.isDone
+        gate.countDown()
+        first.join()
+        settle()
+
+        assertThat(answered).isFalse()
+        assertThat(held()).isEqualTo("$SOURCE\n  ${asserted(3)}\n$OTHER\n  ${asserted(2)}\n")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `defers new findings until git finishes reading the file's contents before the first edit`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val pipe = pipe()
+        val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
+        val held = pipe.outputStream()
+        pipe.deleteExisting()
+
+        val second = hook("PostToolUse", EDIT)
+        scheduler.settle()
+        val searched = hook("PostToolUse", SEARCH)
+        val answered = first.isDone
+        held.close()
+        val told = listOf(first.join())
+        settle()
+
+        assertThat(listOf(second, searched)).containsExactly(NOTHING, NOTHING)
+        assertThat(answered).isFalse()
+        assertThat((told + hook("PostToolUse", SEARCH)).filter { it != NOTHING }.flatMap { lines(said(it)) }).containsExactly(3)
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `defers new findings until planning finishes for the file's contents before the first edit`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val pipe = pipe()
+        val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
+        val held = pipe.outputStream()
+        pipe.deleteExisting()
+        hook("PostToolUse", EDIT)
+        scheduler.settle()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        held.close()
+        marked.held.acquire()
+        marked.planning = null
+
+        val searched = hook("PostToolUse", SEARCH)
+        val answered = first.isDone
+        gate.countDown()
+        val told = listOf(first.join())
+        settle()
+
+        assertThat(searched).isEqualTo(NOTHING)
+        assertThat(answered).isFalse()
+        assertThat((told + hook("PostToolUse", SEARCH)).filter { it != NOTHING }.flatMap { lines(said(it)) }).containsExactly(3)
     }
 
     @Test

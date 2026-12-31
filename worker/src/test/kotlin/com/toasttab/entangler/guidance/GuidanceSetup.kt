@@ -587,6 +587,12 @@ internal abstract class GuidanceSetup {
         synced.main.resolve(".git/HEAD").writeText(pointed)
     }
 
+    protected fun pipe(): Path {
+        val pipe = synced.main.resolve(".git/objects/info/alternates")
+        check(ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() == 0)
+        return pipe
+    }
+
     protected fun holding(reply: String): String? =
         parseObject(reply)!!.let { it.str("reason") ?: it.obj("hookSpecificOutput")?.str("additionalContext") }
 

@@ -43,6 +43,8 @@ internal class FileState(
 
     var untraced = false
 
+    var tracing = false
+
     var shared = false
 
     var before: String? = null

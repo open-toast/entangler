@@ -475,7 +475,13 @@ internal class Guidance(
         state.upkeep = state.upkeep.handle { _, _ -> }.thenCombine(done) { _, _ -> }
         try {
             if (!traced) {
-                val committed = session.away { readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) }
+                state.tracing = true
+                val committed =
+                    try {
+                        session.away { readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) }
+                    } finally {
+                        state.tracing = false
+                    }
                 state.untraced = committed == null
                 state.baseline = committed?.get(state.relPath)?.let { Snapshot(it, wirings.of(state.worktree), null, roster) }
             }
@@ -974,7 +980,7 @@ internal class Guidance(
         val unsettled = session.checkouts.values.any { it.survey != null }
         for (state in owned()) {
             val current = state.current ?: continue
-            if (!current.planned) {
+            if (!current.planned || state.tracing || state.baseline?.planned == false) {
                 record.pending++
                 record.late += UNPLANNED
                 record.unfinished += state
