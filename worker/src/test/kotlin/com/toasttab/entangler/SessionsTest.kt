@@ -347,6 +347,17 @@ class SessionsTest {
     }
 
     @Test
+    fun `analyses agree only if their failure messages match`() {
+        val said = { note: String ->
+            val failed = CompletableFuture.completedFuture(Analysis(Verdict(Outcome.FAILED, emptyList(), note), Duration.ZERO, false))
+            Snapshot(BEFORE, unwired, mapOf("detekt" to failed), builtIn)
+        }
+
+        assertThat(said("no lint model").agrees(said("no lint model"))).isTrue()
+        assertThat(said("no lint model").agrees(said("the build is not synced"))).isFalse()
+    }
+
+    @Test
     fun `moving a finding does not count as introducing it`() {
         val moved = magic.copy(line = 4)
 

@@ -19,6 +19,7 @@ import com.toasttab.entangler.Roster
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.workspace.Wiring
 import java.time.Duration
@@ -71,8 +72,7 @@ internal class Snapshot(
                 val theirs = other.analyses.getValue(analyzer)
                 val now = mine.getNow(null)?.verdict
                 val then = theirs.getNow(null)?.verdict
-                mine === theirs ||
-                    (now != null && then != null && now.outcome == then.outcome && now.findings == then.findings && now.errors == then.errors)
+                mine === theirs || (now != null && then != null && now.says(then))
             }
 
     fun reading(analyzer: String, wait: Wait): Reading {
@@ -107,6 +107,19 @@ internal class Snapshot(
         }
     }
 }
+
+private fun Verdict.says(other: Verdict): Boolean =
+    outcome == other.outcome &&
+        findings == other.findings &&
+        errors == other.errors &&
+        compiler == other.compiler &&
+        note == other.note &&
+        doubt == other.doubt &&
+        unsettled == other.unsettled &&
+        unbuilt == other.unbuilt &&
+        unchecked == other.unchecked &&
+        tasks == other.tasks &&
+        sync == other.sync
 
 private fun Snapshot.uncompiled(analyzer: String, baseline: Snapshot?, wait: Wait): Reading? {
     val errors = analyses[analyzer]?.getNow(null)?.verdict?.errors.orEmpty()
