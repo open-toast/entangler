@@ -60,6 +60,8 @@ import kotlinx.serialization.json.Json
  * @property notices message types in a nonblocking reply, in the order the messages appeared
  * @property analyses analyses used to prepare the reply
  * @property told findings the reply reported to the agent for the first time
+ * @property shown findings listed in a blocking reply, including any reported earlier. These include findings attributed to
+ *     the session and those whose origin is unknown.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -94,6 +96,7 @@ data class LoggedEvent(
     val notices: List<String>? = null,
     @EncodeDefault val analyses: List<LoggedAnalysis> = emptyList(),
     @EncodeDefault val told: List<ToldFinding> = emptyList(),
+    val shown: List<ToldFinding>? = null,
 ) {
     /** Serializes the event as a log line without a line ending. */
     fun line(): String =

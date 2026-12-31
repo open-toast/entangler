@@ -276,6 +276,31 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `an unresolved finding blocks once per turn and appears in each block log even if already reported`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("UserPromptSubmit")
+        val listing = """"shown":[{"file":"$SOURCE","analyzer":"detekt","rule":"Marked","line":3}]"""
+
+        val first = holding(hook("Stop"))
+        val held = events.file.readLines().last()
+        val again = hook("Stop", ENDING_AGAIN)
+        val passed = events.file.readLines().last()
+        hook("UserPromptSubmit")
+        val next = holding(hook("Stop"))
+        val later = events.file.readLines().last()
+
+        assertThat(first).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(held).contains(""""told":[],$listing""")
+        assertThat(again).isEqualTo(NOTHING)
+        assertThat(passed).doesNotContain("shown")
+        assertThat(next).isEqualTo(first)
+        assertThat(later).contains(listing)
+    }
+
+    @Test
     fun `reports a fixed finding again if it returns`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)

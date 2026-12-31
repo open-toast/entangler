@@ -589,7 +589,7 @@ internal class Guidance(
         val said =
             listOfNotNull(
                 reason,
-                unplaced.takeIf { it.isNotEmpty() }?.let { unplaced(it, event) },
+                unplaced.takeIf { it.isNotEmpty() }?.let { unplaced(it, event, record.shown) },
                 undone.takeIf { it.isNotEmpty() }?.let { unfinished(it, event) },
                 unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) },
             )
@@ -654,7 +654,7 @@ internal class Guidance(
         return listOfNotNull(
             unsettled.takeIf { it.isNotEmpty() }?.let { SAID_REBUILDING to unanalyzed(it, event, mutableListOf()) },
             failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
-            unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event) },
+            unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event, mutableListOf()) },
             undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
             unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
         )
@@ -690,6 +690,7 @@ internal class Guidance(
             state.current?.untold?.removeAll { it.second == key }
         }
         record.later = files.sumOf { it.current?.untold?.size ?: 0 }
+        record.shown += listed.map { told(it.first, it.second) }
         return wording.remaining(
             listed.map { told(it.first, it.second) },
             standing.size - listed.size,
@@ -1010,7 +1011,7 @@ internal class Guidance(
             .flatMap { (analyzer, findings) -> findings.zip(keys(analyzer, findings, lines)) }
     }
 
-    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, event: Event): String {
+    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, event: Event, listed: MutableList<Told>): String {
         val files = found.keys.sortedBy { it.worktree.root.resolve(it.relPath).toString() }
         val untold =
             files.flatMap { state ->
@@ -1021,10 +1022,11 @@ internal class Guidance(
                     .map { told(state, it.first) }
             }
         files.forEach { state -> state.unplaced += found.getValue(state).map { it.second } }
-        val listed = untold.take(MAX_TOLD)
+        val shown = untold.take(MAX_TOLD)
+        listed += shown
         return wording.unplaced(
-            listed,
-            untold.size - listed.size,
+            shown,
+            untold.size - shown.size,
             files.map { it.worktree.root.resolve(it.relPath) },
             files.map { it.worktree.root }.distinct(),
             event.cwd,

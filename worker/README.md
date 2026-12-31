@@ -107,6 +107,7 @@ Every entry says what its reply was:
 | `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty. Nor does anything else it said once count as said: what it told once of a file, of the build or of the session is told again, and a stop it held is held again for the same |
 | `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is looked at and not held |
 | `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unplaced`, `unfinished`, `unread` |
+| `shown` | The findings a hold listed, whether an earlier reply told them or not: file, analyzer, rule and line. `told` holds only those among them that no reply told before |
 | `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread` |
 | `notices` | The messages of any other reply, in order: `standing`, `tasks`, then what a stop that could not be held left to it (`rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread`), then `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
 

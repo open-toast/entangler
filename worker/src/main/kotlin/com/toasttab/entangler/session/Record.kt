@@ -71,6 +71,8 @@ internal class Record {
 
     val hold = mutableListOf<String>()
 
+    val shown = mutableListOf<Told>()
+
     val carried = mutableListOf<String>()
 
     val notices = mutableListOf<String>()
@@ -125,6 +127,7 @@ internal class Record {
             notices = notices.toList().ifEmpty { null },
             analyses = analyses.toList(),
             told = fresh.map { ToldFinding(it.relPath, it.finding.analyzer, it.finding.rule, it.finding.line) },
+            shown = shown.map { ToldFinding(it.relPath, it.finding.analyzer, it.finding.rule, it.finding.line) }.ifEmpty { null },
         )
 }
 
