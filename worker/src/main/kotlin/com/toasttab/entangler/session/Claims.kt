@@ -28,16 +28,19 @@ internal class Claims(
     private val editors = ConcurrentHashMap<Path, Session>()
     private val holders = ConcurrentHashMap<Path, Session>()
 
+    @Synchronized
     fun forget(session: Session) {
         editors.values.removeIf { it === session }
         holders.values.removeIf { it === session }
     }
 
+    @Synchronized
     fun edits(session: Session, file: Path) {
         editors[file] = session
         holders[file] = session
     }
 
+    @Synchronized
     fun takes(session: Session, root: Path, file: Path, written: Instant?): Boolean {
         if (editedByAnother(session, file)) {
             return false
@@ -54,6 +57,7 @@ internal class Claims(
         return holder === session
     }
 
+    @Synchronized
     fun heldByAnother(session: Session, file: Path): Boolean =
         editedByAnother(session, file) || holder(file)?.let { it !== session } == true
 
@@ -66,6 +70,7 @@ internal class Claims(
         return holder
     }
 
+    @Synchronized
     fun editedByAnother(session: Session, file: Path): Boolean {
         val editor = editors[file] ?: return false
         if (editor === session) {

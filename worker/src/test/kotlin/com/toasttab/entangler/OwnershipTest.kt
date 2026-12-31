@@ -28,6 +28,10 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.InstantSource
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 private val BEGAN = Instant.parse("2026-01-01T00:00:00Z")
 private val tree = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
@@ -140,5 +144,35 @@ class OwnershipTest {
         ownership.assign(session, state, null, null)
 
         assertThat(state.owner).isNull()
+    }
+
+    @Test
+    fun `only one of two racing sessions claims a file from an idle owner`() {
+        val quiet = Session("quiet")
+        val first = Session("first").also { it.lastEvent = BEGAN }
+        val second = Session("second").also { it.lastEvent = BEGAN }
+        val file = tree.root.resolve("A.kt")
+        val asked = AtomicBoolean()
+        val other = AtomicReference<Thread>()
+        val taken = AtomicBoolean()
+        lateinit var claims: Claims
+        val clock =
+            InstantSource {
+                if (asked.compareAndSet(false, true)) {
+                    val looking = thread { taken.set(claims.takes(second, tree.root, file, null)) }
+                    while (looking.state != Thread.State.BLOCKED && looking.state != Thread.State.TERMINATED) {
+                        Thread.onSpinWait()
+                    }
+                    other.set(looking)
+                }
+                BEGAN
+            }
+        claims = Claims(clock) { listOf(quiet, first, second) }
+        claims.takes(quiet, tree.root, file, null)
+
+        val mine = claims.takes(first, tree.root, file, null)
+        other.get().join()
+
+        assertThat(listOf(mine, taken.get())).containsExactly(true, false).inOrder()
     }
 }
