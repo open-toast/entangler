@@ -60,9 +60,12 @@ internal class FileState(
     fun unmark() {
         marks.clear()
         unfinished = null
+        stalled = null
     }
 
     private var unfinished: Set<CompletableFuture<Analysis>>? = null
+
+    private var stalled: CompletableFuture<Unit>? = null
 
     private fun pending(): Set<CompletableFuture<Analysis>>? =
         listOfNotNull(baseline, current)
@@ -72,14 +75,18 @@ internal class FileState(
     fun unfinished() {
         mark(Mark.UNFINISHED)
         unfinished = pending()
+        stalled = upkeep.takeIf { !it.isDone }
     }
 
     fun unplanned(): Boolean =
-        at(Mark.UNFINISHED) != null && marked(Mark.UNFINISHED) && unfinished == null
+        at(Mark.UNFINISHED) != null && marked(Mark.UNFINISHED) && stalled?.isDone == false
 
-    fun passable(): Boolean =
-        marked(Mark.UNFINISHED) &&
-            (unfinished == null || retry?.content == current?.content || pending()?.let { unfinished.orEmpty().containsAll(it) } == true)
+    fun passable(): Boolean {
+        val now = pending()
+        val then = unfinished
+        return marked(Mark.UNFINISHED) &&
+            (retry?.content == current?.content || if (now == null) then == null else then?.containsAll(now) == true)
+    }
 
     var lacking: List<Unbuilt> = emptyList()
 

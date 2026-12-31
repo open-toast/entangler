@@ -433,6 +433,42 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    @Timeout(60)
+    fun `after reporting pending planning once, Stop waits and reports again only when analysis starts`() {
+        sync()
+        marked.strict = false
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        marked.strict = true
+        val planning = CountDownLatch(1)
+        marked.planning = planning
+        val unfinished =
+            "entangler: static analysis of $SOURCE is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+
+        val first = holding(hook("Stop", guidance = brief()))
+        val second = hook("Stop", guidance = brief())
+        val passed = parseObject(events.file.readLines().last())!!.int("unfinished")
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        planning.countDown()
+        marked.waiting.acquire()
+        guidance.settle()
+        val third = holding(hook("Stop", guidance = brief()))
+        val fourth = hook("Stop", guidance = brief())
+        gate.countDown()
+        settle()
+
+        assertThat(first).isEqualTo(unfinished)
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(passed).isEqualTo(1)
+        assertThat(third).isEqualTo(unfinished)
+        assertThat(fourth).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
     fun `a known finding blocks turn end immediately and the reply names the file still under analysis`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
