@@ -355,7 +355,8 @@ class GuidanceTest {
     private var ahead = Duration.ZERO
 
     private var time: Instant? = null
-    private val clock = InstantSource { time ?: Instant.now() }
+    private val stamps = FileClock(Files.createTempDirectory("stamps").resolve("stamp"))
+    private val clock = InstantSource { time ?: stamps.instant() }
 
     @Volatile
     private var reading: (Path) -> Unit = {}
