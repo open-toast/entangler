@@ -14,6 +14,8 @@
  */
 
 pluginManagement {
+    includeBuild("conventions")
+
     repositories {
         google()
         mavenCentral()
@@ -31,7 +33,11 @@ dependencyResolutionManagement {
 
 rootProject.name = "todo"
 
+include("agenda")
 include("app")
+include("checks")
+include("clock")
 include("core")
 include("debugtools")
 include("labels")
+include("notes")
