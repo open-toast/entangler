@@ -1,0 +1,94 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.session
+
+import com.toasttab.entangler.analyzer.api.Unchecked
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+
+internal class Session(
+    val id: String
+) {
+    /**
+     * Hold this lock while reading or changing session state, but release it before waiting so other agents in the session
+     * can handle events.
+     */
+    val turn = ReentrantLock()
+
+    /** Hold [turn] exactly once before calling. A single unlock would leave a reentrant caller holding the lock during [block]. */
+    inline fun <T> away(block: () -> T): T {
+        turn.unlock()
+        try {
+            return block()
+        } finally {
+            turn.lock()
+        }
+    }
+
+    @Volatile
+    var heard: Duration = Duration.ZERO
+
+    var resting = false
+
+    val files = mutableMapOf<Path, FileState>()
+
+    @Volatile
+    var lastEvent: Instant = Instant.EPOCH
+
+    val reviewed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    val checkouts = mutableMapOf<Path, Checkout>()
+
+    val shells = ConcurrentHashMap<Path, Shells>()
+
+    val own = ConcurrentHashMap<Path, Shells>()
+
+    val running = mutableSetOf<String>()
+
+    var left: List<Told> = emptyList()
+
+    var greeted = false
+
+    val unconfigured = mutableSetOf<String>()
+
+    var awaiting = false
+
+    val unchecked = mutableSetOf<String>()
+
+    val untoldUnchecked = linkedMapOf<String, Pair<String, Unchecked>>()
+
+    var awaited: Set<Any> = emptySet()
+
+    fun rest() {
+        resting = true
+        files.values.removeIf { !it.edited }
+        for (state in files.values) {
+            state.baseline = null
+            state.baselineKnown = false
+            state.current = null
+            state.spared = null
+            state.unanalyzed = null
+            state.unfinished = null
+        }
+        for (checkout in checkouts.values) {
+            checkout.survey = null
+            checkout.looked = false
+        }
+    }
+}

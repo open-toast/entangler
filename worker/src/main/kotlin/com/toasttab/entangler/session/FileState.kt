@@ -1,0 +1,69 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.session
+
+import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.workspace.Worktree
+import java.nio.file.Path
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+
+internal class Retry(
+    val content: String,
+    val since: Instant
+) {
+    var tries = 0
+
+    var watch: Path? = null
+
+    var seen: String? = null
+}
+
+internal class FileState(
+    val worktree: Worktree,
+    val relPath: String,
+    val holder: String
+) {
+    var baseline: Snapshot? = null
+    var baselineKnown = false
+    var current: Snapshot? = null
+    var edited = false
+
+    var unanalyzed: String? = null
+
+    var unfinished: String? = null
+
+    var spared: String? = null
+
+    var lacking: List<Unbuilt> = emptyList()
+
+    var owner: String? = null
+
+    val delivered = mutableSetOf<String>()
+
+    var retry: Retry? = null
+
+    var queued = false
+
+    var needed = false
+
+    var upkeep: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)
+
+    fun outstanding(): List<CompletableFuture<*>> =
+        if (upkeep.isDone) listOfNotNull(baseline, current).flatMap { it.analyses.values }.filter { !it.isDone } else listOf(upkeep)
+}
+
+internal const val SOME_SUBAGENT = "*"
