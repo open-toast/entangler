@@ -24,6 +24,7 @@ import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -55,6 +56,9 @@ private class Held : SyncRunner {
     val commands = CopyOnWriteArrayList<List<String>>()
 
     @Volatile
+    var thrown: Throwable? = null
+
+    @Volatile
     private var gate = CompletableFuture<Unit>()
 
     fun awaitRun() {
@@ -71,6 +75,7 @@ private class Held : SyncRunner {
         commands += command
         runs.incrementAndGet()
         begun.release()
+        thrown?.let { throw it }
         CompletableFuture.anyOf(gate, stop).get()
         if (stop.isDone) {
             stopped.incrementAndGet()
@@ -103,7 +108,207 @@ private class Queued {
         log.count { " asked for: " in it }
 }
 
+private class Fragile {
+    val synced = SyncedRepository()
+    val gradle = Held()
+    val log = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    var unwritable: (String) -> Boolean = { false }
+
+    @Volatile
+    var gitless = false
+
+    @Volatile
+    var now: Instant = START
+    val wirings: Wirings
+
+    init {
+        synced.asked = { root, arguments ->
+            check(!gitless || Thread.currentThread().name != "sync") { "git cannot run" }
+            gitOutput(root, arguments)
+        }
+        wirings =
+            synced.wirings(gradle, { now }) { line ->
+                if (unwritable(line)) {
+                    throw IOException("the log cannot be written")
+                }
+                log += line
+            }
+    }
+
+    fun need() {
+        wirings.need(synced.worktree, SOURCE)
+    }
+
+    fun waited(): Boolean {
+        await { wirings.underWay() == 0 }
+        wirings.settle(synced.worktree, SOURCE, Duration.ofMinutes(2))
+        return wirings.settle(synced.worktree, SOURCE, Duration.ofMinutes(2)) || wirings.syncing(synced.worktree, SOURCE) != null
+    }
+
+    fun again() {
+        unwritable = { false }
+        gitless = false
+        gradle.thrown = null
+        synced.main.resolve("app/build.gradle").writeText("// changed after the sync broke off\n")
+        need()
+        gradle.awaitRun()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+    }
+}
+
 class SyncQueueTest {
+    @Test
+    @Timeout(120)
+    fun `failed request logging clears the pending sync and lets the next request sync the build`() {
+        val fragile = Fragile()
+        fragile.unwritable = { " asked for: " in it }
+
+        val thrown = runCatching { fragile.need() }.exceptionOrNull()
+        val waited = fragile.waited()
+        fragile.again()
+
+        assertThat(thrown).isInstanceOf(IOException::class.java)
+        assertThat(waited).isFalse()
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `failed completion logging fails the sync, releases waiters and allows a retry`() {
+        val fragile = Fragile()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.unwritable = { it.startsWith("sync of ") }
+
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.io.IOException: the log cannot be written")
+        assertThat(failed.retried).isTrue()
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.failed()).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a Gradle error fails the sync, releases waiters and allows a retry after backoff`() {
+        val fragile = Fragile()
+        fragile.gradle.thrown = LinkageError("no such class")
+
+        fragile.need()
+        fragile.gradle.awaitRun()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed(fragile.synced.worktree, SOURCE)
+        fragile.gradle.thrown = null
+        fragile.need()
+        val rested = fragile.wirings.underWay()
+        fragile.now = failed!!.next
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        await { fragile.wirings.underWay() == 0 }
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.LinkageError: no such class")
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.LinkageError: no such class")
+        assertThat(rested).isEqualTo(0)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `git failure before sync clears the pending request, releases waiters and allows a retry`() {
+        val fragile = Fragile()
+        fragile.gitless = true
+
+        fragile.need()
+        val waited = fragile.waited()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: git cannot run")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `runs the queued sync even if logging the stopped sync's completion fails`() {
+        val fragile = Fragile()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        fragile.unwritable = { it.startsWith("sync of ") && " nothing was stored in " in it }
+
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+
+        assertThat(waited).isFalse()
+        assertThat(fragile.gradle.stopped.get()).isEqualTo(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.log.filter { "broke off" in it }).hasSize(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `failed logging of a stopped sync's replacement fails the sync, releases waiters and allows a retry`() {
+        val fragile = Fragile()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        fragile.unwritable = { " asked for: " in it }
+
+        fragile.need()
+        val waited = fragile.waited()
+        val stopped = fragile.gradle.stopped.get()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(stopped).isEqualTo(1)
+        assertThat(fragile.log.filter { "broke off" in it }).hasSize(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `checks the next change even if both the previous check and its logging failed`() {
+        val fragile = Fragile()
+        val watching = FakeWatching()
+        fragile.synced.watching = watching
+        val wirings =
+            fragile.synced.wirings(GradleProcess, {
+                START
+            }) { line -> check(!fragile.unwritable(line)) { "the log cannot be written" } }
+        wirings.sync(fragile.synced.worktree)
+        wirings.need(fragile.synced.worktree, SOURCE)
+        val watch = watching.watches.single { fragile.synced.main in it.directories }
+        val script = fragile.synced.main.resolve("build.gradle")
+        script.writeText("// changed once\n")
+        fragile.unwritable = { true }
+
+        val thrown = runCatching { watch.changed(script) }.exceptionOrNull()
+        fragile.unwritable = { false }
+        script.writeText("// changed twice\n")
+        watch.changed(script)
+        wirings.settle(fragile.synced.worktree, SOURCE, Duration.ofMinutes(2))
+
+        assertThat(thrown).hasMessageThat().isEqualTo("the log cannot be written")
+        assertThat(fragile.synced.runs(fragile.synced.main)).isEqualTo(2)
+        assertThat(wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
     @Test
     fun `sync runs Gradle quietly without the build cache or a build scan`() {
         val queued = Queued()
