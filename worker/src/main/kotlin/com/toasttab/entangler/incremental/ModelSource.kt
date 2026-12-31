@@ -89,7 +89,8 @@ internal class ToolingModels(
                     .withCancellationToken(cancellation.token())
             if (own) {
                 request.addJvmArguments(
-                    listOfNotNull("-javaagent:$agent", "$KEPT_FOR${sha256(build.toString()).take(KEPT_LENGTH)}", heap?.let { "-Xmx$it" })
+                    listOf("-javaagent:$agent", "$KEPT_FOR${sha256(build.toString()).take(KEPT_LENGTH)}") +
+                        heap?.let { listOf(INITIAL_HEAP, "-Xmx$it") }.orEmpty()
                 )
             }
             request.run(Completing(done))
@@ -144,5 +145,11 @@ private const val JAVA_HOME = "JAVA_HOME"
 
 private const val KEPT_FOR = "-Dentangler.sync.daemon="
 private const val KEPT_LENGTH = 16
+
+/**
+ * Override the build's initial heap when setting the daemon's maximum. The JVM won't start if the inherited initial
+ * heap exceeds that maximum.
+ */
+private const val INITIAL_HEAP = "-Xms256m"
 
 internal val CANCEL_GRACE: Duration = Duration.ofSeconds(30)

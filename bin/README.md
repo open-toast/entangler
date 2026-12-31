@@ -123,7 +123,7 @@ The worker reads these environment variables at startup:
 | `ENTANGLER_INCREMENTAL_SYNC` | The route saved by `bin/entangle route`, else off | `on`, `true`, `yes` or `1` has a build with Isolated Projects active, on a Gradle version the Java agent lists, [synced through the Tooling API](../sync/README.md#through-the-tooling-api). `half` [alternates at random](../sync/README.md#comparing-the-two-routes) between that and the task. `off`, `false`, `no` or `0` keeps every sync on the task. Any other value is ignored. While the variable names a route, it overrides the saved one. `on` and `half` cost a second Gradle daemon's memory for each such build unless the build's own daemons load the agent. `bin/entangle status` prints the argument to add to `org.gradle.jvmargs` for that |
 | `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` | 30 | How long a Gradle daemon the worker started for those syncs may go without one before it ends and gives its memory back |
 | `ENTANGLER_SYNC_DAEMON` | shared | `own` has each checkout's Tooling API syncs run in [a Gradle daemon kept for that checkout](../sync/README.md#through-the-tooling-api), at the cost of that daemon's memory |
-| `ENTANGLER_SYNC_DAEMON_HEAP` | The build's own | The largest heap of a daemon the worker starts for syncs, as `-Xmx` takes it, such as `6g` |
+| `ENTANGLER_SYNC_DAEMON_HEAP` | The build's own | The largest heap of a daemon the worker starts for syncs, as `-Xmx` takes it in megabytes or gigabytes, such as `6g`, and no less than 300 MB. The worker then also sets a small initial heap, since the build's own arguments may name an initial heap above that limit |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
 | `ENTANGLER_JAVA` | See below | The `java` executable used to run the worker |
 | `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below and after the kept ones |
@@ -217,7 +217,7 @@ The launcher creates the runtime directory with access restricted to the current
 | Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. At worker startup, output over 8 MB replaces the previous output log |
 | Logs | `sync.log` | Appended Gradle output from syncs |
 | Cache | `sync/` | [Synced models](../sync/README.md#which-model-a-worktree-uses), in a directory for each repository. When reading models, the worker records the repository's main checkout path in `.checkout` in that directory, at most once a day. When cleaning `tmp/`, the worker deletes model directories if their checkout no longer exists or they have had no writes for 14 days |
-| Cache | `asked/` | For each build synced through the Tooling API, how often Gradle's cache for it was found suspect, and a marker while a request is under way |
+| Cache | `asked/` | For each build synced through the Tooling API, how often Gradle's cache for it was found suspect, a marker while a request is under way, and in `facts/` what its last task sync reported of Gradle, Isolated Projects and the agent |
 | Cache | `lint/` | Lint's own cache |
 | Cache | `update.json` | The latest update-check result |
 | Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The worker clears the first two at startup. It deletes other entries with no writes for a day, at startup and when closing idle compiler sessions, at most once an hour |

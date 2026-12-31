@@ -95,6 +95,7 @@ private class Build(
             { SyncRoute.ON },
             dedicated,
             agent,
+            root.resolveSibling("${root.fileName}-facts"),
             root.resolveSibling("no-user-home"),
             { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } },
             Instant::now,
@@ -299,7 +300,7 @@ class ToolingModelsTest {
         assertThat(answered).hasSize(2)
         assertThat(answered.toSet()).hasSize(1)
         assertThat(answered).doesNotContain(own)
-        assertThat(ProcessHandle.of(answered.first().toLong()).get().info().arguments().get().toList()).contains("-Xmx$HEAP")
+        assertThat(ProcessHandle.of(answered.first().toLong()).get().info().arguments().get().toList()).containsAtLeast("-Xms256m", "-Xmx$HEAP")
         assertThat(build.logged.last()).contains("having read 0 of 3 projects again")
         assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on a Gradle daemon kept for this checkout's syncs")
     }

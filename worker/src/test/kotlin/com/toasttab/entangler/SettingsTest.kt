@@ -69,6 +69,13 @@ class SettingsTest {
         assertThat(settings.syncDaemonHeap).isNull()
         assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to " 6g ")).syncDaemonHeap).isEqualTo("6g")
         assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "-Xmx6g -XX:x")).syncDaemonHeap).isNull()
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "300m")).syncDaemonHeap).isEqualTo("300m")
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "4096M")).syncDaemonHeap).isEqualTo("4096M")
+        assertThat(
+            listOf("200m", "64k", "0g").map {
+                Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to it)).syncDaemonHeap
+            }.toSet()
+        ).containsExactly(null)
     }
 
     @Test

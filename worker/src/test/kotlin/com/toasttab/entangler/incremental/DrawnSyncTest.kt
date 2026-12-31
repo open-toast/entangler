@@ -209,7 +209,7 @@ class DrawnSyncTest {
 
         assertThat(first?.route).isEqualTo("the task")
         assertThat(first?.drawn).isFalse()
-        assertThat(first?.forced).isEqualTo("no sync of this build by this worker has said whether Isolated Projects is active")
+        assertThat(first?.forced).isEqualTo("no sync of this build has said whether Isolated Projects is active")
         assertThat(first?.blockRoute).isEqualTo("the Tooling API")
         assertThat(fallback.route).isEqualTo("the task after the Tooling API")
         assertThat(fallback.drawn).isFalse()

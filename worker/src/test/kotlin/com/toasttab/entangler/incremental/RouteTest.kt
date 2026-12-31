@@ -23,6 +23,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -50,7 +51,38 @@ class RouteTest {
         assertThat(route.declined(build)).isNull()
         assertThat(route.shared(build)).isTrue()
         assertThat(route.marker(build)).isEqualTo("1")
-        assertThat(places.route().marker(build)).isNull()
+        assertThat(places.route().marker(places.base.resolve("another"))).isNull()
+    }
+
+    @Test
+    fun `reuses the last task report after restart until a relevant file changes`() {
+        places.eligible()
+        val later = places.route()
+        val known = later.declined(build)
+        val marker = later.marker(build)
+        places.userHome.resolve("gradle.properties").writeText("org.gradle.unsafe.isolated-projects=false\n")
+
+        assertThat(known).isNull()
+        assertThat(marker).isEqualTo("1")
+        assertThat(later.shared(build)).isTrue()
+        assertThat(places.route().declined(build)).isEqualTo("a Gradle properties file changed since Isolated Projects was reported active")
+        assertThat(places.route().declined(places.base.resolve("another"))).startsWith("no sync of this build has said")
+    }
+
+    @Test
+    fun `forgets cached build data if a report omits Gradle and ignores unreadable cache entries`() {
+        val route = places.eligible()
+        places.kept.listDirectoryEntries().single().writeText("not what was kept")
+        val unreadable = places.route().declined(build)
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
+        val again = places.route().declined(build)
+        places.out.resolve("%.json").writeText("""{"path":":"}""")
+        route.learn(build, places.out, TASK_ROUTE, byTask = true)
+
+        assertThat(unreadable).startsWith("no sync of this build has said")
+        assertThat(again).isNull()
+        assertThat(places.kept.listDirectoryEntries()).isEmpty()
+        assertThat(places.route().declined(build)).startsWith("no sync of this build has said")
     }
 
     @Test
@@ -124,7 +156,7 @@ class RouteTest {
     fun `this worker's first sync of a build runs the task`() {
         places.agent("9.9.4")
 
-        assertThat(places.route().declined(build)).isEqualTo("no sync of this build by this worker has said whether Isolated Projects is active")
+        assertThat(places.route().declined(build)).isEqualTo("no sync of this build has said whether Isolated Projects is active")
     }
 
     @Test
@@ -226,7 +258,7 @@ class RouteTest {
     @Test
     fun `quotes the agent argument when its directory contains a space`() {
         val spaced = places.base.resolve("Application Support").createDirectories().resolve("gradle-agent.jar")
-        val route = Route({ SyncRoute.ON }, false, spaced, places.userHome, { "" }) { NOW }
+        val route = Route({ SyncRoute.ON }, false, spaced, places.kept, places.userHome, { "" }) { NOW }
 
         assertThat(route.argument).isEqualTo("\"-javaagent:$spaced\"")
         assertThat(places.route().argument).isEqualTo("-javaagent:${places.agent}")

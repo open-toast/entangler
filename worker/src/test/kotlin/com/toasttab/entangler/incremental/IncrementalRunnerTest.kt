@@ -218,7 +218,9 @@ class IncrementalRunnerTest {
         places.reported("9.9.4", isolated = true)
         var readable = true
         val route =
-            Route({ SyncRoute.ON }, false, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
+            Route({
+                SyncRoute.ON
+            }, false, places.agent, places.kept, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
         route.learn(build, out, TASK_ROUTE, byTask = true)
         val runner = runner(route)
         readable = false
@@ -375,7 +377,7 @@ class IncrementalRunnerTest {
     fun `falls back to the task on timeout and retries the Tooling API after 30 minutes`() {
         val route = places.eligible()
         var now = NOW
-        val timed = Route({ SyncRoute.ON }, false, places.agent, places.userHome, { "" }) { now }
+        val timed = Route({ SyncRoute.ON }, false, places.agent, places.kept, places.userHome, { "" }) { now }
         timed.learn(build, out, TASK_ROUTE, byTask = true)
         val runner =
             IncrementalRunner(task, timed, models, {

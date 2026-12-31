@@ -38,9 +38,6 @@ import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.Moment
-
-import com.toasttab.entangler.incremental.AGENT_RECORD
-
 import com.toasttab.entangler.incremental.AUDIT_EVERY
 import com.toasttab.entangler.incremental.Blocks
 import com.toasttab.entangler.incremental.CANCEL_GRACE
@@ -53,7 +50,6 @@ import com.toasttab.entangler.incremental.actionKey
 import com.toasttab.entangler.incremental.gradleUserHome
 import com.toasttab.entangler.incremental.installAgent
 import com.toasttab.entangler.incremental.seed
-import com.toasttab.entangler.session.DELAYED
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
@@ -129,7 +125,15 @@ internal class Worker(
     }
 
     private val route =
-        Route(settings::route, settings.syncDaemonOwn, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
+        Route(
+            settings::route,
+            settings.syncDaemonOwn,
+            home.agent,
+            home.cache.resolve("asked/facts"),
+            gradleUserHome(environment),
+            disk::identity,
+            InstantSource.system()::instant
+        )
     private val syncs = Journal(home.logs, "syncs")
     private val wirings =
         Wirings(

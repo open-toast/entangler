@@ -16,6 +16,7 @@
 package com.toasttab.entangler.incremental
 
 import com.toasttab.entangler.SyncRoute
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -28,17 +29,21 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 internal class Route(
     private val setting: () -> SyncRoute,
     private val dedicated: Boolean,
     private val agent: Path,
+    private val kept: Path,
     private val userHome: Path,
     private val identity: (List<Path>) -> String,
     private val clock: () -> Instant,
 ) {
+    @Serializable
     private class Facts(
         val version: String,
         val isolated: Boolean,
@@ -47,6 +52,24 @@ internal class Route(
     )
 
     private val facts = ConcurrentHashMap<Path, Facts>()
+
+    private fun known(build: Path): Facts? =
+        facts[build] ?: runCatching { REPORT.decodeFromString<Facts>(file(build).readText()) }.getOrNull()?.also { facts.putIfAbsent(build, it) }
+
+    private fun file(build: Path): Path =
+        kept.resolve(sha256(build.toString()).take(KEPT_NAME))
+
+    private fun keep(build: Path, learned: Facts?) {
+        try {
+            if (learned == null) {
+                file(build).deleteIfExists()
+            } else {
+                kept.createDirectories()
+                file(build).writeText(REPORT.encodeToString(learned))
+            }
+        } catch (_: IOException) {
+        }
+    }
     private val failures = ConcurrentHashMap<Path, String>()
     private val slow = ConcurrentHashMap<Path, Instant>()
     private val once = ConcurrentHashMap.newKeySet<Path>()
@@ -64,7 +87,7 @@ internal class Route(
     val argument: String = "-javaagent:$agent".let { if (' ' in it) "\"$it\"" else it }
 
     fun declined(build: Path): String? {
-        val reported = facts[build]
+        val reported = known(build)
         return when {
             setting() == SyncRoute.OFF -> "the route is off"
 
@@ -75,7 +98,7 @@ internal class Route(
             slow[build]?.let { clock() < it } == true ->
                 "a sync through the Tooling API took longer than its limit, so the task runs until ${slow[build]}"
 
-            reported == null -> "no sync of this build by this worker has said whether Isolated Projects is active"
+            reported == null -> "no sync of this build has said whether Isolated Projects is active"
 
             !reported.isolated -> "Isolated Projects is not active in the build"
 
@@ -94,16 +117,16 @@ internal class Route(
     }
 
     fun shared(build: Path): Boolean =
-        !dedicated && facts[build]?.marker in accepted
+        !dedicated && known(build)?.marker in accepted
 
     fun marker(build: Path): String? =
-        facts[build]?.marker
+        known(build)?.marker
 
     fun learn(build: Path, out: Path, route: String, byTask: Boolean) {
         val learned =
             runCatching {
                 REPORT.decodeFromString<RootReport>(out.resolve(ROOT).readText()).gradle?.let {
-                    val marker = if (byTask) out.resolve(DAEMON_AGENT).readText().ifEmpty { null } else facts[build]?.marker
+                    val marker = if (byTask) out.resolve(DAEMON_AGENT).readText().ifEmpty { null } else known(build)?.marker
                     Facts(it.version, it.isolated, marker, settings(build))
                 }
             }.getOrNull()
@@ -112,6 +135,7 @@ internal class Route(
         } else {
             facts[build] = learned
         }
+        keep(build, learned)
         if (byTask) {
             once.remove(build)
         }
@@ -199,6 +223,7 @@ private const val ROOT = "%.json"
 
 internal const val DAEMON_AGENT = "daemon-agent"
 private const val PROPERTIES = "gradle.properties"
+private const val KEPT_NAME = 16
 private const val WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
 
 private const val VERSIONS = "com/toasttab/entangler/gradleagent/versions"

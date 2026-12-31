@@ -35,6 +35,8 @@ internal class Places {
     val agent: Path = base.resolve("gradle-agent.jar")
     val userHome: Path = base.resolve("home").createDirectories()
 
+    val kept: Path = base.resolve("facts")
+
     fun agent(vararg versions: String, revision: String = "1", serves: String? = null, jar: Path = agent) {
         JarOutputStream(Files.newOutputStream(jar)).use { held ->
             held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/versions"))
@@ -54,7 +56,9 @@ internal class Places {
     }
 
     fun route(setting: SyncRoute = SyncRoute.ON, dedicated: Boolean = false): Route =
-        Route({ setting }, dedicated, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
+        Route({
+            setting
+        }, dedicated, agent, kept, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
 
     fun eligible(marker: String? = "1", setting: SyncRoute = SyncRoute.ON): Route {
         agent("9.9.4")

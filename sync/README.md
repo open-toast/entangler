@@ -23,7 +23,7 @@ The sync runs the wrapper with:
 
 ### Through the Tooling API
 
-`bin/entangle route on` enables sync through the Gradle Tooling API from a worker's second sync of a build. The build must have Isolated Projects active and use a Gradle version listed by the [Java agent](../gradle-agent/README.md). Gradle reads only the projects that a change invalidates and returns the other models from its cache. The setting is off by default. `bin/entangle route half` [compares the two routes](#comparing-the-two-routes).
+`bin/entangle route on` enables sync through the Gradle Tooling API from the second sync of a build. The build must have Isolated Projects active and use a Gradle version listed by the [Java agent](../gradle-agent/README.md). Gradle reads only the projects that a change invalidates and returns the other models from its cache. The setting is off by default. `bin/entangle route half` [compares the two routes](#comparing-the-two-routes).
 
 These timings were measured in one day on a 1,400-project Android build. The machine was a 128 GB Mac shared with other Gradle builds. Its 1-minute load ranged from 6 to 54.
 
@@ -63,7 +63,8 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 
 #### How a sync runs
 
-1. A worker's first sync of a build runs the task. The root project's report identifies the Gradle version and whether Isolated Projects is active. The root project's task also writes the agent's daemon marker to `daemon-agent` beside the reports. It writes the daemon's process id and start time to `daemon`. Neither file is part of the model. Both routes store the same model regardless of which daemon answers.
+1. The first sync of a build that no worker has synced runs the task. The root project's report identifies the Gradle version and whether Isolated Projects is active. The root project's task also writes the agent's daemon marker to `daemon-agent` beside the reports. It writes the daemon's process id and start time to `daemon`. Neither file is part of the model. Both routes store the same model regardless of which daemon answers.
+   The worker keeps what that sync reported in its cache directory, with the contents of the build's and Gradle user home's `gradle.properties` and the wrapper's properties at that time. A worker started later uses it, so its first sync of the build can go through the Tooling API. A change to any of those three files discards it, and the next sync runs the task. If the daemons' agent marker changed meanwhile, the request fails its in-daemon check before asking anything, and the task runs and reports the current marker.
 2. A later sync requests the Tooling API model `com.toasttab.entangler.incremental.ProjectModel` from every project. It uses the task sync's arguments except for the task itself, and the same environment and JVM. `model.init.gradle` registers the model builder beside the task. Both use `ProjectReader` to read the project and report the same information.
 3. Before requesting anything, the request checks inside the daemon that the agent is active there.
 4. The worker writes the models where the task would write them and stores them as in step 4 above.
