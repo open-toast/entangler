@@ -199,13 +199,12 @@ class WordingTest {
 
         assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
             "entangler: 1 file has static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt and " +
-                "fix the findings from this session: it prints every finding it has for what it checks, and those from this session " +
-                "are listed with your next tool call."
+                "fix the findings from this session: it prints every finding it has for what it checks, not only those."
         )
         assertThat(wording.remaining(files, listOf(Path.of("/work"), Path.of("/else")), Path.of("/work"))).isEqualTo(
             "entangler: 3 files have static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt " +
                 "'app/Two Words.kt' /else/B.kt and fix the findings from this session: it prints every finding it has for what it " +
-                "checks, and those from this session are listed with your next tool call."
+                "checks, not only those."
         )
         assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), null)).contains(" check /work/app/A.kt and")
     }
@@ -217,7 +216,7 @@ class WordingTest {
         assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
             "entangler: 7 files have static-analysis findings from this session (app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt " +
                 "and 2 more). Run '/opt/my tools/bin/entangle' check . and fix the findings from this session: it prints every " +
-                "finding it has for what it checks, and those from this session are listed with your next tool call."
+                "finding it has for what it checks, not only those."
         )
         assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work and fix")
     }

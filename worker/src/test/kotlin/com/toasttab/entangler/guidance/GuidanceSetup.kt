@@ -504,8 +504,7 @@ internal abstract class GuidanceSetup {
 
     protected fun naming(file: String): String =
         "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix the findings " +
-            "from this session: it prints every finding it has for what it checks, and those from this session are listed with your " +
-            "next tool call."
+            "from this session: it prints every finding it has for what it checks, not only those."
 
     protected fun shell(command: String): String =
         ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""
