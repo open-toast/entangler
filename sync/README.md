@@ -118,7 +118,7 @@ Every 10th Tooling API sync of a build that stored models is audited:
 | `asked`, `started`, `queueSeconds` | When the sync was requested, when it began, and the wait between them behind other syncs |
 | `checkout`, `build` | The checkout and the build's directory in it, `.` for the root build |
 | `trigger`, `triggerPath` | The reason for the request and the file whose analysis made it. A sync from `bin/entangle sync` has no path |
-| `outcome`, `failure` | `stored`, `stopped` by a build file change, `changed` when a build file changed during the sync and nothing was stored, or `failed` with the first line of the cause |
+| `outcome`, `failure` | `stored`, `stopped` by a build file change, `changed` when a build file changed during the sync and nothing was stored, `unneeded` when the sync was not run because nothing it was asked for needed it any more once its turn came, or `failed` with the first line of the cause |
 | `seconds` | The sync's duration |
 | `routed.route` | `the task`, `the Tooling API`, or `the task after the Tooling API` |
 | `routed.drawn`, `routed.forced` | Whether the sync took its block's drawn route, or the reason it had no choice |
@@ -298,7 +298,7 @@ For each build in a worktree, at most one sync runs and one waits:
 
 | A request arrives while | What happens |
 |---|---|
-| A sync of the build waits | Nothing: the waiting sync reads the current files when it starts |
+| A sync of the build waits | Nothing: the waiting sync reads the current files when it starts. It starts once the build files it reads have gone unwritten for [two seconds](../bin/README.md#settings), at once when a check or a stop waits on it, and ten seconds after it was asked for at the latest. When its turn comes and no file it was asked for needs it any more, it is not run |
 | A sync of the build runs with unchanged inputs | The worker remembers the request once and retries it when the sync ends. It queues another sync only if the build is still outdated for the requested file |
 | A sync of the build runs and its inputs have changed | The worker stops the sync, kills Gradle and its child processes, and stores nothing. The remembered request then queues a replacement sync using the current files |
 

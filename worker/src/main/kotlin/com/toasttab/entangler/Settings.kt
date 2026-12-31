@@ -61,6 +61,8 @@ internal class Settings(
     @Volatile
     private var routeSaved: SyncRoute? = home.route.takeIf { it.exists() }?.readText()?.let(::routeNamed)
 
+    val syncQuiet: Duration = Duration.ofMillis(environment["ENTANGLER_SYNC_QUIET_MILLIS"]?.toLongOrNull() ?: SYNC_QUIET_MILLIS)
+
     val syncDaemonIdle: Duration =
         Duration.ofMinutes(environment["ENTANGLER_SYNC_DAEMON_IDLE_MINUTES"]?.toLongOrNull() ?: SYNC_DAEMON_IDLE_MINUTES)
 
@@ -122,4 +124,5 @@ private const val ROUTE_VARIABLE = "ENTANGLER_INCREMENTAL_SYNC"
 private val ROUTE_ON = setOf("on", "true", "yes", "1")
 private val ROUTE_OFF = setOf("off", "false", "no", "0")
 private const val SYNC_DAEMON_IDLE_MINUTES = 30L
+private const val SYNC_QUIET_MILLIS = 2_000L
 private val HEAP = Regex("[1-9][0-9]*[gG]|[3-9][0-9]{2,}[mM]|[1-9][0-9]{3,}[mM]")

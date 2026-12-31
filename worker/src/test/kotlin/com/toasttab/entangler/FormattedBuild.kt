@@ -106,7 +106,7 @@ internal class FormattedBuild(
 ) {
     val root: Path = Files.createTempDirectory("formatted").toRealPath()
 
-    val reported: Path = Files.createTempDirectory("formatted-reports").toRealPath().resolve("reported")
+    val reported: Path = root.resolve("reported")
 
     init {
         root.resolve("settings.gradle").writeText("rootProject.name = 'fixture'\ninclude 'other'\n")
@@ -180,6 +180,9 @@ internal class FormattedBuild(
         reportedFiles("not kept")
 
     fun reportedFiles(printed: String): Map<String, String> =
+        reportedFiles(printed, reported)
+
+    fun reportedFiles(printed: String, reported: Path): Map<String, String> =
         try {
             Files.walk(reported).use { files ->
                 files.filter(Files::isRegularFile).toList().associate { reported.relativize(it).toString() to it.readText() }

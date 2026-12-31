@@ -151,15 +151,17 @@ class SyncScriptTest {
         val build = FormattedBuild(RULES)
         val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
 
-        val first = build.sync(*flags).build()
-        val reported = build.reportedFiles(first.output)
-        build.reported.toFile().deleteRecursively()
-        val second = build.sync(*flags).build()
+        val outside = Files.createTempDirectory("reports").toRealPath().resolve("reported")
+
+        val first = syncOf(build.root, outside, *flags).build()
+        val reported = build.reportedFiles(first.output, outside)
+        outside.toFile().deleteRecursively()
+        val second = syncOf(build.root, outside, *flags).build()
 
         assertThat(first.output).contains(CONFIGURED)
         assertThat(second.output).doesNotContain(CONFIGURED)
         assertThat(reported.keys).containsAtLeast("%.json", "%other.json")
-        assertThat(build.reportedFiles(second.output)).isEqualTo(reported)
+        assertThat(build.reportedFiles(second.output, outside)).isEqualTo(reported)
     }
 
     @Test

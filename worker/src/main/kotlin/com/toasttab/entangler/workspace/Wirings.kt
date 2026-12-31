@@ -75,6 +75,7 @@ internal class Wirings(
     private val expiry: Scheduler,
     private val runner: SyncRunner,
     private val clock: () -> Instant,
+    private val quiet: Duration,
     private val roster: Roster,
     private val log: (String) -> Unit,
     private val synced: (SyncEntry) -> Unit,
@@ -158,7 +159,17 @@ internal class Wirings(
         var waiting: Boolean = false,
         var running: Running? = null,
         var follow: String? = null
-    )
+    ) {
+        val wanted: MutableMap<String, String> = LinkedHashMap()
+
+        var held: (() -> Unit)? = null
+
+        var turn = 0
+
+        var hurried = false
+
+        var before: Attempt? = null
+    }
 
     class Syncing(
         val elapsed: Duration,
@@ -417,7 +428,9 @@ internal class Wirings(
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
-        val under = outdated(worktree, relPath).mapNotNull { (build, _) -> finishing[key(worktree, build)] }
+        val builds = outdated(worktree, relPath).map { (build, _) -> key(worktree, build) }
+        builds.forEach(::hurry)
+        val under = builds.mapNotNull { finishing[it] }
         for (sync in under) {
             try {
                 sync.get(limit.toMillis(), TimeUnit.MILLISECONDS)
@@ -783,6 +796,7 @@ internal class Wirings(
                 return
             }
             if (line.waiting) {
+                line.wanted.putIfAbsent(module.orEmpty(), relPath)
                 return
             }
             val now = clock()
@@ -809,17 +823,82 @@ internal class Wirings(
                 return
             }
             line.waiting = true
+            line.wanted[module.orEmpty()] = relPath
+            line.before = last
             attempts[key] = last?.running(now, asked) ?: Attempt(now, running = true, failed = false, asked, null, 0, now)
             finishing.computeIfAbsent(key) { CompletableFuture() }
+            asks[key] = reason to now
         }
         quietly {
             val held = held(key, synchronized(queue) { queue.toList() })
-            asks[key] = reason to clock()
             log("sync of ${worktree.root} ${shown(build)} asked for: $reason${held?.let { "; it $it" }.orEmpty()}")
         }
-        synchronized(queue) {
-            queue += key
-            syncing.execute { run(worktree, build, relPath) }
+        try {
+            synchronized(queue) { queue += key }
+            begin(worktree, build, relPath, synchronized(line) { line.turn })
+        } catch (failure: Throwable) {
+            asks.remove(key)
+            unasked(key, line, synchronized(line) { line.before })
+            throw failure
+        }
+    }
+
+    private fun begin(worktree: Worktree, build: String, relPath: String, turn: Int) {
+        val key = key(worktree, build)
+        val line = lines.getValue(key)
+        val start = { syncing.execute { run(worktree, build, relPath) } }
+        synchronized(line) {
+            if (line.turn != turn || !line.waiting) {
+                return
+            }
+            val wait = if (line.hurried) Duration.ZERO else unsettled(worktree, build, line)
+            if (wait > Duration.ZERO) {
+                line.held = start
+                val _ = expiry.schedule(syncing, { begin(worktree, build, relPath, turn) }, wait.toMillis(), TimeUnit.MILLISECONDS)
+                return
+            }
+            line.held = null
+            line.turn++
+        }
+        start()
+    }
+
+    private fun hurry(key: String) {
+        val line = lines[key] ?: return
+        val start =
+            synchronized(line) {
+                if (!line.waiting) {
+                    return
+                }
+                line.hurried = true
+                val held = line.held ?: return
+                line.held = null
+                line.turn++
+                held
+            }
+        start()
+    }
+
+    private fun unsettled(worktree: Worktree, build: String, line: Line): Duration {
+        val now = clock()
+        val asked = asks[key(worktree, build)]?.second ?: now
+        if (quiet.isZero || Duration.between(asked, now) >= quiet.multipliedBy(QUIET_LIMIT)) {
+            return Duration.ZERO
+        }
+        val files = find(worktree, build).files.orEmpty() + catalogs(build) + line.wanted.keys.flatMap { own(build, it.ifEmpty { null }) }
+        val written = files.maxOfOrNull { worktree.root.resolve(it).toFile().lastModified() } ?: 0
+        return quiet.minus(Duration.between(Instant.ofEpochMilli(written), now)).coerceIn(Duration.ZERO, quiet)
+    }
+
+    private fun unasked(key: String, line: Line, before: Attempt?) {
+        synchronized(line) {
+            synchronized(queue) { queue -= key }
+            line.waiting = false
+            line.wanted.clear()
+            line.hurried = false
+            line.held = null
+            attempts.compute(key) { _, _ -> before }
+            finishing.remove(key)?.complete(Unit)
         }
     }
 
@@ -956,12 +1035,19 @@ internal class Wirings(
         val started = clock()
         val running = Running(started, found.files.orEmpty())
         if (relPath != null) {
+            val wanted = synchronized(line) { line.wanted.toMap() }
+            if (wanted.values.none { file -> outdated(worktree, file).any { it.first == build } }) {
+                return unneeded(worktree, build, relPath, started)
+            }
             running.own[module.orEmpty()] = asked.own
+            wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
         val prior =
             synchronized(line) {
                 if (relPath != null) {
                     line.waiting = false
+                    line.wanted.clear()
+                    line.hurried = false
                 }
                 synchronized(queue) { queue -= key }
                 line.running = running
@@ -1065,6 +1151,39 @@ internal class Wirings(
             synchronized(line) { line.follow = line.follow ?: relPath }
         }
         end(worktree, build, result != null, attempt, again)
+        return "$summary\n"
+    }
+
+    private fun unneeded(worktree: Worktree, build: String, relPath: String, at: Instant): String {
+        val key = key(worktree, build)
+        val line = lines.getValue(key)
+        val ask = asks.remove(key)
+        synchronized(line) {
+            line.waiting = false
+            line.wanted.clear()
+            line.hurried = false
+            val before = line.before
+            if (before == null) {
+                attempts.remove(key)
+            } else {
+                attempts[key] = before
+            }
+            finishing.remove(key)?.complete(Unit)
+        }
+        val summary = "${shown(build)}: not run, since nothing it was asked for needs it any more"
+        log("sync of ${worktree.root} $summary")
+        synced(
+            SyncEntry(
+                asked = (ask?.second ?: at).toString(),
+                started = at.toString(),
+                queueSeconds = Duration.between(ask?.second ?: at, at).toMillis() / MILLIS,
+                checkout = worktree.root.toString(),
+                build = shown(build),
+                trigger = ask?.first,
+                triggerPath = relPath,
+                outcome = UNNEEDED,
+            )
+        )
         return "$summary\n"
     }
 
@@ -1328,6 +1447,9 @@ private const val COMMANDED = "the sync command asked for it"
 private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"
+private const val UNNEEDED = "unneeded"
+
+private const val QUIET_LIMIT = 5L
 private const val FAILED_OUTCOME = "failed"
 private const val FAILURE_NOTED = 300
 private const val SHOWN_HASH = 12

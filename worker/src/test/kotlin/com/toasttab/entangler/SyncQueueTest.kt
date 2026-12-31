@@ -740,6 +740,7 @@ class SyncQueueTest {
     fun `ignores duplicate requests while a sync is queued`() {
         val queued = Queued()
         val other = linkedTo(queued.synced.main)
+        queued.synced.main.resolve("app/build.gradle").writeText("// app, as the other checkout does not have it\n")
         queued.synced.report(other.root, "9.5.1")
         queued.wirings.need(other, SOURCE)
         queued.gradle.awaitRun()

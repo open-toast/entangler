@@ -164,6 +164,8 @@ internal class SyncedRepository {
 
     var fresh: Duration = Duration.ZERO
 
+    var quiet: Duration = Duration.ZERO
+
     var asked: (Path, List<String>) -> String? = ::gitOutput
 
     val synced = mutableListOf<SyncEntry>()
@@ -184,6 +186,7 @@ internal class SyncedRepository {
             scheduler,
             runner,
             clock,
+            quiet,
             builtIn,
             log,
             synced::add,

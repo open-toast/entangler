@@ -164,6 +164,7 @@ internal class Worker(
                 log::line,
             ),
             InstantSource.system()::instant,
+            settings.syncQuiet,
             roster,
             log::line,
             { syncs.append(it.line()) },

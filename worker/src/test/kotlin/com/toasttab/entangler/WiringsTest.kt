@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.detekt.detekt
 import com.toasttab.entangler.analyzer.spotless.state
+import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Routed
@@ -31,6 +32,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -77,6 +79,35 @@ private class Later : CacheScheduler {
     }
 }
 private val SYNC_LIMIT = Duration.ofMinutes(2)
+private val QUIET = Duration.ofSeconds(2)
+
+private class Quieted {
+    val synced = SyncedRepository()
+    val script: Path = synced.main.resolve("app/build.gradle")
+    val later = Later()
+    val logged = CopyOnWriteArrayList<String>()
+    private val began: Instant = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS)
+    private val passed = AtomicLong()
+    val wirings: Wirings
+
+    init {
+        synced.quiet = QUIET
+        wirings = synced.wirings(GradleProcess, { began.plusMillis(passed.get()) }, later, logged::add)
+        wirings.sync(synced.worktree)
+    }
+
+    fun pass(millis: Long) {
+        passed.addAndGet(millis)
+    }
+
+    fun write(content: String, ago: Long) {
+        script.writeText(content)
+        script.toFile().setLastModified(began.plusMillis(passed.get() - ago).toEpochMilli())
+    }
+
+    fun runs(): Int =
+        synced.runs(synced.main)
+}
 private const val APP = """{"path": ":app", "dir": "app", "script": "app/build.gradle"}"""
 private const val STATE = """{"bytes": "AAEC", "local": [], "fetched": ["$FETCHED_LIB"]}"""
 private const val FORMATTED_ROOT =
@@ -1202,6 +1233,91 @@ class WiringsTest {
 
         assertThat(before).isEmpty()
         assertThat(wirings.outdated(synced.worktree, SOURCE)).containsExactly("" to "app/build.gradle changed since it was synced")
+    }
+
+    @Test
+    fun `two script writes trigger one sync after the last write's quiet period`() {
+        val quieted = Quieted()
+
+        quieted.write("// changed once\n", ago = 500)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        val asked = quieted.runs()
+        quieted.pass(1_000)
+        quieted.write("// changed twice\n", ago = 0)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        quieted.pass(500)
+        quieted.later.runNext()
+        val early = quieted.runs()
+        quieted.pass(1_500)
+        quieted.later.runNext()
+        quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(asked).isEqualTo(1)
+        assertThat(early).isEqualTo(1)
+        assertThat(quieted.later.delays).containsExactly(Duration.ofMillis(1_500), Duration.ofMillis(1_500))
+        assertThat(quieted.runs()).isEqualTo(2)
+        assertThat(quieted.wirings.outdated(quieted.synced.worktree, SOURCE)).isEmpty()
+        assertThat(quieted.synced.synced.count { it.triggerPath != null }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a waiter starts the sync immediately and the scheduled start does nothing`() {
+        val quieted = Quieted()
+
+        quieted.write("// changed\n", ago = 0)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        val asked = quieted.runs()
+        val waited = quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+        val settled = quieted.runs()
+        quieted.pass(5_000)
+        quieted.later.runNext()
+
+        assertThat(asked).isEqualTo(1)
+        assertThat(waited).isTrue()
+        assertThat(settled).isEqualTo(2)
+        assertThat(quieted.runs()).isEqualTo(2)
+        assertThat(quieted.wirings.underWay()).isEqualTo(0)
+    }
+
+    @Test
+    fun `logs and skips a delayed sync if the script reverts to its synced contents`() {
+        val quieted = Quieted()
+        val before = quieted.script.readText()
+
+        quieted.write("// changed\n", ago = 0)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        quieted.write(before, ago = 0)
+        quieted.pass(2_000)
+        quieted.later.runNext()
+        await { quieted.synced.synced.any { it.outcome == "unneeded" } }
+        val waited = quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(waited).isFalse()
+        assertThat(quieted.runs()).isEqualTo(1)
+        assertThat(quieted.wirings.underWay()).isEqualTo(0)
+        assertThat(
+            quieted.logged.last()
+        ).isEqualTo("sync of ${quieted.synced.main} .: not run, since nothing it was asked for needs it any more")
+        assertThat(quieted.synced.synced.last().outcome).isEqualTo("unneeded")
+        assertThat(quieted.synced.synced.last().trigger).isEqualTo("app/build.gradle changed since it was synced")
+    }
+
+    @Test
+    fun `starts a sync after five quiet periods even if writes continue`() {
+        val quieted = Quieted()
+
+        quieted.write("// changed 0\n", ago = 0)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        for (turn in 1..5) {
+            quieted.pass(2_000)
+            quieted.write("// changed $turn\n", ago = 0)
+            quieted.later.runNext()
+        }
+        quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(quieted.later.delays.size).isEqualTo(5)
+        assertThat(quieted.runs()).isEqualTo(2)
+        assertThat(quieted.wirings.outdated(quieted.synced.worktree, SOURCE)).isEmpty()
     }
 
     @Test
