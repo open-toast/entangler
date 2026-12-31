@@ -82,9 +82,11 @@ class HookHarnessTest {
     }
 
     @Test
-    fun `uses the event's session id or unknown if missing`() {
+    fun `uses the event's session or falls back to a session keyed only by harness and directory`() {
         assertThat(event(STOP).session).isEqualTo("s")
-        assertThat(event("""{"event":"Stop"}""").session).isEqualTo("unknown")
+        assertThat(event("""{"event":"Stop","cwd":"/work"}""").session).isEqualTo("unnamed ${PLAIN.name} session in /work")
+        assertThat(event("""{"event":"Stop","cwd":"/else"}""").session).isEqualTo("unnamed ${PLAIN.name} session in /else")
+        assertThat(event("""{"event":"Stop"}""").session).isEqualTo("unnamed ${PLAIN.name} session in no directory")
     }
 
     @Test

@@ -18,6 +18,13 @@ package com.toasttab.entangler.harness
 import java.nio.file.Path
 
 /**
+ * Returns the session name used to handle and log events without a session ID. Each combination of [harness] and working
+ * directory [cwd] gets its own session.
+ */
+fun unnamedSession(harness: String, cwd: Path?): String =
+    "unnamed $harness session in ${cwd ?: "no directory"}"
+
+/**
  * An adapter that parses hook events, formats replies and configures the harness to reach the worker. Register the
  * implementation in `META-INF/services` so `ServiceLoader` can find it.
  */

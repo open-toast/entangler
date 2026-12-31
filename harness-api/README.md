@@ -26,6 +26,8 @@ To add a harness:
 
 A harness may run command hooks from another harness's settings alongside its own. `Setup.given` lists the environment variables it passes to hooks, taken from its `Command` handlers. At startup, the worker writes these variables and their harness names to `given` beside its socket. When any of these variables is set, the launcher skips hooks for other harnesses. A harness started by another harness's shell command does not inherit those variables and reports a separate session.
 
+An event that names no session is handled under, and logged as, `unnamed <harness> session in <directory>`: sessions of different harnesses or in different directories that name none do not share files or what they were told.
+
 `Setup.layout` determines how a harness is installed:
 
 | Layout | What `install` writes | What `uninstall` removes |

@@ -190,7 +190,8 @@ class AntigravityTest {
         assertThat(first.cwd).isEqualTo(Path.of("/w"))
         assertThat(both.cwd).isEqualTo(Path.of("/w/sub"))
         assertThat(none.cwd).isNull()
-        assertThat(none.session).isEqualTo("unknown")
+        assertThat(none.session).isEqualTo("unnamed agy session in no directory")
+        assertThat(both.session).isEqualTo("unnamed agy session in /w/sub")
     }
 
     @Test

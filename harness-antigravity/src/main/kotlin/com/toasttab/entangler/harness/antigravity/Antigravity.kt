@@ -27,6 +27,7 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.Replacement
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.ToolCall
+import com.toasttab.entangler.harness.unnamedSession
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
@@ -72,7 +73,7 @@ class Antigravity : Harness {
         return Event(
             harness = this,
             moment = moment,
-            session = (if (nested) sent.root else sent.conversation) ?: "unknown",
+            session = (if (nested) sent.root else sent.conversation) ?: unnamedSession(name, cwd),
             agent = sent.conversation.takeIf { nested },
             cwd = cwd,
             tool = sent.call?.name,

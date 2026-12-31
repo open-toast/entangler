@@ -86,7 +86,7 @@ abstract class HookHarness : Harness {
         return Event(
             harness = this,
             moment = moment,
-            session = payload.sessionId ?: "unknown",
+            session = payload.sessionId ?: unnamedSession(name, payload.cwd?.let(Path::of)),
             agent = payload.agentId,
             cwd = cwd,
             tool = tool,
