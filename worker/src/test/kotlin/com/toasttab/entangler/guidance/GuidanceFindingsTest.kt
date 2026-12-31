@@ -321,13 +321,13 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         val elsewhere = third + hook("UserPromptSubmit")
 
         assertThat(told).contains(
-            "entangler: lint here cannot check ListsFiles, WalksFiles in app, because those checks list the module's files and lint " +
-                "here reads one file at a time. Findings from those rules will not come from entangler. Only :app:lintDebug reports them."
+            "entangler: lint here cannot check ListsFiles, WalksFiles in app: could not check two. Findings from those rules do not " +
+                "come from entangler while that is so. Only :app:lintDebug reports them."
         )
         assertThat(told.split("cannot check")).hasSize(2)
         assertThat(logged.map { rules -> rules.map { it.toString() } }).containsExactly(listOf("\"ListsFiles\"", "\"WalksFiles\""))
         assertThat(again).doesNotContain("cannot check")
-        assertThat(elsewhere).contains("cannot check ListsFiles, WalksFiles in lib,")
+        assertThat(elsewhere).contains("cannot check ListsFiles, WalksFiles in lib: could not check two.")
         assertThat(elsewhere).contains("Only :lib:lintDebug reports them.")
         assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
@@ -344,7 +344,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         val prompted = hook("UserPromptSubmit", harness = CODEX)
 
         assertThat(stopped).isEqualTo(NOTHING)
-        assertThat(prompted).contains("entangler: lint here cannot check ListsFiles, WalksFiles in app,")
+        assertThat(prompted).contains("entangler: lint here cannot check ListsFiles, WalksFiles in app: could not check two.")
         assertThat(hook("UserPromptSubmit", harness = CODEX)).isEqualTo(NOTHING)
     }
 }

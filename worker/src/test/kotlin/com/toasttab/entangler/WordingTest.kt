@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.lint.LintStandIn
 import com.toasttab.entangler.session.Told
 import com.toasttab.entangler.session.Wording
@@ -207,6 +208,17 @@ class WordingTest {
                 "checks, not only those."
         )
         assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), null)).contains(" check /work/app/A.kt and")
+    }
+
+    @Test
+    fun `lists unchecked rules with the reason and uses the module task if sync supplied none`() {
+        val rules = Unchecked("app", listOf("ListsFiles"), null)
+
+        assertThat(wording.unchecked("lint", rules, "lint here has no lint model, so it could not check ListsFiles.")).isEqualTo(
+            "entangler: lint here cannot check ListsFiles in app: lint here has no lint model, so it could not check ListsFiles. " +
+                "Findings from those rules do not come from entangler while that is so. Only the module's lint task reports them.\n"
+        )
+        assertThat(wording.unchecked("lint", rules, null)).startsWith("entangler: lint here cannot check ListsFiles in app. Findings")
     }
 
     @Test

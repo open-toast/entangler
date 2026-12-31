@@ -149,11 +149,12 @@ internal class Wording(
             "and the unresolved references may not be errors in your change. $build $checked\n"
     }
 
-    fun unchecked(analyzer: String, unchecked: Unchecked): String {
+    fun unchecked(analyzer: String, unchecked: Unchecked, said: String?): String {
         val rules = unchecked.rules.joinToString(", ")
+        val why = said?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty()
         val task = unchecked.task?.let { "Only $it reports them." } ?: "Only the module's $analyzer task reports them."
-        return "entangler: $analyzer here cannot check $rules in ${unchecked.module}, because those checks list the module's files and " +
-            "$analyzer here reads one file at a time. Findings from those rules will not come from entangler. $task\n"
+        return "entangler: $analyzer here cannot check $rules in ${unchecked.module}$why. Findings from those rules do not come from " +
+            "entangler while that is so. $task\n"
     }
 
     fun unconfigured(said: String): String =

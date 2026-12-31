@@ -291,14 +291,14 @@ internal class Guidance(
         val due = session.untoldUnchecked.values.toList()
         session.untoldUnchecked.clear()
         record.unchecked += due.flatMap { it.second.rules }
-        return due.takeIf { it.isNotEmpty() }?.joinToString("") { (analyzer, unchecked) -> wording.unchecked(analyzer, unchecked) }
+        return due.takeIf { it.isNotEmpty() }?.joinToString("") { (analyzer, unchecked, said) -> wording.unchecked(analyzer, unchecked, said) }
     }
 
     private fun unchecked(session: Session, analyzer: String, analysis: Analysis) {
         val unchecked = analysis.verdict.unchecked ?: return
         val key = "$analyzer|${unchecked.module}|${unchecked.rules.joinToString(",")}"
         if (session.told.first(Once.UNCHECKED, key)) {
-            session.untoldUnchecked[key] = analyzer to unchecked
+            session.untoldUnchecked[key] = Triple(analyzer, unchecked, analysis.verdict.note)
         }
     }
 
