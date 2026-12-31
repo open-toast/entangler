@@ -22,7 +22,10 @@ import com.toasttab.entangler.corrupt
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
@@ -72,6 +75,26 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
         assertThat(first).startsWith("entangler: static analysis could not be completed here for ")
         assertThat(second).isEqualTo(NOTHING)
         assertThat(returned).isEqualTo(first)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `an event waiting without the session lock keeps the session active past the idle timeout`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val asked = CompletableFuture.supplyAsync { said(hook("PreToolUse", GRADLE)) }
+        marked.held.acquire()
+
+        ahead += IDLE + Duration.ofMinutes(1)
+        val rested = sessions.rest()
+        gate.countDown()
+
+        assertThat(rested).isEqualTo(0)
+        assertThat(asked.join()).contains("$SOURCE\n  3:1 detekt Marked")
+        assertThat(sessions.resting).isEqualTo(0)
     }
 
     @Test

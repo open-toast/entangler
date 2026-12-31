@@ -96,6 +96,15 @@ internal class Guidance(
             return Answer()
         }
         val session = sessions.get(event.session)
+        session.handling.incrementAndGet()
+        try {
+            return answer(session, event)
+        } finally {
+            session.handling.decrementAndGet()
+        }
+    }
+
+    private fun answer(session: Session, event: Event): Answer {
         val arrived = steady()
         val at = stamps.instant()
         session.turn.withLock {

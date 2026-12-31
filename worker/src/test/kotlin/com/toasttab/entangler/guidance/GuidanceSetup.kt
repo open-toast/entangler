@@ -180,6 +180,8 @@ internal class Marked(
     @Volatile
     var planning: CountDownLatch? = null
 
+    val held = Semaphore(0)
+
     val shared = Fresh<String, Int>(Duration.ZERO)
     val reads = AtomicInteger()
 
@@ -190,7 +192,10 @@ internal class Marked(
 
     override fun plan(target: Target): Plan {
         plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()
-        planning?.await()
+        planning?.let {
+            held.release()
+            it.await()
+        }
         shared.get("rules") { reads.incrementAndGet() }
         return if (wirings.of(target.checkout as Worktree).models.isEmpty()) {
             Plan.NotApplicable

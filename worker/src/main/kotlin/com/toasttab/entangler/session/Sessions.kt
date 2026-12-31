@@ -71,7 +71,7 @@ internal class Sessions(
         }
 
     private fun idled(session: Session) {
-        if (session.turn.isLocked) {
+        if (session.turn.isLocked || session.handling.get() > 0) {
             quiets[session.id]?.touch()
         } else {
             rest()
@@ -82,11 +82,11 @@ internal class Sessions(
         val quiet = now() - idle
         var rested = 0
         for (session in sessions.asMap().values) {
-            if (session.resting || session.heard > quiet || !session.turn.tryLock()) {
+            if (session.resting || session.heard > quiet || session.handling.get() > 0 || !session.turn.tryLock()) {
                 continue
             }
             try {
-                if (session.heard <= quiet) {
+                if (session.heard <= quiet && session.handling.get() == 0) {
                     session.rest()
                     closed.addAndGet(release(session.id))
                     rested++

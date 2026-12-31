@@ -20,6 +20,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
 internal class Carried(
@@ -46,6 +47,8 @@ internal class Session(
             turn.lock()
         }
     }
+
+    val handling = AtomicInteger()
 
     @Volatile
     var heard: Duration = Duration.ZERO
