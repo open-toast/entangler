@@ -26,11 +26,13 @@ private const val LIMIT = 1000 * MEGABYTE
 
 class ReliefTest {
     private var usage: MemoryUsage? = null
+    private var unloaded = 0L
     private val said = mutableListOf<String>()
     private val done = mutableListOf<String>()
     private val relief =
         Relief(
             { usage },
+            { unloaded },
             { listOf("lint 3 sessions", "detekt 1 sessions") },
             { done += "trimmed" },
             { 2.also { done += "shed" } },
@@ -62,15 +64,25 @@ class ReliefTest {
     }
 
     @Test
-    fun `releases again only when metaspace grows and logs what the worker loses if it runs out`() {
+    fun `releases nothing more until the JVM unloads classes even if metadata usage grows`() {
         at(850)
-        at(850)
-        val once = done.size
         at(900)
+        at(990)
 
-        assertThat(once).isEqualTo(2)
+        assertThat(done).containsExactly("trimmed", "shed").inOrder()
+        assertThat(said).hasSize(1)
+    }
+
+    @Test
+    fun `logs what it releases if metadata usage still exceeds 80 percent after class unloading`() {
+        at(850)
+        unloaded = 40
+        at(820)
+        at(990)
+
         assertThat(done).hasSize(4)
-        assertThat(said.last()).contains("It grew all the same. A worker that runs out ends at once")
+        assertThat(said).hasSize(2)
+        assertThat(said.last()).contains("The JVM has unloaded classes since and it is still that much. A worker that runs out ends at once")
         assertThat(said.last()).contains("what each session's files held before, what each agent was told, and holds")
     }
 

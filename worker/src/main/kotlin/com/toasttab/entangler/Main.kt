@@ -30,6 +30,7 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.metaspace
+import com.toasttab.entangler.engine.unloaded
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
@@ -138,7 +139,7 @@ internal class Worker(
             },
             onError = log::failure,
         )
-    private val relief: Relief = Relief(::metaspace, scheduler::kept, { scheduler.trim(Duration.ZERO) }, host::shed, log::line)
+    private val relief: Relief = Relief(::metaspace, ::unloaded, scheduler::kept, { scheduler.trim(Duration.ZERO) }, host::shed, log::line)
     private val idle: Quiet = Quiet(deadlines, settings.idleLimit, now, ::idled)
     private val events = Journal(home.logs, "events")
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, now, InstantSource.system(), deadlines, scheduler::released)
