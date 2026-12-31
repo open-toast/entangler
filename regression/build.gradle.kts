@@ -136,6 +136,8 @@ testing {
                     systemProperty("entangler.llmposter", llmposter.get().destinationDir.resolve("llmposter").path)
                     doFirst {
                         coverage.get().asFile.delete()
+                        installation.get().resolve("var").deleteRecursively()
+                        state.get().asFile.deleteRecursively()
                         environment(
                             "ENTANGLER_OPTS",
                             "-javaagent:${agent.singleFile}=destfile=${coverage.get().asFile},append=true,includes=$classes"

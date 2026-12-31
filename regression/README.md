@@ -21,6 +21,7 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 - Each check is a separate test with the same name the command prints.
 - Gradle installs the worker distribution, the to-do app and these commands under `regression/build/installation` for the suite. The suite starts a separate worker on a port selected from the checkout's path or specified with `-PregressionPort`. This worker stores its logs, cache and settings under `regression/build/regression-worker`. The suite stops it when finished and leaves any worker running from the checkout alone.
 - JaCoCo measures coverage in both the worker and suite JVMs. Both count toward the [build's coverage floor](../buildSrc/README.md).
+- The suite starts from nothing an earlier run left: Gradle deletes the installation's `var`, with the to-do app's worktrees and what they built, and the worker's logs, cache and settings before the tests run. A run then passes or fails as it does on a machine that has never built the app.
 - The suite skips commands if the machine lacks a requirement and reports what is missing. When `CI` is set, missing requirements cause failures instead.
 - Gradle fetches llmposter's release for the machine and unpacks it under `regression/build/llmposter`.
 
