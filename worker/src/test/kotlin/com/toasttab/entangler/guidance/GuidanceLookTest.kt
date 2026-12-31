@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Unwatched
@@ -427,7 +428,11 @@ internal class GuidanceLookTest : GuidanceSetup() {
         hook("PostToolUse", SHELL)
         looked()
 
-        assertThat(holding(hook("Stop"))).isEqualTo(naming("app/src/F85.kt", asserted(2)))
+        val held = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
+
+        assertWithMessage(entry).that(held).startsWith(naming("app/src/F85.kt", asserted(2)))
+        assertWithMessage(entry).that(guidance.left("s").map { "${it.relPath} ${it.finding.line}" }).containsExactly("app/src/F85.kt 2")
     }
 
     @Test
