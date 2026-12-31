@@ -162,6 +162,8 @@ internal class SyncedRepository {
 
     var watching: Watching = Unwatched
 
+    var fresh: Duration = Duration.ZERO
+
     var asked: (Path, List<String>) -> String? = ::gitOutput
 
     val synced = mutableListOf<SyncEntry>()
@@ -175,7 +177,7 @@ internal class SyncedRepository {
     fun wirings(runner: SyncRunner, clock: () -> Instant, scheduler: CacheScheduler, log: (String) -> Unit): Wirings =
         Wirings(
             home,
-            Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now),
+            Disk(fresh, UNUSED, ::monotonic, Instant::now),
             Toolchain(Duration.ZERO),
             Runnable::run,
             watching,

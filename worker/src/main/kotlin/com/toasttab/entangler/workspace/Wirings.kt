@@ -299,12 +299,26 @@ internal class Wirings(
                 toolchain.changed(file)
             }
         }
+        reread(worktree, relPath)
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
     fun ask(worktree: Worktree, relPath: String) {
         watched[worktree]?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+    }
+
+    private fun reread(worktree: Worktree, relPath: String) {
+        val owner = of(worktree).owner(relPath)
+        val scripts = listOfNotNull(owner?.script) + own(owner?.build.orEmpty(), worktree.moduleOf(relPath))
+        for (script in scripts.distinct()) {
+            val file = worktree.root.resolve(script)
+            val remembered = disk.stamp(file)
+            disk.changed(file)
+            if (disk.stamp(file) != remembered) {
+                log("$script of ${worktree.root} was written since it was last read, and is read again for $relPath")
+            }
+        }
     }
 
     private fun changed(worktree: Worktree, entry: Path?) {
@@ -1115,11 +1129,12 @@ internal class Wirings(
         val now = clock()
         val projects =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
-                val script = ProjectReport.of(project).script
+                val report = ProjectReport.of(project)
+                val held = report.script?.let { disk.identity(listOf(root.resolve(it))) }
                 JsonObject(
                     project +
                         mapOf(
-                            "scriptHash" to JsonPrimitive(script?.let { disk.identity(listOf(root.resolve(it))) } ?: NO_SCRIPT),
+                            "scriptHash" to JsonPrimitive(report.read ?: held ?: NO_SCRIPT),
                             "synced" to JsonPrimitive(now.toEpochMilli())
                         )
                 )

@@ -1187,6 +1187,44 @@ class WiringsTest {
     }
 
     @Test
+    fun `keys projects by the script Gradle read so stale results stay stale after edits`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        val script = synced.main.resolve("app/build.gradle")
+        val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "read": "${apiSha256(script.readBytes())}", "sections": {}}"""
+        synced.report(synced.main, rootProject, app, emptyMap())
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        val before = wirings.outdated(synced.worktree, SOURCE)
+
+        script.writeText("// app, changed\n")
+        wirings.sync(synced.worktree)
+
+        assertThat(before).isEmpty()
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).containsExactly("" to "app/build.gradle changed since it was synced")
+    }
+
+    @Test
+    fun `a relevant file triggers a sync when rereading a script catches an edit just after the first read`() {
+        val synced = SyncedRepository()
+        synced.fresh = Duration.ofHours(1)
+        val logged = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
+        wirings.sync(synced.worktree)
+        val before = wirings.outdated(synced.worktree, SOURCE)
+
+        synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(before).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(logged.single { " was written since it was last read" in it })
+            .isEqualTo("app/build.gradle of ${synced.main} was written since it was last read, and is read again for $SOURCE")
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
     fun `notifies the runner only if the requested file still needs a sync`() {
         val synced = SyncedRepository()
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
