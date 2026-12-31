@@ -460,6 +460,36 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `resolves other packages in an unbuilt source set but leaves generated code unresolved`() {
+        val detekt = TypedDetekt(TYPED_APP.format(CLI).replace("app/src/main/kotlin", "app/src/behaviorTest/kotlin"))
+        val roots = detekt.root.resolve("app/src/behaviorTest/kotlin")
+        roots.resolve("other").createDirectories().resolve("Drawers.kt").writeText("package other\n\nobject Drawers\n")
+        val file = "app/src/behaviorTest/kotlin/suite/DrawerTest.kt"
+        roots.resolve("suite").createDirectories().resolve("DrawerTest.kt").writeText("")
+        val set = Unbuilt("app", "debugBehaviorTest classes", listOf(roots), ":app:compileDebugBehaviorTestKotlin", "", true)
+        detekt.build.usual = detekt.compiled.copy(sources = listOf(roots), unbuilt = listOf(set), generates = set)
+        val content = "package suite\n\nimport other.Drawers\n\nval drawers = Drawers\nval graph = DaggerSuiteComponent.create()\n"
+        detekt.tools.reply = { request ->
+            val read = request.settings.beside.any { it.relPath == "app/src/behaviorTest/kotlin/other/Drawers.kt" }
+            val generated = CompileError(6, 13, "Unresolved reference 'DaggerSuiteComponent'.", "UNRESOLVED_REFERENCE")
+            if (read) erring(generated) else erring(CompileError(3, 14, "Unresolved reference 'Drawers'.", "UNRESOLVED_IMPORT"), generated)
+        }
+
+        val verdict = (detekt.analyzer.plan(detekt.engine.target(file, content)) as Plan.Run).body()
+
+        assertThat(detekt.tools.requests.last().settings.beside.map { it.relPath }).contains("app/src/behaviorTest/kotlin/other/Drawers.kt")
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .startsWith(
+                "not built here: the debugBehaviorTest classes of app (:app:compileDebugBehaviorTestKotlin builds them). 1 compiler errors"
+            )
+        assertThat(verdict.note).doesNotContain("Drawers'")
+        assertThat(verdict.unbuilt).containsExactly(set)
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.findings).isEmpty()
+    }
+
+    @Test
     fun `reads all 30 referenced module files alongside the file under analysis`() {
         val detekt = TypedDetekt()
         val main = detekt.root.resolve("app/src/main/kotlin/app").createDirectories()

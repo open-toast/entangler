@@ -509,7 +509,8 @@ internal class ModuleModels(
         val main = covered?.main
         val shared = if (place.test && beyond == null) fixtureModels(worktree, module).flatMap { it.fixtures } else emptyList()
         val tests = if (place.test) place.coverage.test + place.coverage.fixtures + shared else emptyList()
-        val visible = (main.orEmpty() + place.coverage.main + tests + listOfNotNull(beyond?.directory)).distinct()
+        val suited = beyond?.let { roots(worktree, module, it.directory) }.orEmpty()
+        val visible = (main.orEmpty() + place.coverage.main + tests + suited).distinct()
         val kind = if (beyond == null) place.kind else SourceKind.UNIT_TESTS
         val held =
             when {
@@ -606,7 +607,7 @@ internal class ModuleModels(
         val directory = worktree.root.resolve(module)
         val folders =
             TestFolders(
-                (place.coverage.unit + listOfNotNull(beyond?.directory)).map(directory::resolve),
+                (place.coverage.unit + suited).map(directory::resolve),
                 place.coverage.instrumented.map(directory::resolve),
                 place.coverage.fixtures.map(directory::resolve),
             )
@@ -953,6 +954,9 @@ internal class ModuleModels(
             }
             .distinct()
 
+    private fun roots(worktree: Worktree, module: String, directory: String): List<String> =
+        SOURCE_ROOTS.map { "$directory/$it" }.filter { worktree.root.resolve(module).resolve(it).isDirectory() }.ifEmpty { listOf(directory) }
+
     private fun uncompiled(worktree: Worktree, module: String, suite: String, directory: String): Unbuilt? {
         val project = wiring(worktree).at(module)
         val task =
@@ -960,7 +964,7 @@ internal class ModuleModels(
                 project?.compiles?.firstOrNull { it.equals("compile$suite$compiler", ignoreCase = true) }
             }
                 ?: return null
-        val sources = listOf(worktree.root.resolve(module).resolve(directory)).filter { it.isDirectory() }
+        val sources = roots(worktree, module, directory).map(worktree.root.resolve(module)::resolve).filter { it.isDirectory() }
         return Unbuilt(
             module,
             "$suite classes",
@@ -1026,6 +1030,8 @@ private fun renamed(path: String, from: String, to: String): String =
 
 private val MAIN_DIRECTORIES = listOf("src/main/java", "src/main/kotlin")
 private val FIXTURE_DIRECTORIES = listOf("src/testFixtures/java", "src/testFixtures/kotlin")
+
+private val SOURCE_ROOTS = listOf("java", "kotlin")
 
 private val RESOURCE_DIRECTORIES = listOf("src/main/res")
 

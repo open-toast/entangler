@@ -422,6 +422,22 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `without a lint model, uses java and kotlin source roots when the file path matches its package`() {
+        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""")
+        val kotlin = checkout.root.resolve("app/src/behaviorTest/kotlin").createDirectories()
+        val java = checkout.root.resolve("app/src/behaviorTest/java").createDirectories()
+        checkout.root.resolve("app/src/behaviorTest/effects").createDirectories()
+        val set = checkout.root.resolve("app/src/behaviorTest")
+
+        val suite = checkout.find("src/behaviorTest")!!
+
+        assertThat(suite.sources).containsAtLeast(java, kotlin)
+        assertThat(suite.sources).doesNotContain(set)
+        assertThat(suite.unbuilt.single { it.classes == "debugBehaviorTest classes" }.sources).containsExactly(java, kotlin).inOrder()
+        assertThat(suite.facts.tests.unit).containsAtLeast(java, kotlin)
+    }
+
+    @Test
     fun `marks an unbuilt source set without lint coverage as generated if sync found a generator`() {
         val libraries = """"libraries": {"behaviorTest": []}, """
         val compiles = """, "compileDebugBehaviorTestJavaWithJavac""""
