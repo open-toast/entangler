@@ -451,6 +451,24 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `the first session to scan claims a file changed while both sessions ran shell commands`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL)
+        hook("PreToolUse", SHELL, session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+        settle()
+
+        assertThat(held()).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `only the session whose shell command edited the file gets the report in a shared checkout`() {
         sync()
         hook("SessionStart")
