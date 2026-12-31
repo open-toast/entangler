@@ -20,13 +20,16 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
-import java.util.concurrent.ConcurrentHashMap
 
 internal object DirectoryReaders {
-    private val known = ConcurrentHashMap<Class<*>, Boolean>()
+    private val known =
+        object : ClassValue<Boolean>() {
+            override fun computeValue(detector: Class<*>): Boolean =
+                lists(detector)
+        }
 
     fun among(issues: Collection<Issue>): List<Issue> =
-        issues.filter { issue -> known.computeIfAbsent(issue.implementation.detectorClass, ::lists) }
+        issues.filter { issue -> known[issue.implementation.detectorClass] }
 
     private fun lists(detector: Class<*>): Boolean {
         val calls = Calls()

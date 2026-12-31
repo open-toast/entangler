@@ -21,6 +21,9 @@ import com.android.tools.lint.LintCliFlags
 import com.android.tools.lint.PooledMain
 import com.android.tools.lint.UastEnvironment
 import com.android.tools.lint.checks.DesugaredMethodLookup
+import com.android.tools.lint.client.api.CompositeIssueRegistry
+import com.android.tools.lint.client.api.IssueRegistry
+import com.android.tools.lint.client.api.JarFileIssueRegistry
 import com.android.tools.lint.detector.api.AnsweredFolders
 import com.android.tools.lint.model.LintModelVariant
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
@@ -214,10 +217,29 @@ class Seat internal constructor(
     @Volatile
     internal var model: Pair<File, LintModelVariant>? = null
 
+    /**
+     * Keep a strong reference to each registry. Lint caches it through a soft reference, so under memory pressure GC can
+     * clear it and cause lint to load the same jar in a new class loader.
+     */
+    @Volatile
+    internal var checks: List<JarFileIssueRegistry> = emptyList()
+
+    internal fun keep(registry: IssueRegistry) {
+        checks = jars(registry)
+    }
+
+    private fun jars(registry: IssueRegistry): List<JarFileIssueRegistry> =
+        when (registry) {
+            is JarFileIssueRegistry -> listOf(registry)
+            is CompositeIssueRegistry -> registry.registries.flatMap(::jars)
+            else -> emptyList()
+        }
+
     /** Releases the compiler environment if a run left one behind. */
     fun dispose() {
         environment?.dispose()
         environment = null
+        checks = emptyList()
         resources = null
         backported = null
         model = null

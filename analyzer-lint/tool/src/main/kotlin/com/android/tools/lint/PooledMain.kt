@@ -248,6 +248,7 @@ class PooledMain internal constructor(
         override fun initializeProjects(driver: LintDriver?, knownProjects: Collection<Project>) {
             driver?.addLintListener { running, type, _, _ ->
                 if (type == LintListener.EventType.STARTING) {
+                    seat.keep(running.registry)
                     val configuration = knownProjects.first().getConfiguration(running)
                     val checked =
                         running.registry.issues.filter {
