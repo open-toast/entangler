@@ -58,6 +58,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.withLock
 import kotlin.io.path.isDirectory
 import kotlin.io.path.notExists
@@ -85,6 +86,7 @@ internal class Guidance(
     private val background = Executors.newVirtualThreadPerTaskExecutor()
     private val planning = Semaphore(PLANS_AT_ONCE)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
+    private val batches = ConcurrentHashMap<Session, Batch>()
 
     private val sighted = ConcurrentHashMap<FileState, Sighting>()
 
@@ -1183,16 +1185,29 @@ internal class Guidance(
             return
         }
         state.queued = true
-        val span = Span.current()
-        val upkeep = state.upkeep.handleAsync({ _, _ -> within(span) { keepUp(session, state) } }, background)
+        val batch = if (Span.current() == null) batches.computeIfAbsent(session) { Batch() } else null
+        val span = batch?.span ?: Span.current()
+        batch?.left?.incrementAndGet()
+        val upkeep = state.upkeep.handleAsync({ _, _ -> kept(session, state, span, batch) }, background)
         state.upkeep = upkeep
         pending += upkeep
         upkeep.whenComplete { _, _ -> pending -= upkeep }
     }
 
+    private fun kept(session: Session, state: FileState, span: Span?, batch: Batch?) {
+        try {
+            within(span) { keepUp(session, state) }
+        } finally {
+            if (batch != null && batch.left.decrementAndGet() == 0) {
+                batch.span.close()
+            }
+        }
+    }
+
     private fun keepUp(session: Session, state: FileState) {
         val (snapshots, needed) =
             session.turn.withLock {
+                batches.remove(session)
                 state.queued = false
                 val needed = state.needed
                 state.needed = false
@@ -1303,6 +1318,11 @@ internal val RETRY_LIMIT: Duration = Duration.ofMinutes(5)
 private const val PLANS_AT_ONCE = 4
 
 private const val AFTER_COMMAND = "tree state after a shell command µs"
+
+private class Batch {
+    val span = Span()
+    val left = AtomicInteger()
+}
 
 private const val PLANNED = "planned"
 

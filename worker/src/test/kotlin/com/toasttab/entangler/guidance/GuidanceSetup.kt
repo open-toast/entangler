@@ -24,6 +24,7 @@ import com.toasttab.entangler.GRADLE_STAND_IN
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Never
 import com.toasttab.entangler.Settings
+import com.toasttab.entangler.Span
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.SyncedRepository
 import com.toasttab.entangler.Unwatched
@@ -186,6 +187,8 @@ internal class Marked(
     val shared = Fresh<String, Int>(Duration.ZERO)
     val reads = AtomicInteger()
 
+    val spans = CopyOnWriteArrayList<Span?>()
+
     val setups = CopyOnWriteArrayList<Pair<Wiring, Thread>>()
 
     override fun release(environments: Collection<String>): Int {
@@ -199,6 +202,7 @@ internal class Marked(
             held.release()
             it.await()
         }
+        spans += Span.current()
         shared.get("rules") { reads.incrementAndGet() }
         val wiring = wirings.of(target.checkout as Worktree)
         synchronized(setups) {

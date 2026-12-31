@@ -557,4 +557,29 @@ internal class GuidanceLookTest : GuidanceSetup() {
         assertThat(hook("Stop")).isEqualTo(NOTHING)
         assertThat(held("other")).contains("3:1 detekt Marked")
     }
+
+    @Test
+    fun `plans all files from one scan together and reads shared data once per scan`() {
+        sync()
+        hook("SessionStart")
+        val files = (1..20).map { synced.main.resolve("app/src/File$it.kt") }
+        files.forEach { it.writeText(CLEAN) }
+        marked.reads.set(0)
+
+        hook("PostToolUse", SHELL)
+        looked()
+        val once = marked.reads.get()
+        val first = marked.spans.toList()
+        marked.spans.clear()
+        files.forEach { it.writeText(MARKED) }
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(marked.plans.map { it.first }.distinct()).containsExactlyElementsIn(files)
+        assertThat(once).isEqualTo(1)
+        assertThat(marked.reads.get()).isEqualTo(2)
+        assertThat(first).hasSize(20)
+        assertThat(marked.spans).hasSize(20)
+        assertThat((first + marked.spans).distinct().map { it?.open }).containsExactly(false, false)
+    }
 }
