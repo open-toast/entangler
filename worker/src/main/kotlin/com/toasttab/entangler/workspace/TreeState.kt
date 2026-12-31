@@ -133,7 +133,8 @@ internal class Differing(
 
 internal class Looking(
     val entry: (root: Path) -> Differing?,
-    val survey: (root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>) -> Survey?
+    val survey: (root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>) -> Survey?,
+    val committed: (root: Path, revision: String, paths: List<String>) -> Map<String, String>?,
 )
 
 internal fun readDiffering(root: Path): Differing? =

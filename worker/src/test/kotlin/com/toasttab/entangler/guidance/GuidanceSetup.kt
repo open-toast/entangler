@@ -64,6 +64,7 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
@@ -427,6 +428,11 @@ internal abstract class GuidanceSetup {
 
     @Volatile
     protected var entering: (Path) -> Unit = unheld
+
+    @Volatile
+    protected var tracing: CountDownLatch? = null
+
+    protected val traced = Semaphore(0)
     protected val read =
         Looking(
             { root ->
@@ -436,6 +442,13 @@ internal abstract class GuidanceSetup {
             { root, since, entered, differed, seen ->
                 reading(root)
                 readSurvey(root, since, entered, differed, seen)
+            },
+            { root, revision, paths ->
+                tracing?.let {
+                    traced.release()
+                    it.await()
+                }
+                readCommitted(root, revision, paths)
             },
         )
     protected val ticks = Ticks()
@@ -598,12 +611,6 @@ internal abstract class GuidanceSetup {
 
     protected fun answer() {
         synced.main.resolve(".git/HEAD").writeText(pointed)
-    }
-
-    protected fun pipe(): Path {
-        val pipe = synced.main.resolve(".git/objects/info/alternates")
-        check(ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() == 0)
-        return pipe
     }
 
     protected fun holding(reply: String): String? =

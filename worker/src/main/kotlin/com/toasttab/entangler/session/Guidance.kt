@@ -42,7 +42,6 @@ import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.operationUnderWay
-import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.rewriting
@@ -506,7 +505,7 @@ internal class Guidance(
         return if (differed != null && then != null && then != stamped && then <= FileTime.from(checkout.entered)) {
             differed.contents[state.relPath]?.let { mapOf(state.relPath to it) }
         } else {
-            readCommitted(state.worktree.root, "HEAD", listOf(state.relPath))
+            read.committed(state.worktree.root, "HEAD", listOf(state.relPath))
         }
     }
 

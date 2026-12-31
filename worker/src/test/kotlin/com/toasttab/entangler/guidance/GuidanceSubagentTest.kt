@@ -25,8 +25,6 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
-import kotlin.io.path.deleteExisting
-import kotlin.io.path.outputStream
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
@@ -292,16 +290,17 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         sync()
         hook("SessionStart")
         synced.main.resolve(SOURCE).writeText(AFTER)
-        val pipe = pipe()
+        val git = CountDownLatch(1)
+        tracing = git
         val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
-        val held = pipe.outputStream()
-        pipe.deleteExisting()
+        traced.acquire()
+        tracing = null
 
         val second = hook("PostToolUse", EDIT)
         scheduler.settle()
         val searched = hook("PostToolUse", SEARCH)
         val answered = first.isDone
-        held.close()
+        git.countDown()
         val told = listOf(first.join())
         settle()
 
@@ -316,15 +315,16 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         sync()
         hook("SessionStart")
         synced.main.resolve(SOURCE).writeText(AFTER)
-        val pipe = pipe()
+        val git = CountDownLatch(1)
+        tracing = git
         val first = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT) }
-        val held = pipe.outputStream()
-        pipe.deleteExisting()
+        traced.acquire()
+        tracing = null
         hook("PostToolUse", EDIT)
         scheduler.settle()
         val gate = CountDownLatch(1)
         marked.planning = gate
-        held.close()
+        git.countDown()
         marked.held.acquire()
         marked.planning = null
 
