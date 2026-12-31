@@ -17,8 +17,10 @@ package com.toasttab.entangler.cli
 
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.classpath
+import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
@@ -29,11 +31,15 @@ internal class Compiled(
     private val synced: (Worktree, String) -> Unit,
     private val host: Host,
 ) {
-    fun print(path: Path): String {
+    fun print(path: Path, lint: Boolean): String {
         val (worktree, relPath) = worktrees.find(path) ?: return outside(path)
         synced(worktree, relPath)
-        host.build.wiring(worktree).owner(relPath)?.dir?.let { host.build.reread(worktree, it, sourcesOf(relPath, it)) }
-        val classpath = host.classpath(Target(worktree, relPath, "")) { return "$relPath\n  none ${it.reason}\n" }
+        val target = Target(worktree, relPath, "")
+        val owner = host.build.wiring(worktree).owner(relPath)
+        val task = owner?.compiling(relPath)?.firstOrNull()?.takeIf { !lint }
+        owner?.dir?.let { host.build.reread(worktree, it, sourcesOf(relPath, it), task) }
+        val none = { skip: Plan.Skip -> "$relPath\n  none ${skip.reason}\n" }
+        val classpath = if (lint) host.classpath(target) { return none(it) } else host.compiled(target) { return none(it) }
         return "$relPath\n" + facts(classpath).joinToString("") { "  $it\n" }
     }
 
@@ -44,6 +50,7 @@ internal class Compiled(
             "modeled ${classpath.modeled}",
             "origin ${classpath.origin}"
         ) +
+            listOfNotNull(classpath.task?.let { "task $it" }) +
             classpath.boot.map { "boot $it" } +
             classpath.entries.map { "entry $it" } +
             classpath.friends.map { "friend $it" } +

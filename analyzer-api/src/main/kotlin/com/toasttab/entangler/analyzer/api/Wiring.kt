@@ -190,6 +190,10 @@ private const val LINT_MODEL = "LintModel"
  *     omitted them.
  * @property sources source directories and individual files outside those directories, keyed by Kotlin compile task name. Paths
  *     inside the checkout are relative to its root. Null if the sync omitted this information.
+ * @property classpaths compile classpaths by Kotlin compile task name, in each task's classpath order. Paths inside the
+ *     checkout are relative to its root. Empty if the sync omitted them.
+ * @property outputs class output directories relative to the checkout, keyed by compile task name. Empty if the sync omitted
+ *     them.
  */
 class ProjectWiring(
     val build: String,
@@ -212,7 +216,20 @@ class ProjectWiring(
     val friends: Map<String, List<String>>? = null,
     val fixtures: List<List<String>> = emptyList(),
     val sources: Map<String, List<String>>? = null,
+    val classpaths: Map<String, List<String>> = emptyMap(),
+    val outputs: Map<String, String> = emptyMap(),
 ) {
+    /**
+     * Returns the names of Kotlin compile tasks in this project whose source directories contain [relPath] and whose
+     * classpaths the sync recorded, sorted by name.
+     */
+    fun compiling(relPath: String): List<String> =
+        sources
+            .orEmpty()
+            .filter { (task, directories) -> task in classpaths && directories.any { relPath.startsWith("$it/") } }
+            .keys
+            .sorted()
+
     /** The suffix that identifies the build in task descriptions, or an empty string for the checkout's own build. */
     val elsewhere: String = if (build.isEmpty()) "" else " in the build at $build"
 

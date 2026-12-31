@@ -33,7 +33,8 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
-import com.toasttab.entangler.analyzer.api.classpath
+import com.toasttab.entangler.analyzer.api.again
+import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rebuilding
@@ -119,7 +120,7 @@ internal class DetektAnalyzer(
         }
         rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
-        val classpath = if (full) host.classpath(target) { return it } else null
+        val classpath = if (full) host.compiled(target) { return it } else null
         val configs = task.configs.map { checkout.root.resolve(it) }
         configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
@@ -192,6 +193,15 @@ internal class DetektAnalyzer(
 
     private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): List<Pair<String, ModuleClasspath>> {
         val owner = wiring.owner(target.relPath) ?: return emptyList()
+        val lacking = { other: ModuleClasspath -> names(target.content, usual.entries - other.entries.toSet(), host.files::packages) }
+        if (usual.task != null) {
+            return owner
+                .compiling(target.relPath)
+                .filter { it != usual.task }
+                .mapNotNull { task -> host.build.compiled(target.checkout, usual.module, task) }
+                .filter { it.variant != usual.variant && lacking(it) }
+                .map { it.variant to it }
+        }
         val sources = sourcesOf(target.relPath, usual.module)
         return owner.compile
             ?.apart
@@ -199,7 +209,7 @@ internal class DetektAnalyzer(
             .orEmpty()
             .filter { !it.equals(usual.variant, ignoreCase = true) }
             .mapNotNull { variant -> host.build.classpath(target.checkout, usual.module, sources, variant)?.let { variant to it } }
-            .filter { (_, classpath) -> names(target.content, usual.entries - classpath.entries.toSet(), host.files::packages) }
+            .filter { (_, classpath) -> lacking(classpath) }
     }
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
@@ -510,7 +520,7 @@ internal class DetektAnalyzer(
 
     private fun moved(target: Target, classpath: ModuleClasspath, whole: Boolean): Rewritten? {
         host.reread(target, classpath)
-        val now = host.classpath(target) { return Rewritten.without(it) }
+        val now = host.again(target, classpath) { return Rewritten.without(it) }
         val gone = classpath.entries.firstOrNull { !host.files.exists(it) }
         if (!changedUnder(classpath.stamp, now.stamp, whole, gone == null)) {
             return null

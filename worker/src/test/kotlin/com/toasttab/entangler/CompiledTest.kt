@@ -56,7 +56,7 @@ class CompiledTest {
         val model = model()
         val classes = module.resolve("build/classes").createDirectories()
 
-        val said = compiled.print(file)
+        val said = compiled.print(file, lint = false)
 
         assertThat(said).isEqualTo(
             """
@@ -79,7 +79,7 @@ class CompiledTest {
     fun `names the unbuilt source set and its compile task`() {
         model()
 
-        val said = compiled.print(file)
+        val said = compiled.print(file, lint = false)
 
         assertThat(said.lines()).contains("  unbuilt the debug classes of app (:app:compileDebugKotlin)")
         assertThat(said.lines().filter { it.startsWith("  entry ") }).isEmpty()
@@ -87,7 +87,7 @@ class CompiledTest {
 
     @Test
     fun `explains why the file has no classpath`() {
-        assertThat(compiled.print(file))
+        assertThat(compiled.print(file, lint = false))
             .isEqualTo(
                 "app/src/main/kotlin/A.kt\n  none no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)\n"
             )
@@ -97,7 +97,7 @@ class CompiledTest {
     fun `reports files outside a checkout without requesting a sync`() {
         val outside = Files.createTempDirectory("outside").toRealPath().resolve("A.kt")
 
-        assertThat(compiled.print(outside)).isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
+        assertThat(compiled.print(outside, lint = false)).isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
         assertThat(asked).isEmpty()
     }
 }

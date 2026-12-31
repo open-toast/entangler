@@ -30,14 +30,7 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
     if (found != null && !build.rescripted(checkout, target.relPath, found.origin)) {
         return found
     }
-    val failed = build.failedSync(checkout, target.relPath)
-    val rescripted =
-        if (failed == null) {
-            "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
-        } else {
-            "a build script changed since the build was synced, and the sync of it $failed: " +
-                "what $module/$sources compiles against is known once a sync goes through"
-        }
+    val rescripted = unsynced(module, sources, build.failedSync(checkout, target.relPath))
     val missing =
         when {
             found != null -> rescripted
@@ -58,6 +51,46 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
 }
 
 /**
+ * Returns the message for a file in [module]'s [sources] source set when the synced build is out of date. Includes the result of the sync if
+ * it [failed].
+ */
+fun unsynced(module: String, sources: String, failed: String?): String =
+    if (failed == null) {
+        "a build script changed since the build was synced: what $module/$sources compiles against is known once it is synced again"
+    } else {
+        "a build script changed since the build was synced, and the sync of it $failed: " +
+            "what $module/$sources compiles against is known once a sync goes through"
+    }
+
+/**
+ * Returns the classpath read at sync time from the first Kotlin task by name that compiles the target. This needs no lint
+ * model. An outdated sync leaves the target without a classpath. If the sync recorded no task classpath, falls back to
+ * [classpath]. Calls [otherwise] with the reason if no classpath is available.
+ */
+inline fun Host.compiled(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+    val checkout = target.checkout
+    val owner = build.wiring(checkout).owner(target.relPath)
+    val module = owner?.dir?.takeIf { it.isNotEmpty() }
+    val task = owner?.compiling(target.relPath)?.firstOrNull()
+    if (module == null || task == null) {
+        return classpath(target, otherwise)
+    }
+    val sources = sourcesOf(target.relPath, module)
+    if (build.outdated(checkout, target.relPath)) {
+        otherwise(Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
+    }
+    val found = build.compiled(checkout, module, task) ?: return classpath(target, otherwise)
+    found.entries.firstOrNull { !it.startsWith(checkout.root) && !files.exists(it) }?.let {
+        otherwise(Plan.Skip("classpath", "$it is gone, which $module/$sources compiles against: sync again", sync = true))
+    }
+    return found
+}
+
+/** Rereads the target's classpath from the same source as [classpath], either a compile task or a lint model. */
+inline fun Host.again(target: Target, classpath: ModuleClasspath, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath =
+    if (classpath.task == null) classpath(target, otherwise) else compiled(target, otherwise)
+
+/**
  * Returns true if the target still compiles against [classpath] and all entries exist. Returns false while a build
  * rewrites a module's models and classes. Results compiled against that classpath during the rebuild are unreliable.
  */
@@ -66,12 +99,12 @@ fun Host.steady(target: Target, classpath: ModuleClasspath): Boolean {
         return false
     }
     reread(target, classpath)
-    return classpath(target) { return false }.stamp == classpath.stamp
+    return again(target, classpath) { return false }.stamp == classpath.stamp
 }
 
 /** Refreshes the compile classpath for the target's source set in the module identified by [classpath]. */
 fun Host.reread(target: Target, classpath: ModuleClasspath) =
-    build.reread(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module))
+    build.reread(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module), classpath.task)
 
 /**
  * Returns true if the target still compiles against [classpath] for the non-default variant [variant] and all entries exist.
@@ -81,7 +114,10 @@ fun Host.steady(target: Target, classpath: ModuleClasspath, variant: String): Bo
         return false
     }
     reread(target, classpath)
-    return build.classpath(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module), variant)?.stamp == classpath.stamp
+    val now =
+        classpath.task?.let { build.compiled(target.checkout, classpath.module, it) }
+            ?: build.classpath(target.checkout, classpath.module, sourcesOf(target.relPath, classpath.module), variant)
+    return now?.stamp == classpath.stamp
 }
 
 /**

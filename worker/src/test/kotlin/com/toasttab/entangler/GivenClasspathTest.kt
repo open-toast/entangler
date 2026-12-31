@@ -1,0 +1,183 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler
+
+import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.workspace.ModuleModels
+import com.toasttab.entangler.workspace.NO_SCRIPT
+import com.toasttab.entangler.workspace.Repo
+import com.toasttab.entangler.workspace.StoredModel
+import com.toasttab.entangler.workspace.Wiring
+import com.toasttab.entangler.workspace.WiringReader
+import com.toasttab.entangler.workspace.Worktree
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
+import java.time.InstantSource
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+private const val WRITTEN = 1_700_000_000_000L
+private const val UNIT_TESTS = "compileDebugUnitTestKotlin"
+private const val GIVEN =
+    """{
+  "projects": [
+    {"path": ":app", "dir": "app", "offers": [["app/build/jars/debug/classes.jar", "app/build/jars/debug/R.jar"]],
+     "fixtures": [["app/build/jars/debugTestFixtures/fixtures.jar"]],
+     "compiles": ["compileDebugJavaWithJavac", "compileDebugJourneyTestJavaWithJavac", "compileDebugJourneyTestKotlin", "compileDebugKotlin",
+       "compileDebugTestFixturesKotlin", "compileDebugUnitTestKotlin"],
+     "generates": ["kspDebugJourneyTestKotlin"],
+     "friends": {"compileDebugUnitTestKotlin": ["app/build/jars/debug/classes.jar", "app/build/jars/debugTestFixtures/fixtures.jar"]},
+     "sources": {"compileDebugKotlin": ["app/src/main/code"], "compileDebugUnitTestKotlin": ["app/src/test/kotlin", "/elsewhere/generated"],
+       "compileDebugTestFixturesKotlin": ["app/src/testFixtures/kotlin"], "compileDebugJourneyTestKotlin": ["app/src/journeyTest/kotlin"]},
+     "outputs": {"compileDebugKotlin": "app/build/out/debug", "compileDebugUnitTestKotlin": "app/build/out/debugUnitTest",
+       "compileDebugJourneyTestKotlin": "app/build/out/debugJourneyTest", "compileDebugTestFixturesKotlin": "app/build/out/debugTestFixtures"},
+     "classpaths": {
+       "compileDebugKotlin": ["/sdk/android.jar", "app/build/jars/debug/R.jar"],
+       "compileDebugJourneyTestKotlin": ["app/build/jars/debug/classes.jar"],
+       "compileDebugUnitTestKotlin": ["/sdk/android.jar", "app/build/jars/debug/classes.jar", "app/build/jars/debugTestFixtures/fixtures.jar",
+         "lib/build/libs/lib.jar", "app/build/generated/ksp/debugUnitTest/classes", "plain/build/classes/kotlin/main", "plain/build/classes/java/main"]}},
+    {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/libs/lib.jar"]], "compiles": ["compileKotlin"]},
+    {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes/kotlin/main", "plain/build/classes/java/main"],
+     "compiles": ["compileKotlin", "compileTestKotlin"], "sources": {"compileTestKotlin": ["plain/src/test/kotlin"]},
+     "classpaths": {"compileTestKotlin": ["plain/build/classes/kotlin/main"]}}
+  ]
+}"""
+
+class GivenClasspathTest {
+    private val root: Path = Files.createTempDirectory("given").toRealPath()
+    private val worktree = Worktree(root, Repo(root, Unwatched))
+    private val wiring =
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(GIVEN)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+    private val models = ModuleModels(Duration.ZERO, Runnable::run, InstantSource.system(), { emptyList() }) { wiring }
+
+    private fun file(relPath: String, modified: Long = WRITTEN): Path =
+        root.resolve(relPath).also {
+            it.parent.createDirectories()
+            it.writeText("")
+            Files.setLastModifiedTime(it, FileTime.fromMillis(modified))
+        }
+
+    @Test
+    fun `keeps existing synced classpath entries in task order and appends the task's output`() {
+        val classes = file("app/build/jars/debug/classes.jar")
+        val fixtures = file("app/build/jars/debugTestFixtures/fixtures.jar")
+        val library = file("lib/build/libs/lib.jar")
+        val plain = file("plain/build/classes/kotlin/main/META-INF/plain.kotlin_module").parent.parent
+        val own = file("app/build/out/debugUnitTest/META-INF/app.kotlin_module").parent.parent
+        listOf("app/src/main/code", "app/src/test/kotlin", "app/src/testFixtures/kotlin").forEach { root.resolve(it).createDirectories() }
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.entries).containsExactly(Path.of("/sdk/android.jar"), classes, fixtures, library, plain, own).inOrder()
+        assertThat(given.friends).containsExactly(classes, fixtures, own).inOrder()
+        assertThat(
+            given.sources
+        ).containsExactly(root.resolve("app/src/main/code"), root.resolve("app/src/test/kotlin"), root.resolve("app/src/testFixtures/kotlin"))
+        assertThat(given.unbuilt).isEmpty()
+        assertThat(given.uses).containsExactly("lib", "plain")
+        assertThat(
+            given.built.map {
+                it.set.named
+            }
+        ).containsExactly("the debug classes of app", "the debug test fixtures of app", "the classes of lib", "the classes of plain")
+        assertThat(listOf(given.variant, given.task, given.module)).containsExactly("debug", UNIT_TESTS, "app").inOrder()
+        assertThat(listOf(given.modeled, given.test, given.android)).containsExactly(true, true, true)
+        assertThat(given.compiled).isEqualTo(WRITTEN)
+        assertThat(given.origin).isEqualTo(root.resolve("app"))
+    }
+
+    @Test
+    fun `reports missing classes from another source set as unbuilt and names its compile task`() {
+        root.resolve("app/src/test/kotlin").createDirectories()
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.entries).containsExactly(Path.of("/sdk/android.jar"))
+        assertThat(given.unbuilt.map { "${it.named} (${it.task})" })
+            .containsExactly(
+                "the debug classes of app (:app:compileDebugKotlin)",
+                "the debug unit tests of app (:app:compileDebugUnitTestKotlin)",
+                "the debug test fixtures of app (:app:compileDebugTestFixturesKotlin)",
+                "the classes of lib (:lib:compileKotlin)",
+                "the classes of plain (:plain:compileKotlin)",
+            )
+    }
+
+    @Test
+    fun `substitutes compiled classes for a missing project jar and preserves friend access`() {
+        val classes = file("lib/build/classes/META-INF/lib.kotlin_module").parent.parent
+        file("app/build/jars/debug/classes.jar")
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.entries).contains(classes)
+        assertThat(given.friends).doesNotContain(classes)
+        assertThat(given.unbuilt.map { it.named }).doesNotContain("the classes of lib")
+    }
+
+    @Test
+    fun `derives main and suite names from compile tasks and identifies the suite's source generator`() {
+        val main = checkNotNull(models.compiled(worktree, "app", "compileDebugKotlin"))
+        val suite = checkNotNull(models.compiled(worktree, "app", "compileDebugJourneyTestKotlin"))
+
+        assertThat(main.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the debug classes of app (:app:compileDebugKotlin)")
+        assertThat(main.test).isFalse()
+        assertThat(main.generates).isNull()
+        assertThat(suite.unbuilt.map { "${it.named} (${it.task})" })
+            .containsExactly(
+                "the debug classes of app (:app:compileDebugKotlin)",
+                "the debugJourneyTest classes of app (:app:compileDebugJourneyTestJavaWithJavac)"
+            )
+        assertThat(suite.generates?.generated).isTrue()
+    }
+
+    @Test
+    fun `omits the variant from the classpath name for a module without variants`() {
+        val main = file("plain/build/classes/kotlin/main/Plain.class").parent
+
+        val given = checkNotNull(models.compiled(worktree, "plain", "compileTestKotlin"))
+
+        assertThat(given.variant).isEmpty()
+        assertThat(given.android).isFalse()
+        assertThat(given.entries).containsExactly(main)
+        assertThat(given.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the unit tests of plain (:plain:compileTestKotlin)")
+    }
+
+    @Test
+    fun `returns no classpath if sync read none for the task`() {
+        assertThat(models.compiled(worktree, "app", "compileDebugTestFixturesKotlin")).isNull()
+        assertThat(models.compiled(worktree, "nowhere", UNIT_TESTS)).isNull()
+    }
+
+    @Test
+    fun `classpath stamp stays the same until a jar is rewritten`() {
+        val classes = file("app/build/jars/debug/classes.jar")
+        val first = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        models.reread(worktree, "app", "src/test", UNIT_TESTS)
+        val again = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+        Files.setLastModifiedTime(classes, FileTime.fromMillis(WRITTEN + 5_000))
+        models.reread(worktree, "app", "src/test", UNIT_TESTS)
+        val rebuilt = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(again.stamp).isEqualTo(first.stamp)
+        assertThat(rebuilt.stamp).isNotEqualTo(first.stamp)
+    }
+}

@@ -129,7 +129,7 @@ class CommandsTest {
 
         assertThat(run("classpath", file.toString()))
             .isEqualTo("app/src/main/kotlin/A.kt\n  none app does not run Android lint, whose model is where a classpath comes from\n")
-        assertThat(run("classpath")).isEqualTo("usage: classpath <file>\n")
+        assertThat(run("classpath")).isEqualTo("usage: classpath <file> [lint]\n")
     }
 
     @Test

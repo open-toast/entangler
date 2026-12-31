@@ -22,6 +22,8 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.io.File
@@ -99,6 +101,8 @@ class ProjectReader(
                 "compiles" to compiles,
                 "friends" to friends(compiles),
                 "sources" to sources(compiles),
+                "classpaths" to classpaths(compiles),
+                "outputs" to outputs(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
             )
@@ -201,6 +205,30 @@ class ProjectReader(
             .filter { implements(classes[it], KOTLIN_COMPILE) }
             .mapNotNull { name ->
                 task(name).field("sourceFiles")?.let { given -> name to trees(given).mapNotNull { it["path"] as? String }.distinct() }
+            }
+            .toMap(sortedMapOf())
+
+    private fun classpaths(compiles: List<String>): Map<String, List<String>> =
+        compiles
+            .filter { implements(classes[it], KOTLIN_COMPILE) }
+            .mapNotNull { name ->
+                try {
+                    name to task(name).read<FileCollection>("libraries").files.map(::rel)
+                } catch (failure: Exception) {
+                    unable(failure)
+                    null
+                }
+            }
+            .toMap(sortedMapOf())
+
+    private fun outputs(compiles: List<String>): Map<String, String> =
+        compiles
+            .mapNotNull { name ->
+                try {
+                    name to rel(task(name).read<Provider<FileSystemLocation>>("destinationDirectory").get().asFile)
+                } catch (_: Exception) {
+                    null
+                }
             }
             .toMap(sortedMapOf())
 

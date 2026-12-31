@@ -173,7 +173,8 @@ internal class ModuleModels(
         val worktree: Worktree,
         val module: String,
         val directory: String,
-        val variant: String?
+        val variant: String?,
+        val task: String? = null,
     )
 
     private class Resolved(
@@ -193,8 +194,14 @@ internal class ModuleModels(
     private fun find(worktree: Worktree, module: String, sources: String, variant: String?): ModuleClasspath? =
         seen(Sources(worktree, module, sources, variant)).classpath
 
-    fun reread(worktree: Worktree, module: String, sources: String) {
+    fun compiled(worktree: Worktree, module: String, task: String): ModuleClasspath? =
+        seen(Sources(worktree, module, "", null, task)).classpath
+
+    fun reread(worktree: Worktree, module: String, sources: String, task: String?) {
         (listOf(null) + preferred(worktree)).forEach { resolved.again(Sources(worktree, module, sources, it)) }
+        if (task != null) {
+            resolved.again(Sources(worktree, module, "", null, task))
+        }
     }
 
     private fun seen(sources: Sources): Resolved =
@@ -244,6 +251,9 @@ internal class ModuleModels(
     private fun look(sources: Sources, known: Resolved?): Resolved {
         val wired = wiring(sources.worktree)
         val project = wired.at(sources.module)
+        if (sources.task != null) {
+            return Resolved(null, given(sources.worktree, project, sources.module, sources.task, known?.classpath), wired)
+        }
         val covering = locate(sources, project, sources.directory)
         val beyond = if (covering == null) beyond(sources, project) else null
         val place = covering ?: beyond?.let { locate(sources.copy(variant = suited(sources, project)), project, MAIN_SOURCES) }
@@ -657,6 +667,171 @@ internal class ModuleModels(
         )
     }
 
+    private fun given(worktree: Worktree, project: ProjectWiring?, module: String, task: String, last: ModuleClasspath?): ModuleClasspath? {
+        val reported = project?.classpaths?.get(task) ?: return null
+        val root = worktree.root
+        val wired = wiring(worktree)
+        val middle = task.removePrefix(COMPILE).removeSuffix(KOTLIN_TASK)
+        val variant = variantOf(worktree, project, module, middle)
+        val rest = middle.drop(variant.length)
+        val kind = SET_KINDS[rest] ?: SourceKind.UNIT_TESTS
+        val named = project.friends?.get(task).orEmpty().toSet()
+        val there = mutableListOf<Path>()
+        val friends = mutableListOf<Path>()
+        val held = linkedMapOf<Pair<String, Boolean>, MutableList<Path>>()
+        val lacked = linkedSetOf<Pair<String, Boolean>>()
+        val befriended = mutableSetOf<Pair<String, Boolean>>()
+        for (path in reported) {
+            val file = if (path.startsWith('/')) Path.of(path) else root.resolve(path)
+            val owner = if (path.startsWith('/')) null else wired.owner(path)?.takeIf { path in known(it) }
+            val set = owner?.let { it.dir to fixtures(it, path) }
+            if (set != null && path in named) {
+                befriended += set
+            }
+            when {
+                path.startsWith('/') || file.exists() -> {
+                    there.add(file)
+                    set?.let { held.getOrPut(it) { mutableListOf() }.add(file) }
+                    if (path in named) {
+                        friends.add(file)
+                    }
+                }
+
+                set != null -> lacked += set
+            }
+        }
+        val label = variant.replaceFirstChar(Char::lowercase)
+        val ownMain = module to false
+        val ownFixtures = module to true
+        val standing =
+            (lacked - held.keys).filter { it != ownMain }.associateWith { (dir, fixtures) ->
+                val scoped = label.takeIf { varies(worktree, dir) }
+                stand(worktree, root, Local(dir, scoped, fixtures), scoped.orEmpty())
+            }
+        val base = root.resolve(module)
+        val sourced = { name: String -> project.sources?.get(name).orEmpty().map(root::resolve).filter { it.startsWith(base) } }
+        val mine = sourced(task)
+        val main = if (kind == SourceKind.MAIN) emptyList() else sourced("$COMPILE$variant$KOTLIN_TASK")
+        val shared =
+            if (kind != SourceKind.TEST_FIXTURES && ownFixtures in held.keys + lacked) {
+                sourced("$COMPILE$variant${Classes.FIXTURES.android}$KOTLIN_TASK")
+            } else {
+                emptyList()
+            }
+        val own =
+            listOfNotNull(project.outputs[task], project.outputs["$COMPILE$middle$JAVAC"], project.outputs["$COMPILE$middle$JAVA"])
+                .map(root::resolve)
+                .filter { it.exists() }
+        val relative = mine.map { base.relativize(it).toString() }
+        val suite = middle.replaceFirstChar(Char::lowercase)
+        val classes =
+            when (kind) {
+                SourceKind.MAIN -> Classes.MAIN
+                SourceKind.TEST_FIXTURES -> Classes.FIXTURES
+                else -> Classes.TESTS
+            }
+        val itself =
+            when (rest) {
+                in STANDARD -> unbuilt(worktree, module, label, classes, relative)
+
+                else ->
+                    uncompiled(worktree, module, suite, relative.firstOrNull().orEmpty())
+                        ?: Unbuilt(module, "$suite classes", mine, null, project.build)
+            }
+        val missing = kind != SourceKind.MAIN && ownMain in lacked - held.keys
+        val unbuilt =
+            listOfNotNull(
+                if (missing) unbuilt(worktree, module, label, Classes.MAIN, main.map { base.relativize(it).toString() }) else null,
+                itself.takeIf { own.isEmpty() }
+            ) + standing.values.mapNotNull { it.unbuilt }
+        val entries = (there + standing.values.flatMap { it.entries } + own).distinct()
+        val friendly = (friends + standing.filterKeys { it in befriended }.values.flatMap { it.entries } + own).distinct()
+        val built =
+            held
+                .filterKeys { it != ownMain || kind != SourceKind.MAIN }
+                .mapNotNull { (set, files) ->
+                    val local = Local(set.first, null, set.second)
+                    val jars = files.filter { it.name.endsWith(JAR) }
+                    if (jars.isNotEmpty()) {
+                        named(worktree, root, local, label, jars)
+                    } else {
+                        val theirs = if (set.second) Classes.FIXTURES else Classes.MAIN
+                        val directories = if (set.second) FIXTURE_DIRECTORIES else MAIN_DIRECTORIES
+                        val scoped = label.takeIf { varies(worktree, set.first) }.orEmpty()
+                        built(worktree, root, set.first, scoped, theirs, directories, compiled("$root|${set.first}|${set.second}|$task", files))
+                    }
+                } + standing.values.mapNotNull { it.built }
+        val stale = standing.values.flatMap { it.stale }.distinct()
+        val listed = ClassListing.of(entries, clock.instant())
+        val generated = generated(worktree, entries)
+        val written = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) }.map { it.toFile().lastModified() }
+        val stamp =
+            listOf(
+                task,
+                reported.hashCode(),
+                entries.hashCode(),
+                written.hashCode(),
+                standing.values.map { listOf(it.entries, it.written) }.hashCode(),
+                stale.map { it to it.toFile().lastModified() }.hashCode(),
+                unbuilt.hashCode(),
+                built.hashCode(),
+                listed.contents,
+                generated.hashCode(),
+                friendly.hashCode()
+            )
+                .joinToString("|")
+        if (last?.stamp == stamp) {
+            return if (last.classes == listed) last else last.copy(classes = listed)
+        }
+        return ModuleClasspath(
+            module = module,
+            test = kind != SourceKind.MAIN,
+            android = varies(worktree, module),
+            boot = emptyList(),
+            entries = entries,
+            friends = friendly,
+            compileTarget = "",
+            manifest = null,
+            lint = LintOptions(emptyList(), false, false, emptyMap(), false, false),
+            origin = base,
+            stamp = stamp,
+            sources = (main + mine + shared).distinct(),
+            compiled = compiled("$root|$module|$task", own),
+            uses = (held.keys + lacked).map { it.first }.filter { it != module }.distinct(),
+            modeled = true,
+            checks = emptyList(),
+            variant = label,
+            library = false,
+            facts = SourceFacts(kind, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE, emptyList()),
+            unbuilt = unbuilt,
+            stale = stale,
+            generates = itself.takeIf { it.generated },
+            classes = listed,
+            built = built.distinctBy { it.set },
+            resources = generated,
+            assumed = null,
+            task = task,
+        )
+    }
+
+    private fun known(project: ProjectWiring): Set<String> =
+        (project.offers.flatten() + project.fixtures.flatten() + project.classes + project.outputs.values).toSet()
+
+    private fun fixtures(project: ProjectWiring, path: String): Boolean =
+        path in project.fixtures.flatten() || project.outputs.any { (task, output) -> output == path && FIXTURES_SUFFIX in task }
+
+    private fun variantOf(worktree: Worktree, project: ProjectWiring, module: String, middle: String): String {
+        if (!varies(worktree, module)) {
+            return ""
+        }
+        return project.compiles
+            .filter { it.endsWith(KOTLIN_TASK) }
+            .map { it.removePrefix(COMPILE).removeSuffix(KOTLIN_TASK) }
+            .filter { it.isNotEmpty() && middle.startsWith(it) }
+            .minByOrNull { it.length }
+            .orEmpty()
+    }
+
     private fun generated(worktree: Worktree, entries: Collection<Path>): List<ResourceClass> {
         val wired = wiring(worktree)
         val roots = worktree.buildRoots()
@@ -1021,6 +1196,21 @@ internal class ModuleModels(
         project?.compile?.models.orEmpty().firstNotNullOfOrNull { location -> coverage(root.resolve(location))?.takeIf { it.main.isNotEmpty() } }
 }
 
+private const val COMPILE = "compile"
+private const val KOTLIN_TASK = "Kotlin"
+private const val JAVAC = "JavaWithJavac"
+private const val JAVA = "Java"
+private const val JAR = ".jar"
+
+private val SET_KINDS =
+    mapOf(
+        "" to SourceKind.MAIN,
+        "UnitTest" to SourceKind.UNIT_TESTS,
+        "Test" to SourceKind.UNIT_TESTS,
+        "TestFixtures" to SourceKind.TEST_FIXTURES,
+        "AndroidTest" to SourceKind.INSTRUMENTATION_TESTS,
+    )
+private val STANDARD = setOf("", "UnitTest", "Test", "TestFixtures")
 private const val PROJECT = "project:"
 private const val FIXTURES = "fixtures:"
 private const val FIXTURES_SUFFIX = "TestFixtures"

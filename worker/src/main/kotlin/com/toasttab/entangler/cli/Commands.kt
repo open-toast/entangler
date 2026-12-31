@@ -60,7 +60,9 @@ internal class Commands(
 
             "format" -> format.rewrite(words.drop(1).map(Path::of))
 
-            "classpath" -> words.getOrNull(1)?.let { compiled.print(Path.of(it)) } ?: "usage: classpath <file>\n"
+            "classpath" ->
+                words.getOrNull(1)?.let { compiled.print(Path.of(it), words.getOrNull(2) == "lint") }
+                    ?: "usage: classpath <file> [lint]\n"
 
             "mode" -> mode(words.getOrNull(1))
 

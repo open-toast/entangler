@@ -138,6 +138,12 @@ interface Build {
     fun classpath(checkout: Checkout, module: String, sources: String): ModuleClasspath?
 
     /**
+     * Returns the classpath recorded at sync time for Kotlin compile task [task] in [module], updated to reflect build
+     * outputs for other source sets. Returns null if the sync recorded no classpath for that task.
+     */
+    fun compiled(checkout: Checkout, module: String, task: String): ModuleClasspath?
+
+    /**
      * Returns the compile classpath for [sources] in [module] for a non-default [variant], or null if the build information can't distinguish it
      * from the default variant.
      */
@@ -145,9 +151,10 @@ interface Build {
 
     /**
      * Refreshes the compile classpath for [sources] in [module] so the next lookup reflects what's on disk. Otherwise, the
-     * cache may still hold the classpath from before a build started rewriting it.
+     * cache may still hold the classpath from before a build started rewriting it. If [task] is set, also refreshes the
+     * classpath read from that compile task during sync.
      */
-    fun reread(checkout: Checkout, module: String, sources: String)
+    fun reread(checkout: Checkout, module: String, sources: String, task: String?)
 
     /** Returns the compile classpaths for [sources] in [module] for the variants requested by commands in this checkout. */
     fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath>

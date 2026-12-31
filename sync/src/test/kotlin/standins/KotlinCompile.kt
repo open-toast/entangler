@@ -18,6 +18,7 @@ package org.jetbrains.kotlin.gradle.tasks
 import org.gradle.api.DefaultTask
 import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
 
 interface KotlinJvmCompile : Task
 
@@ -25,6 +26,8 @@ abstract class KotlinCompile :
     DefaultTask(),
     KotlinJvmCompile {
     abstract val friendPaths: ConfigurableFileCollection
+    abstract val libraries: ConfigurableFileCollection
+    abstract val destinationDirectory: DirectoryProperty
 
     private val sourceFiles: ConfigurableFileCollection = project.objects.fileCollection()
 

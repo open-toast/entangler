@@ -48,6 +48,8 @@ class ProjectReaderTest {
             "compiles", emptyList<String>(),
             "friends", emptyMap<String, Any>(),
             "sources", emptyMap<String, Any>(),
+            "classpaths", emptyMap<String, Any>(),
+            "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
         )
@@ -78,6 +80,26 @@ class ProjectReaderTest {
                 "compileDebugUnitTestKotlin" to listOf("build/jars/debug/classes.jar", "/elsewhere/fixtures.jar")
             )
         )
+    }
+
+    @Test
+    fun `reports Kotlin compile classpaths in task order and each compile task's output directory`() {
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) {
+            it.libraries.from("/sdk/android.jar", project.layout.buildDirectory.file("jars/debug/R.jar"), "/elsewhere/library.jar")
+            it.destinationDirectory.set(project.layout.buildDirectory.dir("classes/debug"))
+        }
+        project.tasks.register("compileDebugUnitTestKotlin", KotlinCompile::class.java) {
+            it.libraries.from(Callable<Any> { error("not resolved") })
+        }
+        project.tasks.register("compileDebugJavaWithJavac")
+        project.tasks.register("compileOldKotlin", FriendlessCompile::class.java)
+
+        val reported = checkout.reported()
+
+        assertThat(reported["classpaths"]).isEqualTo(
+            mapOf("compileDebugKotlin" to listOf("/sdk/android.jar", "build/jars/debug/R.jar", "/elsewhere/library.jar"))
+        )
+        assertThat(reported["outputs"]).isEqualTo(mapOf("compileDebugKotlin" to "build/classes/debug"))
     }
 
     @Test

@@ -1447,8 +1447,8 @@ private class TypedModule(
             override fun classpath(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
                 models.find(built.worktree, module, sources)
 
-            override fun reread(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String) =
-                models.reread(built.worktree, module, sources)
+            override fun reread(checkout: com.toasttab.entangler.analyzer.api.Checkout, module: String, sources: String, task: String?) =
+                models.reread(built.worktree, module, sources, task)
         }
     private val host =
         object : Host by engine.host {

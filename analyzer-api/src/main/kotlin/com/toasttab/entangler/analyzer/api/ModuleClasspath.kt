@@ -223,6 +223,8 @@ data class ResourceClass(
  *     generating task
  * @property assumed the final sentence of a note, or null if no assumption was needed. For a source set without a lint model,
  *     it gives the assumed source location when sync didn't provide one
+ * @property task the Kotlin compile task that supplied the classpath during sync, or null if the classpath came from a lint
+ *     model
  */
 data class ModuleClasspath(
     val module: String,
@@ -251,6 +253,7 @@ data class ModuleClasspath(
     val built: List<Built>,
     val resources: List<ResourceClass>,
     val assumed: String?,
+    val task: String? = null,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and
