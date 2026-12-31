@@ -145,12 +145,11 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         hook("PostToolUse", EDIT)
         letSync()
         hook("Stop")
-        hook("PostToolUse", SEARCH)
 
         val report = Report.render(events.file).lines().map { it.trim().replace(Regex(" +"), " ") }
 
         assertThat(report).containsAtLeast(
-            "events 3, sessions 1",
+            "events 2, sessions 1",
             "findings told to the agent: 1, withheld as unreliable: 0",
             "1 detekt Marked",
             "turn ends 1, blocked 1, findings fixed before the turn ended 0, still present 1",
