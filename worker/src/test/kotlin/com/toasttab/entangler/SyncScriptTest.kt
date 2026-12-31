@@ -165,6 +165,20 @@ class SyncScriptTest {
     }
 
     @Test
+    fun `reconfigures the requested project once per distinct argument value`() {
+        val build = FormattedBuild(RULES)
+        val flags = arrayOf("--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true")
+        val named = "-Dentangler.again.:other=1"
+
+        build.sync(*flags).build()
+        val first = build.sync(*flags, named).build()
+        val second = build.sync(*flags, named).build()
+
+        assertThat(first.output).contains(CONFIGURED)
+        assertThat(second.output).doesNotContain(CONFIGURED)
+    }
+
+    @Test
     fun `includes build directory contents and Gradle output in the failure when sync reports are missing`() {
         val build = FormattedBuild(RULES)
 

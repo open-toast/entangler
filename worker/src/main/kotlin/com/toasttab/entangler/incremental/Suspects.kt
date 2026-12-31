@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -33,6 +34,7 @@ internal class Suspects(
     private val directory: Path
 ) {
     private val known = ConcurrentHashMap<Path, Int>()
+    private val doubts = ConcurrentHashMap<Path, Map<String, Int>>()
 
     fun of(build: Path): Int =
         known.computeIfAbsent(build) {
@@ -48,6 +50,39 @@ internal class Suspects(
 
     fun raise(build: Path) {
         known[build] = (of(build) + 1).also { kept(build, it) }
+        doubts[build] = emptyMap()
+        try {
+            again(build).deleteIfExists()
+        } catch (_: IOException) {
+        }
+    }
+
+    fun doubted(build: Path): Map<String, Int> =
+        doubts[build] ?: read(build).also { doubts[build] = it }
+
+    fun doubt(build: Path, projects: Set<String>) {
+        val before = doubted(build)
+        val now = before + projects.associateWith { (before[it] ?: 0) + 1 }
+        doubts[build] = now
+        try {
+            directory.createDirectories()
+            again(build).writeText(now.entries.joinToString("") { (project, times) -> "$times $project\n" })
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun read(build: Path): Map<String, Int> {
+        if (!again(build).exists()) {
+            return emptyMap()
+        }
+        val kept =
+            runCatching {
+                again(build).readLines().filter(String::isNotEmpty).associate { it.substringAfter(' ') to it.substringBefore(' ').toInt() }
+            }
+        if (kept.isFailure) {
+            raise(build)
+        }
+        return kept.getOrDefault(emptyMap())
     }
 
     fun asking(build: Path, underWay: Boolean) {
@@ -72,6 +107,9 @@ internal class Suspects(
 
     private fun file(build: Path): Path =
         directory.resolve(sha256(build.toString()).take(NAME_LENGTH))
+
+    private fun again(build: Path): Path =
+        directory.resolve("${sha256(build.toString()).take(NAME_LENGTH)}.again")
 
     private fun asking(build: Path): Path =
         directory.resolve("${sha256(build.toString()).take(NAME_LENGTH)}.asking")

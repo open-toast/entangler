@@ -461,6 +461,44 @@ class IncrementalRunnerTest {
     }
 
     @Test
+    fun `rereads affected projects with the same stamp if only build scripts changed during sync`() {
+        val runner = runner(places.eligible())
+        val named = { asked.last().filter { it.startsWith("-Dentangler.again.") || it.startsWith("-Dentangler.stamp=") } }
+        val stopped = CompletableFuture.completedFuture(Unit)
+        val current = fetch
+
+        runner.interrupted(build, null)
+        run(runner)
+        val first = named()
+        runner.interrupted(build, sortedSetOf(":lib"))
+        run(runner)
+        val changed = named()
+        fetch = { throw StoppedException("stopped") }
+        run(runner, stopped)
+        runner.interrupted(build, sortedSetOf(":app", ":lib"))
+        fetch = current
+        run(runner)
+        val again = named()
+        fetch = { throw StoppedException("stopped") }
+        run(runner, stopped)
+        runner.interrupted(build, null)
+        fetch = current
+        run(runner)
+
+        assertThat(first).containsExactly("-Dentangler.stamp=s")
+        assertThat(changed).containsExactly("-Dentangler.stamp=s", "-Dentangler.again.:lib=1").inOrder()
+        assertThat(again).containsExactly("-Dentangler.stamp=s", "-Dentangler.again.:app=1", "-Dentangler.again.:lib=2").inOrder()
+        assertThat(named()).containsExactly("-Dentangler.stamp=s+1")
+        assertThat(logged).contains(
+            "sync of $build through the Tooling API ran while build scripts were written, so Gradle is asked to read 2 projects again next: :app, :lib"
+        )
+        assertThat(
+            logged
+        ).contains("sync of $build through the Tooling API ran while files it reads were written, so Gradle is asked afresh next")
+        assertThat(runner.report(build)?.named).isEqualTo(0)
+    }
+
+    @Test
     fun `runs the task once if the Tooling API leaves the file unchanged, then resumes the Tooling API`() {
         val route = places.eligible()
         val runner = runner(route)

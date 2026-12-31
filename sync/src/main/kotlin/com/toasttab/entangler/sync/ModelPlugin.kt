@@ -36,6 +36,8 @@ import javax.inject.Inject
 
 internal const val TASK = "entanglerModel"
 
+internal const val AGAIN = "entangler.again."
+
 internal const val MODEL = "com.toasttab.entangler.incremental.ProjectModel"
 
 internal const val AGENT_MARKER = "entangler.gradle.agent"
@@ -45,13 +47,12 @@ internal const val DAEMON = "daemon"
 internal const val DAEMON_AGENT = "daemon-agent"
 
 /**
- * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes the
- * project's static analysis configuration to the directory specified by `-Dentangler.out`. Paths inside the checkout specified
- * by `-Dentangler.root` are relative to that checkout. `-Dentangler.stamp` specifies the plugin version.
+ * Gradle plugin applied by an init script when a worker syncs a build. It registers [TASK] in every project. The task writes the project's
+ * static analysis configuration to the directory specified by `-Dentangler.out`. Paths inside the checkout specified by `-Dentangler.root` are
+ * relative to that checkout. `-Dentangler.stamp` specifies the plugin version. `-Dentangler.again.<path>` identifies a project to read again.
  *
- * The root project's task also writes the worker's Java agent marker to [DAEMON_AGENT] in the output directory. The file is
- * empty if the daemon runs without the agent. Only a task run records the marker. The project model is the same regardless of
- * which daemon wrote it.
+ * The root project's task also writes the worker's Java agent marker to [DAEMON_AGENT] in the output directory. The file is empty if the daemon
+ * runs without the agent. Only a task run records the marker. The project model is the same regardless of which daemon wrote it.
  */
 class ModelPlugin : Plugin<Gradle> {
     override fun apply(gradle: Gradle) {
@@ -61,8 +62,9 @@ class ModelPlugin : Plugin<Gradle> {
 
 internal class Register : IsolatedAction<Project> {
     override fun execute(project: Project) {
-        // Gradle tracks this read even though the value is unused. Changing the plugin version invalidates the configuration cache.
+        // Gradle tracks these reads even though the values are unused. They invalidate the configuration cache when the plugin version changes or the worker requests a refresh for this project.
         project.providers.systemProperty("entangler.stamp").orNull
+        project.providers.systemProperty("$AGAIN${project.path}").orNull
         project.objects.newInstance(Builders::class.java).registry.register(ModelBuilder(InstantSource.system()))
         project.tasks.register(TASK, ModelTask::class.java) { task ->
             val root = project.providers.systemProperty("entangler.root").get()

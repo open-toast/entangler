@@ -565,6 +565,20 @@ internal class Wirings(
         return found
     }
 
+    private fun rewritten(root: Path, build: String, found: Found, running: Running): Set<String>? {
+        val since = running.started.toEpochMilli()
+        val projects = found.model?.latest() ?: return null
+        val files = logicFiles(root, build, found.newest?.included.orEmpty()) ?: return null
+        val others = files + catalogs(build) + projects.map { inBuild(it.dir, MODULE_PROPERTIES) }
+        if (files != running.before || others.any { root.resolve(it).toFile().lastModified() >= since }) {
+            return null
+        }
+        return projects
+            .filter { project -> project.script?.let { root.resolve(it).toFile().lastModified() }?.let { it == 0L || it >= since } == true }
+            .mapTo(sortedSetOf()) { it.path }
+            .takeIf { it.isNotEmpty() }
+    }
+
     private fun written(root: Path, files: List<String>, since: Instant): Boolean =
         files.any { root.resolve(it).toFile().lastModified() > since.toEpochMilli() }
 
@@ -1093,6 +1107,9 @@ internal class Wirings(
         if (!failed) {
             took[key] = Duration.between(started, ended)
         }
+        if (result == null) {
+            runner.interrupted(root.resolve(build), rewritten(root, build, found, running))
+        }
         views.changed()
         if (!failed && result != null && relPath != null && outdated(worktree, relPath).any { it.first == build }) {
             runner.unsatisfied(root.resolve(build))
@@ -1414,6 +1431,9 @@ internal fun interface SyncRunner {
     fun unsatisfied(build: Path) {
     }
 
+    fun interrupted(build: Path, rewritten: Set<String>?) {
+    }
+
     fun report(build: Path): Routed? =
         null
 }
@@ -1448,6 +1468,7 @@ private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"
 private const val UNNEEDED = "unneeded"
+private const val MODULE_PROPERTIES = "gradle.properties"
 
 private const val QUIET_LIMIT = 5L
 private const val FAILED_OUTCOME = "failed"

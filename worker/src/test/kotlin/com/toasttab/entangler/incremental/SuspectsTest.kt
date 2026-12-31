@@ -61,6 +61,42 @@ class SuspectsTest {
     }
 
     @Test
+    fun `counts suspects per project across restarts until the whole build becomes suspect`() {
+        val suspects = Suspects(directory)
+        val before = suspects.doubted(build)
+
+        suspects.doubt(build, setOf(":app", ":lib"))
+        suspects.doubt(build, setOf(":lib"))
+        val counted = suspects.doubted(build)
+        val later = Suspects(directory).doubted(build)
+        suspects.raise(build)
+
+        assertThat(before).isEmpty()
+        assertThat(counted).containsExactly(":app", 1, ":lib", 2)
+        assertThat(later).isEqualTo(counted)
+        assertThat(suspects.doubted(other)).isEmpty()
+        assertThat(suspects.doubted(build)).isEmpty()
+        assertThat(Suspects(directory).doubted(build)).isEmpty()
+        assertThat(Suspects(directory).of(build)).isEqualTo(1)
+    }
+
+    @Test
+    fun `unreadable suspect data marks the whole build suspect and failed writes preserve local counts`() {
+        val suspects = Suspects(directory)
+        suspects.doubt(build, setOf(":app"))
+        directory.listDirectoryEntries("*.again").single().writeText("not a number :app\n")
+        val blocked = Files.createTempFile("suspects", "file")
+        val unwritable = Suspects(blocked.resolve("asked"))
+
+        unwritable.doubt(build, setOf(":app"))
+        val started = Suspects(directory)
+
+        assertThat(started.doubted(build)).isEmpty()
+        assertThat(started.of(build)).isEqualTo(1)
+        assertThat(unwritable.doubted(build)).containsExactly(":app", 1)
+    }
+
+    @Test
     fun `unreadable counts default to zero and unwritable counts still increment locally`() {
         val suspects = Suspects(directory)
         suspects.raise(build)

@@ -67,6 +67,7 @@ internal class IncrementalRunner(
         var daemon: Long? = null
         var daemonStarted: Long? = null
         var afresh: Boolean? = null
+        var named: Int? = null
         var first: Boolean? = null
         var own: Boolean? = null
         var agent: String? = null
@@ -93,6 +94,7 @@ internal class IncrementalRunner(
                 daemonStartedForRequest = up?.let { it < 0 },
                 daemonAgeSeconds = up?.takeIf { it >= 0 }?.let { it / MILLIS.toLong() },
                 afresh = afresh,
+                named = named,
                 first = first,
                 ownDaemon = own,
                 agent = agent,
@@ -116,6 +118,8 @@ internal class IncrementalRunner(
     private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
     private val behind = ConcurrentHashMap<Path, Int>()
     private val counted = ConcurrentHashMap<Path, String>()
+
+    private val unresolved = ConcurrentHashMap.newKeySet<Path>()
 
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
@@ -273,6 +277,28 @@ internal class IncrementalRunner(
         }
     }
 
+    /**
+     * If a file changes during a Tooling API request, Gradle can cache a model built from the old contents under the key
+     * for the new contents.
+     */
+    override fun interrupted(build: Path, rewritten: Set<String>?) {
+        val stopped = unresolved.remove(build)
+        if (!stopped && ran[build]?.startsWith(TOOLING_ROUTE) != true) {
+            return
+        }
+        if (rewritten == null) {
+            suspect(build)
+            log("sync of $build through the Tooling API ran while files it reads were written, so Gradle is asked afresh next")
+        } else {
+            suspects.doubt(build, rewritten)
+            log(
+                "sync of $build through the Tooling API ran while build scripts were written, so Gradle is asked to read " +
+                    "${rewritten.size} projects again next: ${rewritten.take(PROJECTS_LOGGED).joinToString(", ")}"
+            )
+        }
+        suspects.asking(build, false)
+    }
+
     private fun tooling(asked: Asked, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Answer {
         val noted = notes.getValue(asked.build)
         val block = if (route.drawing) blocks.at(noted.began) else null
@@ -286,12 +312,16 @@ internal class IncrementalRunner(
             noted.drawn = true
             return Answer.NO
         }
+        if (unresolved.remove(asked.build)) {
+            suspect(asked.build)
+        }
         val stamp = suspects.of(asked.build)
         val before = lastStamp.put(asked.build, stamp)
         val afresh = before != null && before != stamp
         noted.first = before == null
         noted.agent = route.marker(asked.build)
         noted.afresh = afresh
+        noted.named = suspects.doubted(asked.build).size
         noted.drawn = block != null && !afresh
         if (block == null) {
             noted.forced = ALWAYS
@@ -305,7 +335,9 @@ internal class IncrementalRunner(
         log("sync of ${asked.build} is asked of the Tooling API, on $daemon")
         suspects.asking(asked.build, true)
         val failure = fetch(asked, afresh(asked), output, limit, stop, own)
-        suspects.asking(asked.build, false)
+        if (failure == null || !stop.isDone) {
+            suspects.asking(asked.build, false)
+        }
         noted.tooling = failure?.take(TOOLING_NOTED)
         return when {
             failure == null -> {
@@ -315,7 +347,7 @@ internal class IncrementalRunner(
             }
 
             stop.isDone -> {
-                suspect(asked.build)
+                unresolved.add(asked.build)
                 log("sync of ${asked.build} through the Tooling API was stopped")
                 Answer.STOPPED
             }
@@ -352,8 +384,9 @@ internal class IncrementalRunner(
     }
 
     private fun afresh(asked: Asked): List<String> {
-        val times = suspects.of(asked.build).takeIf { it > 0 } ?: return asked.arguments
-        return asked.arguments.map { if (it.startsWith(STAMP)) "$it+$times" else it }
+        val times = suspects.of(asked.build)
+        val named = suspects.doubted(asked.build).toSortedMap().map { (project, often) -> "$AGAIN$project=$often" }
+        return asked.arguments.map { if (times > 0 && it.startsWith(STAMP)) "$it+$times" else it } + named
     }
 
     private fun again(build: Path): Int =
@@ -485,6 +518,9 @@ private const val ROOT = "-Dentangler.root="
 private const val TASK = "entanglerModel"
 
 private const val STAMP = "-Dentangler.stamp="
+
+private const val AGAIN = "-Dentangler.again."
+private const val PROJECTS_LOGGED = 5
 private const val FAILURE_LENGTH = 600
 private const val TOOLING_NOTED = 300
 private const val MILLIS = 1000.0

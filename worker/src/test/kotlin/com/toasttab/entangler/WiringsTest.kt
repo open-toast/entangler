@@ -1073,6 +1073,42 @@ class WiringsTest {
     }
 
     @Test
+    fun `reports affected projects only for known changes limited to build scripts during sync`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        synced.report(synced.main, rootProject, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {}}""", emptyMap())
+        val told = mutableListOf<Set<String>?>()
+        val runner =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    GradleProcess.run(command, directory, output, limit, stop)
+
+                override fun interrupted(build: Path, rewritten: Set<String>?) {
+                    told.add(rewritten)
+                }
+            }
+        val wirings = synced.wirings(runner, Instant::now) {}
+        val writes = { files: List<String> ->
+            val edits = files.joinToString("") { "echo '# written' >> \"\$here/$it\"\n" }
+            synced.main.resolve("gradlew").writeText("${GRADLE_STAND_IN}sleep 0.05\n$edits")
+        }
+
+        writes(listOf("app/build.gradle"))
+        wirings.sync(synced.worktree)
+        standIn(synced.main)
+        wirings.sync(synced.worktree)
+        val stored = told.toList()
+        val script = listOf("app/build.gradle")
+        for (files in listOf(script, script + "app/gradle.properties", listOf("gradle/libs.versions.toml"), listOf("build.gradle"))) {
+            writes(files)
+            wirings.sync(synced.worktree)
+        }
+
+        assertThat(stored).containsExactly(null)
+        assertThat(told.drop(1)).containsExactly(setOf(":app"), null, null, null).inOrder()
+    }
+
+    @Test
     fun `discards a sync if a build script changes mid-sync and retries on the next relevant file`() {
         val synced = SyncedRepository()
         val logged = CopyOnWriteArrayList<String>()

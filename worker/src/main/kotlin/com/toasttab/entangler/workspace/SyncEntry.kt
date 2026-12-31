@@ -53,6 +53,7 @@ internal class Routed(
     val daemonStartedForRequest: Boolean? = null,
     val daemonAgeSeconds: Long? = null,
     val afresh: Boolean? = null,
+    val named: Int? = null,
     val first: Boolean? = null,
     val ownDaemon: Boolean? = null,
     val agent: String? = null,
