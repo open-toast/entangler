@@ -49,7 +49,6 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
-import java.util.Optional
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -86,7 +85,7 @@ internal class Guidance(
     private val planning = Semaphore(PLANS_AT_ONCE)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
 
-    private val sighted = ConcurrentHashMap<FileState, Optional<Path>>()
+    private val sighted = ConcurrentHashMap<FileState, Sighting>()
 
     private val settling = ConcurrentHashMap.newKeySet<FileState>()
     private val armed = AtomicBoolean()
@@ -542,7 +541,7 @@ internal class Guidance(
     }
 
     private fun retrying(state: FileState): Boolean {
-        val retry = state.retry?.takeIf { it.content == state.current?.content } ?: return sighted.containsKey(state)
+        val retry = state.retry?.takeIf { it.content == state.current?.content } ?: return sighted[state]?.of(state) == true
         return retry.tries < RETRIES && Duration.between(retry.since, clock.instant()) < RETRY_LIMIT
     }
 
@@ -551,7 +550,7 @@ internal class Guidance(
         started.values.forEach { analysis ->
             analysis.thenAccept {
                 if (it.verdict.unsettled) {
-                    sighted[state] = Optional.ofNullable(it.verdict.watch)
+                    sighted[state] = Sighting(content, it.verdict.watch)
                     arm()
                 }
             }
@@ -582,8 +581,16 @@ internal class Guidance(
         }
     }
 
+    private class Sighting(
+        val content: String,
+        val watch: Path?
+    ) {
+        fun of(state: FileState): Boolean =
+            content == state.current?.content || content == state.baseline?.content
+    }
+
     private fun settle(session: Session, state: FileState, now: Instant) {
-        val sighting = sighted.remove(state)
+        val sighting = sighted.remove(state)?.takeIf { it.of(state) }
         val content = state.current?.content
         val unsynced = { wirings.outdated(state.worktree, state.relPath).isNotEmpty() }
         if (content == null || session.resting || !state.edited || unsynced()) {
@@ -598,7 +605,7 @@ internal class Guidance(
             return
         }
         if (sighting != null) {
-            retry.watch = sighting.orElse(null)
+            retry.watch = sighting.watch
             retry.seen = held(retry.watch, now)
             settling += state
         } else if (state in settling) {

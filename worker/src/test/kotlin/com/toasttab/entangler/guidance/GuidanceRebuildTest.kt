@@ -216,6 +216,22 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
     }
 
     @Test
+    fun `skips the rebuild retry if the file changed before the first scan after an unsettled run`() {
+        unsettle(CLEAN)
+        marked.rebuilding = false
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val planned = marked.plans.size
+
+        ticks.pass()
+        settle()
+
+        assertThat(marked.plans.size).isEqualTo(planned)
+        assertThat(ticks.waiting).isEqualTo(0)
+    }
+
+    @Test
     fun `leaves the retry to sync if the build script changes while the file waits`() {
         unsettle(CLEAN)
         ticks.pass()
