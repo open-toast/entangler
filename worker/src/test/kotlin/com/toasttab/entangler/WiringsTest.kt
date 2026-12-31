@@ -35,6 +35,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -289,6 +291,63 @@ class WiringsTest {
         assertThat(told).isEqualTo(1)
         assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
         assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `retries build discovery when git gives no answer and syncs the worktree once git responds`() {
+        val synced = SyncedRepository()
+        val silent = AtomicBoolean(true)
+        synced.watching = FakeWatching()
+        synced.asked = { root, arguments -> if (silent.get()) null else gitOutput(root, arguments) }
+        val wirings = synced.wirings()
+
+        wirings.need(synced.worktree, SOURCE)
+        val unknown = wirings.of(synced.worktree).unsynced
+        val refused = wirings.sync(synced.worktree)
+        val described = wirings.describe(synced.worktree)
+        silent.set(false)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(unknown).isEmpty()
+        assertThat(refused).isEqualTo("git gave no answer about which Gradle builds ${synced.main} has, so nothing is synced\n")
+        assertThat(described).containsExactly("git gave no answer about which Gradle builds it has")
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    fun `keeps the previous wiring after a change and retries until git responds`() {
+        val synced = SyncedRepository()
+        val watching = FakeWatching()
+        val silent = AtomicBoolean()
+        val listed = AtomicInteger()
+        synced.watching = watching
+        synced.asked = { root, arguments ->
+            if ("*/settings.gradle" in arguments) {
+                listed.incrementAndGet()
+            }
+            if (silent.get()) null else gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        val before = wirings.of(synced.worktree)
+        val asked = listed.get()
+        silent.set(true)
+
+        watching.change(synced.main.resolve("gradle.properties"))
+        val during = wirings.of(synced.worktree)
+        val unanswered = listed.get() - asked
+        silent.set(false)
+        val after = wirings.of(synced.worktree)
+        val answered = listed.get() - asked
+        wirings.of(synced.worktree)
+
+        assertThat(during).isSameInstanceAs(before)
+        assertThat(after).isSameInstanceAs(before)
+        assertThat(unanswered).isAtLeast(1)
+        assertThat(answered).isEqualTo(unanswered + 1)
+        assertThat(listed.get() - asked).isEqualTo(answered)
     }
 
     @Test

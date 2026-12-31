@@ -201,6 +201,8 @@ internal class Wirings(
     }
 
     private val watched = ConcurrentHashMap<Worktree, Watched>()
+
+    private val unanswered = ConcurrentHashMap.newKeySet<Worktree>()
     private val views =
         Kept<Worktree, Wiring>(UNUSED, ::monotonic, expiry, ::look) { worktree -> watched.remove(worktree)?.watch?.close() }
     private val loaded =
@@ -224,8 +226,13 @@ internal class Wirings(
     private val marked = ConcurrentHashMap<Path, Instant>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
 
-    fun of(worktree: Worktree): Wiring =
-        views.get(worktree)
+    fun of(worktree: Worktree): Wiring {
+        val wiring = views.get(worktree)
+        if (unanswered.remove(worktree)) {
+            views.changed(worktree)
+        }
+        return wiring
+    }
 
     fun known(worktree: Worktree): Wiring? =
         views.known(worktree)
@@ -403,7 +410,7 @@ internal class Wirings(
         files.any { root.resolve(it).toFile().lastModified() > since.toEpochMilli() }
 
     fun sync(worktree: Worktree): String {
-        val builds = builds(worktree.root)
+        val builds = builds(worktree.root) ?: return "$UNLISTED ${worktree.root} has, so nothing is synced\n"
         if (builds.isEmpty()) {
             return "${worktree.root} has no Gradle wrapper and settings script to sync\n"
         }
@@ -411,7 +418,7 @@ internal class Wirings(
     }
 
     fun describe(worktree: Worktree): List<String> =
-        builds(worktree.root).map { build ->
+        (builds(worktree.root) ?: return listOf("$UNLISTED it has")).map { build ->
             val model = find(worktree, build).model
             val state = model?.let { "${it.latest().size} projects, synced ${it.synced}" } ?: "not synced"
             val attempt = attempts[key(worktree, build)]
@@ -429,6 +436,10 @@ internal class Wirings(
 
     private fun look(worktree: Worktree, last: Wiring?): Wiring {
         val builds = builds(worktree.root)
+        if (builds == null) {
+            unanswered += worktree
+            return last ?: Wiring(emptyList(), emptyList(), roster, { NO_SCRIPT }) { Instant.EPOCH }
+        }
         watch(worktree, builds, last?.models.orEmpty())
         val found = builds.associateWith { find(worktree, it) }
         watch(worktree, builds, found.values.mapNotNull { it.newest })
@@ -511,11 +522,11 @@ internal class Wirings(
         return read.model
     }
 
-    private fun builds(root: Path): List<String> {
+    private fun builds(root: Path): List<String>? {
         if (!root.resolve(WRAPPER).exists()) {
             return emptyList()
         }
-        val settings = git(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }).orEmpty()
+        val settings = git(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }) ?: return null
         return settings
             .lineSequence()
             .filter(String::isNotEmpty)
@@ -985,6 +996,8 @@ internal class Wirings(
             )
             .resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
+
+private const val UNLISTED = "git gave no answer about which Gradle builds"
 
 internal fun syncArguments(script: Path, logic: List<Path>, out: Path, root: Path): List<String> =
     listOf(
