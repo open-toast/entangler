@@ -184,7 +184,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         val told = events.file.readLines().last()
         val third = hook("Stop")
 
-        assertThat(first).isEqualTo(naming(SOURCE))
+        assertThat(first).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(second).isEqualTo(NOTHING)
         assertThat(parseObject(entry)!!.int("unanalyzed")).isEqualTo(1)
         assertThat(entry).contains(""""blocked":false,"""")
@@ -326,7 +326,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         looked()
 
         assertThat(held.getOrThrow()).isEqualTo(unread(slow[0], slow[1]))
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(slow.first().resolve(OTHER).toString()))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(slow.first().resolve(OTHER).toString(), asserted(2)))
     }
 
     @Test
@@ -372,7 +372,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         looked()
 
         assertThat(held.getOrThrow()).isEqualTo(unread(there))
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(OTHER).toString()))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(OTHER).toString(), asserted(2)))
     }
 
     @Test
@@ -393,7 +393,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         val held = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { holding(hook("Stop", guidance = brief())) } }
         gate.countDown()
 
-        assertThat(held.getOrThrow()).isEqualTo("${naming(SOURCE)}\n${unread(there)}")
+        assertThat(held.getOrThrow()).isEqualTo(naming(SOURCE, asserted(3)) + unread(there))
     }
 
     @Test
@@ -448,8 +448,9 @@ internal class GuidanceStopTest : GuidanceSetup() {
         gate.countDown()
 
         assertThat(held.getOrThrow()).isEqualTo(
-            "${naming(SOURCE)}\nentangler: static analysis of $OTHER is not finished, so what it finds is not known yet. Before you " +
-                "finish, run this, which waits for it and then prints what the analyzers find: ${home.launcher} check $OTHER\n"
+            naming(SOURCE, asserted(3)) +
+                "entangler: static analysis of $OTHER is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $OTHER\n"
         )
     }
 
@@ -504,7 +505,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         changed.join()
 
         assertThat(held.getOrThrow()).isEqualTo(unread(there))
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(SOURCE).toString()))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(there.resolve(SOURCE).toString(), asserted(3)))
     }
 
     @Test
@@ -557,7 +558,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         second.countDown()
 
         assertThat(named).contains("static analysis of $SOURCE is not finished")
-        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE))
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
     @Test
@@ -652,7 +653,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         val changed = holding(hook("Stop"))
 
         assertThat(restored).isEqualTo(NOTHING)
-        assertThat(changed).isEqualTo(naming(SOURCE))
+        assertThat(changed).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(planned).isEmpty()
     }
 

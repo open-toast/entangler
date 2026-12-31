@@ -131,6 +131,9 @@ internal const val MARKED_LAYOUT = "<merge>\n    <!-- name!! -->\n</merge>\n"
 internal const val CLEAN_LAYOUT = "<merge/>\n"
 internal const val WIDE_LAYOUT = "app/src/main/res/layout-land/old.xml"
 
+internal fun asserted(line: Int): String =
+    "$line:1 detekt Marked: asserts a value is not null"
+
 internal fun lines(said: String): List<Int> =
     said.lines().filter { "detekt Marked" in it }.map { it.trim().substringBefore(':').toInt() }
 internal const val BY_A = ""","agent_id":"a""""
@@ -522,9 +525,9 @@ internal abstract class GuidanceSetup {
         }
     }
 
-    protected fun naming(file: String): String =
-        "entangler: 1 file has static-analysis findings from this session. Run ${home.launcher} check $file and fix the findings " +
-            "from this session: it prints every finding it has for what it checks, not only those."
+    protected fun naming(file: String, vararg findings: String): String =
+        "entangler: 1 file has static-analysis findings from this session. Fix them before you finish.\n$file\n" +
+            findings.joinToString("") { "  $it\n" }
 
     protected fun shell(command: String): String =
         ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""

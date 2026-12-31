@@ -158,7 +158,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
 
         val stopped = holding(hook("Stop"))
 
-        assertThat(stopped).isEqualTo(naming(SOURCE))
+        assertThat(stopped).isEqualTo(naming(SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns"))
         assertThat(guidance.left("s").map { "${it.relPath} ${it.finding.line} ${it.finding.rule}" }).containsExactly("$SOURCE 3 Ignored")
     }
 
@@ -172,7 +172,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         val stopped = hook("Stop")
         val left = guidance.left("s")
 
-        assertThat(stopped).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"${naming(SOURCE)}"}}""")
+        assertThat(holding(stopped)).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(left.map { "${it.relPath} ${it.finding.line} ${it.finding.rule}" }).containsExactly("$SOURCE 3 Marked")
     }
 }

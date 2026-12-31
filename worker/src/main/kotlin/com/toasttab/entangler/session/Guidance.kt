@@ -484,11 +484,7 @@ internal class Guidance(
 
                 holding.isNotEmpty() -> {
                     record.hold += SAID_FINDINGS
-                    wording.remaining(
-                        holding.map { it.worktree.root.resolve(it.relPath) },
-                        holding.map { it.worktree.root }.distinct(),
-                        event.cwd,
-                    )
+                    remaining(byState.filterKeys { it in holding }, event, record, fresh)
                 }
 
                 waiting.isNotEmpty() -> {
@@ -536,12 +532,7 @@ internal class Guidance(
         ending: Ending<FileState>,
         unread: List<Path>,
     ) {
-        record.delivered.groupBy({ it.first }) { (_, finding, key) -> finding to key }.forEach { (state, taken) ->
-            state.delivered -= taken.map { it.second }.toSet()
-            state.current?.untold?.addAll(0, taken)
-        }
-        record.delivered.clear()
-        fresh.clear()
+        retract(record, fresh)
         val untold = ending.untold.map { it.first }
         record.carried += kinds
         record.carried +=
@@ -579,6 +570,45 @@ internal class Guidance(
             failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
             undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
             unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
+        )
+    }
+
+    private fun retract(record: Record, fresh: MutableList<Told>) {
+        record.delivered.groupBy({ it.first }) { (_, finding, key) -> finding to key }.forEach { (state, taken) ->
+            state.delivered -= taken.map { it.second }.toSet()
+            state.current?.untold?.addAll(0, taken)
+        }
+        record.delivered.clear()
+        fresh.clear()
+    }
+
+    private fun remaining(held: Map<FileState, Map<String, List<Finding>>>, event: Event, record: Record, fresh: MutableList<Told>): String {
+        retract(record, fresh)
+        val files = held.keys.sortedBy { it.worktree.root.resolve(it.relPath).toString() }
+        val standing =
+            files.flatMap { state ->
+                val lines = state.current?.content?.lines().orEmpty()
+                held
+                    .getValue(state)
+                    .flatMap { (analyzer, findings) -> findings.zip(keys(analyzer, findings, lines)) }
+                    .sortedWith(compareBy({ it.first.line }, { it.first.column }))
+                    .map { (finding, key) -> Triple(state, finding, key) }
+            }
+        val listed = standing.take(MAX_TOLD)
+        for ((state, finding, key) in listed) {
+            if (state.delivered.add(key)) {
+                record.delivered += Triple(state, finding, key)
+                fresh += told(state, finding)
+            }
+            state.current?.untold?.removeAll { it.second == key }
+        }
+        record.later = files.sumOf { it.current?.untold?.size ?: 0 }
+        return wording.remaining(
+            listed.map { told(it.first, it.second) },
+            standing.size - listed.size,
+            files.map { it.worktree.root.resolve(it.relPath) },
+            files.map { it.worktree.root }.distinct(),
+            event.cwd,
         )
     }
 

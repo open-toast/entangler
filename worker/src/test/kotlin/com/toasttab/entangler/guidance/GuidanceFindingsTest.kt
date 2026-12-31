@@ -135,6 +135,81 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
+    fun `a blocked Stop lists the findings that blocked it and marks them reported`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val held = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
+        val next = hook("UserPromptSubmit")
+
+        assertThat(held).isEqualTo(naming(OTHER, asserted(2)))
+        assertThat(entry).contains(""""told":[{"file":"$OTHER","analyzer":"detekt","rule":"Marked","line":2}]""")
+        assertThat(next).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `at the reply limit, Stop counts extra findings from check and marks only shown findings as reported`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(TWENTY)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val held = holding(hook("Stop"))!!
+        val again = holding(hook("Stop", ENDING_AGAIN))
+        val next = said(hook("UserPromptSubmit"))
+
+        assertThat(held).isEqualTo(
+            naming(SOURCE, *(2..16).map(::asserted).toTypedArray()) +
+                "and 5 more, which this prints among every finding it has for what it checks: ${home.launcher} check $SOURCE\n"
+        )
+        assertThat(again).isNull()
+        assertThat(lines(next)).containsExactlyElementsIn(17..21).inOrder()
+    }
+
+    @Test
+    fun `the Stop hook sorts findings by line within a file across analyzers`() {
+        sync()
+        hook("SessionStart")
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText("class A {\n    fun use() {\n        ignored()\n    }\n\n    val new = other!!\n}\n")
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns", asserted(6)))
+    }
+
+    @Test
+    fun `the Stop hook sorts files by path, counts omitted findings and sends unseen ones in the next reply`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(SOURCE).writeText(TWENTY)
+        val earlier = said(hook("PostToolUse", SHELL))
+        looked()
+
+        val held = holding(hook("Stop"))!!
+        val told = parseObject(events.file.readLines().last())!!.list("told").size
+        val next = said(hook("UserPromptSubmit"))
+
+        assertThat(held).isEqualTo(
+            "entangler: 2 files have static-analysis findings from this session. Fix them before you finish.\n$SOURCE\n" +
+                (2..16).joinToString("") { "  ${asserted(it)}\n" } +
+                "and 6 more, which this prints among every finding it has for what it checks: ${home.launcher} check $SOURCE $OTHER\n"
+        )
+        assertThat(told).isEqualTo(15)
+        assertThat(earlier).contains("$OTHER\n  ${asserted(2)}\n")
+        assertThat(lines(next)).containsExactlyElementsIn(17..21).inOrder()
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `repeats a finding in the next reply if the hook timed out`() {
         sync()
         hook("SessionStart")
@@ -212,17 +287,21 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
-    fun `blocks on all remaining findings and counts even those omitted for space as reported`() {
+    fun `all remaining findings block Stop and the next reply includes those omitted`() {
         sync()
+        hook("SessionStart")
         synced.main.resolve(SOURCE).writeText(TWENTY)
-        hook("PostToolUse", EDIT)
-        settle()
+        hook("PostToolUse", SHELL)
+        looked()
         hook("UserPromptSubmit")
 
         val reason = held()
+        val told = events.file.readLines().sumOf { parseObject(it)!!.list("told").size }
+        val next = said(hook("UserPromptSubmit"))
 
         assertThat(lines(reason)).containsExactlyElementsIn(2..21).inOrder()
-        assertThat(events.file.readLines().sumOf { parseObject(it)!!.list("told").size }).isEqualTo(20)
+        assertThat(told).isEqualTo(15)
+        assertThat(lines(next)).containsExactlyElementsIn(17..21).inOrder()
     }
 
     @Test

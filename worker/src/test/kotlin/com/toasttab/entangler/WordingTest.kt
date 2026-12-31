@@ -234,19 +234,27 @@ class WordingTest {
     }
 
     @Test
-    fun `turn ends with one line of paths relative to the session, shell-quoted as needed`() {
-        val files = listOf("/work/app/A.kt", "/work/app/Two Words.kt", "/else/B.kt").map(Path::of)
+    fun `the Stop hook groups remaining findings by file relative to the session directory`() {
+        val files = listOf("/work/app/A.kt", "/else/B.kt").map(Path::of)
+        val left =
+            listOf(
+                told("app/A.kt", "Marked", 3),
+                told("app/A.kt", "Marked", 5),
+                Told("B.kt", files[1], Finding("lint", "NewApi", "too new", 1, 1))
+            )
+        val work = listOf(Path.of("/work"), Path.of("/else"))
 
-        assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
-            "entangler: 1 file has static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt and " +
-                "fix the findings from this session: it prints every finding it has for what it checks, not only those."
+        assertThat(wording.remaining(left.take(1), 0, files.take(1), work.take(1), Path.of("/work"))).isEqualTo(
+            "entangler: 1 file has static-analysis findings from this session. Fix them before you finish.\n" +
+                "app/A.kt\n  3:3 detekt Marked: says so\n"
         )
-        assertThat(wording.remaining(files, listOf(Path.of("/work"), Path.of("/else")), Path.of("/work"))).isEqualTo(
-            "entangler: 3 files have static-analysis findings from this session. Run '/opt/my tools/bin/entangle' check app/A.kt " +
-                "'app/Two Words.kt' /else/B.kt and fix the findings from this session: it prints every finding it has for what it " +
-                "checks, not only those."
+        assertThat(wording.remaining(left, 2, files, work, Path.of("/work"))).isEqualTo(
+            "entangler: 2 files have static-analysis findings from this session. Fix them before you finish.\n" +
+                "app/A.kt\n  3:3 detekt Marked: says so\n  5:3 detekt Marked: says so\n/else/B.kt\n  1:1 lint NewApi: too new\n" +
+                "and 2 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
+                "app/A.kt /else/B.kt\n"
         )
-        assertThat(wording.remaining(files.take(1), listOf(Path.of("/work")), null)).contains(" check /work/app/A.kt and")
+        assertThat(wording.remaining(left.take(1), 0, files.take(1), work.take(1), null)).contains("\n/work/app/A.kt\n  3:3 ")
     }
 
     @Test
@@ -261,15 +269,18 @@ class WordingTest {
     }
 
     @Test
-    fun `for seven files the turn ends with five paths and a command to check their checkout`() {
+    fun `when too many files remain, Stop suggests checking their checkouts for omitted findings`() {
         val files = (1..7).map { Path.of("/work/app/F$it.kt") }
+        val left = listOf(told("app/F1.kt", "Marked", 3), told("app/Two Words.kt", UNFORMATTED, 1))
 
-        assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
-            "entangler: 7 files have static-analysis findings from this session (app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt " +
-                "and 2 more). Run '/opt/my tools/bin/entangle' check . and fix the findings from this session: it prints every " +
-                "finding it has for what it checks, not only those."
+        assertThat(wording.remaining(left, 9, files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+            "entangler: 7 files have static-analysis findings from this session. Fix them before you finish.\n" +
+                "app/F1.kt\n  3:3 detekt Marked: says so\napp/Two Words.kt\n  1:3 detekt format: says so\n" +
+                "and 9 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check .\n" +
+                "A formatter changes more than the line shown. Run this command and do not format by hand.\n" +
+                "To format: '/opt/my tools/bin/entangle' format '/work/app/Two Words.kt'\n"
         )
-        assertThat(wording.remaining(files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work and fix")
+        assertThat(wording.remaining(left, 9, files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work\n")
     }
 
     @Test

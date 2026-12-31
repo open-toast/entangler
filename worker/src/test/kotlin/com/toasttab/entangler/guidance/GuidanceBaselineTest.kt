@@ -106,7 +106,7 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
         settle()
         val stopped = holding(hook("Stop"))
 
-        assertThat(stopped).isEqualTo(naming(SOURCE))
+        assertThat(stopped).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
     @Test
@@ -137,7 +137,7 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
         val stopped = parseObject(hook("Stop", harness = CODEX))!!
 
         assertThat(stopped.str("decision")).isEqualTo("block")
-        assertThat(stopped.str("reason")).isEqualTo(naming(SOURCE))
+        assertThat(stopped.str("reason")).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
     @Test

@@ -179,7 +179,11 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         val told = edited + hook("UserPromptSubmit")
 
         assertThat(told).contains("To format: ${home.launcher} format '${synced.main.resolve(SPACED)}'")
-        assertThat(holding(hook("Stop"))).isEqualTo(naming("'$SPACED'"))
+        assertThat(holding(hook("Stop"))).isEqualTo(
+            naming(SPACED, "1:1 detekt format: ends in a space") +
+                "A formatter changes more than the line shown. Run this command and do not format by hand.\n" +
+                "To format: ${home.launcher} format '${synced.main.resolve(SPACED)}'\n"
+        )
     }
 
     @Test
@@ -189,6 +193,6 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         hook("PostToolUse", EDIT)
         val stop = CLAUDE.event(HookPayload.read("""{"hook_event_name":"Stop","session_id":"s","cwd":"${synced.main.resolve("gradle")}"}""")!!)!!
 
-        assertThat(guidance.handle(stop).hold).isEqualTo(naming(synced.main.resolve(SOURCE).toString()))
+        assertThat(guidance.handle(stop).hold).isEqualTo(naming(synced.main.resolve(SOURCE).toString(), asserted(3)))
     }
 }

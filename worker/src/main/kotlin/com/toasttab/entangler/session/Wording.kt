@@ -35,29 +35,37 @@ internal class Wording(
     private val command = word(launcher.toString())
 
     fun introduced(findings: List<Told>, later: Int): String =
-        render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings, later)
+        render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings, more(later)) { it.relPath }
 
-    fun remaining(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+    fun remaining(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
         val have = if (files.size == 1) "1 file has" else "${files.size} files have"
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
-        val more = files.size - MAX_NAMED
-        val checked = if (more > 0) checkouts else files
-        val among = if (more > 0) " (${files.take(MAX_NAMED).joinToString(" ") { named(it, within) }} and $more more)" else ""
-        return "entangler: $have static-analysis findings from this session$among. Run $command check " +
-            "${checked.joinToString(" ") { named(it, within) }} and fix the findings from this session: it prints every finding it has " +
-            "for what it checks, not only those."
+        val checked = if (files.size > MAX_NAMED) checkouts else files
+        val rest =
+            if (more > 0) {
+                "and $more more, which this prints among every finding it has for what it checks: $command check " +
+                    "${checked.joinToString(" ") { named(it, within) }}\n"
+            } else {
+                ""
+            }
+        return render("entangler: $have static-analysis findings from this session. Fix them before you finish.", listed, rest) {
+            from(it.file, within)
+        }
     }
 
+    private fun from(path: Path, within: Path?): String =
+        (if (within != null && path.startsWith(within)) within.relativize(path) else path).toString().ifEmpty { "." }
+
     private fun named(path: Path, within: Path?): String =
-        word((if (within != null && path.startsWith(within)) within.relativize(path) else path).toString().ifEmpty { "." })
+        word(from(path, within))
 
     fun found(tasks: List<String>, findings: List<Told>, later: Int): String =
         render(
             "entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. " +
                 "The tasks in that command may cover only some of these files:",
             findings,
-            later
-        )
+            more(later),
+        ) { it.relPath }
 
     fun syncing(tasks: List<String>, syncing: Wirings.Syncing, checkout: Path): String {
         val usual = syncing.usual?.let { "That took ${it.toSeconds()} s the last time and has" } ?: "It has"
@@ -208,16 +216,17 @@ internal class Wording(
         "A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's " +
             "root checks the whole change. It exits non-zero when something is wrong, and $format takes the same arguments."
 
-    private fun render(header: String, findings: List<Told>, more: Int): String =
+    private fun more(count: Int): String =
+        if (count > 0) "and $count more\n" else ""
+
+    private fun render(header: String, findings: List<Told>, rest: String, called: (Told) -> String): String =
         buildString {
             append(header).append('\n')
-            findings.groupBy({ it.relPath }, { it.finding }).forEach { (path, list) ->
+            findings.groupBy(called) { it.finding }.forEach { (path, list) ->
                 append(path).append('\n')
                 list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
-            if (more > 0) {
-                append("and $more more\n")
-            }
+            append(rest)
             val unformatted = findings.filter { it.finding.rule == UNFORMATTED }.map { it.file }.distinct()
             if (unformatted.isNotEmpty()) {
                 append("A formatter changes more than the line shown. Run this command and do not format by hand.\n")

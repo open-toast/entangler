@@ -49,10 +49,12 @@ internal class GuidanceLookTest : GuidanceSetup() {
         val stopped = holding(hook("Stop"))
 
         assertThat(guidance.left("s")).hasSize(45)
-        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).startsWith(
+            "entangler: 45 files have static-analysis findings from this session. Fix them before you finish.\napp/src/Many"
+        )
+        assertThat(lines(stopped!!)).hasSize(15)
         assertThat(stopped).endsWith(
-            " and 40 more). Run ${home.launcher} check . and fix the findings from this session: it prints every finding it has for " +
-                "what it checks, not only those."
+            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check .\n"
         )
     }
 
@@ -71,10 +73,12 @@ internal class GuidanceLookTest : GuidanceSetup() {
         val stopped = holding(hook("Stop"))
 
         assertThat(guidance.left("s")).hasSize(45)
-        assertThat(stopped).startsWith("entangler: 45 files have static-analysis findings from this session (app/src/Many")
+        assertThat(stopped).startsWith(
+            "entangler: 45 files have static-analysis findings from this session. Fix them before you finish.\napp/src/Many"
+        )
+        assertThat(lines(stopped!!)).hasSize(15)
         assertThat(stopped).endsWith(
-            " and 40 more). Run ${home.launcher} check . and fix the findings from this session: it prints every finding it has for " +
-                "what it checks, not only those."
+            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check .\n"
         )
     }
 
@@ -387,7 +391,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
         val held = holding(hook("Stop"))
         val told = hook("PostToolUse", SEARCH)
 
-        assertThat(held).contains(naming(SOURCE))
+        assertThat(held).contains(naming(SOURCE, asserted(3)))
         assertThat(told).contains("Gradle cannot configure this build as the checkout is now")
     }
 

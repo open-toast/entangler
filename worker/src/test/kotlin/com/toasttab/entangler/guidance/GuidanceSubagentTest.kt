@@ -114,7 +114,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         assertThat(own).isEqualTo(NOTHING)
         assertThat(answered).isFalse()
-        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE))
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE, asserted(3), asserted(4)))
     }
 
     @Test
@@ -130,7 +130,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         assertThat(alone).isEqualTo(NOTHING)
         assertThat(listed).isEqualTo(NOTHING)
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -144,7 +144,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val first = hook("SubagentStop", BY_A)
         val second = hook("SubagentStop", BY_A + ENDING_AGAIN)
 
-        assertThat(first).isEqualTo("""{"hookSpecificOutput":{"hookEventName":"SubagentStop","additionalContext":"${naming(SOURCE)}"}}""")
+        assertThat(holding(first)).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(second).isEqualTo(NOTHING)
     }
 
@@ -173,7 +173,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         hook("SubagentStop", BY_A + ENDING_AGAIN)
 
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
     @Test
@@ -182,7 +182,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
 
-        assertThat(holding(hook("Stop", ""","background_tasks":[]"""))).isEqualTo(naming(SOURCE))
+        assertThat(holding(hook("Stop", ""","background_tasks":[]"""))).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
     @Test
@@ -199,11 +199,13 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val second = holding(hook("SubagentStop", BY_B))
         hook("SubagentStop", BY_B + ENDING_AGAIN)
 
-        assertThat(first).isEqualTo(naming(SOURCE))
-        assertThat(between).isEqualTo(naming(SOURCE))
-        assertThat(second).isEqualTo(naming(OTHER))
-        assertThat(holding(hook("Stop")))
-            .contains("2 files have static-analysis findings from this session. Run ${home.launcher} check $SOURCE $OTHER and")
+        assertThat(first).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(between).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(second).isEqualTo(naming(OTHER, asserted(2)))
+        assertThat(holding(hook("Stop"))).isEqualTo(
+            "entangler: 2 files have static-analysis findings from this session. Fix them before you finish.\n" +
+                "$SOURCE\n  ${asserted(3)}\n$OTHER\n  ${asserted(2)}\n"
+        )
     }
 
     @Test
@@ -220,7 +222,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         assertThat(own).isEqualTo(NOTHING)
         assertThat(told).contains("$OTHER\n  2:1 detekt Marked")
-        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -255,7 +257,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val own = holding(hook("Stop"))
         val ended = hook("SubagentStop", BY_A)
 
-        assertThat(own).isEqualTo(naming(SOURCE))
+        assertThat(own).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(ended).isEqualTo(NOTHING)
     }
 
@@ -289,7 +291,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         hook("PostToolUse", SHELL + BY_A)
 
         assertThat(own).isEqualTo(NOTHING)
-        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER))
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -304,7 +306,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         looked()
 
         assertThat(hook("SubagentStop", BY_A)).isEqualTo(NOTHING)
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER))
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -319,7 +321,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val held = holding(hook("SubagentStop", BY_A))
 
         assertThat(own).isEqualTo(NOTHING)
-        assertThat(held).isEqualTo(naming(OTHER))
+        assertThat(held).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -336,7 +338,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val own = holding(hook("Stop"))
         val ended = hook("SubagentStop", BY_A)
 
-        assertThat(own).isEqualTo(naming(there.resolve(OTHER).toString()))
+        assertThat(own).isEqualTo(naming(there.resolve(OTHER).toString(), asserted(2)))
         assertThat(ended).isEqualTo(NOTHING)
     }
 
@@ -354,7 +356,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val last = holding(hook("SubagentStop", BY_B))
 
         assertThat(listOf(own, first)).containsExactly(NOTHING, NOTHING)
-        assertThat(last).isEqualTo(naming(OTHER))
+        assertThat(last).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
@@ -370,6 +372,6 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val held = holding(hook("Stop"))
 
         assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
-        assertThat(held).isEqualTo(naming(OTHER))
+        assertThat(held).isEqualTo(naming(OTHER, asserted(2)))
     }
 }
