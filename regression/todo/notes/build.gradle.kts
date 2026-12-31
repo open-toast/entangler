@@ -58,6 +58,7 @@ android {
                     dependencies {
                         implementation(libs.dagger)
                         implementation(project.dependencies.testFixtures(project(":notes")))
+                        implementation(project.dependencies.testFixtures(project(":clock")))
                         implementation(libs.junit.jupiter)
                     }
                 }

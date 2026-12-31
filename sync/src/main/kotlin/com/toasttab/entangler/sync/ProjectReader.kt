@@ -224,11 +224,7 @@ class ProjectReader(
     private fun outputs(compiles: List<String>): Map<String, String> =
         compiles
             .mapNotNull { name ->
-                try {
-                    name to rel(task(name).read<Provider<FileSystemLocation>>("destinationDirectory").get().asFile)
-                } catch (_: Exception) {
-                    null
-                }
+                runCatching { name to rel(task(name).read<Provider<FileSystemLocation>>("destinationDirectory").get().asFile) }.getOrNull()
             }
             .toMap(sortedMapOf())
 

@@ -199,7 +199,7 @@ internal class DetektAnalyzer(
                 .compiling(target.relPath)
                 .filter { it != usual.task }
                 .mapNotNull { task -> host.build.compiled(target.checkout, usual.module, task) }
-                .filter { it.variant != usual.variant && lacking(it) }
+                .filter { it.variant != usual.variant && it.entries.all(host.files::exists) && lacking(it) }
                 .map { it.variant to it }
         }
         val sources = sourcesOf(target.relPath, usual.module)

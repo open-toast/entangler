@@ -70,6 +70,7 @@ internal class Shapes(
     private val checkouts: Path = installation.home.resolve("var/regression")
     private val main: Path = checkouts.resolve("todo")
     private val linked: Path = checkouts.resolve("todo-shapes")
+    private val asked = mutableMapOf<String, Given>()
 
     lateinit var worktree: Path
         private set
@@ -138,14 +139,18 @@ internal class Shapes(
         return said
     }
 
-    fun assembled(file: String): Assembled {
-        val printed = worker.launcher("classpath", worktree.resolve(file).toString())
+    fun assembled(file: String, lint: Boolean = false): Assembled {
+        val words = listOfNotNull("classpath", worktree.resolve(file).toString(), "lint".takeIf { lint })
+        val printed = worker.launcher(*words.toTypedArray())
         val facts = printed.lines().filter { it.startsWith("  ") }.map { it.trim().substringBefore(' ') to it.trim().substringAfter(' ', "") }
         check(facts.isNotEmpty()) { "classpath did not answer for $file:\n$printed" }
         return Assembled(facts)
     }
 
-    fun given(project: String, task: String): Given {
+    fun given(project: String, task: String): Given =
+        asked.getOrPut("$project:$task") { ask(project, task) }
+
+    private fun ask(project: String, task: String): Given {
         val written = Files.createTempFile("compiler-inputs", ".txt")
         try {
             scripted(COMPILER_INPUTS) {

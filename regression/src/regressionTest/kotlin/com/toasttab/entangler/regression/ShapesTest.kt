@@ -41,6 +41,7 @@ private const val FIXED_CLOCK = "clock/src/testFixtures/kotlin/com/example/todo/
 private const val STRINGS = "notes/src/main/res/values/strings.xml"
 private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
+private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
 private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urgency.kt"
 private const val SPOTLESS = "spotless"
 private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
@@ -64,8 +65,8 @@ class ShapesTest {
         }
     }
 
-    private fun differences(file: String, project: String, task: String): List<String> =
-        shapes.differences(shapes.assembled(file), shapes.given(project, task))
+    private fun differences(file: String, project: String, task: String, lint: Boolean = false): List<String> =
+        shapes.differences(shapes.assembled(file, lint), shapes.given(project, task))
 
     @Test
     @Order(1)
@@ -217,31 +218,31 @@ class ShapesTest {
 
     @Test
     @Order(11)
-    fun `main classpath for an Android library matches the Gradle compile task`() {
-        assertThat(differences("$SOURCES/Titles.kt", ":notes", "compileDebugKotlin")).containsExactlyElementsIn(MAIN_DIFFERENCES)
+    fun `lint adds the resource jar as a friend for Android library main sources`() {
+        assertThat(differences("$SOURCES/Titles.kt", ":notes", "compileDebugKotlin", lint = true)).containsExactlyElementsIn(MAIN_DIFFERENCES)
     }
 
     @Test
     @Order(12)
-    fun `unit test classpath for an Android library matches the Gradle compile task`() {
-        assertThat(differences(NOTE_TEST, ":notes", "compileDebugUnitTestKotlin")).containsExactlyElementsIn(UNIT_TEST_DIFFERENCES)
+    fun `lint lacks Gradle's stub resource and test fixture jars for Android library unit tests`() {
+        assertThat(differences(NOTE_TEST, ":notes", "compileDebugUnitTestKotlin", lint = true)).containsExactlyElementsIn(UNIT_TEST_DIFFERENCES)
     }
 
     @Test
     @Order(13)
-    fun `test fixture classpath for an Android library matches the Gradle compile task`() {
-        assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin"))
+    fun `lint adds two jars and misses the Android library test fixture source root`() {
+        assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin", lint = true))
             .containsExactlyElementsIn(FIXTURE_DIFFERENCES + UNLISTED_FIXTURES)
     }
 
     @Test
     @Order(14)
-    fun `test fixture classpath matches the Gradle compile task even without a lint model`() {
+    fun `without a fixture model, lint finds the fixture sources but still adds two extra jars`() {
         val model = shapes.worktree.resolve(FIXTURES_MODEL)
         val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
         Files.move(model, aside)
         try {
-            assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin"))
+            assertThat(differences("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin", lint = true))
                 .containsExactlyElementsIn(FIXTURE_DIFFERENCES)
         } finally {
             Files.move(aside, model)
@@ -250,20 +251,22 @@ class ShapesTest {
 
     @Test
     @Order(15)
-    fun `test suite classpath matches the Gradle compile task`() {
-        assertThat(differences("$SUITE/FirstNote.kt", ":notes", "compileDebugJourneyTestKotlin")).isEmpty()
+    fun `test suite lint classpath matches the Gradle compile task`() {
+        assertThat(differences("$SUITE/FirstNote.kt", ":notes", "compileDebugJourneyTestKotlin", lint = true)).isEmpty()
     }
 
     @Test
     @Order(16)
-    fun `unit test classpath for a JVM module matches the Gradle compile task`() {
-        assertThat(differences(AGENDA_TEST, ":agenda", "compileTestKotlin")).isEmpty()
+    fun `the JVM unit test lint model matches the Gradle compile classpath`() {
+        assertThat(differences(AGENDA_TEST, ":agenda", "compileTestKotlin", lint = true)).isEmpty()
     }
 
     @Test
     @Order(17)
-    fun `test fixture classpath for a JVM module matches the Gradle compile task`() {
-        assertThat(differences(FIXED_CLOCK, ":clock", "compileTestFixturesKotlin")).containsExactlyElementsIn(JVM_FIXTURE_DIFFERENCES)
+    fun `the JVM test fixtures lint model matches the Gradle compile classpath`() {
+        assertThat(
+            differences(FIXED_CLOCK, ":clock", "compileTestFixturesKotlin", lint = true)
+        ).containsExactlyElementsIn(JVM_FIXTURE_DIFFERENCES)
     }
 
     @Test
@@ -291,6 +294,58 @@ class ShapesTest {
         } finally {
             written.writeText(held)
         }
+    }
+
+    @Test
+    @Order(20)
+    fun `reports suite compile errors after syncing a script that uses another project's test fixtures`() {
+        val clocked = "$SUITE/ClockedNote.kt"
+        val late = "$SUITE/LateNote.kt"
+        val script = shapes.worktree.resolve(SCRIPT)
+        val held = script.readText()
+        script.writeText("$held\n")
+        try {
+            shapes.sync()
+            scratch(late, LATE_NOTE) {
+                val said = shapes.check(clocked, late)
+                val compiled = said.getValue(clocked).getValue(TYPED)
+                val mistaken = said.getValue(late).getValue(TYPED)
+
+                assertWithMessage(compiled.note).that(compiled.outcome).isEqualTo(OK)
+                assertThat(mistaken.note).isEqualTo("1 compiler errors, first at 5:1 Initializer type mismatch: expected 'Int', actual 'Long'.")
+                assertWithMessage(mistaken.outcome).that(mistaken.findings).containsExactly("INITIALIZER_TYPE_MISMATCH")
+            }
+        } finally {
+            script.writeText(held)
+            shapes.sync()
+        }
+    }
+
+    @Test
+    @Order(21)
+    fun `analyzes JVM files against the compile task's classpath without the lint plugin`() {
+        val said = shapes.check(TALLY).getValue(TALLY).getValue(TYPED)
+
+        assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
+    }
+
+    @Test
+    @Order(22)
+    fun `the synced classpath matches Gradle's compile classpath for each project shape`() {
+        val compiled =
+            listOf(
+                Triple("$SOURCES/Titles.kt", ":notes", "compileDebugKotlin"),
+                Triple(NOTE_TEST, ":notes", "compileDebugUnitTestKotlin"),
+                Triple("$FIXTURES/DatedNotes.kt", ":notes", "compileDebugTestFixturesKotlin"),
+                Triple("$SUITE/ClockedNote.kt", ":notes", "compileDebugJourneyTestKotlin"),
+                Triple(AGENDA_TEST, ":agenda", "compileTestKotlin"),
+                Triple(FIXED_CLOCK, ":clock", "compileTestFixturesKotlin"),
+                Triple(TALLY, ":tally", "compileKotlin"),
+            )
+
+        val differing = compiled.associate { (file, project, task) -> file to differences(file, project, task) }.filterValues { it.isNotEmpty() }
+
+        assertThat(differing).isEmpty()
     }
 
     companion object {
@@ -351,6 +406,17 @@ private val EMPTY_NOTES =
     /** What is shown when there are no notes. */
     fun empty(context: Context): String =
         context.getString(R.string.notes_empty)
+
+    """.trimIndent()
+
+private val LATE_NOTE =
+    """
+    package com.example.todo.notes
+
+    import com.example.todo.clock.FixedClock
+
+    /** How many days late a note is. */
+    val late: Int = FixedClock.today()
 
     """.trimIndent()
 

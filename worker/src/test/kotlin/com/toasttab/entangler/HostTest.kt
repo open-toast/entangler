@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.classpath
+import com.toasttab.entangler.analyzer.api.compiled
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
@@ -39,6 +40,15 @@ private fun missingClasspath(app: String): String? =
     missing(app)?.reason
 
 private const val WRITTEN = 1_700_000_000_000L
+
+private fun tasked(classpath: String, more: String = ""): String =
+    """{"path": ":app", "dir": "app", "compiles": ["compileDebugKotlin"], "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]},
+        "classpaths": {"compileDebugKotlin": [$classpath]}$more}"""
+
+private fun uncompiled(engine: SyncedEngine): Plan.Skip? {
+    engine.host.compiled(engine.target("app/src/main/kotlin/A.kt", "class A\n")) { return it }
+    return null
+}
 
 class HostTest {
     @Test
@@ -187,5 +197,62 @@ class HostTest {
             .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
         assertThat(before?.sync).isTrue()
         assertThat(after).isNull()
+    }
+
+    @Test
+    fun `uses the synced compile classpath when there is no lint model`() {
+        val jar = Files.createTempFile("library", ".jar").toRealPath()
+        val engine = SyncedEngine(ROOT, tasked("\"$jar\""))
+
+        val classpath = engine.host.compiled(engine.target("app/src/main/kotlin/A.kt", "class A\n")) { error(it.reason) }
+
+        assertThat(classpath.task).isEqualTo("compileDebugKotlin")
+        assertThat(classpath.entries).containsExactly(jar)
+    }
+
+    @Test
+    fun `uses the lint classpath when no synced compile task covers the file`() {
+        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+
+        assertThat(uncompiled(engine)?.reason).isEqualTo("app does not run Android lint, whose model is where a classpath comes from")
+    }
+
+    @Test
+    fun `requests a sync when an external jar on the compile classpath disappears`() {
+        val skip = uncompiled(SyncedEngine(ROOT, tasked("\"/gone/library.jar\"")))
+
+        assertThat(skip?.reason).isEqualTo("/gone/library.jar is gone, which app/src/main compiles against: sync again")
+        assertThat(skip?.sync).isTrue()
+    }
+
+    @Test
+    fun `reports a missing checkout jar on the compile classpath as unbuilt and names its build task`() {
+        val resources = """, "compile": {"resources": {"app/build/r/debug/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}}"""
+
+        val generated = uncompiled(SyncedEngine(ROOT, tasked("\"app/build/r/debug/R.jar\"", resources)))
+        val other = uncompiled(SyncedEngine(ROOT, tasked("\"app/build/merged/debug/classes.jar\"")))
+
+        assertThat(generated?.reason)
+            .isEqualTo("not built here: app/build/r/debug/R.jar, which app/src/main compiles against (:app:generateDebugRFile generates it)")
+        assertThat(generated?.tasks).containsExactly(":app:generateDebugRFile")
+        assertThat(generated?.sync).isFalse()
+        assertThat(other?.reason)
+            .isEqualTo(
+                "not built here: app/build/merged/debug/classes.jar, which app/src/main compiles against " +
+                    "(:app:compileDebugKotlin builds what it compiles against)"
+            )
+        assertThat(other?.tasks).containsExactly(":app:compileDebugKotlin")
+    }
+
+    @Test
+    fun `stops using the compile classpath after a build script edit until the next sync`() {
+        val engine = SyncedEngine(ROOT, tasked("", """, "script": "app/build.gradle.kts", "scriptHash": "0""""))
+        engine.synced.worktree.root.resolve("app").createDirectories().resolve("build.gradle.kts").writeText("plugins {}\n")
+
+        val skip = uncompiled(engine)
+
+        assertThat(skip?.reason)
+            .isEqualTo("a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again")
+        assertThat(skip?.sync).isTrue()
     }
 }

@@ -30,6 +30,11 @@ private const val APP =
     """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "compiles": ["compileDebugKotlin"],
         "sections": {"lint": {"agp": "9.5.1"}}}"""
 
+private fun tasked(jar: Path): String =
+    """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "compiles": ["compileDebugKotlin"],
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}, "classpaths": {"compileDebugKotlin": ["$jar"]},
+        "outputs": {"compileDebugKotlin": "app/build/out/debug"}, "sections": {"lint": {"agp": "9.5.1"}}}"""
+
 class CompiledTest {
     private val engine = SyncedEngine(ROOT, APP)
     private val module: Path = engine.synced.worktree.root.resolve("app")
@@ -88,6 +93,25 @@ class CompiledTest {
     @Test
     fun `explains why the file has no classpath`() {
         assertThat(compiled.print(file, lint = false))
+            .isEqualTo(
+                "app/src/main/kotlin/A.kt\n  none no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)\n"
+            )
+    }
+
+    @Test
+    fun `prints the synced compile task and classpath but uses the lint model for lint`() {
+        val jar = Files.createTempFile("library", ".jar").toRealPath()
+        val tasked = SyncedEngine(ROOT, tasked(jar))
+        val root = tasked.synced.worktree.root
+        val source = root.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
+        val read = Compiled(Worktrees(Unwatched), { _, _ -> }, tasked.host)
+
+        val said = read.print(source, lint = false)
+        val linted = read.print(source, lint = true)
+
+        assertThat(said.lines()).containsAtLeast("  task compileDebugKotlin", "  entry $jar", "  source ${source.parent}").inOrder()
+        assertThat(said.lines()).contains("  unbuilt the debug classes of app (:app:compileDebugKotlin)")
+        assertThat(linted)
             .isEqualTo(
                 "app/src/main/kotlin/A.kt\n  none no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)\n"
             )

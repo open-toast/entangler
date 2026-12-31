@@ -689,7 +689,7 @@ internal class ModuleModels(
                 befriended += set
             }
             when {
-                path.startsWith('/') || file.exists() -> {
+                path.startsWith('/') || file.exists() || (set == null && path.endsWith(JAR)) -> {
                     there.add(file)
                     set?.let { held.getOrPut(it) { mutableListOf() }.add(file) }
                     if (path in named) {
@@ -728,7 +728,7 @@ internal class ModuleModels(
             when (kind) {
                 SourceKind.MAIN -> Classes.MAIN
                 SourceKind.TEST_FIXTURES -> Classes.FIXTURES
-                else -> Classes.TESTS
+                SourceKind.UNIT_TESTS, SourceKind.INSTRUMENTATION_TESTS, SourceKind.UNKNOWN_TEST -> Classes.TESTS
             }
         val itself =
             when (rest) {

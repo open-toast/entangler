@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
@@ -51,12 +52,14 @@ private const val GIVEN =
      "classpaths": {
        "compileDebugKotlin": ["/sdk/android.jar", "app/build/jars/debug/R.jar"],
        "compileDebugJourneyTestKotlin": ["app/build/jars/debug/classes.jar"],
+       "compileDebugSoloTestKotlin": [],
        "compileDebugUnitTestKotlin": ["/sdk/android.jar", "app/build/jars/debug/classes.jar", "app/build/jars/debugTestFixtures/fixtures.jar",
          "lib/build/libs/lib.jar", "app/build/generated/ksp/debugUnitTest/classes", "plain/build/classes/kotlin/main", "plain/build/classes/java/main"]}},
     {"path": ":lib", "dir": "lib", "classes": ["lib/build/classes"], "offers": [["lib/build/libs/lib.jar"]], "compiles": ["compileKotlin"]},
     {"path": ":plain", "dir": "plain", "classes": ["plain/build/classes/kotlin/main", "plain/build/classes/java/main"],
-     "compiles": ["compileKotlin", "compileTestKotlin"], "sources": {"compileTestKotlin": ["plain/src/test/kotlin"]},
-     "classpaths": {"compileTestKotlin": ["plain/build/classes/kotlin/main"]}}
+     "compiles": ["compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin"], "sources": {"compileTestKotlin": ["plain/src/test/kotlin"]},
+     "classpaths": {"compileTestKotlin": ["plain/build/classes/kotlin/main"],
+       "compileTestFixturesKotlin": ["plain/build/classes/kotlin/main", "plain/build/generated/R.jar", "plain/build/generated/classes"]}}
   ]
 }"""
 
@@ -158,6 +161,23 @@ class GivenClasspathTest {
         assertThat(given.android).isFalse()
         assertThat(given.entries).containsExactly(main)
         assertThat(given.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the unit tests of plain (:plain:compileTestKotlin)")
+    }
+
+    @Test
+    fun `keeps missing checkout jars without project classes but drops missing directories`() {
+        val fixtures = checkNotNull(models.compiled(worktree, "plain", "compileTestFixturesKotlin"))
+
+        assertThat(fixtures.entries).containsExactly(root.resolve("plain/build/generated/R.jar"))
+        assertThat(fixtures.facts.kind).isEqualTo(SourceKind.TEST_FIXTURES)
+        assertThat(fixtures.unbuilt.map { "${it.named} (${it.task})" })
+            .containsExactly("the classes of plain (:plain:compileKotlin)", "the test fixtures of plain (:plain:compileTestFixturesKotlin)")
+    }
+
+    @Test
+    fun `reports the suite as unbuilt without a task if sync omitted its compile task`() {
+        val solo = checkNotNull(models.compiled(worktree, "app", "compileDebugSoloTestKotlin"))
+
+        assertThat(solo.unbuilt.map { "${it.named} (${it.task})" }).containsExactly("the debugSoloTest classes of app (null)")
     }
 
     @Test

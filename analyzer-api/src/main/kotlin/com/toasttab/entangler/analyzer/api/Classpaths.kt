@@ -63,27 +63,50 @@ fun unsynced(module: String, sources: String, failed: String?): String =
     }
 
 /**
- * Returns the classpath read at sync time from the first Kotlin task by name that compiles the target. This needs no lint
- * model. An outdated sync leaves the target without a classpath. If the sync recorded no task classpath, falls back to
- * [classpath]. Calls [otherwise] with the reason if no classpath is available.
+ * The result of [Host.tasked] for a target whose Kotlin compile task was read during sync.
+ *
+ * @property classpath the task's classpath, or null if unavailable
+ * @property skip why the classpath is unavailable, or null if available
  */
-inline fun Host.compiled(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+class Tasked(
+    val classpath: ModuleClasspath?,
+    val skip: Plan.Skip?,
+)
+
+/**
+ * Returns the classpath recorded during sync for the first Kotlin task by name that compiles the target. No lint model is
+ * needed. Returns null if the sync recorded no classpath for that task.
+ *
+ * Returns a skip reason if the synced build is out of date or a required jar is missing.
+ */
+fun Host.tasked(target: Target): Tasked? {
     val checkout = target.checkout
-    val owner = build.wiring(checkout).owner(target.relPath)
-    val module = owner?.dir?.takeIf { it.isNotEmpty() }
-    val task = owner?.compiling(target.relPath)?.firstOrNull()
-    if (module == null || task == null) {
-        return classpath(target, otherwise)
-    }
+    val owner = build.wiring(checkout).owner(target.relPath)?.takeIf { it.dir.isNotEmpty() } ?: return null
+    val module = owner.dir
+    val task = owner.compiling(target.relPath).firstOrNull() ?: return null
     val sources = sourcesOf(target.relPath, module)
     if (build.outdated(checkout, target.relPath)) {
-        otherwise(Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
+        return Tasked(null, Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
     }
-    val found = build.compiled(checkout, module, task) ?: return classpath(target, otherwise)
-    found.entries.firstOrNull { !it.startsWith(checkout.root) && !files.exists(it) }?.let {
-        otherwise(Plan.Skip("classpath", "$it is gone, which $module/$sources compiles against: sync again", sync = true))
+    val found = build.compiled(checkout, module, task) ?: return null
+    val gone = found.entries.firstOrNull { !files.exists(it) } ?: return Tasked(found, null)
+    if (!gone.startsWith(checkout.root)) {
+        return Tasked(null, Plan.Skip("classpath", "$gone is gone, which $module/$sources compiles against: sync again", sync = true))
     }
-    return found
+    val jar = checkout.root.relativize(gone).toString()
+    val generates = build.wiring(checkout).owner(jar)?.let { project -> project.compile?.resources?.get(jar)?.let { project.named(it.task) } }
+    val builder = generates?.let { "$it generates it" } ?: "${owner.named(task)} builds what it compiles against"
+    val reason = "not built here: $jar, which $module/$sources compiles against ($builder)"
+    return Tasked(null, Plan.Skip("classpath", reason, listOf(generates ?: owner.named(task))))
+}
+
+/**
+ * Returns the target's classpath from [tasked]. If the sync recorded no task classpath, falls back to [classpath].
+ * Calls [otherwise] with the reason if no classpath is available.
+ */
+inline fun Host.compiled(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+    val tasked = tasked(target) ?: return classpath(target, otherwise)
+    return tasked.classpath ?: otherwise(checkNotNull(tasked.skip))
 }
 
 /** Rereads the target's classpath from the same source as [classpath], either a compile task or a lint model. */

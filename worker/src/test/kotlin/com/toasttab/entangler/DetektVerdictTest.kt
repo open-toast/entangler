@@ -59,6 +59,16 @@ private const val TYPED_APP =
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
+private const val TASKED_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compiles": ["compileDebugKotlin", "compilePreviewKotlin", "compileReleaseKotlin"],
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compilePreviewKotlin": ["app/src/main/kotlin"],
+            "compileReleaseKotlin": ["app/src/main/kotlin"]},
+        "classpaths": {"compileDebugKotlin": ["%2${'$'}s"], "compilePreviewKotlin": ["app/build/preview/R.jar"], "compileReleaseKotlin": []},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%1${'$'}s"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
+        ]}}}"""
+
 private const val COMPILING =
     """"baseline": "app/detekt-baseline.xml", "compiler": {"languageVersion": "2.3", "apiVersion": "2.2", "arguments": ["-Xcontext-parameters"],
         "optIn": ["kotlin.RequiresOptIn"], "explicitApi": "strict", "plugins": ["%s"], "pluginOptions": ["plugin:parcelize:out=<checkout>/app/build"]}, """
@@ -822,6 +832,22 @@ class DetektVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.findings).isEmpty()
         assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    fun `reports compile errors when another synced variant lacks a referenced symbol`() {
+        val library = Files.createTempDirectory("library").toRealPath()
+        library.resolve("lib").createDirectories().resolve("Api.class").writeText("")
+        val engine = SyncedEngine(ROOT_PROJECT, TASKED_APP.format(CLI, library))
+        val tools = ScriptedTools<DetektSettings>(kept = 2)
+        val analyzer = DetektAnalyzer(true, SteeredHost(engine.host, SteeredBuild(engine.host.build), tools), tools)
+        tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }
+
+        val verdict = (analyzer.plan(engine.target(SOURCE, CONTENT)) as Plan.Run).body()
+
+        assertThat(verdict.findings.map { "${it.analyzer} ${it.rule} ${it.line}: ${it.message}" })
+            .containsExactly("kotlin UNRESOLVED_REFERENCE 3: does not compile for release: Unresolved reference 'Api'.")
+        assertThat(tools.requests.filter { it.settings.errorsOnly }).hasSize(1)
     }
 
     @Test

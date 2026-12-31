@@ -11,6 +11,8 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 | A test suite with sources in two packages, a source directory the build adds (`src/journeyTest/shared`), the module's test fixtures and a component annotation processing generates | `notes`, `journeyTest` |
 | Lint checks held by a project of the build, one of which lists the module's files | `checks`, through `lintChecks` of `notes` |
 | A JVM module with the lint plugin and test fixtures, used by another JVM module's unit tests | `clock`, `agenda` |
+| A test suite that uses the test fixtures of another project, in a module whose build script changes after its lint models were written | `notes`, `journeyTest`, on `clock` |
+| A JVM module without the lint plugin | `tally` |
 | A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
 | Spotless that ratchets from a commit and leaves a lint unreported, over a file that commit has with a violation and such a lint | `agenda` |
 
@@ -71,10 +73,12 @@ Each case puts the build in the state an answer was wrong in and reads what `che
 | Lint checks of a project of the build | Lint reports the planted issue |
 | A check that lists the module's files | Its issue is reported in a file where it listed none, and withheld and named with the lint task where it did |
 | A build script a checkout changed, whose sync fails | Lint and detekt with type resolution skip the file and say when the sync failed |
+| A suite file that uses another project's test fixtures, once the module's changed build script is synced | Detekt with type resolution analyzes it, and reports the compiler error of a file beside it as a finding |
+| A file of a JVM module without the lint plugin | Detekt with type resolution analyzes it |
 | A file as the commit Spotless ratchets from has it | Spotless reports nothing, and `spotlessCheck` passes |
 | The same file with a line added | Spotless reports the violation the file held before and not the lint the build leaves unreported, and `spotlessCheck` fails |
 
-The rest compare, for one compile task of each shape, what the worker's `classpath` command says of a file with what Gradle gives the task: its libraries, friend paths, output directory and source files, which an init script has a task print without compiling. An entry of one is in the other when it is the same file or when the other holds all its classes among the worktree's own. Every difference is a sentence that names the entry. The differences found when the comparisons were written are listed at the end of `ShapesTest.kt`, and a comparison fails on any other.
+The rest compare, for one compile task of each shape, what the worker's `classpath` command says of a file with what Gradle gives the task: its libraries, friend paths, output directory and source files, which an init script has a task print without compiling. An entry of one is in the other when it is the same file or when the other holds all its classes among the worktree's own. Every difference is a sentence that names the entry. One comparison covers every shape with the classpath a sync read from the compile task, which detekt with type resolution uses, and allows no difference. The others compare the classpath of the lint model, which lint uses (`classpath <file> lint`). The differences they found when they were written are listed at the end of `ShapesTest.kt`, and a comparison fails on any other.
 
 ## A scripted agent session
 
