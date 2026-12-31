@@ -19,7 +19,6 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.cli.Report
 import com.toasttab.entangler.corrupt
-import com.toasttab.entangler.git
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test

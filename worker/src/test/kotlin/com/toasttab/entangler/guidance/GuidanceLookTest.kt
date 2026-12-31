@@ -21,7 +21,6 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.corrupt
-import com.toasttab.entangler.git
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees

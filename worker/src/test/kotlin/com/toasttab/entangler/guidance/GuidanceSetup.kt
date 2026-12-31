@@ -45,7 +45,6 @@ import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
-import com.toasttab.entangler.git
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.antigravity.Antigravity
@@ -54,7 +53,6 @@ import com.toasttab.entangler.harness.codex.Codex
 import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseObject
-import com.toasttab.entangler.run
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.SETTLE
 import com.toasttab.entangler.session.Sessions
