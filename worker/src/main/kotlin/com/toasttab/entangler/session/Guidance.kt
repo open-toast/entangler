@@ -362,6 +362,7 @@ internal class Guidance(
         val edited = mutableSetOf<FileState>()
         for (file in event.edited) {
             val state = state(session, file) ?: continue
+            val stamped = runCatching { Files.getLastModifiedTime(state.worktree.root.resolve(state.relPath)) }.getOrNull()
             val disk = readSource(file) ?: continue
             if (!state.baselineKnown) {
                 val committed = readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) ?: continue
@@ -369,6 +370,7 @@ internal class Guidance(
             }
             state.edited = true
             state.owner = event.agent
+            stamped?.let { session.checkouts[state.worktree.root]?.seen?.put(state.relPath, it) }
             sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
             wirings.need(state.worktree, state.relPath)
             submit(state, disk)
@@ -870,16 +872,24 @@ internal class Guidance(
         return CompletableFuture.supplyAsync({ read(checkout.worktree.root, since, entered, seen) }, background)
     }
 
+    /**
+     * Recheck the contents of edited files even when [survey] shows no change. A shell command can rewrite a file before the
+     * file system clock ticks again.
+     */
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
-        checkout.seen += survey.modified
+        val taken = checkout.seen.toMap()
+        checkout.seen += survey.modified.filter { (relPath, written) -> taken[relPath]?.let { it >= written } != true }
         val owner = ownership.commander(session, checkout)
         val root = checkout.worktree.root
         val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
             val written = survey.modified[relPath]?.toInstant()
+            if (survey.modified[relPath]?.let { stamp -> taken[relPath]?.let { it >= stamp } } == true) {
+                continue
+            }
             if (!sessions.claims.takes(session, root, root.resolve(relPath), written)) {
                 continue
             }
@@ -891,9 +901,13 @@ internal class Guidance(
             refreshLater(session, state)
             adopted += state
         }
-        val restored = session.files.values.filter { it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.differing }
-        for (state in restored) {
+        val unlisted = session.files.values.filter { it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.changed }
+        for (state in unlisted) {
             if (readSource(root.resolve(state.relPath)) != state.current?.content) {
+                if (state.relPath in survey.differing) {
+                    ownership.assign(session, state, owner, checkout.seen[state.relPath]?.toInstant())
+                    state.needed = true
+                }
                 refreshLater(session, state)
                 adopted += state
             }

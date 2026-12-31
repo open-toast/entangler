@@ -224,6 +224,24 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
+    fun `main agent keeps ownership when a subagent's shell command leaves its edit unchanged`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("PreToolUse", SHELL + BY_A)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+
+        val own = holding(hook("Stop"))
+        val ended = hook("SubagentStop", BY_A)
+
+        assertThat(own).isEqualTo(naming(SOURCE))
+        assertThat(ended).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `a subagent owns files its shell command edits in another checkout of the same session`() {
         sync()
         hook("SessionStart")

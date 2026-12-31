@@ -98,6 +98,7 @@ Every entry says what its reply was:
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.
 
 - A file belongs to the actor that last edited it. A checkout scan assigns a changed file to the subagent with the most recently started shell command, provided that subagent is still running and no scan has been processed for that checkout since the command ended. A command claims the checkouts it names and the session's other checkouts that no other subagent's command has claimed. Without a qualifying subagent, new files belong to the session's own agent and existing files keep their owners.
+- A file an agent edits is taken in at the edit with the time it was last modified, so a scan finds it changed only once it is modified again: a subagent's command that leaves the file alone does not take it from the agent that edited it. A scan also reads the session's files it does not list and takes in one whose content differs from what it was taken in with, which covers a file rewritten within the same tick of the file system's clock.
 - The worker reports findings to the file's owner on that actor's later tool calls.
 - The worker holds a subagent's stop once for its own files. It considers the subagent stopped when it allows the stop, or when the session's stop lists background tasks without that subagent among the running tasks.
 - Files owned by a running subagent do not hold the session's stop.
