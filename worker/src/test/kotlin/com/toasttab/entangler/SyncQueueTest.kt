@@ -35,6 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
@@ -120,6 +121,9 @@ private class Fragile {
     var gitless = false
 
     @Volatile
+    var timeless: () -> Boolean = { false }
+
+    @Volatile
     var now: Instant = START
     val wirings: Wirings
 
@@ -129,12 +133,17 @@ private class Fragile {
             gitOutput(root, arguments)
         }
         wirings =
-            synced.wirings(gradle, { now }) { line ->
+            synced.wirings(gradle, ::read) { line ->
                 if (unwritable(line)) {
                     throw IOException("the log cannot be written")
                 }
                 log += line
             }
+    }
+
+    private fun read(): Instant {
+        check(!timeless()) { "the clock cannot be read" }
+        return now
     }
 
     fun need() {
@@ -150,6 +159,7 @@ private class Fragile {
     fun again() {
         unwritable = { false }
         gitless = false
+        timeless = { false }
         gradle.thrown = null
         synced.main.resolve("app/build.gradle").writeText("// changed after the sync broke off\n")
         need()
@@ -162,17 +172,89 @@ private class Fragile {
 class SyncQueueTest {
     @Test
     @Timeout(120)
-    fun `failed request logging clears the pending sync and lets the next request sync the build`() {
+    fun `queues the sync without exposing request logging failures to the caller`() {
         val fragile = Fragile()
         fragile.unwritable = { " asked for: " in it }
 
         val thrown = runCatching { fragile.need() }.exceptionOrNull()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
         val waited = fragile.waited()
-        fragile.again()
 
-        assertThat(thrown).isInstanceOf(IOException::class.java)
+        assertThat(thrown).isNull()
         assertThat(waited).isFalse()
         assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `stops the sync and runs its replacement without exposing logging failures to the caller`() {
+        val fragile = Fragile()
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
+        fragile.unwritable = { " is stopped: " in it }
+
+        val thrown = runCatching { fragile.need() }.exceptionOrNull()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+
+        assertThat(thrown).isNull()
+        assertThat(waited).isFalse()
+        assertThat(fragile.gradle.stopped.get()).isEqualTo(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `skips a sync during backoff without exposing logging failures to the caller`() {
+        val fragile = Fragile()
+        val extra = "app/src/extra/kotlin/E.kt"
+        fragile.synced.report(
+            fragile.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": ["main"]}""",
+            emptyMap()
+        )
+        fragile.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        fragile.wirings.need(fragile.synced.worktree, extra)
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        await { fragile.wirings.underWay() == 0 }
+        fragile.now = START.plusSeconds(600)
+        fragile.unwritable = { " is not asked for " in it }
+
+        val thrown = runCatching { fragile.wirings.need(fragile.synced.worktree, extra) }.exceptionOrNull()
+
+        assertThat(thrown).isNull()
+        assertThat(fragile.wirings.underWay()).isEqualTo(0)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `reports failure, releases waiters and allows retry if the clock fails while handling a sync error`() {
+        val fragile = Fragile()
+        fragile.gradle.thrown = LinkageError("no such class")
+        fragile.timeless = { fragile.gradle.runs.get() > 0 && Thread.currentThread().name == "sync" }
+
+        fragile.need()
+        fragile.gradle.awaitRun()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.LinkageError: no such class")
+        assertThat(fragile.log.single { "broke off" in it })
+            .endsWith(
+                ".: broke off: java.lang.LinkageError: no such class, and what is kept of it could not be settled: " +
+                    "java.lang.IllegalStateException: the clock cannot be read"
+            )
+        assertThat(fragile.gradle.runs.get()).isEqualTo(2)
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
     }
 
@@ -241,6 +323,29 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
+    fun `clears pending sync, reports failure and frees waiters for retry if cleanup fails before sync`() {
+        val fragile = Fragile()
+        fragile.gitless = true
+        fragile.timeless = { Thread.currentThread().name == "sync" }
+
+        fragile.need()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.IllegalStateException: git cannot run")
+        assertThat(fragile.log.single { "broke off" in it })
+            .endsWith(
+                ".: broke off: java.lang.IllegalStateException: git cannot run, and what is kept of it could not be settled: " +
+                    "java.lang.IllegalStateException: the clock cannot be read"
+            )
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
     fun `runs the queued sync even if logging the stopped sync's completion fails`() {
         val fragile = Fragile()
         fragile.need()
@@ -262,7 +367,7 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
-    fun `failed logging of a stopped sync's replacement fails the sync, releases waiters and allows a retry`() {
+    fun `runs the replacement sync even if logging its request fails after the previous sync stops`() {
         val fragile = Fragile()
         fragile.need()
         fragile.gradle.awaitRun()
@@ -270,23 +375,28 @@ class SyncQueueTest {
         fragile.unwritable = { " asked for: " in it }
 
         fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
         val waited = fragile.waited()
-        val stopped = fragile.gradle.stopped.get()
-        fragile.again()
 
         assertThat(waited).isFalse()
-        assertThat(stopped).isEqualTo(1)
-        assertThat(fragile.log.filter { "broke off" in it }).hasSize(1)
+        assertThat(fragile.gradle.stopped.get()).isEqualTo(1)
         assertThat(fragile.gradle.runs.get()).isEqualTo(2)
+        assertThat(fragile.log.filter { "broke off" in it }).isEmpty()
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
     }
 
     @Test
     @Timeout(120)
-    fun `checks the next change even if both the previous check and its logging failed`() {
+    fun `keeps scan and logging failures from reaching the watcher and scans again on the next change`() {
         val fragile = Fragile()
         val watching = FakeWatching()
+        val blind = AtomicBoolean()
         fragile.synced.watching = watching
+        fragile.synced.asked = { root, arguments ->
+            check(!blind.get()) { "git cannot run" }
+            gitOutput(root, arguments)
+        }
         val wirings =
             fragile.synced.wirings(GradleProcess, {
                 START
@@ -297,14 +407,48 @@ class SyncQueueTest {
         val script = fragile.synced.main.resolve("build.gradle")
         script.writeText("// changed once\n")
         fragile.unwritable = { true }
+        blind.set(true)
 
         val thrown = runCatching { watch.changed(script) }.exceptionOrNull()
         fragile.unwritable = { false }
+        blind.set(false)
         script.writeText("// changed twice\n")
         watch.changed(script)
         wirings.settle(fragile.synced.worktree, SOURCE, Duration.ofMinutes(2))
 
-        assertThat(thrown).hasMessageThat().isEqualTo("the log cannot be written")
+        assertThat(thrown).isNull()
+        assertThat(fragile.synced.runs(fragile.synced.main)).isEqualTo(2)
+        assertThat(wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `scans the next change even if an error interrupted the last scan`() {
+        val fragile = Fragile()
+        val watching = FakeWatching()
+        val broken = AtomicBoolean()
+        fragile.synced.watching = watching
+        fragile.synced.asked = { root, arguments ->
+            if (broken.get()) {
+                throw LinkageError("no such class")
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = fragile.synced.wirings(GradleProcess, { START }) {}
+        wirings.sync(fragile.synced.worktree)
+        wirings.need(fragile.synced.worktree, SOURCE)
+        val watch = watching.watches.single { fragile.synced.main in it.directories }
+        val script = fragile.synced.main.resolve("build.gradle")
+        script.writeText("// changed once\n")
+        broken.set(true)
+
+        val thrown = runCatching { watch.changed(script) }.exceptionOrNull()
+        broken.set(false)
+        script.writeText("// changed twice\n")
+        watch.changed(script)
+        wirings.settle(fragile.synced.worktree, SOURCE, Duration.ofMinutes(2))
+
+        assertThat(thrown).isInstanceOf(LinkageError::class.java)
         assertThat(fragile.synced.runs(fragile.synced.main)).isEqualTo(2)
         assertThat(wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
     }
