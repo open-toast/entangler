@@ -36,6 +36,7 @@ import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.MODELS_KEPT
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
@@ -43,6 +44,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.gitDirectory
+import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import java.io.IOException
 import java.lang.management.ManagementFactory
@@ -148,7 +150,7 @@ internal class Worker(
             HEARD_WITHIN,
             InstantSource.system(),
             FileClock(home.stamp),
-            ::readSurvey,
+            Looking(::readDiffering, ::readSurvey),
             now,
             deadlines,
         )

@@ -27,8 +27,10 @@ import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
@@ -122,6 +124,58 @@ internal class GuidanceLookTest : GuidanceSetup() {
 
         assertThat(reason).contains("3:1 detekt Marked")
         assertThat(reason).doesNotContain("2:1 detekt Marked")
+    }
+
+    @Test
+    fun `the session owns files added by shell commands even with timestamps before the first scan`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        Files.setLastModifiedTime(synced.main.resolve(OTHER), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    fun `the session owns an initially dirty file if a shell command changes its timestamp even backward`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        Files.setLastModifiedTime(synced.main.resolve(SOURCE), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `shell commands wait for the initial scan of checkout changes`() {
+        sync()
+        val reading = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        entering = {
+            reading.countDown()
+            gate.await()
+        }
+        hook("SessionStart")
+        val started = CompletableFuture.supplyAsync { hook("PreToolUse", SHELL) }
+        reading.await()
+        val kept = !started.isDone
+        gate.countDown()
+        started.join()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        Files.setLastModifiedTime(synced.main.resolve(OTHER), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(kept).isTrue()
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test

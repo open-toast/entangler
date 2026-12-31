@@ -57,15 +57,16 @@ import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.session.SETTLE
 import com.toasttab.entangler.session.Sessions
 import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
@@ -390,10 +391,20 @@ internal abstract class GuidanceSetup {
 
     @Volatile
     protected var reading: (Path) -> Unit = {}
-    protected val read = { root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime> ->
-        reading(root)
-        readSurvey(root, since, entered, seen)
-    }
+
+    @Volatile
+    protected var entering: (Path) -> Unit = {}
+    protected val read =
+        Looking(
+            { root ->
+                entering(root)
+                readDiffering(root)
+            },
+            { root, since, entered, differed, seen ->
+                reading(root)
+                readSurvey(root, since, entered, differed, seen)
+            },
+        )
     protected val ticks = Ticks()
     protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =

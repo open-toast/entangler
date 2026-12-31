@@ -34,6 +34,7 @@ import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.log.StopSteps
 import com.toasttab.entangler.toMicros
+import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Wirings
@@ -74,7 +75,7 @@ internal class Guidance(
     private val heardWithin: Duration,
     private val clock: InstantSource,
     private val stamps: InstantSource,
-    private val read: (root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>) -> Survey?,
+    private val read: Looking,
     private val steady: () -> Duration,
     private val deadlines: Deadlines,
 ) {
@@ -126,6 +127,7 @@ internal class Guidance(
                 Moment.BEFORE_TOOL -> {
                     before(session, event)
                     if (event.command != null) {
+                        found(session, concerned)
                         ownership.began(session, concerned, actor, at)
                     }
                     if (event.command != null && heard) {
@@ -938,7 +940,23 @@ internal class Guidance(
     }
 
     private fun checkout(session: Session, worktree: Worktree): Checkout =
-        session.checkouts.getOrPut(worktree.root) { Checkout(worktree, stamps.instant()).also { it.commit = readHead(worktree.root) } }
+        session.checkouts.getOrPut(worktree.root) {
+            Checkout(worktree, stamps.instant()).also {
+                it.commit = readHead(worktree.root)
+                it.differed = CompletableFuture.supplyAsync({ read.entry(worktree.root) }, background)
+            }
+        }
+
+    /**
+     * Wait for the initial scans of the checkouts in [concerned] before letting the shell command run. Otherwise the scans
+     * can count its edits as pre-existing changes.
+     */
+    private fun found(session: Session, concerned: List<Checkout>) {
+        val unread = concerned.map { it.differed }.filter { !it.isDone }
+        if (unread.isNotEmpty()) {
+            session.away { unread.forEach { it.handle { _, _ -> }.join() } }
+        }
+    }
 
     private fun look(session: Session, checkout: Checkout, series: String?): CompletableFuture<Unit> {
         val asked = steady()
@@ -985,7 +1003,11 @@ internal class Guidance(
         val since = checkout.commit
         val seen = checkout.seen.toMap()
         val entered = FileTime.from(checkout.entered)
-        return CompletableFuture.supplyAsync({ read(checkout.worktree.root, since, entered, seen) }, background)
+        val differed = checkout.differed
+        return CompletableFuture.supplyAsync(
+            { read.survey(checkout.worktree.root, since, entered, runCatching { differed.join() }.getOrNull(), seen) },
+            background,
+        )
     }
 
     /**

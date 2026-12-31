@@ -17,12 +17,14 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.await
+import com.toasttab.entangler.workspace.Differing
 import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.output
 import com.toasttab.entangler.workspace.readBranchChanges
 import com.toasttab.entangler.workspace.readCommitsSince
 import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSurvey
 import com.toasttab.entangler.workspace.readTreeState
@@ -130,14 +132,58 @@ class TreeStateTest {
         git(root, "add", ".")
         git(root, "commit", "--quiet", "-m", "many")
 
-        val first = readSurvey(root, start, entered, emptyMap())!!
-        val second = readSurvey(root, first.commit, entered, first.modified)!!
+        val first = readSurvey(root, start, entered, null, emptyMap())!!
+        val second = readSurvey(root, first.commit, entered, null, first.modified)!!
 
         assertThat(first.changed).hasSize(40)
         assertThat(first.commit).isEqualTo(start)
         assertThat(second.changed).hasSize(5)
         assertThat(second.changed.keys).containsNoneIn(first.changed.keys)
         assertThat(second.commit).isEqualTo(readHead(root))
+    }
+
+    @Test
+    fun `an initially dirty file counts as changed if its timestamp moves forward or backward`() {
+        val root = repository()
+        val kept = root.resolve("src/Kept.kt")
+        kept.writeText("class Changed\n")
+        root.resolve("src/New.kt").writeText("class New\n")
+        val differed = readDiffering(root)!!
+        val entered = FileTime.from(Instant.now())
+
+        val untouched = readSurvey(root, null, entered, differed, emptyMap())!!
+        Files.setLastModifiedTime(kept, FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        val touched = readSurvey(root, null, entered, differed, emptyMap())!!
+
+        assertThat(differed.stamps.keys).containsExactly("src/Kept.kt", "src/New.kt")
+        assertThat(differed.whole).isTrue()
+        assertThat(untouched.changed).isEmpty()
+        assertThat(touched.changed).containsExactly("src/Kept.kt", "class Kept\n")
+    }
+
+    @Test
+    fun `an initially clean file counts as changed regardless of its timestamp`() {
+        val root = repository()
+        val differed = readDiffering(root)!!
+        val entered = FileTime.from(Instant.now())
+        val copied = root.resolve("src/Copied.kt")
+        copied.writeText("class Copied\n")
+        Files.setLastModifiedTime(copied, FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+
+        val known = readSurvey(root, null, entered, differed, emptyMap())!!
+        val partly = readSurvey(root, null, entered, Differing(differed.stamps, whole = false), emptyMap())!!
+        val unknown = readSurvey(root, null, entered, null, emptyMap())!!
+        val seen = readSurvey(root, null, entered, differed, known.modified)!!
+
+        assertThat(known.changed).containsExactly("src/Copied.kt", null)
+        assertThat(partly.changed).isEmpty()
+        assertThat(unknown.changed).isEmpty()
+        assertThat(seen.changed).isEmpty()
+    }
+
+    @Test
+    fun `changes are unknown when git cannot read the directory`() {
+        assertThat(readDiffering(Files.createTempDirectory("not-a-repository"))).isNull()
     }
 
     @Test

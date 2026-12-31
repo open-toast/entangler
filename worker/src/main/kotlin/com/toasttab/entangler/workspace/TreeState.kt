@@ -124,7 +124,25 @@ internal fun operationUnderWay(root: Path): Boolean =
 internal fun rewriting(root: Path): Boolean =
     gitDirectory(root)?.let { Files.exists(it.resolve(INDEX_LOCK)) } == true
 
-internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>): Survey? {
+internal class Differing(
+    val stamps: Map<String, FileTime>,
+    val whole: Boolean
+)
+
+internal class Looking(
+    val entry: (root: Path) -> Differing?,
+    val survey: (root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>) -> Survey?
+)
+
+internal fun readDiffering(root: Path): Differing? =
+    runCatching {
+        readTreeState(root)?.let { tree ->
+            val stamps = tree.present.filter(::isSource).associateWith { Files.getLastModifiedTime(root.resolve(it)) }
+            Differing(stamps, tree.whole)
+        }
+    }.getOrNull()
+
+internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>): Survey? {
     val survey =
         runCatching {
             if (operationUnderWay(root)) {
@@ -135,12 +153,19 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map
             val changed = linkedMapOf<String, String?>()
             val modified = mutableMapOf<String, FileTime>()
             var passed = true
-            for ((files, revision, floor) in commits.map { Triple(it.files, "${it.id}^", null) } + Triple(tree.present, "HEAD", entered)) {
+            for ((files, revision, present) in commits.map { Triple(it.files, "${it.id}^", false) } + Triple(tree.present, "HEAD", true)) {
                 val fresh =
                     files.filter { isSource(it) && it !in changed }.mapNotNull { relPath ->
                         val written = runCatching { Files.getLastModifiedTime(root.resolve(relPath)) }.getOrNull()
-                        val after = seen[relPath] ?: floor
-                        written?.takeIf { after == null || it > after }?.let { relPath to it }
+                        val after = seen[relPath]
+                        val counts =
+                            when {
+                                written == null -> false
+                                after != null -> written > after
+                                !present -> true
+                                else -> differed.touched(relPath, written, entered)
+                            }
+                        written?.takeIf { counts }?.let { relPath to it }
                     }
                 val taken = fresh.take(MAX_DISCOVERED - changed.size)
                 val before = readCommitted(root, revision, taken.map { it.first }) ?: return null
@@ -148,11 +173,24 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, seen: Map
                     changed[relPath] = before[relPath]
                     modified[relPath] = written
                 }
-                passed = passed && (floor != null || taken.size == fresh.size)
+                passed = passed && (present || taken.size == fresh.size)
             }
             Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet())
         }
     return survey.getOrNull()
+}
+
+/**
+ * The session can edit [relPath] after [entered] but before the initial scan reads its timestamp. In that case [written]
+ * matches the scan even though the session changed the file.
+ */
+private fun Differing?.touched(relPath: String, written: FileTime, entered: FileTime): Boolean {
+    val then = this?.stamps?.get(relPath)
+    return when {
+        then != null -> written != then || written > entered
+        this?.whole == true -> true
+        else -> written > entered
+    }
 }
 
 internal fun readHead(root: Path): String? =

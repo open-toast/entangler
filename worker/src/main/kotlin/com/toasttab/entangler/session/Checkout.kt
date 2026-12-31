@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.session
 
+import com.toasttab.entangler.workspace.Differing
 import com.toasttab.entangler.workspace.Survey
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.attribute.FileTime
@@ -26,6 +27,8 @@ internal class Checkout(
     val worktree: Worktree,
     val entered: Instant
 ) {
+    var differed: CompletableFuture<Differing?> = CompletableFuture.completedFuture(null)
+
     var commit: String? = null
 
     val seen = mutableMapOf<String, FileTime>()
