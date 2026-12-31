@@ -178,14 +178,14 @@ internal class Guidance(
                         record.released += session.running - listed
                         record.released.forEach { ownership.release(session, it) }
                     }
-                    if (heard && !event.held) {
+                    if (heard) {
                         blocked = stop(session, event, record, fresh)
                     }
                 }
 
                 Moment.SUBAGENT_STOP ->
                     if (actor != null) {
-                        if (heard && !event.held) {
+                        if (heard) {
                             blocked = stop(session, event, record, fresh)
                         }
                         if (blocked == null) {
@@ -195,11 +195,13 @@ internal class Guidance(
             }
             val during = heard && event.moment in DURING
             val unchecked = if (during) unchecked(session, record) else null
+            val carrying = session.carried
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
             record.notices += notes.map { it.first }
             val took = steady() - started
             if (outlasted(event, steady() - arrived)) {
                 record.unsent = true
+                session.carried = session.carried ?: carrying
                 record.delivered.forEach { (state, finding, key) ->
                     state.delivered -= key
                     state.current?.untold?.add(finding to key)
@@ -232,15 +234,17 @@ internal class Guidance(
         later: Int,
     ): List<Pair<String, String>> {
         val actor = event.agent
-        return listOfNotNull(
-            advice,
-            unconfigured(session, actor)?.let { SAID_UNCONFIGURED to it },
-            if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
-            if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
-            if (during) rebuilt(session, actor, event)?.let { SAID_REBUILDING to it } else null,
-            unchecked?.let { SAID_UNCHECKED to it },
-            wording.introduced(fresh, later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
-        )
+        val carried = if (during && actor == null) carried(session, event) else emptyList()
+        val once =
+            listOfNotNull(
+                unconfigured(session, actor)?.let { SAID_UNCONFIGURED to it },
+                if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
+                if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
+                if (during) rebuilt(session, actor, event)?.let { SAID_REBUILDING to it } else null,
+                unchecked?.let { SAID_UNCHECKED to it },
+                wording.introduced(fresh, later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
+            )
+        return listOfNotNull(advice) + carried + once
     }
 
     private fun wake(session: Session) {
@@ -476,6 +480,8 @@ internal class Guidance(
         record.unanalyzed = ending.unanalyzed
         val reason =
             when {
+                event.held -> null
+
                 holding.isNotEmpty() -> {
                     record.hold += SAID_FINDINGS
                     wording.remaining(
@@ -490,7 +496,7 @@ internal class Guidance(
                     awaiting(waiting, event, finishing = true).also { session.awaiting = true }
                 }
 
-                else -> settled(session, ending.untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record) }
+                else -> settled(session, ending.untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record.hold) }
             }
         val undone = ending.undone
         record.passed = ending.passed
@@ -502,6 +508,11 @@ internal class Guidance(
         stats.record("files of the session at stop", edited.size.toLong())
         stats.record("files planned again at stop", record.replanned.toLong())
         stats.record("files passed unfinished at stop", record.passed.toLong())
+        if (event.held) {
+            val kinds = listOfNotNull(SAID_FINDINGS.takeIf { holding.isNotEmpty() }, SAID_SYNC.takeIf { waiting.isNotEmpty() })
+            carry(session, record, fresh, kinds, ending, unread)
+            return null
+        }
         val said =
             listOfNotNull(
                 reason,
@@ -515,6 +526,60 @@ internal class Guidance(
             record.hold += SAID_UNREAD
         }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
+    }
+
+    private fun carry(
+        session: Session,
+        record: Record,
+        fresh: MutableList<Told>,
+        kinds: List<String>,
+        ending: Ending<FileState>,
+        unread: List<Path>,
+    ) {
+        record.delivered.groupBy({ it.first }) { (_, finding, key) -> finding to key }.forEach { (state, taken) ->
+            state.delivered -= taken.map { it.second }.toSet()
+            state.current?.untold?.addAll(0, taken)
+        }
+        record.delivered.clear()
+        fresh.clear()
+        val untold = ending.untold.map { it.first }
+        record.carried += kinds
+        record.carried +=
+            listOfNotNull(
+                SAID_UNANALYZED.takeIf { untold.isNotEmpty() },
+                SAID_UNFINISHED.takeIf { ending.undone.isNotEmpty() },
+                SAID_UNREAD.takeIf { unread.isNotEmpty() },
+            )
+        val before = session.carried
+        session.carried =
+            Carried(
+                (before?.undone.orEmpty() + ending.undone).distinct(),
+                (before?.unanalyzed.orEmpty() + untold).distinct(),
+                (before?.unread.orEmpty() + unread).distinct(),
+            )
+    }
+
+    private fun carried(session: Session, event: Event): List<Pair<String, String>> {
+        val carried = session.carried ?: return emptyList()
+        session.carried = null
+        val mine = ownership.mine(session, null).toSet()
+        val left = (carried.undone + carried.unanalyzed).distinct().filter { it in mine && it.current != null }
+        val undone = left.filter { it.outstanding().isNotEmpty() }
+        val (unsettled, failed) =
+            (left - undone.toSet())
+                .mapNotNull { state -> unanalyzed(session, state)?.let { state to it } }
+                .partition { it.second.unsettled }
+        val unread =
+            carried.unread
+                .mapNotNull { session.checkouts[it] }
+                .filter { it.survey != null || wirings.known(it.worktree) == null }
+                .map { it.worktree.root }
+        return listOfNotNull(
+            unsettled.takeIf { it.isNotEmpty() }?.let { SAID_REBUILDING to unanalyzed(it, event, mutableListOf()) },
+            failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
+            undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
+            unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
+        )
     }
 
     private fun restored(state: FileState): Int {
@@ -679,14 +744,14 @@ internal class Guidance(
             current.unanalyzed(::resolves, unsynced) ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, unsynced)
         }
 
-    private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, record: Record): String {
+    private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, kinds: MutableList<String>): String {
         untold.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
         val (unsettled, failed) = untold.partition { it.second.unsettled }
         if (unsettled.isNotEmpty()) {
-            record.hold += SAID_REBUILDING
+            kinds += SAID_REBUILDING
         }
         if (failed.isNotEmpty()) {
-            record.hold += SAID_UNANALYZED
+            kinds += SAID_UNANALYZED
         }
         val notices =
             listOfNotNull(

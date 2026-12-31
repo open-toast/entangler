@@ -69,6 +69,8 @@ internal class Record {
 
     val hold = mutableListOf<String>()
 
+    val carried = mutableListOf<String>()
+
     val notices = mutableListOf<String>()
 
     val analyzed: Boolean
@@ -116,6 +118,7 @@ internal class Record {
             heard = heard,
             unsent = unsent.takeIf { it },
             held = event.held.takeIf { event.moment == Moment.STOP || event.moment == Moment.SUBAGENT_STOP },
+            carried = carried.toList().ifEmpty { null },
             hold = hold.toList().ifEmpty { null },
             notices = notices.toList().ifEmpty { null },
             analyses = analyses.toList(),

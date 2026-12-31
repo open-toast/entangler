@@ -22,6 +22,12 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 
+internal class Carried(
+    val undone: List<FileState>,
+    val unanalyzed: List<FileState>,
+    val unread: List<Path>,
+)
+
 internal class Session(
     val id: String
 ) {
@@ -66,6 +72,8 @@ internal class Session(
     var awaiting = false
 
     val untoldUnchecked = linkedMapOf<String, Triple<String, Unchecked, String?>>()
+
+    var carried: Carried? = null
 
     var awaited: Set<Any> = emptySet()
 

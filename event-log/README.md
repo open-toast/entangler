@@ -4,7 +4,7 @@ This module defines the format of each line in the worker's event log, `events.j
 
 | Type | Contents |
 |---|---|
-| `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released, rules the agent was told an analyzer cannot check, and what the reply was: whether the agent reads it (`heard`), whether it was ready only after the harness stopped waiting (`unsent`), whether a stop had already been held once (`held`), the kinds of line a hold carried (`hold`) and the kinds of message any other reply carried (`notices`) |
+| `LoggedEvent` | Time, session, harness, event, subagent, tool, time taken, counts, stop results, background tasks listed and released, rules the agent was told an analyzer cannot check, and what the reply was: whether the agent reads it (`heard`), whether it was ready only after the harness stopped waiting (`unsent`), whether a stop had already been held once (`held`), the kinds of line such a stop left to the next reply (`carried`), the kinds of line a hold carried (`hold`) and the kinds of message any other reply carried (`notices`) |
 | `LoggedAnalysis` | File, analyzer, outcome, time taken, whether cached, finding count and the start of a failure's note. For a run that did not resolve the file's types: the classpath's origin and completeness |
 | `StopSteps` | For a stop: the time its scans, wiring reads, planning, sync wait and analysis wait took, in microseconds, and how many files it answered for. With the entry's `replanned` count these explain a slow stop |
 | `ToldFinding` | File, analyzer, rule and line of a finding reported to the agent |

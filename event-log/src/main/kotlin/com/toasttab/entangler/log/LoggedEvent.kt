@@ -54,6 +54,8 @@ import kotlinx.serialization.json.Json
  *     won't block it again.
  * @property unsent whether the reply was ready only after the harness stopped waiting for the hook. The agent never saw a
  *     late reply, so its findings don't count as reported.
+ * @property carried types of lines that would have blocked a turn or subagent from ending a second time. The worker saves
+ *     them for the next reply the main agent sees.
  * @property hold line types in a blocking reply, in the order the lines appeared
  * @property notices message types in a nonblocking reply, in the order the messages appeared
  * @property analyses analyses used to prepare the reply
@@ -87,6 +89,7 @@ data class LoggedEvent(
     val heard: Boolean? = null,
     val held: Boolean? = null,
     val unsent: Boolean? = null,
+    val carried: List<String>? = null,
     val hold: List<String>? = null,
     val notices: List<String>? = null,
     @EncodeDefault val analyses: List<LoggedAnalysis> = emptyList(),

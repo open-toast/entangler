@@ -78,6 +78,15 @@ A stop does not pass with something unknown. It is held once, with one line for 
 - A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
 - A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has and the analyses that are unfinished. A later stop that finds the same analyses of the same content still unfinished does not wait for them and does not list the file: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. Analyses planned anew since the file was listed, as after another file of the session or an analyzer's rules changed, are not the ones that stop found: a later stop waits for them and lists the file again if they are unfinished. A later stop waits for the file's planning too, unless planning was what the earlier stop found unfinished. A file that waits on a sync is covered by the sync's line.
 
+A stop the harness says was already held once (`stop_hook_active`) cannot be held again, and is looked at all the same: it scans, plans and waits as any stop does, and its entry in the event log holds the same counts. What it finds goes to the next reply the session's own agent reads, at a prompt or a tool call:
+
+- Findings are told there as at any reply. The stop counts none of them as told.
+- A file an analyzer could not say anything about, a file whose analyses are still unfinished then, and a checkout that is still not read then each get the line a hold would have given them. A file whose analyses ended in between gets no line, and what they found is told.
+- A file an earlier stop already listed as unfinished, for the same analyses, is passed as at any later stop.
+- A subagent's stop that was already held once leaves the same to the session's own agent, which answers for the subagent's files from then on.
+
+The entry of such a stop lists under `carried` the kinds of line it would have been held with. If the session sends no further event, the agent is not told.
+
 Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
 
 With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way, and one with a file to plan is held once for that file's content.
@@ -90,9 +99,10 @@ Every entry says what its reply was:
 |---|---|
 | `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event |
 | `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty |
-| `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is not looked at |
+| `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is looked at and not held |
+| `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unfinished`, `unread` |
 | `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unfinished`, `unread` |
-| `notices` | The messages of any other reply, in order: `standing`, `tasks`, `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
+| `notices` | The messages of any other reply, in order: `standing`, `tasks`, then what a stop that could not be held left to it (`rebuilding`, `unanalyzed`, `unfinished`, `unread`), then `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
 
 ### Subagents
 

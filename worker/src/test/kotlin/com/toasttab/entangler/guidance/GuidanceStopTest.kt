@@ -167,6 +167,114 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `a second Stop checks for new analysis gaps and reports them at the next prompt`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
+        hook("PostToolUse", EDIT)
+        settle()
+
+        val second = hook("Stop", ENDING_AGAIN)
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+        val told = events.file.readLines().last()
+        val third = hook("Stop")
+
+        assertThat(first).isEqualTo(naming(SOURCE))
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(parseObject(entry)!!.int("unanalyzed")).isEqualTo(1)
+        assertThat(entry).contains(""""blocked":false,"""")
+        assertThat(entry).contains(""""heard":true,"held":true,"carried":["unanalyzed"],"analyses"""")
+        assertThat(prompted).startsWith("entangler: static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(told).contains(""""notices":["unanalyzed"],"analyses"""")
+        assertThat(third).isEqualTo(NOTHING)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `the next prompt reports analysis that timed out at the second Stop if still pending`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("Stop")
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
+        hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+
+        val second = hook("Stop", ENDING_AGAIN, guidance = brief())
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+        val again = hook("UserPromptSubmit")
+        gate.countDown()
+
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""pending":1,"""")
+        assertThat(entry).contains(""""held":true,"carried":["unfinished"],"""")
+        assertThat(prompted).isEqualTo(
+            "entangler: static analysis of $SOURCE is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
+        )
+        assertThat(again).isEqualTo(NOTHING)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `the next prompt shows findings without a timeout warning if analysis finished after the second Stop`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("Stop")
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+
+        val second = hook("Stop", ENDING_AGAIN, guidance = brief())
+        gate.countDown()
+        settle()
+        val prompted = said(hook("UserPromptSubmit"))
+
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(prompted).contains("4:1 detekt Marked")
+        assertThat(prompted).doesNotContain("is not finished")
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a second Stop lets a previously reported unfinished file pass and logs its status`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+
+        val first = holding(hook("Stop", guidance = brief()))
+        val second = hook("Stop", ENDING_AGAIN, guidance = brief())
+        val entry = parseObject(events.file.readLines().last())!!
+        gate.countDown()
+        settle()
+        val prompted = said(hook("UserPromptSubmit"))
+
+        assertThat(first).contains("static analysis of $SOURCE is not finished")
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(entry.int("pending")).isEqualTo(1)
+        assertThat(entry.int("unfinished")).isEqualTo(1)
+        assertThat(entry.int("unresolved")).isEqualTo(0)
+        assertThat(prompted).contains("3:1 detekt Marked")
+    }
+
+    @Test
     fun `reports a fixed finding again if it returns`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
@@ -219,6 +327,30 @@ internal class GuidanceStopTest : GuidanceSetup() {
 
         assertThat(held.getOrThrow()).isEqualTo(unread(slow[0], slow[1]))
         assertThat(holding(hook("Stop"))).isEqualTo(naming(slow.first().resolve(OTHER).toString()))
+    }
+
+    @Test
+    fun `the next prompt names a checkout still unreadable after the second Stop`() {
+        sync()
+        hook("SessionStart")
+        val there = visited()
+        val gate = CountDownLatch(1)
+        reading = {
+            if (it == there) {
+                gate.await()
+            }
+        }
+
+        val ended = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { hook("Stop", ENDING_AGAIN, guidance = brief()) } }
+        val entry = events.file.readLines().last()
+        val prompted = runCatching { said(hook("UserPromptSubmit", guidance = brief())) }
+        gate.countDown()
+        looked()
+
+        assertThat(ended.getOrThrow()).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""held":true,"carried":["unread"],"""")
+        assertThat(prompted.getOrThrow()).isEqualTo(unread(there))
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
     }
 
     @Test
@@ -557,7 +689,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
-    fun `logs the previous block without listing any lines on the second attempt to end the turn`() {
+    fun `the second Stop logs the previous block and what it defers to the next reply`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
@@ -565,7 +697,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
 
         hook("Stop", ENDING_AGAIN)
 
-        assertThat(events.file.readLines().last()).contains(""""heard":true,"held":true,"analyses"""")
+        assertThat(events.file.readLines().last()).contains(""""heard":true,"held":true,"carried":["findings"],"analyses"""")
     }
 
     @Test

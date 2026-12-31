@@ -174,6 +174,44 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
+    fun `repeats a deferred warning from the second Stop if the reply carrying it times out`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("Stop", ENDING_AGAIN)
+        val readings = AtomicInteger()
+        val slow =
+            Guidance(
+                Worktrees(Unwatched),
+                wirings,
+                scheduler,
+                builtIn,
+                sessions,
+                events,
+                settings,
+                stats,
+                home.launcher,
+                Duration.ofHours(1),
+                clock,
+                stamps,
+                read,
+                { steady() + if (readings.incrementAndGet() > 2) Duration.ofSeconds(6) else Duration.ZERO },
+                ticks,
+            )
+
+        val late = said(hook("PostToolUse", SEARCH, guidance = slow))
+        val entry = events.file.readLines().last()
+        val next = said(hook("PostToolUse", SEARCH))
+
+        assertThat(entry).contains(""""unsent":true""")
+        assertThat(next).startsWith("entangler: static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(next).isEqualTo(late)
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `blocks on all remaining findings and counts even those omitted for space as reported`() {
         sync()
         synced.main.resolve(SOURCE).writeText(TWENTY)

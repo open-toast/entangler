@@ -59,6 +59,22 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
     }
 
     @Test
+    fun `the next prompt names files whose dependencies were rebuilding at the second Stop`() {
+        sync()
+        hook("SessionStart")
+        unsettle(CLEAN)
+
+        val ended = hook("Stop", ENDING_AGAIN)
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""held":true,"carried":["unfinished"],"""")
+        assertThat(prompted).startsWith("entangler: a build was rewriting the classes $SOURCE compiles against while the analyzers ran")
+        assertThat(events.file.readLines().last()).contains(""""notices":["rebuilding"],"""")
+    }
+
+    @Test
     fun `replans once classes stop changing and stays silent if the file is clean`() {
         unsettle(CLEAN)
 

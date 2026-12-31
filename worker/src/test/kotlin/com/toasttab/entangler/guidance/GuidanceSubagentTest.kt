@@ -29,6 +29,24 @@ import kotlin.io.path.writeText
 
 internal class GuidanceSubagentTest : GuidanceSetup() {
     @Test
+    fun `the main agent's next prompt reports analysis gaps from a subagent's second Stop`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val ended = hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""held":true,"carried":["unanalyzed"],"""")
+        assertThat(prompted).startsWith("entangler: static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `reports a subagent's edit only to that subagent`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
