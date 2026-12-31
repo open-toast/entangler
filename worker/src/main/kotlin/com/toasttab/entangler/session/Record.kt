@@ -67,6 +67,8 @@ internal class Record {
 
     val delivered = mutableListOf<Triple<FileState, Finding, String>>()
 
+    val once = mutableListOf<Pair<Once, String>>()
+
     val hold = mutableListOf<String>()
 
     val carried = mutableListOf<String>()

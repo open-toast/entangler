@@ -41,6 +41,10 @@ internal class Ledger {
     fun first(kind: Once, key: String): Boolean =
         told.add(kind to key)
 
+    fun forget(kind: Once, key: String) {
+        told.remove(kind to key)
+    }
+
     fun said(kind: Once, key: String): Boolean =
         told.contains(kind to key)
 }

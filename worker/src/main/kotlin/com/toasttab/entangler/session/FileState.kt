@@ -90,6 +90,24 @@ internal class FileState(
 
     var lacking: List<Unbuilt> = emptyList()
 
+    class Noted(
+        val marks: Map<Mark, String?>,
+        val unfinished: Set<CompletableFuture<Analysis>>?,
+        val stalled: CompletableFuture<Unit>?,
+        val lacking: List<Unbuilt>,
+    )
+
+    fun noted(): Noted =
+        Noted(marks.toMap(), unfinished, stalled, lacking)
+
+    fun renote(noted: Noted) {
+        marks.clear()
+        marks += noted.marks
+        unfinished = noted.unfinished
+        stalled = noted.stalled
+        lacking = noted.lacking
+    }
+
     var owner: String? = null
 
     val delivered = mutableSetOf<String>()

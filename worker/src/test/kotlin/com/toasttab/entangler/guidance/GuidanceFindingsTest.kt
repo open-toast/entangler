@@ -287,6 +287,53 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
+    fun `repeats a file's one-time warning in the next reply if the hook timed out`() {
+        sync()
+        hook("SessionStart")
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText(LACKING)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val late = said(hook("PostToolUse", SEARCH, guidance = late(Duration.ofSeconds(6))))
+        val next = said(hook("PostToolUse", SEARCH))
+
+        assertThat(late).contains("$SOURCE uses classes that no worktree of this repository has built")
+        assertThat(next).isEqualTo(late)
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `the Stop hook blocks again for the same reason if the first block timed out`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val late = holding(hook("Stop", guidance = late(Duration.ofSeconds(61))))
+        val entry = events.file.readLines().last()
+        val next = holding(hook("Stop"))
+
+        assertThat(late).startsWith("entangler: static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(entry).contains(""""unsent":true""")
+        assertThat(next).isEqualTo(late)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `repeats standing advice at the next prompt if the hook timed out`() {
+        sync()
+
+        val late = said(hook("SessionStart", guidance = late(Duration.ofSeconds(16))))
+        val next = said(hook("UserPromptSubmit"))
+
+        assertThat(late).startsWith("entangler: the analyzers behind the Gradle tasks detekt check each source file you change")
+        assertThat(next).isEqualTo(late)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `all remaining findings block Stop and the next reply includes those omitted`() {
         sync()
         hook("SessionStart")

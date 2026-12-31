@@ -515,6 +515,27 @@ internal abstract class GuidanceSetup {
             ticks,
         )
 
+    protected fun late(long: Duration): Guidance {
+        val readings = AtomicInteger()
+        return Guidance(
+            Worktrees(Unwatched),
+            wirings,
+            scheduler,
+            builtIn,
+            sessions,
+            events,
+            settings,
+            stats,
+            home.launcher,
+            Duration.ofHours(1),
+            clock,
+            stamps,
+            read,
+            { steady() + if (readings.incrementAndGet() > 2) long else Duration.ZERO },
+            ticks,
+        )
+    }
+
     protected fun visited(): Path {
         val there = linkedTo(synced.main).root
         hook("PostToolUse", shell("git -C $there status"))

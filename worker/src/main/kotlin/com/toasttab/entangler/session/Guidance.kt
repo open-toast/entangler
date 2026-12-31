@@ -118,6 +118,7 @@ internal class Guidance(
             if (session.resting) {
                 wake(session)
             }
+            val before = Before(session)
             val concerned = enter(session, event)
             val actor = event.agent
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
@@ -144,6 +145,7 @@ internal class Guidance(
                         fold(session, concerned, deadline)
                         val found = gather(session, deadline, record, { ownership.mine(session, actor) }, near)
                         val advised = session.away { gradle.advise(session, event) }
+                        record.once += advised?.told.orEmpty().map { Once.REVIEWED to "${it.relPath}|${it.finding}" }
                         record.tasks = advised?.record
                         advice = advised?.note?.let { SAID_TASKS to it }
                         fresh += found.filterNot { it in advised?.told.orEmpty() }
@@ -207,12 +209,16 @@ internal class Guidance(
             val during = heard && event.moment in DURING
             val unchecked = if (during) unchecked(session, record) else null
             val carrying = session.carried
-            val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
+            val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record) else emptyList()
             record.notices += notes.map { it.first }
+            if (advice?.first == SAID_STANDING) {
+                record.once += Once.STANDING to ""
+            }
             val took = steady() - started
-            if (outlasted(event, steady() - arrived)) {
-                record.unsent = true
+            record.unsent = outlasted(event, steady() - arrived)
+            if (record.unsent || !heard) {
                 session.carried = session.carried ?: carrying
+                before.restore(session, record)
                 record.delivered.forEach { (state, finding, key) ->
                     state.delivered -= key
                     state.current?.untold?.add(finding to key)
@@ -242,18 +248,18 @@ internal class Guidance(
         advice: Pair<String, String>?,
         unchecked: String?,
         fresh: List<Told>,
-        later: Int,
+        record: Record,
     ): List<Pair<String, String>> {
         val actor = event.agent
         val carried = if (during && actor == null) carried(session, event) else emptyList()
         val once =
             listOfNotNull(
-                unconfigured(session, actor)?.let { SAID_UNCONFIGURED to it },
+                unconfigured(session, actor, record)?.let { SAID_UNCONFIGURED to it },
                 if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
                 if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
                 if (during) rebuilt(session, actor, event)?.let { SAID_REBUILDING to it } else null,
                 unchecked?.let { SAID_UNCHECKED to it },
-                wording.introduced(fresh, later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
+                wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
             )
         return listOfNotNull(advice) + carried + once
     }
@@ -267,9 +273,33 @@ internal class Guidance(
         }
     }
 
-    private fun unconfigured(session: Session, actor: String?): String? {
+    private fun unconfigured(session: Session, actor: String?, record: Record): String? {
         val said = ownership.mine(session, actor).firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
-        return if (session.told.first(Once.UNCONFIGURED, said)) wording.unconfigured(said) else null
+        if (!session.told.first(Once.UNCONFIGURED, said)) {
+            return null
+        }
+        record.once += Once.UNCONFIGURED to said
+        return wording.unconfigured(said)
+    }
+
+    private class Before(
+        session: Session
+    ) {
+        private val noted = session.files.values.associateWith { it.noted() }
+        private val awaiting = session.awaiting
+        private val awaited = session.awaited
+        private val unchecked = session.untoldUnchecked.toMap()
+
+        fun restore(session: Session, record: Record) {
+            noted.forEach { (state, noted) -> state.renote(noted) }
+            session.awaiting = awaiting
+            session.awaited = awaited
+            val later = session.untoldUnchecked.toMap()
+            session.untoldUnchecked.clear()
+            session.untoldUnchecked += unchecked
+            session.untoldUnchecked += later
+            record.once.forEach { (kind, key) -> session.told.forget(kind, key) }
+        }
     }
 
     private fun syncing(state: FileState): Wirings.Syncing? =

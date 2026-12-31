@@ -99,8 +99,8 @@ Every entry says what its reply was:
 
 | Field | Values |
 |---|---|
-| `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event |
-| `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty |
+| `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event, and what its reply would have told once is told with a later reply |
+| `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty. Nor does anything else it said once count as said: what it told once of a file, of the build or of the session is told again, and a stop it held is held again for the same |
 | `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is looked at and not held |
 | `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unfinished`, `unread` |
 | `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unfinished`, `unread` |
