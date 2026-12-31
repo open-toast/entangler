@@ -31,16 +31,39 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.nio.file.Path
 
 @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
-internal fun kotlinFile(module: KaSourceModule, path: Path, content: String, beside: Map<Path, String>): KtFile {
+internal fun kotlinFile(module: KaSourceModule, path: Path, content: String, beside: Map<Path, String>, parsed: ParsedFiles?): KtFile {
     val factory = PsiFileFactory.getInstance(module.project) as PsiFileFactoryImpl
-    val sources =
-        (listOf(path to content) + beside.toList()).map { (where, text) ->
-            val file = PathedFile(where, StringUtilRt.convertLineSeparators(text.removePrefix("\uFEFF")))
-            checkNotNull(factory.trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false)) as KtFile
-        }
+    val parse = { where: Path, text: String ->
+        val file = PathedFile(where, StringUtilRt.convertLineSeparators(text.removePrefix("\uFEFF")))
+        checkNotNull(factory.trySetupPsiForFile(file, KotlinLanguage.INSTANCE, true, false)) as KtFile
+    }
+    val others = beside.map { (where, text) -> parsed?.of(where, text, parse) ?: parse(where, text) }
+    parsed?.keep(beside.keys)
+    val sources = listOf(parse(path, content)) + others
     val together = KaDanglingFileModuleImpl(sources, module, KaDanglingFileResolutionMode.PREFER_SELF)
     sources.forEach { it.explicitModule = together }
     return sources.first()
+}
+
+internal class ParsedFiles(
+    private val made: (Path) -> Unit
+) {
+    private class Parsed(
+        val text: String,
+        val file: KtFile
+    )
+
+    private val kept = HashMap<Path, Parsed>()
+
+    fun of(path: Path, text: String, parse: (Path, String) -> KtFile): KtFile {
+        kept[path]?.takeIf { it.text == text }?.let { return it.file }
+        made(path)
+        return parse(path, text).also { kept[path] = Parsed(text, it) }
+    }
+
+    fun keep(paths: Set<Path>) {
+        kept.keys.retainAll(paths)
+    }
 }
 
 private class PathedFile(

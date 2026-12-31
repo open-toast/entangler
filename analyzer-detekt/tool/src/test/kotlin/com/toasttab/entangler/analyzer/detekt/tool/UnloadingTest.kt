@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.Watched
 import com.toasttab.entangler.analyzer.api.held
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.net.URLClassLoader
@@ -56,7 +57,8 @@ class UnloadingTest {
                     made += Watched(loader)
                     Thread.currentThread().contextClassLoader = loader
                     val halves = List(2) { half(loader) }
-                    halves.forEach { it.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n")) }
+                    val beside = listOf(DetektSource("src/main/kotlin/app/Beside.kt", "package app\n\nfun beside(): Int = 1\n"))
+                    halves.forEach { it.analyze(request("shared", directory, jar, "package app\n\nfun f(): Int = beside()\n", own = beside)) }
                     halves.forEach { (it as AutoCloseable).close() }
                 }
             }

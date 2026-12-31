@@ -29,6 +29,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.EventThread
 import com.toasttab.entangler.analyzer.shared.Leftovers
+import com.toasttab.entangler.analyzer.shared.ParsedFiles
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
@@ -82,13 +83,15 @@ import kotlin.concurrent.withLock
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
+ * @param parsed receives the path of each file parsed alongside the requested file
  */
 class DetektTool internal constructor(
     clock: InstantSource,
-    private val leftovers: Leftovers
+    private val leftovers: Leftovers,
+    private val parsed: (Path) -> Unit,
 ) : ToolHalf<DetektSettings>,
     AutoCloseable {
-    constructor() : this(InstantSource.system(), Leftovers.KNOWN)
+    constructor() : this(InstantSource.system(), Leftovers.KNOWN, {})
 
     private companion object {
         val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
@@ -223,7 +226,7 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, plugged, leftovers)
+            return Setup(request.settings, request.checkout, plugins, plugged, leftovers, parsed)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -317,7 +320,8 @@ private class Setup(
     checkout: String,
     val plugins: PluginLoader?,
     plugged: Boolean,
-    private val leftovers: Leftovers
+    private val leftovers: Leftovers,
+    parsed: (Path) -> Unit,
 ) : AutoCloseable {
     var released = true
         private set
@@ -329,6 +333,7 @@ private class Setup(
     private val module: KaSourceModule
     private val compilerPlugins: CompilerPlugins?
     private val superseded: Superseded?
+    private val parsed = ParsedFiles(parsed)
 
     init {
         val friends = request.friends
@@ -395,7 +400,7 @@ private class Setup(
     }
 
     fun file(relPath: String, content: String, beside: List<DetektSource>): KtFile =
-        kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content })
+        kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content }, parsed)
 
     fun reads(sources: List<DetektSource>): Boolean =
         superseded?.read(sources) != false

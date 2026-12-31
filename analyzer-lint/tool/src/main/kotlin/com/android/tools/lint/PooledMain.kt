@@ -399,7 +399,7 @@ class PooledMain internal constructor(
             @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
             private fun load(): KtFile {
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
-                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside)
+                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside, null)
                 pin = analyze(source) { this }
                 classes = InMemoryClasses.of(ideaProject).also { it.files = (checkNotNull(source.explicitModule) as KaDanglingFileModule).files }
                 return source
