@@ -25,9 +25,11 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.time.Duration
+import java.time.Instant
 import java.util.HexFormat
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -37,11 +39,17 @@ import kotlin.io.path.listDirectoryEntries
 internal class Disk(
     fresh: Duration,
     unused: Duration,
-    now: () -> Duration
+    now: () -> Duration,
+    private val clock: () -> Instant,
 ) : FileFacts {
     private class Read<V>(
         val stamp: String,
         val value: V
+    )
+
+    private class Seen(
+        val stamp: String,
+        val changed: Instant
     )
 
     private val stamps = Fresh<Path, String>(fresh)
@@ -50,6 +58,7 @@ internal class Disk(
     private val texts = kept<String>(unused, now)
     private val packages = kept<Set<String>>(unused, now)
     private val names = kept<Set<String>>(unused, now)
+    private val sources = kept<String>(unused, now)
 
     /**
      * Keep entry names in the stamp because two additions within one tick of the file system clock can leave the directory
@@ -88,6 +97,23 @@ internal class Disk(
         return readSource(file)
     }
 
+    /**
+     * A write during the read can share the previous write's change time if the two are within [SETTLED] of each other.
+     * Matching stamps alone can therefore cache stale content.
+     */
+    override fun sourceName(file: Path): String? {
+        val seen = seen(file)
+        if (seen != null) {
+            sources.getIfPresent(file)?.takeIf { it.stamp == seen.stamp }?.let { return it.value }
+        }
+        val began = clock()
+        val name = sha256(source(file) ?: return null)
+        if (seen != null && seen.changed.plus(SETTLED).isBefore(began) && seen(file)?.stamp == seen.stamp) {
+            sources.put(file, Read(seen.stamp, name))
+        }
+        return name
+    }
+
     override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
         remembered(names, file, stamp(file)) { runCatching { told(Files.readString(file)) }.getOrDefault(emptySet()) }
 
@@ -118,6 +144,17 @@ internal class Disk(
             MISSING
         }
 
+    private fun seen(file: Path): Seen? =
+        runCatching {
+            val facts = Files.readAttributes(file, SEEN)
+            val changed = facts.getValue("ctime") as FileTime
+            val modified = facts.getValue("lastModifiedTime") as FileTime
+            val stamp =
+                listOf(facts["dev"], facts["ino"], facts["size"], modified.to(TimeUnit.NANOSECONDS), changed.to(TimeUnit.NANOSECONDS))
+                    .joinToString(":")
+            Seen(stamp, changed.toInstant())
+        }.getOrNull()
+
     private fun entries(directory: Path): String =
         Files.newDirectoryStream(directory).use { entries ->
             ":" + sha256(entries.map { it.fileName.toString() }.sorted().joinToString("\u0000"))
@@ -125,6 +162,9 @@ internal class Disk(
 }
 
 private const val MISSING = "-"
+private const val SEEN = "unix:dev,ino,size,lastModifiedTime,ctime"
+
+private val SETTLED: Duration = Duration.ofSeconds(2)
 private const val CLASS = ".class"
 
 private fun packagesOf(classes: Path): Set<String> {

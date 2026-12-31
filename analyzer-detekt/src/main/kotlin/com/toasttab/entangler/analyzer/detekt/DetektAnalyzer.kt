@@ -79,7 +79,7 @@ internal class DetektAnalyzer(
         val baseline: Path?,
         val buildUponDefaultConfig: Boolean,
         val classpath: ModuleClasspath?,
-        val own: List<DetektSource>,
+        val own: Own,
         val beside: List<DetektSource>,
         val generating: Boolean?,
         val candidates: List<Path>,
@@ -109,11 +109,28 @@ internal class DetektAnalyzer(
         val left: Unchecked? = unchecked?.let { Unchecked(module, listOf("compiler errors for $it"), task) }
     }
 
+    private class Named(
+        val file: Path,
+        val relPath: String,
+        val hash: String,
+    )
+
     private class TaskSources(
-        val sources: List<DetektSource>,
+        val named: List<Named>,
         val files: Set<Path>,
         val identity: String,
     )
+
+    private class Own(
+        val named: List<Named>,
+        read: (List<Named>) -> List<DetektSource>
+    ) {
+        val sources by lazy { read(named) }
+    }
+
+    private class Changed(
+        val relPath: String
+    ) : RuntimeException()
 
     private class Variant(
         val name: String,
@@ -215,7 +232,7 @@ internal class DetektAnalyzer(
                 baseline,
                 task.buildUponDefaultConfig,
                 classpath,
-                set?.sources.orEmpty().filter { it.relPath != target.relPath },
+                Own(set?.named.orEmpty().filter { it.relPath != target.relPath }, ::read),
                 beside,
                 generating,
                 candidates,
@@ -299,14 +316,19 @@ internal class DetektAnalyzer(
 
     private fun sources(root: Path, task: DetektTask): TaskSources {
         val files = task.files(root, host.build::written).sorted()
-        val sources = files.mapNotNull { file -> host.files.source(file)?.let { shared(file, root.relativize(file).toString(), it) } }
-        val identity = sha256(sources.joinToString("|") { source -> "${source.relPath}:${hashes.getOrPut(source) { sha256(source.content) }}" })
-        return TaskSources(sources, files.toSet(), identity)
+        val named = files.mapNotNull { file -> host.files.sourceName(file)?.let { Named(file, root.relativize(file).toString(), it) } }
+        return TaskSources(named, files.toSet(), sha256(named.joinToString("|") { "${it.relPath}:${it.hash}" }))
     }
 
-    private fun shared(file: Path, relPath: String, content: String): DetektSource {
-        held[file]?.get()?.takeIf { it.relPath == relPath && it.content == content }?.let { return it }
-        return DetektSource(relPath, content).also { held[file] = WeakReference(it) }
+    private fun read(named: List<Named>): List<DetektSource> =
+        named.map { file -> held[file.file]?.get()?.takeIf { it.relPath == file.relPath && hashes[it] == file.hash } ?: read(file) }
+
+    private fun read(named: Named): DetektSource {
+        val content = host.files.source(named.file)?.takeIf { sha256(it) == named.hash } ?: throw Changed(named.relPath)
+        val source = DetektSource(named.relPath, content)
+        hashes[source] = named.hash
+        held[named.file] = WeakReference(source)
+        return source
     }
 
     private fun others(target: Target, wiring: Synced, usual: ModuleClasspath): Others {
@@ -474,6 +496,11 @@ internal class DetektAnalyzer(
         facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
 
     private fun both(inputs: Inputs, others: List<Variant>, known: Others): Verdict {
+        try {
+            inputs.own.sources
+        } catch (changed: Changed) {
+            return Verdict(Outcome.FAILED, emptyList(), CHANGED_SINCE.format(changed.relPath))
+        }
         val (usual, beside) = usual(inputs)
         if (usual.outcome == Outcome.DEGRADED && inputs.stands != null) {
             return Verdict(
@@ -549,7 +576,7 @@ internal class DetektAnalyzer(
     private fun unsupplied(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): List<DetektSource> {
         val root = inputs.target.checkout.root
         val own = root.resolve(inputs.target.relPath)
-        val read = (inputs.own + inputs.beside).mapTo(mutableSetOf()) { root.resolve(it.relPath) }
+        val read = (inputs.own.named.map { it.relPath } + inputs.beside.map { it.relPath }).mapTo(mutableSetOf(), root::resolve)
         val files = (sourced + inputs.candidates).filter { it != own && it !in read }
         return declarers(errors.map { it.message }, files, host.files::source).take(MAX_SOURCES_BESIDE).mapNotNull { source(root, it) }
     }
@@ -644,8 +671,8 @@ internal class DetektAnalyzer(
         val target = inputs.target
         val relPath = target.checkout.root.relativize(behind.file).toString()
         val content =
-            (inputs.own + inputs.beside).firstOrNull { it.relPath == relPath }?.content
-                ?: return "$relPath was not among the ${inputs.own.size + inputs.beside.size} files read as source."
+            (inputs.own.sources + inputs.beside).firstOrNull { it.relPath == relPath }?.content
+                ?: return "$relPath was not among the ${inputs.own.named.size + inputs.beside.size} files read as source."
         val read = "Read as source, $relPath did not give the compiler ${behind.name}"
         unknownPackage(target.content, content, behind.name, errors.map { it.line to it.message })?.let {
             return "$read: the compiler knows a package from the classes it has of it, and has none of $it."
@@ -730,7 +757,7 @@ internal class DetektAnalyzer(
             DetektSettings(
                 full = full,
                 errorsOnly = errorsOnly,
-                own = inputs.own,
+                own = inputs.own.sources,
                 beside = inputs.beside,
                 configs = inputs.configs.map { it.toString() },
                 buildUponDefaultConfig = inputs.buildUponDefaultConfig,
@@ -770,6 +797,7 @@ private const val STOOD_FOR = "finds against the classes of its own variant"
 private const val UNLINKED = "its sync found no compile task that compiles against it"
 private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
+private const val CHANGED_SINCE = "%s, which the file's detekt task reads with it, was written while the file waited to be analyzed: check again"
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 
 internal const val DETEKT = "detekt"

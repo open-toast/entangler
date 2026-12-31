@@ -22,6 +22,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDateTime
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -62,7 +63,7 @@ private fun held(jar: Path): List<Pair<Long, List<Byte>>>? =
 class WholeJarsTest {
     private val directory = Files.createTempDirectory("whole")
     private val copies = directory.resolve("copies")
-    private val whole = WholeJars(Disk(Duration.ZERO, UNUSED, ::monotonic), copies)
+    private val whole = WholeJars(Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies)
 
     @Test
     fun `copies a jar by content hash and reuses the copy while the jar is unchanged`() {

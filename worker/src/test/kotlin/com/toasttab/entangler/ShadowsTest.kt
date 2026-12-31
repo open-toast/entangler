@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,7 +36,7 @@ class ShadowsTest {
     private var now = Duration.ZERO
 
     private fun shadows(idle: Duration): Shadows =
-        Shadows(base, Disk(Duration.ZERO, UNUSED, ::monotonic), idle) { now }
+        Shadows(base, Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now), idle) { now }
 
     @Test
     fun `serializes access to a reused tree so each caller sees its own content`() {

@@ -34,7 +34,7 @@ Analyzers access the worker only through `Host`.
 
 | Interface | Gives |
 |---|---|
-| `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file remains unchanged |
+| `FileFacts` | Stamps, existence, content names, text, package and jar listings of files, each read once while the file remains unchanged. `sourceName` hashes a source file and reads it again only when its device, inode, size, modification time or status change time has changed |
 | `Build` | The checkout's synced wiring, module classpaths, jars the build resolved, artifacts a worktree built, and files git reports as changed |
 | `Synced` | The synced model for a checkout: the nearest project containing a file, and data shared across a reader’s sections |
 | `ToolHalves`, `ToolPool` | The directory of tool-half jars, and isolated class loaders that create and retain tool halves |

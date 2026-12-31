@@ -79,6 +79,12 @@ interface FileFacts {
     fun source(file: Path): String?
 
     /**
+     * Returns a content identifier for the bytes [source] returns for [file], or null if [source] returns null. Reads the
+     * file unless the file system confirms it hasn't changed since the last read.
+     */
+    fun sourceName(file: Path): String?
+
+    /**
      * Returns the result of applying [told] to the text of [file], or an empty set if the file can't be read. Always pass the
      * same [told] for a given file.
      */

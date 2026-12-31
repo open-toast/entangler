@@ -148,6 +148,8 @@ private const val BASELINE =
 
 private const val COMPILED = 1_700_000_000_000L
 private const val SET_FILES = 40
+private const val LARGE_SET = 300
+private const val ENDED = 4
 private const val ORDERS = "app/src/testFixtures/kotlin/app/Orders.kt"
 private const val ORDERING =
     "package app\n\nclass OrderPage {\n    fun seeTotal() = Unit\n}\n\nfun order(checks: OrderPage.() -> Unit) = OrderPage().checks()\n"
@@ -648,6 +650,59 @@ class DetektVerdictTest {
         assertThat(second.first).containsExactly(1, SET_FILES, 1).inOrder()
         assertThat(second.second).isEqualTo(first.second)
         assertThat(detekt.tools.requests).isEmpty()
+    }
+
+    @Test
+    fun `reads no unchanged detekt sources at the next turn end and rereads only the changed file`() {
+        val detekt = TypedDetekt()
+        val main = "app/src/main/kotlin/app"
+        val directory = detekt.root.resolve(main).createDirectories()
+        val files = (1..LARGE_SET).map { "File$it.kt" }
+        files.forEach { directory.resolve(it).writeText("package app\n\nfun ${it.removeSuffix(".kt").lowercase()}() = 1\n") }
+        detekt.engine.ahead = Duration.ofMinutes(1)
+        val ended = {
+            Span().use { span ->
+                val planned = span.during { files.take(ENDED).map { detekt.analyzer.plan(detekt.engine.target("$main/$it", "package app\n")) } }
+                listOf(WALKED, SOURCES).map(span::counted) to planned.map { (it as Plan.Run).fingerprint }
+            }
+        }
+
+        val first = ended()
+        val second = ended()
+        directory.resolve(files.last()).writeText("package app\n\nfun rewritten() = 22\n")
+        val third = ended()
+
+        assertThat(first.first).containsExactly(1, LARGE_SET).inOrder()
+        assertThat(second.first).containsExactly(1, 0).inOrder()
+        assertThat(second.second).isEqualTo(first.second)
+        assertThat(third.first).containsExactly(1, 1).inOrder()
+        assertThat(third.second.toSet().intersect(first.second.toSet())).isEmpty()
+        assertThat(detekt.tools.requests).isEmpty()
+    }
+
+    @Test
+    fun `reports failure if another task source changes after planning and replans with its new content`() {
+        val detekt = TypedDetekt()
+        val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")
+        helper.writeText("package app\n\nfun helper() = 1\n")
+        val planned = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+        helper.writeText("package app\n\nfun helper() = 22\n")
+
+        val verdict = planned.body()
+        val asked = detekt.tools.requests.size
+        val next = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+        val after = next.body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "app/src/main/kotlin/app/Helper.kt, which the file's detekt task reads with it, was written while the file waited to be " +
+                    "analyzed: check again"
+            )
+        assertThat(asked).isEqualTo(0)
+        assertThat(next.fingerprint).isNotEqualTo(planned.fingerprint)
+        assertThat(after.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.own.single().content).isEqualTo("package app\n\nfun helper() = 22\n")
     }
 
     @Test

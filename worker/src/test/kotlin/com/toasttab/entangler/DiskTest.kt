@@ -16,16 +16,22 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.sha256
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 class DiskTest {
     private val directory = Files.createTempDirectory("disk")
-    private val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
+    private val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
+    private val later = Disk(Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + Duration.ofMinutes(1) }
 
     @Test
     fun `returns the missing file stamp for an absent file`() {
@@ -70,7 +76,7 @@ class DiskTest {
     @Test
     fun `evicts cached file contents after the idle timeout`() {
         var now = Duration.ZERO
-        val brief = Disk(Duration.ZERO, Duration.ofMillis(50)) { now }
+        val brief = Disk(Duration.ZERO, Duration.ofMillis(50), { now }, Instant::now)
         val file = directory.resolve("rules.yml").also { it.writeText("one") }
         val written = Files.getLastModifiedTime(file)
         assertThat(brief.text(file)).isEqualTo("one")
@@ -131,4 +137,68 @@ class DiskTest {
     fun `returns no jars for a missing directory`() {
         assertThat(disk.jars(directory.resolve("missing"))).isEmpty()
     }
+
+    @Test
+    fun `reuses the hash of an unchanged source file first read well after its last edit`() {
+        val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
+
+        val (names, reads) = reading { List(3) { later.sourceName(source) } }
+
+        assertThat(names.toSet()).containsExactly(sha256("class A\n"))
+        assertThat(reads).isEqualTo(1)
+        assertThat(later.sourceName(directory)).isNull()
+        assertThat(later.sourceName(directory.resolve("B.kt"))).isNull()
+    }
+
+    @Test
+    fun `rereads a recently edited source file until a read falls outside the edit window`() {
+        var ahead = Duration.ZERO
+        val moving = Disk(Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + ahead }
+        val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
+
+        val (_, soon) = reading { List(2) { moving.sourceName(source) } }
+        ahead = Duration.ofMinutes(1)
+        val (names, settled) = reading { List(2) { moving.sourceName(source) } }
+
+        assertThat(soon).isEqualTo(2)
+        assertThat(settled).isEqualTo(1)
+        assertThat(names.toSet()).containsExactly(sha256("class A\n"))
+    }
+
+    @Test
+    fun `rereads a same-size rewrite even if the modification time is restored`() {
+        val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
+        val modified = Files.getLastModifiedTime(source)
+        val before = later.sourceName(source)
+        val probe = directory.resolve("probe")
+        do {
+            probe.writeText("")
+        } while (changed(probe) <= changed(source))
+
+        source.writeText("class B\n")
+        Files.setLastModifiedTime(source, modified)
+
+        assertThat(Files.getLastModifiedTime(source)).isEqualTo(modified)
+        assertThat(before).isEqualTo(sha256("class A\n"))
+        assertThat(later.sourceName(source)).isEqualTo(sha256("class B\n"))
+    }
+
+    @Test
+    fun `rereads a replacement file even if its size and modification time match`() {
+        val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
+        val before = later.sourceName(source)
+        val other = directory.resolve("B.kt").also { it.writeText("class B\n") }
+        Files.setLastModifiedTime(other, Files.getLastModifiedTime(source))
+
+        Files.move(other, source, StandardCopyOption.REPLACE_EXISTING)
+
+        assertThat(before).isEqualTo(sha256("class A\n"))
+        assertThat(later.sourceName(source)).isEqualTo(sha256("class B\n"))
+    }
 }
+
+private fun <T> reading(block: () -> T): Pair<T, Int> =
+    Span().use { span -> span.during(block) to span.counted(SOURCES) }
+
+private fun changed(file: Path): FileTime =
+    Files.getAttribute(file, "unix:ctime") as FileTime

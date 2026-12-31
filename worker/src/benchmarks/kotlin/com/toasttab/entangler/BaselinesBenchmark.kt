@@ -23,6 +23,7 @@ import org.openjdk.jmh.annotations.State
 import org.openjdk.jmh.annotations.TearDown
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.io.path.writeText
 import com.toasttab.entangler.analyzer.lint.lintBaseline as lintIndex
 
@@ -37,7 +38,7 @@ class BaselinesBenchmark {
     private val baseline = directory.resolve("baseline.xml").also { it.writeText(detektBaseline()) }
     private val lintBaseline = directory.resolve("lint-baseline.xml").also { it.writeText(lintBaseline()) }
     private val scratch = directory.resolve("scratch")
-    private val disk = Disk(FRESH, UNUSED, ::monotonic)
+    private val disk = Disk(FRESH, UNUSED, ::monotonic, Instant::now)
     private val written = BaselineSlices(directory.resolve("written"), disk).also { it.slice(baseline, "File0.kt", ::detektBaseline) }
     private var unwritten = BaselineSlices(scratch, disk)
     private var next = 0

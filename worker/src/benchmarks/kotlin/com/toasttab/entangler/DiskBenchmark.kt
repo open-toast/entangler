@@ -22,6 +22,7 @@ import org.openjdk.jmh.annotations.State
 import org.openjdk.jmh.annotations.TearDown
 import java.nio.file.Files
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.writeText
 
 private const val CLASSPATH_FILES = 300
@@ -31,8 +32,8 @@ private const val CONTENT_LINES = 600
 class DiskBenchmark {
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
-    private val disk = Disk(FRESH, UNUSED, ::monotonic)
-    private val unbelieving = Disk(Duration.ZERO, UNUSED, ::monotonic)
+    private val disk = Disk(FRESH, UNUSED, ::monotonic, Instant::now)
+    private val unbelieving = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
 
     @TearDown

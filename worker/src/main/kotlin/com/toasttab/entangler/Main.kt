@@ -95,7 +95,7 @@ internal class Worker(
     private val worktrees = Worktrees(watcher)
     private val settings = Settings(home, environment)
     private val toolchain = Toolchain(FRESH)
-    private val disk = Disk(FRESH, UNUSED, now)
+    private val disk = Disk(FRESH, UNUSED, now, InstantSource.system()::instant)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, now)
     private val extensions = home.extensionJars.map { it.name }

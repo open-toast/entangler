@@ -164,7 +164,7 @@ internal class SyncedRepository {
     fun wirings(runner: SyncRunner, clock: () -> Instant, scheduler: CacheScheduler, log: (String) -> Unit): Wirings =
         Wirings(
             home,
-            Disk(Duration.ZERO, UNUSED, ::monotonic),
+            Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now),
             Toolchain(Duration.ZERO),
             Runnable::run,
             watching,

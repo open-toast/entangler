@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
@@ -80,7 +81,7 @@ class VariantsTest {
 
     @Test
     fun `lists packages containing classes in jars and class directories`() {
-        val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
+        val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
         val jar = directory.resolve("lib.jar")
         ZipOutputStream(jar.outputStream()).use { zip ->
             listOf("a/b/C.class", "a/b/c/D\$E.class", "a/notes.txt", "META-INF/versions/9/a/x/F.class", "Top.class").forEach {

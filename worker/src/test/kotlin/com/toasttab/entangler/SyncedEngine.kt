@@ -35,12 +35,18 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
-internal fun hostOver(home: Home, worktree: Worktree, runner: SyncRunner = GradleProcess, made: (Wirings) -> Unit = {}): AnalyzerHost {
+internal fun hostOver(
+    home: Home,
+    worktree: Worktree,
+    runner: SyncRunner = GradleProcess,
+    clock: () -> Instant = Instant::now,
+    made: (Wirings) -> Unit = {},
+): AnalyzerHost {
     home.tools.createDirectories()
     System.getProperty("entangler.tools").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.tools.resolve(it.name), it)
     }
-    val disk = Disk(Duration.ZERO, UNUSED, ::monotonic)
+    val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, clock)
     val toolchain = Toolchain(Duration.ZERO)
     val wirings =
         Wirings(
@@ -84,9 +90,11 @@ internal class SyncedEngine(
     val synced = SyncedRepository()
     val host: AnalyzerHost
 
+    var ahead: Duration = Duration.ZERO
+
     init {
         synced.report(synced.main, rootProject, app, states)
-        host = hostOver(synced.home, synced.worktree)
+        host = hostOver(synced.home, synced.worktree, clock = { Instant.now() + ahead })
     }
 
     fun target(relPath: String, content: String): Target =
