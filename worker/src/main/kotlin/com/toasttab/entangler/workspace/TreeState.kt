@@ -226,7 +226,7 @@ internal fun readHead(root: Path): String? =
 
 internal fun readCommitsSince(root: Path, since: String): List<Commit> {
     val moves =
-        git(root, listOf("reflog", "show", "-n", REFLOG_LIMIT.toString(), "--format=%H %gs", "HEAD"))
+        git(root, listOf("reflog", "show", "--format=%H %gs", "HEAD"))
             ?.lines()
             .orEmpty()
             .filter(String::isNotEmpty)
@@ -373,7 +373,6 @@ private const val COMMIT_HEADER = "# branch.oid "
 private const val GIT_DIRECTORY = "gitdir: "
 private const val INDEX_LOCK = "index.lock"
 private val UNFINISHED = listOf("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
-private const val REFLOG_LIMIT = 40
 private val COMMIT_ID = Regex("[a-f0-9]{40,64}")
 private val COMMIT_MOVES = listOf("commit", "cherry-pick")
 

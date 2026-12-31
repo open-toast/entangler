@@ -277,6 +277,17 @@ class TreeStateTest {
     }
 
     @Test
+    fun `finds a local commit no matter how often HEAD has moved since`() {
+        val root = repository()
+        val start = readHead(root)!!
+        root.resolve("src/Kept.kt").writeText("class Changed\n")
+        git(root, "commit", "--quiet", "-am", "second")
+        repeat(45) { git(root, "commit", "--quiet", "--allow-empty", "-m", "move $it") }
+
+        assertThat(readCommitsSince(root, start).flatMap { it.files }).containsExactly("src/Kept.kt")
+    }
+
+    @Test
     fun `switching branches does not count as a local commit`() {
         val root = repository()
         val start = readHead(root)!!
