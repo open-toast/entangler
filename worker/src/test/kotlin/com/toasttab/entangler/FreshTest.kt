@@ -43,6 +43,22 @@ class FreshTest {
     }
 
     @Test
+    fun `reads in a closed span return fresh results without caching`() {
+        val span = Span()
+        span.close()
+
+        val answers =
+            listOf("a", "a").map { key ->
+                fresh.within(span, key) {
+                    reads += it
+                    reads.size
+                }
+            }
+
+        assertThat(answers).containsExactly(1, 2).inOrder()
+    }
+
+    @Test
     fun `rereads a fact within the span after a change notification`() {
         val span = Span()
 

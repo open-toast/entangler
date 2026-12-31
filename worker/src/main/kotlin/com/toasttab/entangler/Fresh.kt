@@ -92,11 +92,19 @@ internal class Fresh<K : Any, V>(
 
     override fun get(key: K, read: (K) -> V): V {
         val span = Span.current() ?: return answers.get(key) { Answer(read(it)) }.value
+        return within(span, key, read)
+    }
+
+    fun within(span: Span, key: K, read: (K) -> V): V {
+        var added = false
         val kept =
             held.computeIfAbsent(span) {
-                span.onClose { held.remove(span) }
+                added = true
                 ConcurrentHashMap()
             }
+        if (added) {
+            span.onClose { held.remove(span) }
+        }
         return kept.computeIfAbsent(key) { _ -> answers.get(key) { Answer(read(it)) } }.value
     }
 
