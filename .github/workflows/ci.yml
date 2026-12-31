@@ -41,7 +41,7 @@ jobs:
           bin/entangle build
           bin/entangle install claude
           bin/entangle stop
-      - run: ./gradlew spotlessCheck check
+      - run: ./gradlew spotlessCheck check --stacktrace
         timeout-minutes: 40
       - uses: actions/upload-artifact@v7
         if: always()
