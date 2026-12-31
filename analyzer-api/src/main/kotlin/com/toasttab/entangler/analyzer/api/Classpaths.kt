@@ -77,12 +77,12 @@ class Tasked(
 )
 
 /**
- * Returns the classpath recorded during sync for the first Kotlin task by name that compiles the target. No lint model is
- * needed. Returns null if the sync recorded no classpath for that task.
+ * Returns the classpath recorded during sync for the first Kotlin task by name that compiles the target. No lint model is needed.
+ * Returns null if the sync recorded no classpath for that task.
  *
- * Returns a skip reason if the synced build is out of date or a required jar is missing. Treats a missing jar in the
- * checkout as a rebuild in progress if it existed on the previous read. Rereads the classpath so a jar that's still missing
- * on the next check counts as unbuilt.
+ * Returns a skip reason if the synced build is out of date or a required jar is missing. Treats a missing jar in the checkout as a
+ * rebuild in progress if it existed on the previous read. Rereads the classpath so a jar that's still missing on the next check
+ * counts as unbuilt. While a Gradle build is running in the checkout, any missing checkout jar counts as a rebuild in progress.
  */
 fun Host.tasked(target: Target): Tasked? {
     val checkout = target.checkout
@@ -105,11 +105,14 @@ fun Host.tasked(target: Target): Tasked? {
     val builder = generates?.let { "$it generates it" } ?: "${owner.named(task)} builds what it compiles against"
     val reason = "not built here: $jar, which $module/$sources compiles against ($builder)"
     val skip = Plan.Skip("classpath", reason, listOf(generates ?: owner.named(task)))
-    if (gone in found.absent && gone !in found.vanished) {
-        return Tasked(null, skip)
+    if (gone !in found.absent || gone in found.vanished) {
+        reread(target, found)
+        return Tasked(null, skip, Rewritten("$jar is gone, which was there when what the file compiles against was last read", gone))
     }
-    reread(target, found)
-    return Tasked(null, skip, Rewritten("$jar is gone, which was there when what the file compiles against was last read", gone))
+    if (build.building(checkout)) {
+        return Tasked(null, skip, Rewritten("$jar is not there, and a Gradle build is running in the checkout", gone))
+    }
+    return Tasked(null, skip)
 }
 
 /**

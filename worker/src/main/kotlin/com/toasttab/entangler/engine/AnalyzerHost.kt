@@ -42,6 +42,7 @@ import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
+import com.toasttab.entangler.workspace.building
 import com.toasttab.entangler.workspace.execute
 import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.readTreeState
@@ -122,6 +123,9 @@ internal class AnalyzerHost(
 
     override fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath> =
         models.asked(worktree(checkout), module, sources)
+
+    override fun building(checkout: Checkout): Boolean =
+        building(checkout.root) { ProcessHandle.of(it).isPresent }
 
     override fun built(checkout: Checkout, relPath: String): Path? =
         toolchain.built(worktree(checkout), relPath)

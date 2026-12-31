@@ -160,6 +160,12 @@ interface Build {
     fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath>
 
     /**
+     * Returns true if a Gradle build is known to be running in the checkout. Some builds can go undetected, including
+     * the worker's own sync.
+     */
+    fun building(checkout: Checkout): Boolean
+
+    /**
      * Returns the artifact built at [relPath] in this checkout, or the most recently built copy from another worktree of the same
      * repository if it's missing.
      */

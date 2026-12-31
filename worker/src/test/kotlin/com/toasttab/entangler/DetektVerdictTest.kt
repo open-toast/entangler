@@ -42,6 +42,7 @@ import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 private const val ROOT_PROJECT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
@@ -1015,6 +1016,31 @@ class DetektVerdictTest {
         assertThat(verdict.watch).isEqualTo(jar)
         assertThat(verdict.against).isEqualTo("$JAR is gone, which was there when what the file compiles against was last read")
         assertThat((after as Plan.Skip).reason).isEqualTo(UNBUILT_JAR)
+    }
+
+    @Test
+    fun `retries after Gradle finishes if a compile jar is missing during the build`() {
+        val detekt = TypedDetekt(JARRED_APP.format(CLI))
+        detekt.build.usual = null
+        val target = detekt.engine.target(SOURCE, CONTENT)
+        val lock = detekt.root.resolve(".gradle/buildOutputCleanup").createDirectories().resolve("buildOutputCleanup.lock")
+
+        val idle = detekt.analyzer.plan(target)
+        lock.writeBytes(heldLock(ProcessHandle.current().pid().toString()))
+        val during = detekt.analyzer.plan(target)
+        val again = detekt.analyzer.plan(target)
+        lock.writeBytes(heldLock("").copyOf(LOCK_STATE))
+        val ended = detekt.analyzer.plan(target)
+
+        assertThat((idle as Plan.Skip).reason).isEqualTo(UNBUILT_JAR)
+        val verdict = (during as Plan.Run).body()
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.unsettled).isTrue()
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.watch).isEqualTo(detekt.root.resolve(JAR))
+        assertThat(verdict.against).isEqualTo("$JAR is not there, and a Gradle build is running in the checkout")
+        assertThat(again).isInstanceOf(Plan.Run::class.java)
+        assertThat((ended as Plan.Skip).reason).isEqualTo(UNBUILT_JAR)
     }
 
     @Test

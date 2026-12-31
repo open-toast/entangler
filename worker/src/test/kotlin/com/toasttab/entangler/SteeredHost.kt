@@ -32,6 +32,8 @@ import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -78,6 +80,23 @@ internal class ScriptedTools<S : Any>(
 
     override fun count(): Int =
         kept
+}
+
+internal const val LOCK_STATE = 17
+
+internal fun heldLock(pid: String): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    DataOutputStream(bytes).use { lock ->
+        lock.writeByte(3)
+        lock.writeLong(1)
+        lock.writeLong(2)
+        lock.writeByte(3)
+        lock.writeInt(49_546)
+        lock.writeLong(3)
+        lock.writeUTF(pid)
+        lock.writeUTF("")
+    }
+    return bytes.toByteArray()
 }
 
 internal fun told(findings: List<ToolFinding> = emptyList(), note: String? = null, reused: Boolean = false): ToolReply =
