@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
@@ -77,6 +78,24 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         hook("PostToolUse", CALLER_EDIT)
 
         assertThat(held()).contains("$OTHER\n  3:1 detekt-tr Ignored")
+    }
+
+    @Test
+    fun `omits existing typed findings when the session's other edit is in another checkout`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+        val there = linkedTo(synced.main).root
+        there.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+
+        synced.main.resolve(OTHER).writeText("$CALLER\n")
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test

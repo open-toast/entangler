@@ -411,8 +411,7 @@ internal class Guidance(
         val rewired = steady()
         stats.record("wiring at stop µs", rewired - looked)
         val read = owned().filter { it.worktree in first }
-        val alone = alone(session)
-        val holds = { state: FileState -> unresolved(state, alone).values.any { it.isNotEmpty() } }
+        val holds = { state: FileState -> unresolved(state, alone(session, state)).values.any { it.isNotEmpty() } }
         val suspects = read.filter(holds)
         (suspects + (read - suspects.toSet())).forEach { refreshLater(session, it) }
         record.resolved = read.filter { it.current != null && it.current === it.baseline }.sumOf { restored(it) }
@@ -453,7 +452,7 @@ internal class Guidance(
         val gone = edited.filter { it.current != null && it.worktree.root.resolve(it.relPath).notExists() }
         gone.forEach { it.current = null }
         fresh.removeAll { told -> gone.any { it.worktree.root.resolve(it.relPath) == told.file } }
-        val byState = edited.associateWith { unresolved(it, alone) }
+        val byState = edited.associateWith { unresolved(it, alone(session, it)) }
         val unresolved = byState.flatMap { (state, findings) -> findings.values.flatten().map { told(state, it) } }
         record.unresolved = unresolved.size
         record.resolved += byState.entries.sumOf { (state, findings) -> resolved(state, findings) }
@@ -724,7 +723,6 @@ internal class Guidance(
     ): List<Told> {
         finish(session, deadline, analyses = true, awaited)
         val fresh = mutableListOf<Told>()
-        val alone = alone(session)
         val unsettled = session.checkouts.values.any { it.survey != null }
         for (state in owned()) {
             val current = state.current ?: continue
@@ -742,7 +740,7 @@ internal class Guidance(
                     record.late += analyzer
                     continue
                 }
-                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone)) {
+                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone(session, state))) {
                     Reading.Pending -> {
                         record.pending++
                         record.late += analyzer
@@ -825,8 +823,8 @@ internal class Guidance(
     private fun resolves(id: String): Boolean =
         roster.establishes(id, Ground.COMPILES)
 
-    private fun alone(session: Session): Boolean =
-        session.files.values.count { it.edited } <= 1
+    private fun alone(session: Session, state: FileState): Boolean =
+        session.files.values.none { it.edited && it !== state && it.worktree.root == state.worktree.root }
 
     private fun resolved(state: FileState, present: Map<String, List<Finding>>): Int {
         val current = state.current
