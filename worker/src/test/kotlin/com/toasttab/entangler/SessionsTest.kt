@@ -222,10 +222,10 @@ class SessionsTest {
         val editor = sessions.get("editor")
         val other = sessions.get("other")
 
-        sessions.edits(editor, edited)
+        sessions.claims.edits(editor, edited)
 
-        assertThat(sessions.editedByAnother(other, edited)).isTrue()
-        assertThat(sessions.editedByAnother(editor, edited)).isFalse()
+        assertThat(sessions.claims.editedByAnother(other, edited)).isTrue()
+        assertThat(sessions.claims.editedByAnother(editor, edited)).isFalse()
     }
 
     @Test
@@ -233,22 +233,22 @@ class SessionsTest {
         val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val editor = sessions.get("editor")
         val other = sessions.get("other")
-        sessions.edits(editor, edited)
+        sessions.claims.edits(editor, edited)
 
         time += Duration.ofMinutes(6)
 
-        assertThat(sessions.editedByAnother(other, edited)).isFalse()
+        assertThat(sessions.claims.editedByAnother(other, edited)).isFalse()
     }
 
     @Test
     fun `releases a file when its editing session expires even if no session asks about it again`() {
         val sessions = sessions()
-        sessions.edits(sessions.get("editor"), edited)
+        sessions.claims.edits(sessions.get("editor"), edited)
 
         now += Duration.ofHours(2)
 
         assertThat(sessions.size).isEqualTo(0)
-        assertThat(sessions.editedByAnother(sessions.get("other"), edited)).isFalse()
+        assertThat(sessions.claims.editedByAnother(sessions.get("other"), edited)).isFalse()
     }
 
     @Test
@@ -265,13 +265,13 @@ class SessionsTest {
             ended(START.plusSeconds(30))
         }
 
-        val found = sessions.takes(finder, checkout.root, edited, START.plusSeconds(5))
+        val found = sessions.claims.takes(finder, checkout.root, edited, START.plusSeconds(5))
 
         assertThat(found).isFalse()
-        assertThat(sessions.heldByAnother(finder, edited)).isTrue()
-        assertThat(sessions.takes(doer, checkout.root, edited, START.plusSeconds(5))).isTrue()
-        assertThat(sessions.takes(finder, checkout.root, edited, START.plusSeconds(25))).isTrue()
-        assertThat(sessions.heldByAnother(doer, edited)).isTrue()
+        assertThat(sessions.claims.heldByAnother(finder, edited)).isTrue()
+        assertThat(sessions.claims.takes(doer, checkout.root, edited, START.plusSeconds(5))).isTrue()
+        assertThat(sessions.claims.takes(finder, checkout.root, edited, START.plusSeconds(25))).isTrue()
+        assertThat(sessions.claims.heldByAnother(doer, edited)).isTrue()
     }
 
     @Test
@@ -282,12 +282,12 @@ class SessionsTest {
         first.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
         second.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
 
-        val unheld = sessions.takes(first, checkout.root, edited, START)
+        val unheld = sessions.claims.takes(first, checkout.root, edited, START)
 
         assertThat(unheld).isTrue()
-        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(1))).isFalse()
-        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(25))).isFalse()
-        assertThat(sessions.takes(first, checkout.root, edited, START.plusSeconds(25))).isTrue()
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isFalse()
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(25))).isFalse()
+        assertThat(sessions.claims.takes(first, checkout.root, edited, START.plusSeconds(25))).isTrue()
     }
 
     @Test
@@ -295,13 +295,13 @@ class SessionsTest {
         val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
-        sessions.takes(first, checkout.root, edited, START)
+        sessions.claims.takes(first, checkout.root, edited, START)
 
         time += Duration.ofMinutes(6)
         sessions.get("second")
 
-        assertThat(sessions.takes(second, checkout.root, edited, START.plusSeconds(1))).isTrue()
-        assertThat(sessions.heldByAnother(first, edited)).isTrue()
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isTrue()
+        assertThat(sessions.claims.heldByAnother(first, edited)).isTrue()
     }
 
     @Test

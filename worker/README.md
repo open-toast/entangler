@@ -30,6 +30,14 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 
 `Guidance` handles a session's events one at a time. `Sessions` keeps each changed file's baseline, latest analysis and reported findings. The baseline is the file's content before the session first changed it. The worker captures it before the edit, or reads it from the checkout's commit if it missed that event. If git cannot supply the baseline, the worker excludes the file until git can. Reading a file does not set a baseline.
 
+| Part | What it decides |
+|---|---|
+| `Guidance` | The order of an event's steps, its waits and its reply |
+| `Ownership`, `Claims` | Which agent of a session, and which session, answers for a file |
+| `Snapshot`, `Standing.kt` | What the analyses of one version of a file say, and what stands of the file: its introduced findings, or the analyzers that could not say |
+| `Ending.kt` | What a stop makes of the files it answers for, given what is known of each |
+| `Ledger`, `FileState` marks | What an agent was told once, and what a stop said or passed over once for a file's content |
+
 | Event | What happens |
 |---|---|
 | First event in a checkout | Record its commit and the time the session first accessed it |

@@ -80,6 +80,7 @@ internal class Guidance(
     private val deadlines: Deadlines,
 ) {
     private val wording = Wording(launcher)
+    private val ownership = Ownership(sessions.claims)
     private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording)
     private val background = Executors.newVirtualThreadPerTaskExecutor()
     private val planning = Semaphore(PLANS_AT_ONCE)
@@ -112,7 +113,7 @@ internal class Guidance(
             val actor = event.agent
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
             val roots = (concerned.map { it.worktree } + named).map { it.root }
-            val near = { mine(session, actor).filter { it.worktree.root in roots } }
+            val near = { ownership.mine(session, actor).filter { it.worktree.root in roots } }
             if (event.moment !in ENDS) {
                 recheck(session, concerned.map { it.worktree }) { session.files.values.filter { it.worktree.root in roots } }
             }
@@ -126,16 +127,12 @@ internal class Guidance(
                 Moment.BEFORE_TOOL -> {
                     before(session, event)
                     if (event.command != null) {
-                        commands(session, concerned, actor, ended = null)
-                        concerned.forEach { session.shells.getOrPut(it.worktree.root, ::Shells).began(at) }
-                        if (actor == null) {
-                            concerned.forEach { session.own.getOrPut(it.worktree.root, ::Shells).began(at) }
-                        }
+                        ownership.began(session, concerned, actor, at)
                     }
                     if (event.command != null && heard) {
                         val deadline = steady() + settings.editWait
                         fold(session, concerned, deadline)
-                        val found = gather(session, deadline, record, { mine(session, actor) }, near)
+                        val found = gather(session, deadline, record, { ownership.mine(session, actor) }, near)
                         val advised = session.away { gradle.advise(session, event) }
                         record.tasks = advised?.record
                         advice = advised?.note?.let { SAID_TASKS to it }
@@ -148,7 +145,7 @@ internal class Guidance(
                     val edited = after(session, event)
                     if (heard) {
                         val wait = if (edited) settings.editWait else Duration.ZERO
-                        fresh += gather(session, steady() + wait, record, { mine(session, actor) }, near)
+                        fresh += gather(session, steady() + wait, record, { ownership.mine(session, actor) }, near)
                     }
                     if (edited && record.analyzed) {
                         stats.record(
@@ -160,31 +157,27 @@ internal class Guidance(
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
-                        commands(session, concerned, actor, ended = steady())
-                        concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
-                        if (actor == null) {
-                            concerned.forEach { session.own[it.worktree.root]?.ended(at) }
-                        }
+                        ownership.ended(session, concerned, actor, at, steady())
                         concerned.forEach { look(session, it, AFTER_COMMAND) }
                     }
                 }
 
                 Moment.PROMPT -> {
-                    (session.shells.values + session.own.values).forEach { it.rested(at) }
+                    ownership.rested(session, at)
                     if (heard) {
                         if (!session.told.said(Once.STANDING, "")) {
                             advice = greet(session, concerned)?.let { SAID_STANDING to it }
                         }
                         fold(session, concerned, steady())
-                        fresh += gather(session, steady(), record, { mine(session, actor) }, near)
+                        fresh += gather(session, steady(), record, { ownership.mine(session, actor) }, near)
                     }
                 }
 
                 Moment.STOP -> {
-                    (session.shells.values + session.own.values).forEach { it.rested(at) }
+                    ownership.rested(session, at)
                     event.running?.let { listed ->
                         record.released += session.running - listed
-                        record.released.forEach { release(session, it) }
+                        record.released.forEach { ownership.release(session, it) }
                     }
                     if (heard && !event.held) {
                         blocked = stop(session, event, record, fresh)
@@ -197,7 +190,7 @@ internal class Guidance(
                             blocked = stop(session, event, record, fresh)
                         }
                         if (blocked == null) {
-                            release(session, actor)
+                            ownership.release(session, actor)
                         }
                     }
             }
@@ -251,30 +244,8 @@ internal class Guidance(
         }
     }
 
-    private fun commands(session: Session, concerned: List<Checkout>, actor: String?, ended: Duration?) {
-        if (actor != null) {
-            val unclaimed = session.checkouts.values.filter { it.commander == null || it.commander == actor }
-            (concerned + unclaimed).distinct().forEach {
-                it.commander = actor
-                it.commandEnded = ended
-            }
-        }
-    }
-
-    private fun release(session: Session, agent: String) {
-        session.running -= agent
-        session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
-        val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
-        for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
-            state.owner = null
-            state.delivered.clear()
-            state.current?.folded?.clear()
-            state.current?.untold?.clear()
-        }
-    }
-
     private fun unconfigured(session: Session, actor: String?): String? {
-        val said = mine(session, actor).firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
+        val said = ownership.mine(session, actor).firstNotNullOfOrNull { wirings.failure(it.worktree, it.relPath) } ?: return null
         return if (session.told.first(Once.UNCONFIGURED, said)) wording.unconfigured(said) else null
     }
 
@@ -282,7 +253,7 @@ internal class Guidance(
         state.current?.takeIf { it.analyses.keys.any(::resolves) }?.let { wirings.syncing(state.worktree, state.relPath) }
 
     private fun awaiting(session: Session, actor: String?, event: Event): String? {
-        val waiting = mine(session, actor).mapNotNull { state -> syncing(state)?.let { state to it } }
+        val waiting = ownership.mine(session, actor).mapNotNull { state -> syncing(state)?.let { state to it } }
         val told = session.awaiting
         session.awaiting = waiting.isNotEmpty()
         return if (told || waiting.isEmpty()) null else awaiting(waiting, event, finishing = false)
@@ -290,7 +261,7 @@ internal class Guidance(
 
     private fun unbuilt(session: Session, actor: String?, event: Event): String? {
         val lacking =
-            mine(session, actor).mapNotNull { state ->
+            ownership.mine(session, actor).mapNotNull { state ->
                 val current = state.current ?: return@mapNotNull null
                 val unsynced = unsynced(state, current)
                 val analyses = current.analyses.filterKeys { !unsynced || !resolves(it) }.values
@@ -398,7 +369,7 @@ internal class Guidance(
             }
             state.edited = true
             state.owner = event.agent
-            sessions.edits(session, state.worktree.root.resolve(state.relPath))
+            sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
             wirings.need(state.worktree, state.relPath)
             submit(state, disk)
             edited += state
@@ -424,7 +395,7 @@ internal class Guidance(
         val unlooked = looks.filter { (_, taken) -> !taken.isDone }.map { it.first.worktree.root }
         val looked = steady()
         stats.record("tree state at stop µs", looked - asked)
-        val owned = { mine(session, actor) }
+        val owned = { ownership.mine(session, actor) }
         val first = wired(session, owned().map { it.worktree }, deadline)
         rewire(session, owned(), first)
         val rewired = steady()
@@ -548,7 +519,7 @@ internal class Guidance(
 
     private fun rebuilt(session: Session, actor: String?, event: Event): String? {
         val given =
-            mine(session, actor).filter { state ->
+            ownership.mine(session, actor).filter { state ->
                 !state.marked(Mark.UNANALYZED) && !retrying(state) && unanalyzed(state)?.let { named(state, it) } == true
             }
         given.forEach { it.mark(Mark.UNANALYZED) }
@@ -781,14 +752,6 @@ internal class Guidance(
         return fresh
     }
 
-    private fun mine(session: Session, actor: String?): List<FileState> =
-        session.files.values.filter {
-            it.edited && owns(session, actor, it) && !sessions.heldByAnother(session, it.worktree.root.resolve(it.relPath))
-        }
-
-    private fun owns(session: Session, actor: String?, state: FileState): Boolean =
-        state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && session.running.singleOrNull() == actor)
-
     private fun finish(session: Session, deadline: Duration, analyses: Boolean, states: () -> Collection<FileState>) {
         while (true) {
             val waited = states().flatMap { state -> if (analyses) state.outstanding() else listOf(state.upkeep).filter { !it.isDone } }
@@ -911,22 +874,17 @@ internal class Guidance(
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         checkout.seen += survey.modified
-        val owner = checkout.commander?.takeIf { it in session.running }
-        if (checkout.commandEnded?.let { checkout.lookStarted >= it } == true) {
-            checkout.commander = null
-        }
+        val owner = ownership.commander(session, checkout)
         val root = checkout.worktree.root
         val adopted = mutableSetOf<FileState>()
         for ((relPath, before) in survey.changed) {
             val written = survey.modified[relPath]?.toInstant()
-            if (!sessions.takes(session, root, root.resolve(relPath), written)) {
+            if (!sessions.claims.takes(session, root, root.resolve(relPath), written)) {
                 continue
             }
             val state = state(session, root.resolve(relPath)) ?: continue
             baselineLater(session, state, before)
-            if (!state.edited || owner != null) {
-                state.owner = owner ?: SOME_SUBAGENT.takeIf { session.running.isNotEmpty() && !own(session, written) }
-            }
+            ownership.assign(session, state, owner, written)
             state.edited = true
             state.needed = true
             refreshLater(session, state)
@@ -941,9 +899,6 @@ internal class Guidance(
         }
         replan(session, adopted)
     }
-
-    private fun own(session: Session, written: Instant?): Boolean =
-        written != null && session.own.values.any { it.covers(written) }
 
     private fun replan(session: Session, changed: Set<FileState>) {
         val roots = changed.mapTo(mutableSetOf()) { it.worktree.root }

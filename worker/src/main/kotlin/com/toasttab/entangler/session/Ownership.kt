@@ -1,0 +1,90 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.session
+
+import java.time.Duration
+import java.time.Instant
+
+internal class Ownership(
+    private val claims: Claims
+) {
+    fun began(session: Session, concerned: List<Checkout>, actor: String?, at: Instant) {
+        commands(session, concerned, actor, ended = null)
+        concerned.forEach { session.shells.getOrPut(it.worktree.root, ::Shells).began(at) }
+        if (actor == null) {
+            concerned.forEach { session.own.getOrPut(it.worktree.root, ::Shells).began(at) }
+        }
+    }
+
+    fun ended(session: Session, concerned: List<Checkout>, actor: String?, at: Instant, ended: Duration) {
+        commands(session, concerned, actor, ended)
+        concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
+        if (actor == null) {
+            concerned.forEach { session.own[it.worktree.root]?.ended(at) }
+        }
+    }
+
+    fun rested(session: Session, at: Instant) {
+        (session.shells.values + session.own.values).forEach { it.rested(at) }
+    }
+
+    private fun commands(session: Session, concerned: List<Checkout>, actor: String?, ended: Duration?) {
+        if (actor != null) {
+            val unclaimed = session.checkouts.values.filter { it.commander == null || it.commander == actor }
+            (concerned + unclaimed).distinct().forEach {
+                it.commander = actor
+                it.commandEnded = ended
+            }
+        }
+    }
+
+    fun commander(session: Session, checkout: Checkout): String? {
+        val owner = checkout.commander?.takeIf { it in session.running }
+        if (checkout.commandEnded?.let { checkout.lookStarted >= it } == true) {
+            checkout.commander = null
+        }
+        return owner
+    }
+
+    fun assign(session: Session, state: FileState, commander: String?, written: Instant?) {
+        if (!state.edited || commander != null) {
+            state.owner = commander ?: SOME_SUBAGENT.takeIf { session.running.isNotEmpty() && !own(session, written) }
+        }
+    }
+
+    private fun own(session: Session, written: Instant?): Boolean =
+        written != null && session.own.values.any { it.covers(written) }
+
+    fun release(session: Session, agent: String) {
+        session.running -= agent
+        session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
+        val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
+        for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
+            state.owner = null
+            state.delivered.clear()
+            state.current?.folded?.clear()
+            state.current?.untold?.clear()
+        }
+    }
+
+    fun mine(session: Session, actor: String?): List<FileState> =
+        session.files.values.filter {
+            it.edited && owns(session, actor, it) && !claims.heldByAnother(session, it.worktree.root.resolve(it.relPath))
+        }
+
+    private fun owns(session: Session, actor: String?, state: FileState): Boolean =
+        state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && session.running.singleOrNull() == actor)
+}

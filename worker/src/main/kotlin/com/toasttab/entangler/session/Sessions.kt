@@ -15,12 +15,11 @@
 
 package com.toasttab.entangler.session
 
+import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.Quiet
-import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -33,18 +32,16 @@ internal class Sessions(
     private val deadlines: Deadlines,
     private val release: (String) -> Int
 ) {
-    private val editors = ConcurrentHashMap<Path, Session>()
-    private val holders = ConcurrentHashMap<Path, Session>()
+    val claims: Claims = Claims(clock) { sessions.asMap().values }
     private val quiets = ConcurrentHashMap<String, Quiet>()
-    private val sessions =
+    private val sessions: Cache<String, Session> =
         Caffeine
             .newBuilder()
             .expireAfterAccess(kept)
             .ticker { now().toNanos() }
             .executor(Runnable::run)
             .removalListener<String, Session> { id, session, _ ->
-                editors.values.removeIf { it === session }
-                holders.values.removeIf { it === session }
+                session?.let(claims::forget)
                 quiets.remove(id)?.cancel()
             }
             .build<String, Session>()
@@ -102,55 +99,8 @@ internal class Sessions(
         return rested
     }
 
-    fun edits(session: Session, file: Path) {
-        editors[file] = session
-        holders[file] = session
-    }
-
-    fun takes(session: Session, root: Path, file: Path, written: Instant?): Boolean {
-        if (editedByAnother(session, file)) {
-            return false
-        }
-        val ran = if (written == null) emptyList() else sessions.asMap().values.filter { it.shells[root]?.covers(written) == true }
-        val others = ran.filter { it !== session }
-        val holder =
-            when {
-                ran.isEmpty() || (others.isNotEmpty() && others.size < ran.size) -> holder(file) ?: session
-                others.isEmpty() -> session
-                else -> others.first()
-            }
-        holders[file] = holder
-        return holder === session
-    }
-
-    fun heldByAnother(session: Session, file: Path): Boolean =
-        editedByAnother(session, file) || holder(file)?.let { it !== session } == true
-
-    private fun holder(file: Path): Session? {
-        val holder = holders[file] ?: return null
-        if (holder.lastEvent < clock.instant() - EDITOR_QUIET) {
-            holders.remove(file, holder)
-            return null
-        }
-        return holder
-    }
-
-    fun editedByAnother(session: Session, file: Path): Boolean {
-        val editor = editors[file] ?: return false
-        if (editor === session) {
-            return false
-        }
-        if (editor.lastEvent < clock.instant() - EDITOR_QUIET) {
-            editors.remove(file, editor)
-            return false
-        }
-        return true
-    }
-
     fun active(span: Duration): Int {
         val since = clock.instant() - span
         return sessions.asMap().values.count { it.lastEvent >= since }
     }
 }
-
-private val EDITOR_QUIET = Duration.ofMinutes(5)
