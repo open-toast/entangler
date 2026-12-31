@@ -80,6 +80,7 @@ private fun ProjectReader.detektTasks(jars: PluginJars): List<Entry> =
                 "buildUponDefaultConfig" to detekt.read<Provider<Boolean>>("buildUponDefaultConfig").getOrElse(false),
                 "jvmTarget" to detekt.read<Provider<String>>("jvmTarget").orNull,
                 "compiler" to if (typed) compiler(detekt, compile, jars) else null,
+                "compile" to compile?.name,
                 "sources" to trees(detekt.field("sourceFiles")),
                 "includes" to (detekt as PatternFilterable).includes.toList(),
                 "excludes" to detekt.excludes.toList()

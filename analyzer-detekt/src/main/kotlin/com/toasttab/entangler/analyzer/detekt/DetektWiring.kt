@@ -38,8 +38,10 @@ import java.nio.file.Path
  * @property baseline the baseline whose findings the task excludes, or null if there's no baseline
  * @property buildUponDefaultConfig whether the task extends detekt's default configuration
  * @property jvmTarget the JVM target for type resolution, or null for detekt's default
- * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the
- *     sync didn't report them
+ * @property compiler compiler settings from the Kotlin compile task for the same sources, or null if the sync didn't
+ *     report them
+ * @property compile the name of the Kotlin compile task for the same sources that provides detekt's classpath for type
+ *     resolution, or null if the sync didn't name one
  */
 class DetektTask(
     val name: String,
@@ -50,6 +52,7 @@ class DetektTask(
     val buildUponDefaultConfig: Boolean,
     val jvmTarget: String?,
     val compiler: CompilerSettings?,
+    val compile: String?,
     private val sources: List<Tree>,
     private val patterns: Patterns,
 ) {
@@ -127,12 +130,16 @@ class DetektWiring(
      */
     val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
 
-    /**
-     * Returns the first task that reads [relPath] and matches the requested type resolution mode, or null if
-     * none matches. Set [typed] to true for tasks with type resolution and false for tasks without it.
-     */
+    /** Returns the first of the [tasks] that read [relPath], or null if none do. */
     fun task(relPath: String, typed: Boolean): DetektTask? =
-        tasks(typed).firstOrNull { it.covers(relPath) }
+        tasks(relPath, typed).firstOrNull()
+
+    /**
+     * Returns the tasks that read [relPath], sorted by name. If [typed] is true, selects tasks with type resolution.
+     * Otherwise, selects tasks without it. Builds with variants have one task per variant that compiles the file.
+     */
+    fun tasks(relPath: String, typed: Boolean): List<DetektTask> =
+        tasks(typed).filter { it.covers(relPath) }
 
     /**
      * Returns true if all tasks of the selected kind have the same configuration, so any task covering a file can check it.
@@ -170,6 +177,7 @@ internal object DetektSections : SectionParser {
                     buildUponDefaultConfig = task.buildUponDefaultConfig,
                     jvmTarget = task.jvmTarget?.let(sharing::text),
                     compiler = task.compiler?.let { compiler(it, sharing) },
+                    compile = task.compile?.let(sharing::text),
                     sources = sharing.trees(task.sources),
                     patterns = sharing.patterns(task.includes, task.excludes),
                 )
@@ -213,6 +221,7 @@ private class DetektTaskReport @SkippedByGeneratedSerializer constructor() {
     val buildUponDefaultConfig: Boolean = false
     val jvmTarget: String? = null
     val compiler: CompilerReport? = null
+    val compile: String? = null
     val sources: List<TreeReport> = emptyList()
     val includes: List<String> = emptyList()
     val excludes: List<String> = emptyList()

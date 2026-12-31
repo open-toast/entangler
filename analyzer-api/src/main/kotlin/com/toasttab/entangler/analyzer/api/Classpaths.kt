@@ -77,18 +77,21 @@ class Tasked(
 )
 
 /**
- * Returns the classpath recorded during sync for the first Kotlin task by name that compiles the target. No lint model is needed.
- * Returns null if the sync recorded no classpath for that task.
+ * Returns the classpath recorded during sync for the Kotlin compile task [named], or the first task by name that compiles
+ * the target if none was specified. No lint model is needed. Returns null if the sync recorded no classpath for that task.
+ * No other task can substitute for [named].
  *
- * Returns a skip reason if the synced build is out of date or a required jar is missing. Treats a missing jar in the checkout as a
- * rebuild in progress if it existed on the previous read. Rereads the classpath so a jar that's still missing on the next check
- * counts as unbuilt. While a Gradle build is running in the checkout, any missing checkout jar counts as a rebuild in progress.
+ * Returns a skip reason if the synced build is out of date or a required jar is missing. Treats a missing jar in the
+ * checkout as a rebuild in progress if it existed on the previous read. Rereads the classpath so a jar that's still missing
+ * on the next check counts as unbuilt. While a Gradle build is running in the checkout, any missing checkout jar counts as a
+ * rebuild in progress.
  */
-fun Host.tasked(target: Target): Tasked? {
+fun Host.tasked(target: Target, named: String? = null): Tasked? {
     val checkout = target.checkout
     val owner = build.wiring(checkout).owner(target.relPath)?.takeIf { it.dir.isNotEmpty() } ?: return null
     val module = owner.dir
-    val task = owner.compiling(target.relPath).firstOrNull() ?: return null
+    val read = owner.compiling(target.relPath)
+    val task = (if (named == null) read.firstOrNull() else named.takeIf(read::contains)) ?: return null
     val sources = sourcesOf(target.relPath, module)
     if (build.outdated(checkout, target.relPath)) {
         return Tasked(null, Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
@@ -132,7 +135,7 @@ inline fun Host.compiled(target: Target, tasked: Tasked?, otherwise: (Plan.Skip)
 
 /** Rereads the target's classpath from the same source as [classpath], either a compile task or a lint model. */
 inline fun Host.again(target: Target, classpath: ModuleClasspath, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath =
-    if (classpath.task == null) classpath(target, otherwise) else compiled(target, otherwise)
+    if (classpath.task == null) classpath(target, otherwise) else compiled(target, tasked(target, classpath.task), otherwise)
 
 /**
  * Returns true if the target still compiles against [classpath] and all entries exist. Returns false while a build

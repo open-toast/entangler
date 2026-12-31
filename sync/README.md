@@ -90,6 +90,7 @@ Trees are represented by paths and include/exclude patterns. A source directory 
 | Type resolution | Those reached by `check`, plus tasks whose configs, baseline or default-config choice differ from every syntax-only task |
 
 - For each kind, the first task by name covering the file supplies its inputs.
+- A task with type resolution is reported with the name of that compile task as `compile`. The worker takes what a file compiles against from the compile task of the detekt task that answers for it. When that task's variant is not built in the checkout and a later task by name covers the file with a variant that is, the later task answers and the note names both.
 - Differing tasks of one kind prevent Gradle advice for that kind.
 - Typed detekt requires lint wiring to count as a repeated task.
 - Recognized analyzer tasks are assumed to do no additional work.

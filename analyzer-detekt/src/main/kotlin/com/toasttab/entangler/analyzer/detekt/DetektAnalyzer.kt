@@ -30,6 +30,7 @@ import com.toasttab.entangler.analyzer.api.Rewritten
 import com.toasttab.entangler.analyzer.api.SHOWN_LENGTH
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Tasked
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Unchecked
@@ -83,6 +84,13 @@ internal class DetektAnalyzer(
         val jvmTarget: String?,
         val compiler: DetektCompiler,
         val setup: String,
+        val stands: String?,
+    )
+
+    private class Stood(
+        val task: DetektTask,
+        val tasked: Tasked?,
+        val note: String?,
     )
 
     private class Others(
@@ -122,7 +130,7 @@ internal class DetektAnalyzer(
         val checkout = target.checkout
         val disk = host.files
         val wiring = host.build.wiring(checkout)
-        val (detekt, task) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
+        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
         if (detekt.classpath.isEmpty()) {
             return Plan.Skip(
                 "tool",
@@ -149,7 +157,9 @@ internal class DetektAnalyzer(
         }
         rules.partial?.let { return Plan.Skip("rules", partial(it)) }
         val plugins = rules.files
-        val tasked = if (full) host.tasked(target) else null
+        val stood = if (full) stood(target, wiring, detekt.tasks(target.relPath, true)) else Stood(plain, null, null)
+        val task = stood.task
+        val tasked = stood.tasked
         tasked?.rewriting?.let { seen -> return Plan.Run("rewriting|${seen.path}", null) { rebuilding(seen) } }
         val classpath = if (full) host.compiled(target, tasked) { return it } else null
         val configs = task.configs.map { checkout.root.resolve(it) }
@@ -208,6 +218,7 @@ internal class DetektAnalyzer(
                 task.jvmTarget,
                 compiler,
                 setup,
+                stood.note,
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
@@ -227,6 +238,7 @@ internal class DetektAnalyzer(
                 sha256(times),
                 known.note,
                 set?.identity,
+                stood.note,
             )
         val fingerprint = read.joinToString("#")
         return Plan.Run(
@@ -235,6 +247,26 @@ internal class DetektAnalyzer(
                 Plan.Session("detekt:$setup", "$id:${it.origin}", setups)
             }
         ) { both(inputs, others, known) }
+    }
+
+    private fun stood(target: Target, wiring: Synced, tasks: List<DetektTask>): Stood {
+        val first = tasks.first()
+        val tasked = host.tasked(target, first.compile)
+        val skip = tasked?.skip
+        if (first.compile == null || skip == null || skip.sync || tasked.rewriting != null) {
+            return Stood(first, tasked, null)
+        }
+        val owner = wiring.owner(target.relPath)
+        val named = { task: DetektTask -> owner?.named(task.name) ?: task.name }
+        return tasks
+            .drop(1)
+            .filter { it.compile != null }
+            .firstNotNullOfOrNull { other ->
+                host.tasked(target, other.compile)?.takeIf { it.classpath != null }?.let { built ->
+                    Stood(other, built, "checked as ${named(other)} does: what ${named(first)} checks it against is ${skip.reason}")
+                }
+            }
+            ?: Stood(first, tasked, null)
     }
 
     private fun sources(root: Path, task: DetektTask): TaskSources {
@@ -450,7 +482,7 @@ internal class DetektAnalyzer(
             } else {
                 Unchecked(classpath.module, listOf(BEHIND_UNCHECKED) + known.left?.rules.orEmpty(), known.left?.task)
             }
-        val note = listOfNotNull(uncompared, known.note).joinToString("; ").takeIf { it.isNotEmpty() }
+        val note = listOfNotNull(inputs.stands, uncompared, known.note).joinToString("; ").takeIf { it.isNotEmpty() }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), note, cold, unchecked = left)
     }
 

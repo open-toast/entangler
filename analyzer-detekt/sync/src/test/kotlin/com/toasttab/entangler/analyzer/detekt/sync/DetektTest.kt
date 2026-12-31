@@ -62,6 +62,7 @@ class DetektTest {
                 "buildUponDefaultConfig" to false,
                 "jvmTarget" to null,
                 "compiler" to null,
+                "compile" to null,
                 "sources" to listOf(mapOf("path" to "src/main/kotlin")),
                 "includes" to listOf("**/*.kt"),
                 "excludes" to listOf("**/generated/**"),
@@ -142,6 +143,9 @@ class DetektTest {
         assertThat(tasks.getValue("detektMain").at("compiler")["plugins"]).isEqualTo(emptyList<String>())
         assertThat(tasks.getValue("detektOther").at("compiler").keys).doesNotContain("plugins")
         assertThat(tasks.getValue("detekt")["compiler"]).isNull()
+        assertThat(listOf("detektDebug", "detektMain", "detektOther", "detekt").map { tasks.getValue(it)["compile"] })
+            .containsExactly("compileDebugKotlin", "compileKotlin", null, null)
+            .inOrder()
     }
 
     @Test

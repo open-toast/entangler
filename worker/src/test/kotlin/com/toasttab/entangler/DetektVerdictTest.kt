@@ -109,6 +109,26 @@ private const val JARRED_APP =
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
+private val FLAVORED = listOf("HarborAudit", "HarborDebug", "HarborRelease", "MeadowAudit", "MeadowDebug", "MeadowRelease")
+
+private fun flavored(checked: List<String>): String {
+    val tasks = { named: (String) -> String -> FLAVORED.joinToString(", ", transform = named) }
+    val detekt = { variant: String ->
+        """{"name": "detekt$variant", "typed": true, "checked": ${variant in checked}, "compile": "compile${variant}Kotlin",
+            "sources": [{"path": "app/src/main/kotlin"}]}"""
+    }
+    return """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compiles": [${tasks { "\"compile${it}Kotlin\"" }}],
+        "sources": {${tasks { "\"compile${it}Kotlin\": [\"app/src/main/kotlin\"]" }}},
+        "classpaths": {${tasks { "\"compile${it}Kotlin\": [\"${resourceClass(it)}\"]" }}},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$CLI"], "tasks": [
+            {"name": "detekt", "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}, ${tasks(detekt)}
+        ]}}}"""
+}
+
+private fun resourceClass(variant: String): String =
+    "app/build/r/${variant.replaceFirstChar { it.lowercase() }}/R.jar"
+
 private const val COMPILING =
     """"baseline": "app/detekt-baseline.xml", "compiler": {"languageVersion": "2.3", "apiVersion": "2.2", "arguments": ["-Xcontext-parameters"],
         "optIn": ["kotlin.RequiresOptIn"], "explicitApi": "strict", "plugins": ["%s"], "pluginOptions": ["plugin:parcelize:out=<checkout>/app/build"]}, """
@@ -1290,6 +1310,58 @@ class DetektVerdictTest {
         assertThat(verdict.against).isEqualTo("$JAR is not there, and a Gradle build is running in the checkout")
         assertThat(again).isInstanceOf(Plan.Run::class.java)
         assertThat((ended as Plan.Skip).reason).isEqualTo(UNBUILT_JAR)
+    }
+
+    @Test
+    fun `uses the compile classpath paired with the build's detekt task in a flavored module`() {
+        val detekt = TypedDetekt(flavored(listOf("HarborDebug", "MeadowDebug")))
+        detekt.build.usual = null
+        val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
+        jar.writeText("")
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isNull()
+        assertThat(detekt.tools.requests.single().settings.classpath).containsExactly(jar.toString())
+    }
+
+    @Test
+    fun `reports using the next built variant when the first detekt variant is unbuilt`() {
+        val detekt = TypedDetekt(flavored(FLAVORED))
+        detekt.build.usual = null
+        val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
+        jar.writeText("")
+        val target = detekt.engine.target(SOURCE, CONTENT)
+
+        val verdict = (detekt.analyzer.plan(target) as Plan.Run).body()
+        jar.deleteExisting()
+        val unbuilt = detekt.analyzer.plan(target)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "checked as :app:detektHarborDebug does: what :app:detektHarborAudit checks it against is not built here: " +
+                    "app/build/r/harborAudit/R.jar, which app/src/main compiles against " +
+                    "(:app:compileHarborAuditKotlin builds what it compiles against)"
+            )
+        assertThat(detekt.tools.requests.single().settings.classpath).containsExactly(jar.toString())
+        assertThat((unbuilt as Plan.Skip).reason)
+            .isEqualTo(
+                "not built here: app/build/r/harborAudit/R.jar, which app/src/main compiles against " +
+                    "(:app:compileHarborAuditKotlin builds what it compiles against)"
+            )
+    }
+
+    @Test
+    fun `never substitutes another variant's classpath when sync missed the linked compile task's classpath`() {
+        val app = flavored(listOf("HarborDebug")).replace(""""compileHarborDebugKotlin": ["app/build/r/harborDebug/R.jar"], """, "")
+        val detekt = TypedDetekt(app)
+        detekt.build.usual = null
+
+        val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT))
+
+        assertThat((plan as Plan.Skip).reason).isEqualTo("app does not run Android lint, whose model is where a classpath comes from")
     }
 
     @Test
