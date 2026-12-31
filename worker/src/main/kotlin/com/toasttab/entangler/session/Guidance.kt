@@ -436,7 +436,7 @@ internal class Guidance(
             val (worktree, relPath) = worktrees.find(file) ?: return@let
             val content = readSource(file)
             if (content != null && worktree.root.resolve(relPath) !in session.files) {
-                scheduler.submit(Target(worktree, relPath, content), holder = session.id)
+                apart { scheduler.submit(Target(worktree, relPath, content), holder = session.id) }
             }
         }
         val edited = mutableSetOf<FileState>()
@@ -459,6 +459,19 @@ internal class Guidance(
         }
         replan(session, edited)
         return edited.isNotEmpty()
+    }
+
+    private fun apart(work: () -> Unit) {
+        val done = CompletableFuture<Unit>()
+        pending += done
+        background.execute {
+            try {
+                work()
+            } finally {
+                pending -= done
+                done.complete(Unit)
+            }
+        }
     }
 
     private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? =

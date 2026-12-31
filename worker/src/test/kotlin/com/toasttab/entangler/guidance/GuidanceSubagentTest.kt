@@ -118,6 +118,35 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
+    @Timeout(60)
+    fun `answers a no-op subagent tool call while turn end waits for the main agent's file plan`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "other")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.held.acquire()
+
+        val searched = hook("PostToolUse", SEARCH + BY_A)
+        val read = hook("PostToolUse", ""","tool_name":"Read","tool_input":{"file_path":"${synced.main.resolve(OTHER)}"}""" + BY_A)
+        val answered = ended.isDone
+        gate.countDown()
+
+        assertThat(listOf(searched, read)).containsExactly(NOTHING, NOTHING)
+        assertThat(answered).isFalse()
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE, asserted(3), asserted(4)))
+        settle()
+        assertThat(marked.plans.filter { it.first == synced.main.resolve(OTHER) }.map { it.second }).doesNotContain(Thread.currentThread())
+        assertThat(marked.plans.map { it.first }).contains(synced.main.resolve(OTHER))
+    }
+
+    @Test
     fun `blocks the turn for the main agent's files but skips files owned by active subagents`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
