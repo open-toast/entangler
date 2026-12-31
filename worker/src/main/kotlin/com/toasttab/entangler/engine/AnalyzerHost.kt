@@ -48,6 +48,7 @@ import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 
@@ -69,6 +70,7 @@ internal class AnalyzerHost(
     private val written = Fresh<Path, Long>(FRESH)
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
+    private val pools = CopyOnWriteArrayList<Loaders<*>>()
 
     override val files: FileFacts = disk
     override val build: Build = this
@@ -89,7 +91,10 @@ internal class AnalyzerHost(
         Fresh(FRESH)
 
     override fun <S : Any> pool(settings: Class<S>): ToolPool<S> =
-        Loaders(settings)
+        Loaders(settings).also { pools += it }
+
+    fun shed(): Int =
+        pools.sumOf { it.shed() }
 
     override fun wiring(checkout: Checkout): Synced =
         wirings.of(worktree(checkout))

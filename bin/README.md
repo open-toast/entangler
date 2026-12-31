@@ -160,6 +160,8 @@ The launcher uses the first available Java installation in this order:
 | `--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED` on JDK 24 and later | The analyzers' dependencies use unsafe and native access |
 | `--enable-final-field-mutation=ALL-UNNAMED` on JDK 26 and later | The analyzers' dependencies set final fields by reflection |
 
+When class metadata passes four fifths of `MaxMetaspaceSize`, the worker closes the compiler sessions and tool class loaders that nothing is using and writes a line to `worker.log` with what it kept. A later request builds what it needs again.
+
 The launcher does not select a garbage collector or schedule timed collections.
 
 The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run on `/bin/dash`.

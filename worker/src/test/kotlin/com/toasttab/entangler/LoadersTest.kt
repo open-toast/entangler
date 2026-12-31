@@ -145,6 +145,28 @@ class LoadersTest {
     }
 
     @Test
+    fun `shedding closes idle loaders even below the limit and keeps active loaders open`() {
+        val idle = loaders.ask(USER, "a", listOf(jar("a"))) { it as Probe }
+
+        val shed = loaders.ask(USER, "b", listOf(jar("b"))) { inUse -> loaders.shed() to (inUse as Probe).closed }
+
+        assertThat(shed).isEqualTo(1 to false)
+        assertThat(idle.closed).isTrue()
+        assertThat(loaders.shed()).isEqualTo(1)
+    }
+
+    @Test
+    fun `the host closes idle loaders in every pool it handed out`() {
+        val synced = SyncedRepository()
+        val host = hostOver(synced.home, synced.worktree)
+        val pools = List(2) { host.pool(ProbeSettings::class.java) }
+        pools.forEach { pool -> pool.ask(USER, "a", listOf(jar("a"))) {} }
+
+        assertThat(host.shed()).isEqualTo(2)
+        assertThat(host.shed()).isEqualTo(0)
+    }
+
+    @Test
     fun `reuses the loader's tool half`() {
         val jars = listOf(jar("a"))
 

@@ -24,10 +24,12 @@ import com.toasttab.entangler.cli.Status
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.BaselineSlices
 import com.toasttab.entangler.engine.Holders
+import com.toasttab.entangler.engine.Relief
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
+import com.toasttab.entangler.engine.metaspace
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
@@ -130,9 +132,13 @@ internal class Worker(
             deadlines = deadlines,
             runLimit = RUN_LIMIT,
             stalled = ::stalled,
-            ended = { trims.note() },
+            ended = {
+                trims.note()
+                relief.check()
+            },
             onError = log::failure,
         )
+    private val relief: Relief = Relief(::metaspace, scheduler::kept, { scheduler.trim(Duration.ZERO) }, host::shed, log::line)
     private val idle: Quiet = Quiet(deadlines, settings.idleLimit, now, ::idled)
     private val events = Journal(home.logs, "events")
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, now, InstantSource.system(), deadlines, scheduler::released)

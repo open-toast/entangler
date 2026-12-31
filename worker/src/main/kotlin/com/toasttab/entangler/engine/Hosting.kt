@@ -106,6 +106,15 @@ internal class Loaders<S : Any>(
         closing.forEach { it.close() }
     }
 
+    fun shed(): Int {
+        val closing = mutableListOf<Hosted<S>>()
+        loaders.keys.forEach { name ->
+            loaders.computeIfPresent(name) { _, kept -> if (kept.users.get() == 0) null.also { closing += kept } else kept }
+        }
+        closing.forEach { it.close() }
+        return closing.size
+    }
+
     override fun <T> ask(user: String, name: String, classpath: List<Path>, call: (ToolHalf<S>) -> T): T {
         val hosted = borrow(name, classpath)
         try {
