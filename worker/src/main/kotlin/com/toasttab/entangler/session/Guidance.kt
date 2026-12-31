@@ -1269,7 +1269,25 @@ internal class Guidance(
                 adopted += state
             }
         }
+        for (state in outpaced(session, checkout, adopted)) {
+            state.needed = true
+            later(session, state)
+        }
         replan(session, adopted)
+    }
+
+    private fun outpaced(session: Session, checkout: Checkout, adopted: Set<FileState>): List<FileState> {
+        val worktree = checkout.worktree
+        val wiring = wirings.known(worktree) ?: return emptyList()
+        return session.files.values.filter { state ->
+            val analyses = state.current?.analyses.orEmpty()
+            state.edited &&
+                state.worktree.root == worktree.root &&
+                state !in adopted &&
+                analyses.keys.any(::resolves) &&
+                analyses.values.none { it.getNow(null)?.verdict?.sync == true } &&
+                wiring.outdated(state.relPath, worktree.moduleOf(state.relPath)).isNotEmpty()
+        }
     }
 
     private fun unanswerable(root: Path): Boolean =

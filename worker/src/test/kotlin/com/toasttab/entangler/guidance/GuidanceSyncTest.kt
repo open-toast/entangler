@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -237,6 +238,37 @@ internal class GuidanceSyncTest : GuidanceSetup() {
 
         assertThat(asked).isTrue()
         assertThat(holding(stopped)).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    fun `a shell checkout that changes a module's build script triggers sync and defers stale type findings`() {
+        synced.report(synced.main, ROOT_PROJECT, TYPED_PROJECT, emptyMap())
+        synced.git("checkout", "--quiet", "-b", "other")
+        synced.main.resolve("app/build.gradle").writeText("// app, with another dependency\n")
+        synced.git("commit", "--quiet", "--all", "-m", "another dependency")
+        synced.git("checkout", "--quiet", "-")
+        sync()
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        hook("PostToolUse", EDIT)
+        settle()
+        glance()
+        go.deleteExisting()
+        hook("PreToolUse", SHELL)
+        synced.git("checkout", "--quiet", "other")
+
+        hook("PostToolUse", SHELL)
+        looked()
+        val asked = wirings.syncing(synced.worktree, SOURCE) != null
+        val during = hook("PostToolUse", SEARCH)
+        letSync()
+        settle()
+        val stopped = hook("Stop")
+
+        assertThat(asked).isTrue()
+        assertThat(during).contains("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
+        assertThat(during).doesNotContain("Ignored")
+        assertThat(holding(stopped)).contains("3:1 detekt-tr Ignored")
     }
 
     @Test
