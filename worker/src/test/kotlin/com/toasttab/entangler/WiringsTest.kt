@@ -1205,6 +1205,61 @@ class WiringsTest {
     }
 
     @Test
+    fun `immediately retries a sync once if Gradle returns a model from before a build script edit`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        val script = synced.main.resolve("app/build.gradle")
+        val before = apiSha256(script.readBytes())
+        val late = AtomicInteger()
+        val runner =
+            SyncRunner { command, directory, output, limit, stop ->
+                val read = if (late.getAndDecrement() > 0) before else apiSha256(script.readBytes())
+                val app = """{"path": ":app", "dir": "app", "script": "app/build.gradle", "read": "$read", "sections": {}}"""
+                synced.report(synced.main, rootProject, app, emptyMap())
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        val logged = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(runner, Instant::now, logged::add)
+        wirings.sync(synced.worktree)
+
+        script.writeText("// changed once\n")
+        late.set(1)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val once = synced.runs(synced.main)
+        val caughtUp = wirings.outdated(synced.worktree, SOURCE)
+        script.writeText("// changed twice\n")
+        late.set(Int.MAX_VALUE)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(once).isEqualTo(3)
+        assertThat(caughtUp).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(5)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).containsExactly("" to "app/build.gradle changed since it was synced")
+        assertThat(logged.count { " is run again at once, this once: Gradle answered from before a build script changed" in it }).isEqualTo(2)
+    }
+
+    @Test
+    fun `rereads unwatched build logic and starts a sync for edits just after the first read`() {
+        val synced = SyncedRepository()
+        synced.fresh = Duration.ofHours(1)
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        val before = wirings.outdated(synced.worktree, SOURCE)
+
+        synced.main.resolve("build.gradle").writeText("// root, changed\n")
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(before).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
     fun `a relevant file triggers a sync when rereading a script catches an edit just after the first read`() {
         val synced = SyncedRepository()
         synced.fresh = Duration.ofHours(1)

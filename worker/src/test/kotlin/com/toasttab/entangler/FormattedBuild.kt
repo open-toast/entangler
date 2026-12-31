@@ -106,7 +106,7 @@ internal class FormattedBuild(
 ) {
     val root: Path = Files.createTempDirectory("formatted").toRealPath()
 
-    val reported: Path = root.resolve("reported")
+    val reported: Path = Files.createTempDirectory("formatted-reports").toRealPath().resolve("reported")
 
     init {
         root.resolve("settings.gradle").writeText("rootProject.name = 'fixture'\ninclude 'other'\n")

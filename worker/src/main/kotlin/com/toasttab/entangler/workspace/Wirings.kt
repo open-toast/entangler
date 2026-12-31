@@ -250,6 +250,8 @@ internal class Wirings(
     private val took = ConcurrentHashMap<String, Duration>()
     private val retries = ConcurrentHashMap<String, Future<*>>()
 
+    private val behindhand = ConcurrentHashMap<String, Int>()
+
     private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
@@ -534,17 +536,20 @@ internal class Wirings(
             written(root, files + catalogs(build) + own(build, module), running.started)
     }
 
-    private fun behind(root: Path, build: String, reported: List<ProjectReport>, started: Instant) {
+    private fun behind(root: Path, build: String, reported: List<ProjectReport>, started: Instant): Boolean {
+        var found = false
         for (project in reported) {
             val script = project.script?.let(root::resolve)?.takeIf { it.exists() } ?: continue
             val held = sha256(script.readBytes())
             if (project.read != null && project.read != held) {
+                found = true
                 log(
                     "sync of $root ${shown(build)} began at $started: Gradle read ${project.script} as ${project.read.take(SHOWN_HASH)}, " +
                         "and the checkout has held ${held.take(SHOWN_HASH)} since ${script.getLastModifiedTime().toInstant()}"
                 )
             }
         }
+        return found
     }
 
     private fun written(root: Path, files: List<String>, since: Instant): Boolean =
@@ -661,7 +666,8 @@ internal class Wirings(
         }
         val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
         val logicFiles = lazy { listed(worktree, build, newest?.included.orEmpty()) }
-        val logic = lazy { logicFiles.value?.let { logic(worktree.root, it, newest?.follows.orEmpty()) } }
+        val logic =
+            lazy { logicFiles.value?.let { logic(worktree.root, it, newest?.follows.orEmpty(), watched[worktree]?.whole != true) } }
         val stored = lazy { logic.value?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) } }
         return Found(newest, if (files.isEmpty()) lazyOf(null) else stored, logic, logicFiles)
     }
@@ -714,7 +720,13 @@ internal class Wirings(
             .toList()
     }
 
-    private fun logic(root: Path, files: List<String>, follows: List<Follow>): String {
+    private fun logic(root: Path, files: List<String>, follows: List<Follow>, afresh: Boolean): String {
+        if (afresh) {
+            for (file in (files + follows.map { it.catalog }).map(root::resolve)) {
+                disk.changed(file)
+                toolchain.changed(file)
+            }
+        }
         val contents = files.joinToString("\n") { "$it ${named(root.resolve(it))}" }
         val pinned =
             follows
@@ -1047,7 +1059,12 @@ internal class Wirings(
             val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
             retries.put(key, retry)?.cancel(false)
         }
-        end(worktree, build, result != null, attempt)
+        val again = !failed && result != null && relPath != null && behindhand[key] == 1
+        if (again) {
+            log("sync of $root ${shown(build)} is run again at once, this once: Gradle answered from before a build script changed")
+            synchronized(line) { line.follow = line.follow ?: relPath }
+        }
+        end(worktree, build, result != null, attempt, again)
         return "$summary\n"
     }
 
@@ -1057,13 +1074,13 @@ internal class Wirings(
         }?.let { (_, reason) -> request(worktree, build, relPath, reason, retry = true) }
     }
 
-    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt) {
+    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt, retry: Boolean) {
         val line = lines.getValue(key(worktree, build))
         synchronized(line) { line.running = null }
-        followed(worktree, build, line, attempt.takeIf { kept }, attempt)
+        followed(worktree, build, line, attempt.takeIf { kept }, attempt, retry)
     }
 
-    private fun followed(worktree: Worktree, build: String, line: Line, kept: Attempt?, ended: Attempt) {
+    private fun followed(worktree: Worktree, build: String, line: Line, kept: Attempt?, ended: Attempt, retry: Boolean = false) {
         val key = key(worktree, build)
         val follow =
             synchronized(line) {
@@ -1081,7 +1098,9 @@ internal class Wirings(
                 follow
             } ?: return
         try {
-            outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
+            outdated(worktree, follow)
+                .firstOrNull { it.first == build }
+                ?.let { (_, reason) -> request(worktree, build, follow, reason, retry) }
         } finally {
             synchronized(line) {
                 if (!line.waiting) {
@@ -1164,8 +1183,12 @@ internal class Wirings(
             log("sync of $root ${shown(build)} began at $started and stores nothing: $later was written at $written")
             return null
         }
-        behind(root, build, reported, started)
-        val logic = logic(root, files, follows)
+        if (behind(root, build, reported, started)) {
+            behindhand.merge(key(worktree, build), 1, Int::plus)
+        } else {
+            behindhand.remove(key(worktree, build))
+        }
+        val logic = logic(root, files, follows, afresh = true)
         val directory = store(worktree.repo.main, build).createDirectories()
         val file = directory.resolve("$logic.json")
         val fresh = reported.mapTo(mutableSetOf()) { it.dir to it.scriptHash }
