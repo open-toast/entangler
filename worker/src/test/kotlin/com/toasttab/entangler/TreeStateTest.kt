@@ -29,6 +29,7 @@ import com.toasttab.entangler.workspace.readTreeState
 import com.toasttab.entangler.workspace.rewriting
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -38,6 +39,9 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+
+private val HELD_BOUND = Duration.ofMinutes(1)
+private val HELD_LIMIT = Duration.ofMinutes(10)
 
 private fun git(root: Path, vararg args: String) {
     git(root, args.toList())
@@ -161,10 +165,18 @@ class TreeStateTest {
     }
 
     @Test
-    fun `stops waiting at the timeout if output stays open after the command exits`() {
-        val printed = output(listOf("sh", "-c", "(sleep 30 &); echo printed"), emptyMap(), null, Duration.ofMillis(500))
+    fun `returns output at command exit without waiting for the output stream to close`() {
+        val release = Files.createTempDirectory("held").resolve("release")
+        val command = listOf("sh", "-c", "(while [ ! -e '$release' ]; do sleep 0.05; done &); echo printed")
 
-        assertThat(printed).isNull()
+        val printed =
+            try {
+                assertTimeoutPreemptively(HELD_BOUND) { output(command, emptyMap(), null, HELD_LIMIT) }
+            } finally {
+                release.writeText("")
+            }
+
+        assertThat(printed?.decodeToString()).isEqualTo("printed\n")
     }
 
     @Test

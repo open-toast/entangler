@@ -15,21 +15,22 @@
 
 package com.toasttab.entangler.workspace
 
+import com.toasttab.entangler.RUNTIME
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Printed
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.isResource
-import com.toasttab.entangler.monotonic
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
 internal class TreeState(
@@ -237,6 +238,10 @@ private fun run(root: Path, arguments: List<String>, environment: Map<String, St
 internal fun output(command: List<String>, environment: Map<String, String>, input: ByteArray?, limit: Duration): ByteArray? =
     runCatching { execute(command, null, environment, input, limit, errors = false).takeIf { it.exit == 0 }?.output }.getOrNull()
 
+/**
+ * A child can keep a pipe open after [command] exits, leaving the reader waiting for EOF. A temporary file lets the reader
+ * finish without waiting for the child.
+ */
 internal fun execute(
     command: List<String>,
     directory: Path?,
@@ -245,40 +250,44 @@ internal fun execute(
     limit: Duration,
     errors: Boolean,
 ): Printed {
-    val builder = ProcessBuilder(command).directory(directory?.toFile())
-    if (!errors) {
-        builder.redirectError(ProcessBuilder.Redirect.DISCARD)
-    }
-    if (input == null) {
-        builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
-    }
-    builder.environment() += environment
-    val deadline = monotonic() + limit
-    val process = builder.start()
+    val printed = Files.createTempFile(OUTPUTS, "command", ".out")
+    val said = if (errors) Files.createTempFile(OUTPUTS, "command", ".err") else null
     try {
-        if (input != null) {
-            PIPES.execute {
-                try {
-                    process.outputStream.use { it.write(input) }
-                } catch (_: IOException) {
+        val builder = ProcessBuilder(command).directory(directory?.toFile()).redirectOutput(printed.toFile())
+        builder.redirectError(said?.let { ProcessBuilder.Redirect.to(it.toFile()) } ?: ProcessBuilder.Redirect.DISCARD)
+        if (input == null) {
+            builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
+        }
+        builder.environment() += environment
+        val process = builder.start()
+        try {
+            if (input != null) {
+                PIPES.execute {
+                    try {
+                        process.outputStream.use { it.write(input) }
+                    } catch (_: IOException) {
+                    }
                 }
             }
+            if (!process.waitFor(limit.toNanos(), TimeUnit.NANOSECONDS)) {
+                return Printed(TIMED_OUT, ByteArray(0), "")
+            }
+            return Printed(process.exitValue(), printed.readBytes(), said?.readText().orEmpty())
+        } finally {
+            if (process.isAlive) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly)
+                process.destroyForcibly()
+            }
         }
-        val said = if (errors) CompletableFuture.supplyAsync({ process.errorStream.readAllBytes() }, PIPES) else null
-        val printed = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES).get(limit.toNanos(), TimeUnit.NANOSECONDS)
-        if (!process.waitFor((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS)) {
-            return Printed(TIMED_OUT, printed, "")
-        }
-        val told = said?.get((deadline - monotonic()).toNanos(), TimeUnit.NANOSECONDS)?.toString(Charsets.UTF_8).orEmpty()
-        return Printed(process.exitValue(), printed, told)
-    } catch (_: TimeoutException) {
-        return Printed(TIMED_OUT, ByteArray(0), "")
     } finally {
-        if (process.isAlive) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly)
-            process.destroyForcibly()
-        }
+        printed.deleteIfExists()
+        said?.deleteIfExists()
     }
+}
+
+private val OUTPUTS: Path by lazy {
+    val runtime = System.getenv(RUNTIME)?.takeIf(String::isNotEmpty)?.let(Path::of) ?: Path.of(System.getProperty("java.io.tmpdir"))
+    runtime.resolve("commands").createDirectories()
 }
 
 internal val NOTHING = File("/dev/null")
