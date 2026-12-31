@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.builtIn
@@ -447,24 +448,26 @@ internal class GuidanceStopTest : GuidanceSetup() {
             "entangler: static analysis of $SOURCE is not finished, so what it finds is not known yet. Before you finish, run " +
                 "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $SOURCE\n"
 
-        val first = holding(hook("Stop", guidance = brief()))
-        val second = hook("Stop", guidance = brief())
+        val ending = brief()
+        val first = holding(hook("Stop", guidance = ending))
+        val second = hook("Stop", guidance = ending)
         val passed = parseObject(events.file.readLines().last())!!.int("unfinished")
         val gate = CountDownLatch(1)
         marked.gate = gate
         planning.countDown()
         marked.waiting.acquire()
-        guidance.settle()
-        val third = holding(hook("Stop", guidance = brief()))
-        val fourth = hook("Stop", guidance = brief())
+        ending.settle()
+        val third = holding(hook("Stop", guidance = ending))
+        val entries = events.file.readLines().takeLast(3).joinToString("\n")
+        val fourth = hook("Stop", guidance = ending)
         gate.countDown()
         settle()
 
         assertThat(first).isEqualTo(unfinished)
         assertThat(second).isEqualTo(NOTHING)
         assertThat(passed).isEqualTo(1)
-        assertThat(third).isEqualTo(unfinished)
-        assertThat(fourth).isEqualTo(NOTHING)
+        assertWithMessage(entries).that(third).isEqualTo(unfinished)
+        assertWithMessage(entries).that(fourth).isEqualTo(NOTHING)
         assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
     }
 
@@ -481,20 +484,21 @@ internal class GuidanceStopTest : GuidanceSetup() {
         marked.gate = gate
         val planning = CountDownLatch(1)
         marked.planning = planning
-        val ends = mutableListOf(holding(hook("Stop", guidance = brief())))
+        val ending = brief()
+        val ends = mutableListOf(holding(hook("Stop", guidance = ending)))
         planning.countDown()
         marked.planning = null
         marked.waiting.acquire()
-        guidance.settle()
-        ends += holding(hook("Stop", guidance = brief()))
+        ending.settle()
+        ends += holding(hook("Stop", guidance = ending))
         repeat(2) {
             val again = CountDownLatch(1)
             marked.planning = again
-            ends += holding(hook("Stop", guidance = brief()))
+            ends += holding(hook("Stop", guidance = ending))
             again.countDown()
             marked.planning = null
-            guidance.settle()
-            ends += holding(hook("Stop", guidance = brief()))
+            ending.settle()
+            ends += holding(hook("Stop", guidance = ending))
         }
         gate.countDown()
         settle()
