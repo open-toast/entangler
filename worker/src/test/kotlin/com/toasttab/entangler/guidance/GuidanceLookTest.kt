@@ -226,6 +226,19 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `a missed pre-edit event still excludes findings from uncommitted changes present at session start`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        Files.setLastModifiedTime(synced.main.resolve(SOURCE), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(LONGER)
+
+        hook("PostToolUse", EDIT)
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(4)))
+    }
+
+    @Test
     fun `the Stop hook reports the missing baseline once if git could not read the initial checkout status`() {
         sync()
         entering = { error("git cannot report on it") }

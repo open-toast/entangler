@@ -460,7 +460,7 @@ internal class Guidance(
             if (state.current?.content != disk) {
                 state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
             }
-            planHere(session, state, traced)
+            planHere(session, state, traced, stamped)
             edited += state
         }
         replan(session, edited)
@@ -470,7 +470,7 @@ internal class Guidance(
     /**
      * The caller must hold the session lock. Both the baseline read and planning temporarily release it.
      */
-    private fun planHere(session: Session, state: FileState, traced: Boolean) {
+    private fun planHere(session: Session, state: FileState, traced: Boolean, stamped: FileTime?) {
         val done = CompletableFuture<Unit>()
         state.upkeep = state.upkeep.handle { _, _ -> }.thenCombine(done) { _, _ -> }
         try {
@@ -478,7 +478,7 @@ internal class Guidance(
                 state.tracing = true
                 val committed =
                     try {
-                        session.away { readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) }
+                        session.away { earlier(session, state, stamped) }
                     } finally {
                         state.tracing = false
                     }
@@ -496,6 +496,17 @@ internal class Guidance(
             }
         } finally {
             done.complete(Unit)
+        }
+    }
+
+    private fun earlier(session: Session, state: FileState, stamped: FileTime?): Map<String, String>? {
+        val checkout = session.checkouts.getValue(state.worktree.root)
+        val differed = runCatching { checkout.differed.getNow(null) }.getOrNull()
+        val then = differed?.stamps?.get(state.relPath)
+        return if (differed != null && then != null && then != stamped && then <= FileTime.from(checkout.entered)) {
+            differed.contents[state.relPath]?.let { mapOf(state.relPath to it) }
+        } else {
+            readCommitted(state.worktree.root, "HEAD", listOf(state.relPath))
         }
     }
 
