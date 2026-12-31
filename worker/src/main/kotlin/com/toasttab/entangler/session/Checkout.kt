@@ -39,6 +39,8 @@ internal class Checkout(
 
     var looked = false
 
+    var more = false
+
     var lookStarted: Duration = Duration.ZERO
 
     var rewritten = false

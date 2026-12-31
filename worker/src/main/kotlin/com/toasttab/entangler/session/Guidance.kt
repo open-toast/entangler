@@ -463,14 +463,20 @@ internal class Guidance(
         val asked = steady()
         val deadline = asked + settings.stopWait
         val actor = event.agent
-        val looks =
+        var looks =
             session.checkouts.values.filter { actor == null || it.commander == actor }.mapNotNull { checkout ->
                 val known = checkout.looked && event.harness.setup.tellsEveryCall
                 val taken = if (known) checkout.taken.takeIf { checkout.survey != null } else look(session, checkout, null)
                 taken?.let { checkout to it }
             }
-        session.away { looks.forEach { (_, taken) -> await(taken, deadline, steady) } }
-        val unlooked = looks.filter { (_, taken) -> !taken.isDone }.map { it.first.worktree.root }
+        val unlooked = mutableListOf<Path>()
+        while (looks.isNotEmpty()) {
+            val under = looks
+            session.away { under.forEach { (_, taken) -> await(taken, deadline, steady) } }
+            unlooked += under.filter { (_, taken) -> !taken.isDone }.map { it.first.worktree.root }
+            val partial = under.filter { (checkout, taken) -> taken.isDone && checkout.more }
+            looks = partial.map { (checkout, _) -> checkout to look(session, checkout, null) }
+        }
         val looked = steady()
         stats.record("tree state at stop µs", looked - asked)
         val owned = { ownership.mine(session, actor) }
@@ -1126,6 +1132,7 @@ internal class Guidance(
      */
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
+        checkout.more = survey?.whole == false
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         val taken = checkout.seen.toMap()

@@ -418,6 +418,19 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `keeps scanning at turn end until no more shell edits turn up, regardless of file count`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        (1..84).forEach { synced.main.resolve("app/src/F${it.toString().padStart(2, '0')}.kt").writeText(CLEAN) }
+        synced.main.resolve("app/src/F85.kt").writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming("app/src/F85.kt", asserted(2)))
+    }
+
+    @Test
     fun `assigns local shell edits to the session even when the command names a path in another checkout`() {
         sync()
         val there = linkedTo(synced.main).root
