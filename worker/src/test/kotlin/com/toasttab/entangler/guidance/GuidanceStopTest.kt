@@ -404,6 +404,31 @@ internal class GuidanceStopTest : GuidanceSetup() {
     }
 
     @Test
+    fun `waits again for a replanned unfinished file and blocks turn end on its findings`() {
+        sync()
+        marked.strict = false
+        val first = CountDownLatch(1)
+        marked.gate = first
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        marked.waiting.acquire()
+        val named = holding(hook("Stop", guidance = brief()))
+        first.countDown()
+        settle()
+        marked.waiting.drainPermits()
+        val second = CountDownLatch(1)
+        marked.gate = second
+        marked.strict = true
+
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.waiting.acquire()
+        second.countDown()
+
+        assertThat(named).contains("static analysis of $SOURCE is not finished")
+        assertThat(holding(ended.join())).isEqualTo(naming(SOURCE))
+    }
+
+    @Test
     fun `repeated analyzer failures block turn end only once while the file stays unchanged`() {
         sync()
         marked.failing = true

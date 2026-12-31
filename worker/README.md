@@ -76,7 +76,7 @@ Planning during a stop reads each fact that plans share once: the one-second reu
 A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:
 
 - A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
-- A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has. A later stop that finds the file still unfinished with the same content does not wait for it and does not list it: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. A file that waits on a sync is covered by the sync's line.
+- A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has and the analyses that are unfinished. A later stop that finds the same analyses of the same content still unfinished does not wait for them and does not list the file: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. Analyses planned anew since the file was listed, as after another file of the session or an analyzer's rules changed, are not the ones that stop found: a later stop waits for them and lists the file again if they are unfinished. A later stop waits for the file's planning too, unless planning was what the earlier stop found unfinished. A file that waits on a sync is covered by the sync's line.
 
 Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
 
@@ -355,7 +355,7 @@ The watcher excludes source directories because session events report source cha
 
 ### Deadlines
 
-The worker does not poll on a timer. `Timers` manages all deadlines on one thread that sleeps until the next deadline. Events set deadlines as follows:
+`Timers` manages the worker's deadlines on one thread that sleeps until the next deadline. Nothing is polled while nothing waits: the one repeating deadline is the two-second look at files whose analyses a build unsettled, which is set again only while such a file waits. The retry of a failed sync waits on a scheduler of its own in `Wirings`. Events set deadlines as follows:
 
 | Deadline | Set | Moved or cancelled |
 |---|---|---|

@@ -16,6 +16,7 @@
 package com.toasttab.entangler.session
 
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Path
 import java.time.Instant
@@ -56,7 +57,27 @@ internal class FileState(
 
     fun unmark() {
         marks.clear()
+        unfinished = null
     }
+
+    private var unfinished: Set<CompletableFuture<Analysis>>? = null
+
+    private fun pending(): Set<CompletableFuture<Analysis>>? =
+        listOfNotNull(baseline, current)
+            .takeIf { upkeep.isDone && it.all(Snapshot::planned) }
+            ?.flatMapTo(mutableSetOf()) { snapshot -> snapshot.analyses.values.filter { !it.isDone } }
+
+    fun unfinished() {
+        mark(Mark.UNFINISHED)
+        unfinished = pending()
+    }
+
+    fun unplanned(): Boolean =
+        at(Mark.UNFINISHED) != null && marked(Mark.UNFINISHED) && unfinished == null
+
+    fun passable(): Boolean =
+        marked(Mark.UNFINISHED) &&
+            (unfinished == null || retry?.content == current?.content || pending()?.let { unfinished.orEmpty().containsAll(it) } == true)
 
     var lacking: List<Unbuilt> = emptyList()
 

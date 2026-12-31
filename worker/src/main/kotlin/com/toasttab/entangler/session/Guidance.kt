@@ -407,11 +407,12 @@ internal class Guidance(
         (suspects + (read - suspects.toSet())).forEach { refreshLater(session, it) }
         record.resolved = read.filter { it.current != null && it.current === it.baseline }.sumOf { restored(it) }
         val mine = { owned().filter { it.worktree in first } }
-        val awaited = { states: List<FileState> -> states.filter { it.at(Mark.UNFINISHED) == null || !it.marked(Mark.UNFINISHED) } }
-        finish(session, deadline, analyses = false) { awaited(suspects) }
+        val plannable = { states: List<FileState> -> states.filter { !it.unplanned() } }
+        val awaited = { states: List<FileState> -> states.filter { it.at(Mark.UNFINISHED) == null || !it.passable() } }
+        finish(session, deadline, analyses = false) { plannable(suspects) }
         val held = suspects.any { it.edited && it.upkeep.isDone && holds(it) }
         if (!held) {
-            finish(session, deadline, analyses = false) { awaited(mine()) }
+            finish(session, deadline, analyses = false) { plannable(mine()) }
         }
         val planned = steady()
         stats.record("planning at stop µs", planned - rewired)
@@ -462,7 +463,7 @@ internal class Guidance(
                     told = state.marked(Mark.UNANALYZED),
                 )
             }
-        val ending = conclude(facts, replanning + record.unfinished) { it.marked(Mark.UNFINISHED) }
+        val ending = conclude(facts, replanning + record.unfinished) { it.passable() }
         record.unanalyzed = ending.unanalyzed
         val reason =
             when {
@@ -484,7 +485,7 @@ internal class Guidance(
             }
         val undone = ending.undone
         record.passed = ending.passed
-        ending.late.forEach { it.mark(Mark.UNFINISHED) }
+        ending.late.forEach { it.unfinished() }
         val unwired = owned().map { it.worktree }.distinct().filter { it !in second }.map { it.root }
         val unread = (unlooked + unwired).distinct()
         record.unread = unread.size
