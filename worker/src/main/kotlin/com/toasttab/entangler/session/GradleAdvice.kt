@@ -182,9 +182,10 @@ internal class GradleAdvice(
                     is Reading.Unreliable -> failed[analyzer] = "$analyzer could not check $relPath"
 
                     is Reading.Findings -> {
-                        findings += reading.list.map { analyzer to Told(relPath, root.resolve(relPath), it) }
+                        val reported = reading.list + reading.unplaced
+                        findings += reported.map { analyzer to Told(relPath, root.resolve(relPath), it) }
                         val all = now.analyses.getValue(analyzer).join().verdict.findings.size
-                        older.merge(analyzer, (all - reading.list.size).coerceAtLeast(0), Int::plus)
+                        older.merge(analyzer, (all - reported.size).coerceAtLeast(0), Int::plus)
                     }
                 }
             }

@@ -53,6 +53,27 @@ internal class Wording(
         }
     }
 
+    fun unplaced(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+        val them = if (files.size == 1) "1 file" else "${files.size} files"
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val checked = if (files.size > MAX_NAMED) checkouts else files
+        val rest =
+            if (more > 0) {
+                "and $more more, which this prints among every finding it has for what it checks: $command check " +
+                    "${checked.joinToString(" ") { named(it, within) }}\n"
+            } else {
+                ""
+            }
+        return render(
+            "entangler: static analysis cannot tell whether these findings in $them this session changed were there before it. " +
+                "What each file held before, read beside this session's other changes, has them too or could not be analyzed, so " +
+                "each was there before or comes from a change this session made to another file. Check them against your changes " +
+                "before you finish.",
+            listed,
+            rest,
+        ) { from(it.file, within) }
+    }
+
     private fun from(path: Path, within: Path?): String =
         (if (within != null && path.startsWith(within)) within.relativize(path) else path).toString().ifEmpty { "." }
 

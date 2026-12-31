@@ -566,6 +566,13 @@ internal abstract class GuidanceSetup {
         "entangler: 1 file has static-analysis findings from this session. Fix them before you finish.\n$file\n" +
             findings.joinToString("") { "  $it\n" }
 
+    protected fun unplaced(files: Int, file: String, vararg findings: String): String =
+        "entangler: static analysis cannot tell whether these findings in ${if (files == 1) "1 file" else "$files files"} this " +
+            "session changed were there before it. What each file held before, read beside this session's other changes, has " +
+            "them too or could not be analyzed, so each was there before or comes from a change this session made to another " +
+            "file. Check them against your changes before you finish.\n$file\n" +
+            findings.joinToString("") { "  $it\n" }
+
     protected fun shell(command: String): String =
         ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""
 

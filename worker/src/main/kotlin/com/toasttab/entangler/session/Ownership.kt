@@ -75,6 +75,7 @@ internal class Ownership(
         for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
             state.owner = null
             state.delivered.clear()
+            state.unplaced.clear()
             state.current?.folded?.clear()
             state.current?.untold?.clear()
         }

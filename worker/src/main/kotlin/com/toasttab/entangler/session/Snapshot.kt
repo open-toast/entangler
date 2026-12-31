@@ -34,7 +34,8 @@ internal sealed interface Reading {
     ) : Reading
 
     class Findings(
-        val list: List<Finding>
+        val list: List<Finding>,
+        val unplaced: List<Finding> = emptyList(),
     ) : Reading
 }
 
@@ -88,8 +89,8 @@ internal class Snapshot(
             .all { (ground, outcome) -> ground.holds(outcome) }
 
     /**
-     * Type resolution uses the current contents of other files even for [baseline]. Unless this file is [alone] among the edits,
-     * a finding in both versions may have come from another edit.
+     * Type resolution uses the current contents of other files even for [baseline]. Unless this file is [alone] among the
+     * edits, a finding in both versions may have come from another edit.
      */
     fun introduced(analyzer: String, baseline: Snapshot?, wait: Wait, alone: Boolean): Reading {
         val now = reading(analyzer, wait)
@@ -97,13 +98,19 @@ internal class Snapshot(
             return uncompiled(analyzer, baseline, wait) ?: now
         }
         val whole = analyses[analyzer]?.let(AT_ONCE)?.verdict?.whole == true
-        if (now !is Reading.Findings || whole || (!alone && roster.compiles(analyzer))) {
+        if (now !is Reading.Findings || whole) {
             return now
         }
+        val beside = !alone && roster.compiles(analyzer)
         return when (val before = baseline?.reading(analyzer, wait) ?: Reading.Findings(emptyList())) {
             Reading.Pending -> before
-            is Reading.Unreliable -> Reading.Unreliable(now.list.size)
-            is Reading.Findings -> Reading.Findings(introduced(now.list, content, before.list, baseline?.content))
+
+            is Reading.Unreliable -> if (beside) Reading.Findings(emptyList(), now.list) else Reading.Unreliable(now.list.size)
+
+            is Reading.Findings -> {
+                val (fresh, accounted) = placed(now.list, content, before.list, baseline?.content)
+                Reading.Findings(fresh, if (beside) accounted else emptyList())
+            }
         }
     }
 }

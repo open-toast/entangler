@@ -65,7 +65,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
     }
 
     @Test
-    fun `reports a typed finding in a second changed file even if its previous contents show it too`() {
+    fun `the Stop hook reports a preexisting typed finding in a second changed file once as unattributed`() {
         typed.on = true
         sync()
         synced.main.resolve(OTHER).writeText(CALLER)
@@ -75,9 +75,126 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         hook("PostToolUse", EDIT)
 
         synced.main.resolve(OTHER).writeText("$CALLER\n")
-        hook("PostToolUse", CALLER_EDIT)
+        val edit = hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val prompt = hook("UserPromptSubmit")
+        val first = holding(hook("Stop"))
+        val recorded = events.file.readLines().last()
+        val second = hook("Stop")
 
-        assertThat(held()).contains("$OTHER\n  3:1 detekt-tr Ignored")
+        assertThat(edit + prompt).doesNotContain("Ignored")
+        assertThat(first).isEqualTo(unplaced(1, OTHER, "3:1 detekt-tr Ignored: ignores what the call returns"))
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(recorded).contains(""""unresolved":0""")
+        assertThat(recorded).contains(""""hold":["unplaced"]""")
+        assertThat(second).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `attributes a typed finding introduced by the second file's edit to the session`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+        synced.main.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", EDIT)
+
+        synced.main.resolve(OTHER).writeText(CALLER.replace("ignored()\n", "ignored()\n        ignored()\n"))
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+
+        assertThat(holding(hook("Stop"))).startsWith(
+            naming(OTHER, "4:1 detekt-tr Ignored: ignores what the call returns") +
+                unplaced(1, OTHER, "3:1 detekt-tr Ignored: ignores what the call returns")
+        )
+    }
+
+    @Test
+    fun `reports a typed finding as unattributed when a later edit to another file triggers it`() {
+        typed.on = true
+        typed.beside = synced.main.resolve(OTHER)
+        sync()
+        synced.main.resolve(OTHER).writeText("// lenient\n")
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "lenient")
+        synced.main.resolve(SOURCE).writeText("$IGNORING\n")
+        hook("PostToolUse", EDIT)
+        settle()
+        val alone = hook("Stop")
+
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        val again = hook("Stop")
+
+        assertThat(alone).isEqualTo(NOTHING)
+        assertThat(first).isEqualTo(unplaced(1, SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns"))
+        assertThat(again).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `leaves typed findings unattributed if the original file fails to compile with another session edit`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER.replace("ignored()\n", "ignored()\n        mistyped()\n"))
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "mistyped")
+        synced.main.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", EDIT)
+
+        synced.main.resolve(OTHER).writeText(CALLER)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(unplaced(1, OTHER, "3:1 detekt-tr Ignored: ignores what the call returns"))
+    }
+
+    @Test
+    fun `after a nonblocking Stop, the next reply the agent reads reports unattributed findings once`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+        synced.main.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", EDIT)
+        synced.main.resolve(OTHER).writeText("$CALLER\n")
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+
+        val ended = hook("Stop", ENDING_AGAIN)
+        val recorded = events.file.readLines().last()
+        val next = said(hook("UserPromptSubmit"))
+        val later = hook("UserPromptSubmit") + hook("Stop")
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(recorded).contains(""""carried":["unplaced"]""")
+        assertThat(next).endsWith("\n" + unplaced(1, OTHER, "3:1 detekt-tr Ignored: ignores what the call returns"))
+        assertThat(later).isEqualTo(NOTHING + NOTHING)
+    }
+
+    @Test
+    fun `repeats unattributed findings after an unread reply`() {
+        typed.on = true
+        sync()
+        synced.main.resolve(OTHER).writeText(CALLER)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "caller")
+        synced.main.resolve(SOURCE).writeText(CLEAN)
+        hook("PostToolUse", EDIT)
+        synced.main.resolve(OTHER).writeText("$CALLER\n")
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        glance()
+
+        hook("Stop", guidance = late(Duration.ofMinutes(2)))
+        val unsent = events.file.readLines().last()
+
+        assertThat(unsent).contains(""""unsent":true""")
+        assertThat(holding(hook("Stop"))).isEqualTo(unplaced(1, OTHER, "3:1 detekt-tr Ignored: ignores what the call returns"))
     }
 
     @Test

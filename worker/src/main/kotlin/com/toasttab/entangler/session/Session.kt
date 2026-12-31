@@ -27,6 +27,7 @@ internal class Carried(
     val undone: List<FileState>,
     val unanalyzed: List<FileState>,
     val unread: List<Path>,
+    val unplaced: List<FileState>,
 )
 
 internal class Session(

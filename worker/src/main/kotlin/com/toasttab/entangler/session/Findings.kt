@@ -32,14 +32,22 @@ internal fun keys(by: String, findings: List<Finding>, lines: List<String>): Lis
     }
 }
 
-internal fun introduced(current: List<Finding>, currentText: String, baseline: List<Finding>, baselineText: String?): List<Finding> {
+internal fun introduced(current: List<Finding>, currentText: String, baseline: List<Finding>, baselineText: String?): List<Finding> =
+    placed(current, currentText, baseline, baselineText).first
+
+internal fun placed(
+    current: List<Finding>,
+    currentText: String,
+    baseline: List<Finding>,
+    baselineText: String?,
+): Pair<List<Finding>, List<Finding>> {
     val accounted = mutableMapOf<String, Int>()
     val baselineLines = baselineText?.lines().orEmpty()
     for (finding in baseline) {
         accounted.merge(signature(finding, baselineLines), 1, Int::plus)
     }
     val lines = currentText.lines()
-    return current.filter { finding ->
+    return current.partition { finding ->
         val key = signature(finding, lines)
         val left = accounted[key] ?: 0
         if (left > 0) {

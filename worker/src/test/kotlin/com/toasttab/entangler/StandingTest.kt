@@ -26,6 +26,7 @@ import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.unanalyzed
 import com.toasttab.entangler.session.unmeasured
+import com.toasttab.entangler.session.unplaced
 import com.toasttab.entangler.session.unresolved
 import com.toasttab.entangler.workspace.Wiring
 import org.junit.jupiter.api.Test
@@ -183,7 +184,7 @@ class StandingTest {
     }
 
     @Test
-    fun `checks typed and lint baselines only for the sole changed file or a file that fails to compile`() {
+    fun `checks every analyzer's baseline regardless of how many files the session changed`() {
         val lint = Finding("lint", "NewApi", "too new", 1, 1)
         val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)
         val unread =
@@ -213,12 +214,51 @@ class StandingTest {
         }
 
         assertThat(listOf("detekt-tr", "lint").map { asked(now, it, true) }).containsExactly(true, true)
-        assertThat(listOf("detekt-tr", "lint").map { asked(now, it, false) }).containsExactly(false, false)
+        assertThat(listOf("detekt-tr", "lint").map { asked(now, it, false) }).containsExactly(true, true)
         assertThat(
             listOf("detekt", "spotless").flatMap {
                 listOf(asked(now, it, true), asked(now, it, false))
             }
         ).containsExactly(false, false, false, false)
         assertThat(listOf(true, false).map { asked(broken, "detekt-tr", it) }).containsExactly(true, true)
+    }
+
+    @Test
+    fun `with multiple edits, leaves matching typed findings unattributed and marks the rest introduced`() {
+        val added = Finding("detekt-tr", "Ignored", "ignores what the call returns", 2, 1)
+        val before = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "detekt-tr" to ended(Outcome.OK, listOf(typed)))
+        val now = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "detekt-tr" to ended(Outcome.OK, listOf(typed, added)))
+
+        val introduced = now.unresolved(before, alone = false, unsynced = false, resolves = resolving)
+        val unplaced = now.unplaced(before, alone = false, unsynced = false, resolves = resolving)
+        val alone = now.unplaced(before, alone = true, unsynced = false, resolves = resolving)
+
+        assertThat(introduced).containsExactly("detekt", emptyList<Finding>(), "detekt-tr", listOf(added))
+        assertThat(unplaced).containsExactly("detekt-tr", listOf(typed))
+        assertThat(alone).isEmpty()
+    }
+
+    @Test
+    fun `with multiple files changed, leaves all typed findings unattributed if the baseline is unreliable`() {
+        val before = snapshot("detekt" to ended(Outcome.DEGRADED), "detekt-tr" to ended(Outcome.DEGRADED))
+        val now = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        val introduced = now.unresolved(before, alone = false, unsynced = false, resolves = resolving)
+        val unplaced = now.unplaced(before, alone = false, unsynced = false, resolves = resolving)
+        val unmeasured = now.unmeasured(before, alone = false, resolves = resolving) { false }!!
+
+        assertThat(introduced).containsExactly("detekt", emptyList<Finding>(), "detekt-tr", emptyList<Finding>())
+        assertThat(unplaced).containsExactly("detekt-tr", listOf(typed))
+        assertThat(unmeasured.analyzers).containsExactly("detekt")
+    }
+
+    @Test
+    fun `new files always count all findings as introduced but typed findings stay unattributed until sync`() {
+        val now = snapshot("detekt-tr" to ended(Outcome.OK, listOf(typed)))
+        val before = snapshot("detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        assertThat(now.unresolved(null, alone = false, unsynced = false, resolves = resolving)).containsExactly("detekt-tr", listOf(typed))
+        assertThat(now.unplaced(null, alone = false, unsynced = false, resolves = resolving)).isEmpty()
+        assertThat(now.unplaced(before, alone = false, unsynced = true, resolves = resolving)).isEmpty()
     }
 }

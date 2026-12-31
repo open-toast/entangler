@@ -44,6 +44,18 @@ internal fun Snapshot.unresolved(
     return said.associateWith { (introduced(it, baseline, AT_ONCE, alone) as? Reading.Findings)?.list.orEmpty() }
 }
 
+internal fun Snapshot.unplaced(
+    baseline: Snapshot?,
+    alone: Boolean,
+    unsynced: Boolean,
+    resolves: (String) -> Boolean,
+): Map<String, List<Finding>> {
+    val said = if (unsynced) analyses.keys.filterNot(resolves) else analyses.keys
+    return said
+        .associateWith { (introduced(it, baseline, AT_ONCE, alone) as? Reading.Findings)?.unplaced.orEmpty() }
+        .filterValues { it.isNotEmpty() }
+}
+
 internal fun Snapshot.unanalyzed(resolves: (String) -> Boolean, unsynced: () -> Boolean): Unanalyzed? {
     val failed =
         analyses

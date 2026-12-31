@@ -541,6 +541,10 @@ internal class Guidance(
             }
         val ending = conclude(facts, replanning + record.unfinished) { it.passable() }
         record.unanalyzed = ending.unanalyzed
+        val unplaced =
+            (edited - gone.toSet())
+                .associateWith { unplaced(session, it) }
+                .filter { (state, found) -> found.any { it.second !in state.unplaced } }
         val reason =
             when {
                 event.held -> null
@@ -569,12 +573,16 @@ internal class Guidance(
         stats.record("files passed unfinished at stop", record.passed.toLong())
         if (event.held) {
             val kinds = listOfNotNull(SAID_FINDINGS.takeIf { holding.isNotEmpty() }, SAID_SYNC.takeIf { waiting.isNotEmpty() })
-            carry(session, record, fresh, kinds, ending, unread)
+            carry(session, record, fresh, kinds, ending, unread, unplaced.keys.toList())
             return null
+        }
+        if (unplaced.isNotEmpty()) {
+            record.hold += SAID_UNPLACED
         }
         val said =
             listOfNotNull(
                 reason,
+                unplaced.takeIf { it.isNotEmpty() }?.let { unplaced(it, event) },
                 undone.takeIf { it.isNotEmpty() }?.let { unfinished(it, event) },
                 unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) },
             )
@@ -594,6 +602,7 @@ internal class Guidance(
         kinds: List<String>,
         ending: Ending<FileState>,
         unread: List<Path>,
+        unplaced: List<FileState>,
     ) {
         retract(record, fresh)
         val untold = ending.untold.map { it.first }
@@ -601,6 +610,7 @@ internal class Guidance(
         record.carried +=
             listOfNotNull(
                 SAID_UNANALYZED.takeIf { untold.isNotEmpty() },
+                SAID_UNPLACED.takeIf { unplaced.isNotEmpty() },
                 SAID_UNFINISHED.takeIf { ending.undone.isNotEmpty() },
                 SAID_UNREAD.takeIf { unread.isNotEmpty() },
             )
@@ -610,6 +620,7 @@ internal class Guidance(
                 (before?.undone.orEmpty() + ending.undone).distinct(),
                 (before?.unanalyzed.orEmpty() + untold).distinct(),
                 (before?.unread.orEmpty() + unread).distinct(),
+                (before?.unplaced.orEmpty() + unplaced).distinct(),
             )
     }
 
@@ -628,9 +639,15 @@ internal class Guidance(
                 .mapNotNull { session.checkouts[it] }
                 .filter { it.survey != null || wirings.known(it.worktree) == null }
                 .map { it.worktree.root }
+        val unplaced =
+            carried.unplaced
+                .filter { it in mine && it.current != null }
+                .associateWith { unplaced(session, it) }
+                .filter { (state, found) -> found.any { it.second !in state.unplaced } }
         return listOfNotNull(
             unsettled.takeIf { it.isNotEmpty() }?.let { SAID_REBUILDING to unanalyzed(it, event, mutableListOf()) },
             failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
+            unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event) },
             undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
             unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
         )
@@ -678,6 +695,7 @@ internal class Guidance(
     private fun restored(state: FileState): Int {
         val gone = state.delivered.size
         state.delivered.clear()
+        state.unplaced.clear()
         state.unmark()
         state.edited = false
         return gone
@@ -974,6 +992,35 @@ internal class Guidance(
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
         return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves)
+    }
+
+    private fun unplaced(session: Session, state: FileState): List<Pair<Finding, String>> {
+        val current = state.current ?: return emptyList()
+        val lines = current.content.lines()
+        return current
+            .unplaced(state.baseline, alone(session, state), unsynced(state, current), ::resolves)
+            .flatMap { (analyzer, findings) -> findings.zip(keys(analyzer, findings, lines)) }
+    }
+
+    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, event: Event): String {
+        val files = found.keys.sortedBy { it.worktree.root.resolve(it.relPath).toString() }
+        val untold =
+            files.flatMap { state ->
+                found
+                    .getValue(state)
+                    .filter { it.second !in state.unplaced }
+                    .sortedWith(compareBy({ it.first.line }, { it.first.column }))
+                    .map { told(state, it.first) }
+            }
+        files.forEach { state -> state.unplaced += found.getValue(state).map { it.second } }
+        val listed = untold.take(MAX_TOLD)
+        return wording.unplaced(
+            listed,
+            untold.size - listed.size,
+            files.map { it.worktree.root.resolve(it.relPath) },
+            files.map { it.worktree.root }.distinct(),
+            event.cwd,
+        )
     }
 
     private fun unsynced(state: FileState, current: Snapshot): Boolean =
