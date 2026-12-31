@@ -22,11 +22,13 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.session.RETRIES
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
@@ -133,6 +135,7 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         settle()
         repeat(RETRIES) { quiet() }
         val later = hook("Stop")
+        settle()
         val told = hook("UserPromptSubmit")
         val entries = events.file.readLines().takeLast(2).joinToString("\n")
         val again = hook("UserPromptSubmit")
@@ -141,6 +144,32 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         assertWithMessage(entries).that(later).isEqualTo(NOTHING)
         assertWithMessage(entries).that(told).contains("entangler: a build was rewriting the classes ")
         assertThat(told).contains(SOURCE)
+        assertThat(again).doesNotContain("rewriting")
+    }
+
+    @Test
+    @Timeout(60)
+    fun `reports exhausted retries once, only after the runs started at a later turn end finish`() {
+        unsettle(AFTER)
+        hook("Stop")
+        settle()
+        repeat(RETRIES) { quiet() }
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+
+        val later = hook("Stop")
+        marked.waiting.acquire()
+        val during = hook("UserPromptSubmit")
+        marked.gate = null
+        gate.countDown()
+        settle()
+        val told = hook("UserPromptSubmit")
+        val entries = events.file.readLines().takeLast(3).joinToString("\n")
+        val again = hook("UserPromptSubmit")
+
+        assertWithMessage(entries).that(later).isEqualTo(NOTHING)
+        assertWithMessage(entries).that(during).doesNotContain("rewriting")
+        assertWithMessage(entries).that(told).contains("entangler: a build was rewriting the classes ")
         assertThat(again).doesNotContain("rewriting")
     }
 
