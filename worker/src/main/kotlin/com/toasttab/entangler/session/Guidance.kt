@@ -198,7 +198,16 @@ internal class Guidance(
             val unchecked = if (during) unchecked(session, record) else null
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
             record.notices += notes.map { it.first }
-            log.append(record.entry(event, at, steady() - started, fresh, blocked != null).line())
+            val took = steady() - started
+            if (outlasted(event, steady() - arrived)) {
+                record.unsent = true
+                record.delivered.forEach { (state, finding, key) ->
+                    state.delivered -= key
+                    state.current?.untold?.add(finding to key)
+                }
+                fresh.clear()
+            }
+            log.append(record.entry(event, at, took, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             if (blocked != null) {
@@ -207,6 +216,12 @@ internal class Guidance(
             return Answer(advice = notes.joinToString("\n") { it.second }.takeIf { notes.isNotEmpty() })
         }
     }
+
+    private fun outlasted(event: Event, after: Duration): Boolean =
+        event.harness.setup.hooks
+            .filter { it.moment == event.moment }
+            .minOfOrNull { it.handler.timeout }
+            ?.let { after >= Duration.ofSeconds(it.toLong()) } == true
 
     private fun notes(
         session: Session,
@@ -747,6 +762,7 @@ internal class Guidance(
             }
             room.forEach { (finding, key) ->
                 state.delivered += key
+                record.delivered += Triple(state, finding, key)
                 fresh += told(state, finding)
             }
             current.untold -= room.toSet()

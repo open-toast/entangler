@@ -89,6 +89,7 @@ Every entry says what its reply was:
 | Field | Values |
 |---|---|
 | `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event |
+| `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty |
 | `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is not looked at |
 | `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unfinished`, `unread` |
 | `notices` | The messages of any other reply, in order: `standing`, `tasks`, `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
@@ -127,7 +128,7 @@ A checkout scan detects changes but cannot identify who made them. The worker re
 
 - Edits and stops replan baseline and current analyses because rules or build outputs may have changed. The worker retains a snapshot if it still matches.
 - A finding is introduced when the baseline does not account for its analyzer, rule, message and trimmed source line. Repeated identical findings are counted separately.
-- A reply after a tool call includes up to 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest appear in later replies.
+- A reply after a tool call includes up to 15 findings and ends with `and N more` when needed. Only shown findings count as reported; the rest appear in later replies. A reply that is ready only after its hook's time limit shows nothing, so its findings are not reported either and go out again.
 - The worker withholds an analyzer's findings if its baseline is unreliable. A degraded analysis reports only compiler errors that type-resolution detekt can confirm for a new file or a file compiled before the change. A failed Spotless check withholds all findings for the file; degraded type-resolution detekt also withholds lint findings.
 - Once a session changes more than one file, every type-resolution detekt and lint finding in those files counts as introduced, including baseline findings.
 - Type-resolution detekt uses the same language and API versions, compiler arguments, opt-ins, explicit API mode and compiler plugins as the file's Kotlin compile task, as reported by the [sync](../sync/README.md#what-the-model-holds). It suppresses compiler errors that could result from a plugin [detekt's tool half could not load](../analyzer-detekt/README.md#compiler-plugins). These errors do not cause the worker to withhold detekt or lint findings.

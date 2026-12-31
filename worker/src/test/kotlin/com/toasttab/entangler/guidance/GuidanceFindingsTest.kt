@@ -16,15 +16,21 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.list
 import com.toasttab.entangler.analyzer.api.str
+import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.parseObject
+import com.toasttab.entangler.session.Guidance
+import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
@@ -94,6 +100,45 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         assertThat(first).contains("and 5 more\n")
         assertThat(lines(second)).containsExactlyElementsIn(17..21).inOrder()
         assertThat(second).doesNotContain("more")
+    }
+
+    @Test
+    fun `repeats a finding in the next reply if the hook timed out`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+        val readings = AtomicInteger()
+        val slow =
+            Guidance(
+                Worktrees(Unwatched),
+                wirings,
+                scheduler,
+                builtIn,
+                sessions,
+                events,
+                settings,
+                stats,
+                home.launcher,
+                Duration.ofHours(1),
+                clock,
+                stamps,
+                read,
+                { steady() + if (readings.incrementAndGet() > 2) Duration.ofSeconds(6) else Duration.ZERO },
+                ticks,
+            )
+
+        val late = said(hook("PostToolUse", SEARCH, guidance = slow))
+        val entry = events.file.readLines().last()
+        val next = hook("PostToolUse", SEARCH)
+
+        assertThat(late).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(entry).contains(""""unsent":true""")
+        assertThat(entry).contains(""""told":[]""")
+        assertThat(next).isNotEqualTo(NOTHING)
+        assertThat(said(next)).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
     }
 
     @Test

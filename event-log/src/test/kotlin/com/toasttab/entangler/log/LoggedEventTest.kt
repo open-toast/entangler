@@ -28,7 +28,7 @@ private const val STOP =
 private const val SHELL =
     """{"at":5,"session":"s","harness":"claude","event":"PreToolUse","agent":"a","tool":"Bash","micros":7,"pending":0,"withheld":0,""" +
         """"later":0,"blocked":false,"tasks":{"asked":"detekt","verdict":"nothing found","about":"detekt","files":1,"findings":0},""" +
-        """"heard":true,"notices":["tasks"],"analyses":[],"told":[]}"""
+        """"heard":true,"unsent":true,"notices":["tasks"],"analyses":[],"told":[]}"""
 
 class LoggedEventTest {
     @Test
@@ -69,7 +69,7 @@ class LoggedEventTest {
         assertThat(shell.tool).isEqualTo("Bash")
         assertThat(shell.tasks).isEqualTo(TasksAsked("detekt", "nothing found", "detekt", 1, 0))
         assertThat(shell.notices).containsExactly("tasks")
-        assertThat(listOf(shell.heard, shell.held, shell.hold)).containsExactly(true, null, null).inOrder()
+        assertThat(listOf(shell.heard, shell.unsent, shell.held, shell.hold)).containsExactly(true, true, null, null).inOrder()
     }
 
     @Test

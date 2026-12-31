@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.session
 
+import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Moment
@@ -61,6 +62,10 @@ internal class Record {
     val unchecked = mutableListOf<String>()
 
     var heard = true
+
+    var unsent = false
+
+    val delivered = mutableListOf<Triple<FileState, Finding, String>>()
 
     val hold = mutableListOf<String>()
 
@@ -109,6 +114,7 @@ internal class Record {
             tasks = tasks,
             unchecked = unchecked.toList().ifEmpty { null },
             heard = heard,
+            unsent = unsent.takeIf { it },
             held = event.held.takeIf { event.moment == Moment.STOP || event.moment == Moment.SUBAGENT_STOP },
             hold = hold.toList().ifEmpty { null },
             notices = notices.toList().ifEmpty { null },
