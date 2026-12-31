@@ -22,7 +22,6 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
-import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
 import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -327,13 +326,7 @@ internal class DetektAnalyzer(
                     .filter { (file, _) -> built.root == root || lent(root, file, built) }
                     .map { (file, written) -> file to FileTime.fromMillis(written) }
             }
-        val untimed = classpath.uses.filter { module -> classpath.built.none { it.set.module == module } }
-        val used =
-            host.build
-                .differing(target.checkout)
-                .filter { file -> file.endsWith(KOTLIN) && "/$MAIN_SOURCES/" in file && untimed.any { file.startsWith("$it/") } }
-                .mapNotNull { file -> root.resolve(file).let { runCatching { it to Files.getLastModifiedTime(it) }.getOrNull() } }
-        return (beside + made + used).distinctBy { it.first }.sortedByDescending { it.second }
+        return (beside + made).distinctBy { it.first }.sortedByDescending { it.second }
     }
 
     private fun lent(root: Path, file: Path, built: Built): Boolean {

@@ -779,18 +779,17 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `uses git changes to main Kotlin sources when the module's compile time is unknown`() {
+    fun `git changes alone do not trigger source reads for a module whose classes are off the classpath`() {
         val detekt = TypedDetekt()
         val api = "lib/src/main/kotlin/lib/Api.kt"
         detekt.root.resolve(api).also { it.parent.createDirectories() }.writeText("package lib\n\nobject Api\n")
         detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"))
-        detekt.build.differing =
-            listOf(api, "lib/src/test/kotlin/lib/ApiTest.kt", "lib/src/main/kotlin/lib/Gone.kt", "other/src/main/kotlin/Other.kt")
+        detekt.build.differing = listOf(api)
 
         val verdict = detekt.run()
 
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
-        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(api)
+        assertThat(detekt.tools.requests.single().settings.beside).isEmpty()
     }
 
     @Test

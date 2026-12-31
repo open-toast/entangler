@@ -41,6 +41,7 @@ import com.toasttab.entangler.parseXml
 import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.Executor
@@ -148,6 +149,7 @@ internal class ModuleModels(
         val entries: List<Path>,
         val written: Long,
         val compiled: Long,
+        val oldest: Long,
     )
 
     private class Located(
@@ -765,6 +767,7 @@ internal class ModuleModels(
                 .mapNotNull { (set, files) ->
                     val local = Local(set.first, null, set.second)
                     val jars = files.filter { it.name.endsWith(JAR) }
+                    val (oldest, newest) = if (jars.isEmpty()) timed("$root|${set.first}|${set.second}|$task", files) else 0L to 0L
                     val found =
                         if (jars.isNotEmpty()) {
                             named(worktree, root, local, label, jars)
@@ -779,12 +782,12 @@ internal class ModuleModels(
                                 scoped,
                                 theirs,
                                 directories,
-                                compiled("$root|${set.first}|${set.second}|$task", files)
+                                newest
                             )
                         }
                     found?.copy(
                         inputs = owners[set]?.let { inputs(root, it, files) },
-                        oldest = jars.minOfOrNull { it.toFile().lastModified() } ?: found.compiled,
+                        oldest = jars.minOfOrNull { it.toFile().lastModified() } ?: oldest,
                     )
                 } + standing.values.mapNotNull { it.built }
         val stale = standing.values.flatMap { it.stale }.distinct()
@@ -957,6 +960,7 @@ internal class ModuleModels(
     private fun depended(worktree: Worktree, root: Path, module: String, usual: String, offer: Offered): Built? {
         val sources = mainCoverage(root, wiring(worktree).at(module))?.main ?: MAIN_DIRECTORIES
         return built(worktree, root, module, usual.takeIf { varies(worktree, module) }.orEmpty(), Classes.MAIN, sources, offer.compiled)
+            ?.copy(oldest = offer.oldest)
     }
 
     private fun named(worktree: Worktree, root: Path, local: Local, usual: String, paths: List<Path>): Built? {
@@ -1129,9 +1133,27 @@ internal class ModuleModels(
             if (written.first() < compiled) {
                 break
             }
-            return Offered(jars.filterIndexed { index, _ -> written[index] != 0L }, written.fold(0L) { sum, at -> 31 * sum + at }, written.max())
+            val there = jars.filterIndexed { index, _ -> written[index] != 0L }
+            return Offered(there, written.fold(0L) { sum, at -> 31 * sum + at }, written.max(), written.max())
         }
-        return Offered(classOutputs(worktree, root, module), compiled, compiled)
+        val (oldest, newest) = timed("$root|$module", declaredOutputs(worktree, root, module))
+        return Offered(classOutputs(worktree, root, module), newest, newest, oldest)
+    }
+
+    private fun timed(key: String, directories: List<Path>): Pair<Long, Long> {
+        val marked = compiled(key, directories)
+        if (marked > 0) {
+            return marked to marked
+        }
+        val written = mutableListOf<Long>()
+        val keep = { file: Path, facts: BasicFileAttributes ->
+            if (facts.isRegularFile && file.toString().endsWith(CLASS)) {
+                written += facts.lastModifiedTime().toMillis()
+            }
+            false
+        }
+        directories.filter { it.isDirectory() }.forEach { directory -> Files.find(directory, Int.MAX_VALUE, keep).use { it.count() } }
+        return (written.minOrNull() ?: 0) to (written.maxOrNull() ?: 0)
     }
 
     /**

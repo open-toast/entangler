@@ -115,6 +115,20 @@ class GivenClasspathTest {
     }
 
     @Test
+    fun `uses class file timestamps including Java's when a directory lacks the Kotlin compiler marker`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("plain/build/classes/kotlin/main/plain/Kept.class", WRITTEN + 2_000)
+        file("plain/build/classes/java/main/plain/Old.class", WRITTEN - 3_000)
+        file("plain/build/classes/java/main/plain/New.class", WRITTEN + 5_000)
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        val plain = given.built.filter { it.set.module == "plain" }
+        assertThat(plain.map { listOf(it.compiled, it.oldest) }).containsExactly(listOf(WRITTEN + 5_000, WRITTEN - 3_000))
+        assertThat(given.uses).contains("plain")
+    }
+
+    @Test
     fun `tracks inputs for classpath source sets whose files identify a single synced compile task`() {
         val classes = file("app/build/jars/debug/classes.jar", WRITTEN + 2_000)
         file("app/build/jars/debug/R.jar", WRITTEN + 1_000)

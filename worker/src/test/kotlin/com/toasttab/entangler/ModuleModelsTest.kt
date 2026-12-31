@@ -698,6 +698,19 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `uses class file timestamps for the module's compile time when the Kotlin compiler marker is missing`() {
+        val checkout = Checkout()
+        Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
+        Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
+        checkout.file("plain/build/classes/plain/Old.class", COMPILED + 2_000)
+        checkout.file("plain/build/classes/plain/New.class", COMPILED + 7_000)
+
+        val plain = checkout.find().built.filter { it.set.module == "plain" }
+
+        assertThat(plain.map { listOf(it.compiled, it.oldest) }).containsExactly(listOf(COMPILED + 7_000, COMPILED + 2_000))
+    }
+
+    @Test
     fun `test classpaths track compile times for main classes, test fixtures and projects with missing jars`() {
         val checkout = Checkout()
         checkout.tested(FIXTURES, ":@@:extra::debug")
