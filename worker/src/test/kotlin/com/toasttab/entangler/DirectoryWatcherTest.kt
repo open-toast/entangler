@@ -126,6 +126,40 @@ class DirectoryWatcherTest {
     }
 
     @Test
+    fun `reports a failed change check as lost changes and delivers the next change`() {
+        val tree = base.resolve("tree").createDirectories()
+        val unreadable = { directory: Path ->
+            check(directory.name != "unreadable") { "cannot be read" }
+            false
+        }
+        val fragile = watcher.watch(unreadable) { told.put(it ?: NOTHING) }
+        fragile.cover(emptyList(), listOf(tree))
+
+        tree.resolve("unreadable").createDirectories()
+        awaited(NOTHING)
+        tree.resolve("c.txt").writeText("c")
+
+        assertThat(awaited(tree.resolve("c.txt"))).isEqualTo(tree.resolve("c.txt"))
+        assertThat(failures).containsExactly("watch of $tree")
+    }
+
+    @Test
+    fun `logs why the watch thread exited, warns all readers of lost changes and reports partial coverage`() {
+        val directory = base.resolve("flat").createDirectories()
+        val failing = watcher.watch({ false }) { throw LinkageError("no such class") }
+        failing.cover(listOf(directory), emptyList())
+        val before = watch.cover(listOf(directory), emptyList())
+
+        directory.resolve("a.txt").writeText("a")
+        awaited(NOTHING)
+        val after = watch.cover(listOf(directory), emptyList())
+
+        assertThat(before).isTrue()
+        assertThat(after).isFalse()
+        assertThat(failures).containsExactly("watch, which has ended and watches nothing from now on")
+    }
+
+    @Test
     fun `reports a reader's failure and still notifies the other readers of the change`() {
         val directory = base.resolve("read").createDirectories()
         watcher.watch({ false }) { error("reader broke") }.cover(listOf(directory), emptyList())

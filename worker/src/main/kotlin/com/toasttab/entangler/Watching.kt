@@ -74,6 +74,9 @@ internal class DirectoryWatcher(
 
         override fun cover(directories: Collection<Path>, trees: Collection<Path>): Boolean =
             synchronized(keys) {
+                if (gone) {
+                    return@synchronized false
+                }
                 this.trees = trees.toSet()
                 val wanted = directories.filterTo(mutableSetOf()) { it.isDirectory() }
                 var whole = deep || trees.none { it.isDirectory() }
@@ -100,6 +103,7 @@ internal class DirectoryWatcher(
     private val keys = HashMap<Path, WatchKey>()
     private val readers = HashMap<Path, MutableSet<Covering>>()
     private val registered = AtomicInteger()
+    private var gone = false
     private val thread = Thread.ofVirtual().name("watch").start(::run)
 
     val size: Int
@@ -114,17 +118,28 @@ internal class DirectoryWatcher(
     }
 
     private fun run() {
-        while (true) {
-            val key =
-                try {
-                    service.take()
-                } catch (_: ClosedWatchServiceException) {
-                    return
-                }
-            val directory = key.watchable() as Path
-            val events = key.pollEvents()
-            val valid = key.reset()
-            val told = mutableListOf<Pair<Covering, Path?>>()
+        try {
+            while (true) {
+                val key =
+                    try {
+                        service.take()
+                    } catch (_: ClosedWatchServiceException) {
+                        return
+                    }
+                taken(key)
+            }
+        } catch (failure: Throwable) {
+            ended(failure)
+            throw failure
+        }
+    }
+
+    private fun taken(key: WatchKey) {
+        val directory = key.watchable() as Path
+        val events = key.pollEvents()
+        val valid = key.reset()
+        val told = mutableListOf<Pair<Covering, Path?>>()
+        try {
             synchronized(keys) {
                 val reading = readers[directory].orEmpty().toList()
                 for (event in events) {
@@ -141,13 +156,34 @@ internal class DirectoryWatcher(
                     }
                 }
             }
-            for ((reader, entry) in told) {
-                try {
-                    reader.changed(entry)
-                } catch (failure: Exception) {
-                    onError("watch of $directory", failure)
-                }
+        } catch (failure: Exception) {
+            onError("watch of $directory", failure)
+            synchronized(keys) { readers[directory].orEmpty().forEach { told += it to null } }
+        }
+        for ((reader, entry) in told) {
+            try {
+                reader.changed(entry)
+            } catch (failure: Exception) {
+                onError("watch of $directory", failure)
             }
+        }
+    }
+
+    private fun ended(failure: Throwable) {
+        val reading =
+            synchronized(keys) {
+                gone = true
+                readers.values.flatten().distinct()
+            }
+        quietly { onError("watch, which has ended and watches nothing from now on", failure) }
+        quietly { service.close() }
+        reading.forEach { reader -> quietly { reader.changed(null) } }
+    }
+
+    private fun quietly(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Throwable) {
         }
     }
 
