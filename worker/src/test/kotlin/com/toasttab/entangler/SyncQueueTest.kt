@@ -681,7 +681,7 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
-    fun `keeps the build marked as syncing between a stopped sync and the next request`() {
+    fun `keeps the build marked as syncing between a stopped sync and its replacement without blocking on git`() {
         val synced = SyncedRepository()
         val gradle = Held()
         val armed = AtomicInteger(-1)
@@ -708,6 +708,7 @@ class SyncQueueTest {
         while (asking.state != Thread.State.TERMINATED && asking.state != Thread.State.BLOCKED) {
             Thread.onSpinWait()
         }
+        val waited = asking.state == Thread.State.BLOCKED
         val outdated = wirings.outdated(synced.worktree, SOURCE)
         release.countDown()
         asking.join()
@@ -716,6 +717,7 @@ class SyncQueueTest {
         wirings.settle(synced.worktree, SOURCE, Duration.ofMinutes(2))
 
         assertThat(outdated).isNotEmpty()
+        assertThat(waited).isFalse()
         assertThat(between).isNotNull()
         assertThat(gradle.stopped.get()).isEqualTo(1)
     }

@@ -97,6 +97,9 @@ internal class Wirings(
         fun broken(said: String): Attempt =
             Attempt(at, running = false, failed = true, asked, said, failures + 1, at)
 
+        fun under(): Attempt =
+            Attempt(at, running = true, failed, asked, said, failures, ended)
+
         fun running(at: Instant, asked: Asked): Attempt =
             Attempt(at, running = true, failed = false, asked, saidFor(asked), failuresFor(asked), at)
 
@@ -340,8 +343,7 @@ internal class Wirings(
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
         outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
-            val attempt = lines[key]?.let { line -> synchronized(line) { attempts[key] } } ?: attempts[key]
-            attempt
+            attempts[key]
                 ?.takeIf { it.running }
                 ?.let {
                     Syncing(
@@ -766,22 +768,9 @@ internal class Wirings(
                 }
                 val prior = progress.prior ?: attempts[key]
                 val failures = (prior?.failuresFor(asked) ?: 0) + 1
-                val attempt = Attempt(running?.started ?: now, running = line.waiting, failed = true, asked, failure.toString(), failures, now)
-                attempts[key] = attempt
-                val follow = line.follow
-                line.follow = null
-                if (follow != null && !line.waiting) {
-                    quietly {
-                        outdated(worktree, follow).firstOrNull {
-                            it.first == build
-                        }?.let { (_, reason) -> request(worktree, build, follow, reason) }
-                    }
-                }
-                if (!line.waiting) {
-                    finishing.remove(key)?.complete(Unit)
-                }
-                attempt
+                Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
             }
+        quietly { followed(worktree, build, line, attempt, attempt) }
         if (relPath != null && attempt.retried) {
             quietly {
                 val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
@@ -894,26 +883,46 @@ internal class Wirings(
     }
 
     private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt) {
+        val line = lines.getValue(key(worktree, build))
+        synchronized(line) { line.running = null }
+        followed(worktree, build, line, attempt.takeIf { kept }, attempt)
+    }
+
+    private fun followed(worktree: Worktree, build: String, line: Line, kept: Attempt?, ended: Attempt) {
         val key = key(worktree, build)
-        val line = lines.getValue(key)
-        synchronized(line) {
-            line.running = null
-            if (line.waiting) {
-                attempts[key] = Attempt(attempt.at, running = true, attempt.failed, attempt.asked, attempt.said, attempt.failures, attempt.ended)
-            } else if (kept) {
-                attempts[key] = attempt
-            } else {
-                attempts.remove(key)
-            }
-            val follow = line.follow
-            line.follow = null
-            if (follow != null && !line.waiting) {
-                outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
-            }
-            if (!line.waiting) {
-                finishing.remove(key)?.complete(Unit)
+        val follow =
+            synchronized(line) {
+                val follow = line.follow.takeIf { !line.waiting }
+                line.follow = null
+                when {
+                    line.waiting -> attempts[key] = ended.under()
+
+                    follow != null ->
+                        attempts[key] =
+                            kept?.under() ?: Attempt(ended.at, running = true, failed = false, Asked(null, ""), null, 0, ended.at)
+
+                    else -> settle(key, kept)
+                }
+                follow
+            } ?: return
+        try {
+            outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
+        } finally {
+            synchronized(line) {
+                if (!line.waiting) {
+                    settle(key, kept)
+                }
             }
         }
+    }
+
+    private fun settle(key: String, kept: Attempt?) {
+        if (kept == null) {
+            attempts.remove(key)
+        } else {
+            attempts[key] = kept
+        }
+        finishing.remove(key)?.complete(Unit)
     }
 
     private fun gradle(root: Path, build: String, out: Path, offline: Boolean, stop: CompletableFuture<Unit>): Ran {
