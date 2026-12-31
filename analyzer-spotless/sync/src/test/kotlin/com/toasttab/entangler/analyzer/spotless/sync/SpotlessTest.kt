@@ -24,7 +24,6 @@ import com.toasttab.entangler.sync.parsed
 import com.toasttab.entangler.sync.sha256
 import org.gradle.api.Task
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.ObjectInputStream
@@ -129,19 +128,18 @@ class SpotlessTest {
     }
 
     @Test
-    fun `marks a format as unread if its steps can't be read and fails offline sync`() {
+    fun `reports a format as unread when its steps cannot be read, even offline`() {
         project.tasks.register("spotlessKotlinCheck", Task::class.java)
         spotless("kotlin" to FormatExtension("src", null, null, null))
+        project.gradle.startParameter.isOffline = true
 
         val reported = checkout.reported()
         val format = reported.at("sections").at("spotless").all("formats").single()
-        project.gradle.startParameter.isOffline = true
 
         assertThat(format["unable"] as String).contains("spotlessKotlin")
         assertThat(format).doesNotContainKey("steps")
         assertThat(format["targets"]).isEqualTo(listOf(mapOf("path" to "src")))
         assertThat(reported.at("tasks")).isEmpty()
-        assertThrows<Exception> { checkout.reported() }
     }
 
     @Test

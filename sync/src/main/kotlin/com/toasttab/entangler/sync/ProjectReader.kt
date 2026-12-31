@@ -133,8 +133,12 @@ class ProjectReader(
             }
         }
 
+    /**
+     * Returns up to 300 characters of the first line of [failure] to report an unreadable format or plugin. Rethrows
+     * [failure] if Gradle is offline and can't fetch a required resource. An online sync may succeed.
+     */
     fun unable(failure: Exception): String {
-        if (project.gradle.startParameter.isOffline) {
+        if (project.gradle.startParameter.isOffline && unfetched(failure, 0)) {
             throw failure
         }
         return failure.toString().lineSequence().first().take(UNABLE_LENGTH)
@@ -215,6 +219,16 @@ class ProjectReader(
 }
 
 private const val UNABLE_LENGTH = 300
+
+private const val OFFLINE = "offline mode"
+private const val CAUSES = 32
+
+private fun unfetched(failure: Throwable, depth: Int): Boolean =
+    depth < CAUSES &&
+        (
+            failure.message.orEmpty().contains(OFFLINE) ||
+                (failure.readOrNull<List<Throwable>>("causes") ?: listOfNotNull(failure.cause)).any { unfetched(it, depth + 1) }
+            )
 
 private val READERS: List<SectionReader> =
     ServiceLoader.load(SectionReader::class.java, SectionReader::class.java.classLoader).sortedBy { it.id }

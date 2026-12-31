@@ -23,7 +23,6 @@ import com.toasttab.entangler.sync.at
 import com.toasttab.entangler.sync.sha256
 import org.gradle.api.Task
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import java.io.File
 import java.nio.file.Files
 
@@ -119,12 +118,15 @@ class BufTest {
     }
 
     @Test
-    fun `fails offline sync when the buf plugin cannot be read`() {
+    fun `offline sync reports an unsupported buf workspace as unread when network access cannot help`() {
         lint(protobuf = true, v1 = true)
         formatTasks(enabled = true)
         project.gradle.startParameter.isOffline = true
 
-        assertThat(assertThrows<IllegalStateException> { checkout.reported() }).hasMessageThat().contains("older than 1.32.0")
+        val old = checkout.reported()
+
+        assertThat(old.at("sections").at("buf")["unable"] as String).contains("older than 1.32.0")
+        assertThat(old.at("tasks")).isEmpty()
     }
 
     @Test

@@ -199,16 +199,38 @@ class ProjectReaderTest {
     }
 
     @Test
-    fun `reports the first line of a read error but throws when Gradle is offline`() {
+    fun `reports the first error line but rethrows failures caused by Gradle being offline`() {
         val failure = IllegalStateException("could not resolve\nfor these reasons")
+        val uncached = IllegalStateException("No cached version of lib:rules:1 available for offline mode.")
+        val unfetched = IllegalStateException("could not resolve", IllegalStateException("could not resolve lib:rules:1", uncached))
+        val several = Several(listOf(failure, unfetched))
 
         assertThat(checkout.reader().unable(failure)).isEqualTo("java.lang.IllegalStateException: could not resolve")
+        assertThat(checkout.reader().unable(unfetched)).isEqualTo("java.lang.IllegalStateException: could not resolve")
         project.gradle.startParameter.isOffline = true
-        assertThat(runCatching { checkout.reader().unable(failure) }.exceptionOrNull()).isSameInstanceAs(failure)
+        assertThat(checkout.reader().unable(failure)).isEqualTo("java.lang.IllegalStateException: could not resolve")
+        assertThat(runCatching { checkout.reader().unable(unfetched) }.exceptionOrNull()).isSameInstanceAs(unfetched)
+        assertThat(runCatching { checkout.reader().unable(several) }.exceptionOrNull()).isSameInstanceAs(several)
+    }
+
+    @Test
+    fun `reports a self-caused exception without looping`() {
+        val failure = Circular()
+        project.gradle.startParameter.isOffline = true
+
+        assertThat(checkout.reader().unable(failure)).endsWith("Circular: went round")
     }
 
     @Test
     fun `names bytes by their SHA-256 hash`() {
         assertThat(sha256(ByteArray(0))).isEqualTo("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     }
+}
+
+private class Several(
+    val causes: List<Throwable>
+) : Exception("could not resolve all files")
+
+private class Circular : Exception("went round") {
+    override val cause: Throwable = this
 }

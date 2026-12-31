@@ -91,20 +91,27 @@ class SyncScriptTest {
     }
 
     @Test
-    fun `marks formats with unresolved steps as unread and fails offline sync`() {
+    fun `reports unresolved format steps as unread even offline when network access cannot help`() {
         val build = FormattedBuild("com.example:missing:1.0")
 
-        build.sync().build()
+        build.sync("--offline").build()
         val unread = build.rootProject()
         val formats = unread.spotless!!.formats
-        val offline = build.sync("--offline").buildAndFail()
 
         assertThat(formats.single { it.name == "kotlin" }.unable).isNotNull()
         assertThat(formats.single { it.name == "notes" }.unable).isNull()
         assertThat(unread.tasks["spotlessNotesCheck"]).containsExactly("spotless")
         assertThat(unread.tasks).doesNotContainKey("spotlessKotlinCheck")
         assertThat(unread.umbrellas).contains("spotlessCheck")
-        assertThat(offline.output).contains("com.example:missing:1.0")
+    }
+
+    @Test
+    fun `offline sync fails with an offline error when Gradle needs to download format steps`() {
+        val build = FormattedBuild("com.example:missing:1.0", "http://127.0.0.1:9/elsewhere")
+
+        val offline = build.sync("--offline").buildAndFail()
+
+        assertThat(offline.output).contains("No cached version of com.example:missing:1.0 available for offline mode")
     }
 
     @Test

@@ -99,7 +99,8 @@ internal val detektRepository: Path by lazy {
 }
 
 internal class FormattedBuild(
-    ruleSet: String
+    ruleSet: String,
+    elsewhere: String? = null
 ) {
     val root: Path = Files.createTempDirectory("formatted").toRealPath()
 
@@ -119,6 +120,7 @@ internal class FormattedBuild(
                 maven { url = uri('$ktlintRepository') }
                 maven { url = uri('$detektRepository') }
                 maven { url = uri('built') }
+                ${elsewhere?.let { "maven { url = uri('$it'); allowInsecureProtocol = true }" }.orEmpty()}
             }
 
             spotless {

@@ -65,7 +65,7 @@ Register a reader in `META-INF/services/com.toasttab.entangler.sync.SectionReade
 Model contracts:
 
 - Checkout paths are relative; external paths are absolute.
-- Dependency resolution failures produce `unable` notes and permit an online retry after an offline failure.
+- What a reader cannot read produces an `unable` note. Only a failure Gradle gives for being offline fails an offline sync, so that the online retry reads it: any other failure would be the same with the network, and its note is stored by the offline sync.
 - A compiler plugin option is `plugin:<plugin id>:<key>=<value>`. A checkout path in its value starts with `<checkout>/`.
 - `projects` holds project wiring, with each reader's section under `sections` by the reader's id and the compile classpath facts under `compile`. `shared` holds data shared across projects, keyed by reader id: for Spotless, its serialized steps. `follows` holds catalog version keys. `format` identifies the layout; the sync does not read models in other layouts.
 - The storage directory identifies the build; each project's `umbrellas` lists task names, and `compiles` lists tasks that compile a source set's Kotlin or Java.
