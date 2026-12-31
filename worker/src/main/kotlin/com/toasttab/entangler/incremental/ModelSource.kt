@@ -15,6 +15,8 @@
 
 package com.toasttab.entangler.incremental
 
+import com.toasttab.entangler.analyzer.api.sha256
+import org.gradle.tooling.BuildAction
 import org.gradle.tooling.GradleConnectionException
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
@@ -52,9 +54,12 @@ internal class StoppedException(
  */
 internal class ToolingModels(
     private val agent: Path,
-    private val revision: String,
+    private val agents: List<String>,
+    private val key: String,
     private val idle: Duration,
     private val grace: Duration,
+    private val heap: String?,
+    private val action: (ArrayList<String>, String) -> BuildAction<HashMap<String, String>>,
 ) : ModelSource {
     private val connections = ConcurrentHashMap<Path, ProjectConnection>()
 
@@ -71,9 +76,9 @@ internal class ToolingModels(
         val done = CompletableFuture<Map<String, String>>()
         val environment = syncEnvironment(System.getenv())
         Files.newOutputStream(output).use { printed ->
-            val action =
+            val request =
                 connection
-                    .action(SyncAction(revision))
+                    .action(action(ArrayList(agents), key))
                     .withArguments(
                         arguments - QUIET + OPTIONS + if (own) listOf("-Dorg.gradle.daemon.idletimeout=${idle.toMillis()}") else emptyList()
                     )
@@ -83,9 +88,11 @@ internal class ToolingModels(
                     .setStandardError(printed)
                     .withCancellationToken(cancellation.token())
             if (own) {
-                action.addJvmArguments("-javaagent:$agent")
+                request.addJvmArguments(
+                    listOfNotNull("-javaagent:$agent", "$KEPT_FOR${sha256(build.toString()).take(KEPT_LENGTH)}", heap?.let { "-Xmx$it" })
+                )
             }
-            action.run(Completing(done))
+            request.run(Completing(done))
             val ended = done.handle { _, _ -> }
             try {
                 ended.get(limit.toMillis(), TimeUnit.MILLISECONDS)
@@ -115,8 +122,8 @@ internal fun syncEnvironment(environment: Map<String, String>): Map<String, Stri
 
 private class Completing(
     private val done: CompletableFuture<Map<String, String>>
-) : ResultHandler<Map<String, String>> {
-    override fun onComplete(result: Map<String, String>) {
+) : ResultHandler<HashMap<String, String>> {
+    override fun onComplete(result: HashMap<String, String>) {
         done.complete(result)
     }
 
@@ -134,5 +141,8 @@ private val OPTIONS =
 private const val QUIET = "-q"
 
 private const val JAVA_HOME = "JAVA_HOME"
+
+private const val KEPT_FOR = "-Dentangler.sync.daemon="
+private const val KEPT_LENGTH = 16
 
 internal val CANCEL_GRACE: Duration = Duration.ofSeconds(30)

@@ -49,6 +49,7 @@ internal class IncrementalRunner(
     private val blocks: Blocks,
     private val load: () -> Double,
     private val auditEvery: Int,
+    private val suspects: Suspects,
     private val log: (String) -> Unit,
 ) : SyncRunner {
     private class Notes(
@@ -66,6 +67,9 @@ internal class IncrementalRunner(
         var daemon: Long? = null
         var daemonStarted: Long? = null
         var afresh: Boolean? = null
+        var first: Boolean? = null
+        var own: Boolean? = null
+        var agent: String? = null
         var tooling: String? = null
         var audit: String? = null
         var differs: Map<String, List<String>>? = null
@@ -89,6 +93,9 @@ internal class IncrementalRunner(
                 daemonStartedForRequest = up?.let { it < 0 },
                 daemonAgeSeconds = up?.takeIf { it >= 0 }?.let { it / MILLIS.toLong() },
                 afresh = afresh,
+                first = first,
+                ownDaemon = own,
+                agent = agent,
                 tooling = tooling?.takeIf { !it.startsWith(BEHIND) },
                 discardedProject = tooling?.takeIf { it.startsWith(BEHIND) }?.removePrefix(BEHIND)?.substringBefore(FROM_BEFORE),
                 discardedFact = tooling?.takeIf { it.startsWith(BEHIND) }?.substringAfter(FROM_BEFORE)?.substringBefore(": it lists"),
@@ -109,7 +116,6 @@ internal class IncrementalRunner(
     private val underWay = ConcurrentHashMap<Path, Pair<String, Instant>>()
     private val behind = ConcurrentHashMap<Path, Int>()
     private val counted = ConcurrentHashMap<Path, String>()
-    private val suspect = ConcurrentHashMap<Path, Int>()
 
     override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
         val asked = Asked.of(command) ?: return task.run(command, directory, output, limit, stop)
@@ -250,7 +256,10 @@ internal class IncrementalRunner(
         }
         val block = blocks.at(clock())
         val way = if (block.tooling) "go through $TOOLING_ROUTE" else "run $TASK_ROUTE"
-        return listOf("syncs that begin before ${block.ends} $way where they could do either, as drawn for this ${BLOCK.toMinutes()} min")
+        return listOf(
+            "syncs that begin before ${block.ends} $way where they could do either, as drawn for this ${BLOCK.toMinutes()} min; " +
+                "the next drawn the other way begin at ${blocks.turn(block).began}"
+        )
     }
 
     override fun last(build: Path): String? =
@@ -277,8 +286,11 @@ internal class IncrementalRunner(
             noted.drawn = true
             return Answer.NO
         }
-        val stamp = suspect[asked.build] ?: 0
-        val afresh = lastStamp.put(asked.build, stamp).let { it != null && it != stamp }
+        val stamp = suspects.of(asked.build)
+        val before = lastStamp.put(asked.build, stamp)
+        val afresh = before != null && before != stamp
+        noted.first = before == null
+        noted.agent = route.marker(asked.build)
         noted.afresh = afresh
         noted.drawn = block != null && !afresh
         if (block == null) {
@@ -287,10 +299,13 @@ internal class IncrementalRunner(
             noted.forced = ASKED_AFRESH
         }
         val own = !route.shared(asked.build)
+        noted.own = own
         val daemon = if (own) OWN_DAEMON else SHARED_DAEMONS
         underWay[asked.build] = "$TOOLING_ROUTE on $daemon" to clock()
         log("sync of ${asked.build} is asked of the Tooling API, on $daemon")
+        suspects.asking(asked.build, true)
         val failure = fetch(asked, afresh(asked), output, limit, stop, own)
+        suspects.asking(asked.build, false)
         noted.tooling = failure?.take(TOOLING_NOTED)
         return when {
             failure == null -> {
@@ -327,11 +342,11 @@ internal class IncrementalRunner(
     }
 
     private fun suspect(build: Path) {
-        suspect.merge(build, 1) { before, one -> before + one }
+        suspects.raise(build)
     }
 
     private fun afresh(asked: Asked): List<String> {
-        val times = suspect[asked.build] ?: return asked.arguments
+        val times = suspects.of(asked.build).takeIf { it > 0 } ?: return asked.arguments
         return asked.arguments.map { if (it.startsWith(STAMP)) "$it+$times" else it }
     }
 

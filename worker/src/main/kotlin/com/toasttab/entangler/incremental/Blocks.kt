@@ -33,6 +33,9 @@ internal class Blocks(
         val tooling = sha256("$seed $index").first().digitToInt(HEX) % 2 == 0
         return Block(index, tooling, Instant.ofEpochSecond(index * BLOCK.seconds))
     }
+
+    fun turn(block: Block): Block =
+        generateSequence(at(block.ends)) { at(it.ends) }.first { it.tooling != block.tooling }
 }
 
 internal class Block(

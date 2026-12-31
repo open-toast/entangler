@@ -33,6 +33,7 @@ import kotlin.io.path.readText
 
 internal class Route(
     private val setting: () -> SyncRoute,
+    private val dedicated: Boolean,
     private val agent: Path,
     private val userHome: Path,
     private val identity: (List<Path>) -> String,
@@ -54,6 +55,8 @@ internal class Route(
     private val known: List<String> by lazy { listed(VERSIONS) }
 
     val revision: String by lazy { listed(REVISION).firstOrNull().orEmpty() }
+
+    val accepted: List<String> by lazy { listOf(revision) + listed(SERVES) }
 
     val drawing: Boolean
         get() = setting() == SyncRoute.HALF
@@ -80,7 +83,7 @@ internal class Route(
 
             reported.version !in known -> "Gradle ${reported.version} is not a version the agent knows"
 
-            reported.marker != null && reported.marker != revision ->
+            reported.marker != null && reported.marker !in accepted ->
                 "the build's Gradle daemons load revision ${reported.marker} of the agent and this worker ships revision $revision, " +
                     "so the task runs until a daemon started since answers it"
 
@@ -91,7 +94,10 @@ internal class Route(
     }
 
     fun shared(build: Path): Boolean =
-        facts[build]?.marker == revision
+        !dedicated && facts[build]?.marker in accepted
+
+    fun marker(build: Path): String? =
+        facts[build]?.marker
 
     fun learn(build: Path, out: Path, route: String, byTask: Boolean) {
         val learned =
@@ -135,6 +141,7 @@ internal class Route(
                 when {
                     declined != null -> "$TASK_ROUTE ($declined)"
                     shared(build) -> "$TOOLING_ROUTE on the build's Gradle daemons"
+                    dedicated -> "$TOOLING_ROUTE on a Gradle daemon kept for this checkout's syncs"
                     else -> "$TOOLING_ROUTE on its own Gradle daemon, beside the build's: add $argument to org.gradle.jvmargs to share them"
                 }
             "sync of $build: last synced by ${last[build]}, next by $next"
@@ -197,3 +204,5 @@ private const val WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties
 private const val VERSIONS = "com/toasttab/entangler/gradleagent/versions"
 
 private const val REVISION = "com/toasttab/entangler/gradleagent/revision"
+
+private const val SERVES = "com/toasttab/entangler/gradleagent/serves"

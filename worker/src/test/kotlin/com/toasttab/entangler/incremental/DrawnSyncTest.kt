@@ -70,7 +70,8 @@ class DrawnSyncTest {
             fetch()
         }
     private val route = places.eligible(setting = SyncRoute.HALF)
-    private val runner = IncrementalRunner(task, route, models, { now }, { _, _ -> }, blocks, { 2.5 }, EVERY, logged::add)
+    private val runner =
+        IncrementalRunner(task, route, models, { now }, { _, _ -> }, blocks, { 2.5 }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
 
     private fun answered(app: String = APP): Map<String, String> =
         mapOf(
@@ -123,6 +124,10 @@ class DrawnSyncTest {
         assertThat(byTooling.daemonStartedForRequest).isFalse()
         assertThat(byTooling.daemonAgeSeconds).isEqualTo(200)
         assertThat(byTooling.afresh).isFalse()
+        assertThat(byTooling.first).isTrue()
+        assertThat(byTooling.ownDaemon).isFalse()
+        assertThat(byTooling.agent).isEqualTo("1")
+        assertThat(byTask.first).isNull()
         assertThat(runner.report(build)).isNull()
     }
 
@@ -133,7 +138,10 @@ class DrawnSyncTest {
         daemonStarted = taskBlock + Duration.ofSeconds(5)
         val started = sync()
         val plain = SyncRunner { _, _, _, _, _ -> 1 }
-        val unnamed = IncrementalRunner(plain, route, models, { now }, { _, _ -> }, blocks, { 0.0 }, EVERY, logged::add)
+        val unnamed =
+            IncrementalRunner(plain, route, models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
         out.resolve(DAEMON_FILE).deleteExisting()
         unnamed.run(command, build, output, LIMIT, CompletableFuture())
         val nameless = unnamed.report(build)
@@ -155,22 +163,29 @@ class DrawnSyncTest {
             answered()
         }
 
+        val ends = blocks.at(began).ends
+        val taskAfter = generateSequence(ends) { it + BLOCK }.first { !blocks.at(it).tooling }
         val said = runner.routes().first()
         val routed = sync()
 
         assertThat(said)
             .isEqualTo(
-                "syncs that begin before ${blocks.at(
-                    began
-                ).ends} go through the Tooling API where they could do either, as drawn for this 30 min"
+                "syncs that begin before $ends go through the Tooling API where they could do either, as drawn for this 30 min; " +
+                    "the next drawn the other way begin at ${blocks.at(taskAfter).began}"
             )
         assertThat(routed.route).isEqualTo("the Tooling API")
         assertThat(routed.block).isEqualTo(blocks.at(began).index)
         assertThat(routed.blockSeconds).isEqualTo(BLOCK.seconds - 1)
         now = taskBlock
         assertThat(runner.routes().first())
-            .isEqualTo("syncs that begin before ${blocks.at(taskBlock).ends} run the task where they could do either, as drawn for this 30 min")
-        assertThat(IncrementalRunner(task, places.route(), models, { now }, { _, _ -> }, blocks, { 0.0 }, EVERY, logged::add).routes().first())
+            .startsWith(
+                "syncs that begin before ${blocks.at(taskBlock).ends} run the task where they could do either, as drawn for this 30 min; "
+            )
+        assertThat(
+            IncrementalRunner(task, places.route(), models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, EVERY, Suspects(places.base.resolve("asked")), logged::add).routes().first()
+        )
             .startsWith("the agent: ")
     }
 
@@ -184,7 +199,10 @@ class DrawnSyncTest {
         fetch = { error("the daemon went away\nat some.Frame") }
         val fallback = sync()
         val kept = sync()
-        val always = IncrementalRunner(task, places.eligible(), models, { now }, { _, _ -> }, blocks, { 0.0 }, EVERY, logged::add)
+        val always =
+            IncrementalRunner(task, places.eligible(), models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
         fetch = { answered() }
         always.run(command, build, output, LIMIT, CompletableFuture())
         val on = always.report(build)
@@ -235,8 +253,29 @@ class DrawnSyncTest {
         assertThat(afresh.forced)
             .isEqualTo("Gradle is asked afresh, after a sync through the Tooling API that was thrown away, stopped or changed nothing")
         assertThat(after.afresh).isFalse()
+        assertThat(after.first).isFalse()
         assertThat(after.drawn).isTrue()
         assertThat(after.forced).isNull()
+    }
+
+    @Test
+    fun `after restart the worker refreshes suspect entries and unfinished requests`() {
+        val stamps = { asked.map { arguments -> arguments.single { it.startsWith("-Dentangler.stamp=") }.substringAfter('=') } }
+        val later = {
+            IncrementalRunner(task, route, models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
+        }
+        fetch = { throw StoppedException("stopped") }
+        sync(CompletableFuture.completedFuture(Unit))
+        fetch = { answered() }
+
+        later().run(command, build, output, LIMIT, CompletableFuture())
+        later().run(command, build, output, LIMIT, CompletableFuture())
+        Suspects(places.base.resolve("asked")).asking(build, true)
+        later().run(command, build, output, LIMIT, CompletableFuture())
+
+        assertThat(stamps()).containsExactly("s", "s+1", "s+1", "s+2").inOrder()
     }
 
     @Test
@@ -342,11 +381,16 @@ class DrawnSyncTest {
         exit = 0
         val stop = CompletableFuture<Unit>()
         val stopping = SyncRunner { _, _, _, _, _ -> 0.also { stop.complete(Unit) } }
-        val stopper = IncrementalRunner(stopping, route, models, { now }, { _, _ -> }, blocks, { 0.0 }, 1, logged::add)
+        val stopper =
+            IncrementalRunner(stopping, route, models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, 1, Suspects(places.base.resolve("asked")), logged::add)
         stopper.run(command, build, output, LIMIT, stop)
         val stopped = stopper.report(build)
         val broken =
-            IncrementalRunner({ _, _, _, _, _ -> error("no Gradle") }, route, models, { now }, { _, _ -> }, blocks, { 0.0 }, 1, logged::add)
+            IncrementalRunner({ _, _, _, _, _ ->
+                error("no Gradle")
+            }, route, models, { now }, { _, _ -> }, blocks, { 0.0 }, 1, Suspects(places.base.resolve("asked")), logged::add)
         broken.run(command, build, output, LIMIT, CompletableFuture())
 
         assertThat(failed.audit).isEqualTo("inconclusive")
@@ -359,7 +403,10 @@ class DrawnSyncTest {
 
     @Test
     fun `route on disables audits`() {
-        val always = IncrementalRunner(task, places.eligible(), models, { now }, { _, _ -> }, blocks, { 0.0 }, 1, logged::add)
+        val always =
+            IncrementalRunner(task, places.eligible(), models, {
+                now
+            }, { _, _ -> }, blocks, { 0.0 }, 1, Suspects(places.base.resolve("asked")), logged::add)
 
         always.run(command, build, output, LIMIT, CompletableFuture())
 

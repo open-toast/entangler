@@ -64,6 +64,10 @@ internal class Settings(
     val syncDaemonIdle: Duration =
         Duration.ofMinutes(environment["ENTANGLER_SYNC_DAEMON_IDLE_MINUTES"]?.toLongOrNull() ?: SYNC_DAEMON_IDLE_MINUTES)
 
+    val syncDaemonOwn: Boolean = environment["ENTANGLER_SYNC_DAEMON"]?.trim()?.lowercase() == "own"
+
+    val syncDaemonHeap: String? = environment["ENTANGLER_SYNC_DAEMON_HEAP"]?.trim()?.takeIf { HEAP.matches(it) }
+
     @Volatile
     private var current: Mode = home.mode.takeIf { it.exists() }?.readText()?.let(::named) ?: Mode.ON
 
@@ -118,3 +122,4 @@ private const val ROUTE_VARIABLE = "ENTANGLER_INCREMENTAL_SYNC"
 private val ROUTE_ON = setOf("on", "true", "yes", "1")
 private val ROUTE_OFF = setOf("off", "false", "no", "0")
 private const val SYNC_DAEMON_IDLE_MINUTES = 30L
+private val HEAP = Regex("[1-9][0-9]*[kKmMgG]")

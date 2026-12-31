@@ -62,6 +62,16 @@ class SettingsTest {
     }
 
     @Test
+    fun `keeps a sync daemon per checkout only when requested by the environment`() {
+        assertThat(settings.syncDaemonOwn).isFalse()
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON" to " Own ")).syncDaemonOwn).isTrue()
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON" to "shared")).syncDaemonOwn).isFalse()
+        assertThat(settings.syncDaemonHeap).isNull()
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to " 6g ")).syncDaemonHeap).isEqualTo("6g")
+        assertThat(Settings(home, mapOf("ENTANGLER_SYNC_DAEMON_HEAP" to "-Xmx6g -XX:x")).syncDaemonHeap).isNull()
+    }
+
+    @Test
     fun `a saved route applies immediately and after restart unless the environment overrides it`() {
         val unknown = settings.route("sometimes")
         val saved = settings.route(" HALF")

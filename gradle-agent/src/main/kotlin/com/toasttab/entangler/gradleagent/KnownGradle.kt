@@ -43,6 +43,12 @@ internal val knownGradle: Map<String?, Map<String, Patch>> =
                         "3c3944b49b418a96275e872560cf391fcd40ee8aaf0f26fca22199903d085621",
                         ::SchemaCodecRewrite,
                     ),
+                ACTION_EXECUTOR to
+                    Patch(
+                        "../gradle-launcher",
+                        "6383f7eb9ee7008c9ddffef53ee2089c955ccd3ada0ed189e8f92c624e568932",
+                        ::ActionExecutorRewrite,
+                    ),
                 COMPONENT_PROVIDER to
                     Patch(
                         "gradle-composite-builds",

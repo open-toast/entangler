@@ -46,7 +46,10 @@ import com.toasttab.entangler.incremental.Blocks
 import com.toasttab.entangler.incremental.CANCEL_GRACE
 import com.toasttab.entangler.incremental.IncrementalRunner
 import com.toasttab.entangler.incremental.Route
+import com.toasttab.entangler.incremental.Suspects
+import com.toasttab.entangler.incremental.SyncAction
 import com.toasttab.entangler.incremental.ToolingModels
+import com.toasttab.entangler.incremental.actionKey
 import com.toasttab.entangler.incremental.gradleUserHome
 import com.toasttab.entangler.incremental.installAgent
 import com.toasttab.entangler.incremental.seed
@@ -126,7 +129,7 @@ internal class Worker(
     }
 
     private val route =
-        Route(settings::route, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
+        Route(settings::route, settings.syncDaemonOwn, home.agent, gradleUserHome(environment), disk::identity, InstantSource.system()::instant)
     private val syncs = Journal(home.logs, "syncs")
     private val wirings =
         Wirings(
@@ -139,12 +142,21 @@ internal class Worker(
             IncrementalRunner(
                 GradleProcess,
                 route,
-                ToolingModels(home.agent, route.revision, settings.syncDaemonIdle, CANCEL_GRACE),
+                ToolingModels(
+                    home.agent,
+                    route.accepted,
+                    actionKey(home.mode.parent),
+                    settings.syncDaemonIdle,
+                    CANCEL_GRACE,
+                    settings.syncDaemonHeap,
+                    ::SyncAction
+                ),
                 InstantSource.system()::instant,
                 { series, took -> stats.record(series, took) },
                 Blocks { seed(home.routeSeed, Random::nextLong) },
                 { ManagementFactory.getOperatingSystemMXBean().systemLoadAverage },
                 AUDIT_EVERY,
+                Suspects(home.cache.resolve("asked")),
                 log::line,
             ),
             InstantSource.system()::instant,

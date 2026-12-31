@@ -35,12 +35,16 @@ internal class Places {
     val agent: Path = base.resolve("gradle-agent.jar")
     val userHome: Path = base.resolve("home").createDirectories()
 
-    fun agent(vararg versions: String, revision: String = "1", jar: Path = agent) {
+    fun agent(vararg versions: String, revision: String = "1", serves: String? = null, jar: Path = agent) {
         JarOutputStream(Files.newOutputStream(jar)).use { held ->
             held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/versions"))
             held.write(versions.joinToString("\n", postfix = "\n").toByteArray())
             held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/revision"))
             held.write("$revision\n".toByteArray())
+            if (serves != null) {
+                held.putNextEntry(JarEntry("com/toasttab/entangler/gradleagent/serves"))
+                held.write("$serves\n".toByteArray())
+            }
         }
     }
 
@@ -49,8 +53,8 @@ internal class Places {
         out.resolve(DAEMON_AGENT).writeText(marker.orEmpty())
     }
 
-    fun route(setting: SyncRoute = SyncRoute.ON): Route =
-        Route({ setting }, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
+    fun route(setting: SyncRoute = SyncRoute.ON, dedicated: Boolean = false): Route =
+        Route({ setting }, dedicated, agent, userHome, { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } }) { NOW }
 
     fun eligible(marker: String? = "1", setting: SyncRoute = SyncRoute.ON): Route {
         agent("9.9.4")

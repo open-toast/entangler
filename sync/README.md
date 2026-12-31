@@ -45,6 +45,7 @@ Each build needs RAM for a daemon of its own unless its existing daemons load th
 | The build's own Gradle daemons | Where a Tooling API sync runs | Memory |
 |---|---|---|
 | Load the agent | Those daemons, shared with shell builds and task syncs | No more than before |
+| Either, with `ENTANGLER_SYNC_DAEMON=own` | A daemon the worker starts for that checkout's syncs alone, with the build's JVM arguments, the agent and an argument naming the checkout. No other build and no other checkout's sync runs in it. It ends after `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` without a sync | One more daemon of the build's size for each checkout synced in that time |
 | Do not load the agent | A daemon the worker starts with the build's JVM arguments and the agent. It ends after `ENTANGLER_SYNC_DAEMON_IDLE_MINUTES` without a sync | A second daemon of the build's size. For a build of 1,400 projects with a 14 GB heap, on a 128 GB Mac, that daemon held 15.4 GB after three syncs and 27.7 GB after 88 minutes |
 
 To load the agent in the build's own daemons, add the argument printed by `bin/entangle status` to `org.gradle.jvmargs`:
@@ -69,7 +70,8 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 
 | What the worker does | Why |
 |---|---|
-| Keeps one connection per build for its lifetime | Gradle keys its cache by the request's class loader. A new process starts over. |
+| Keeps one connection per build for its lifetime, and names its requests with a key that is the same after a restart | Gradle keys its cache by the request and an identifier of the client's class loader that is new in each process. In a daemon with revision 2 of the agent, Gradle keys the worker's requests by the request alone, so a restarted worker's first sync reuses the cache. The key differs between installations. |
+| Keeps the count of suspect entries for each build in its cache directory, and counts a request that was under way when the worker ended | A restarted worker now finds the entry of the worker before it. It asks with the same stamp, so an entry that was suspect before the restart is still asked afresh. |
 | Passes the two internal options that enable the cache as system properties of that request | They change neither daemon selection nor the configuration cache entries of task runs. |
 | Runs the task when one of the build's own daemons answers without the worker's agent marker | Gradle's model cache is not sound without the agent. The request fails before Gradle stores anything. The task sync reports the current daemon markers, which determine the next sync's route. |
 | Runs the task while the build's daemons carry a different agent revision from the worker's. It never starts a second daemon for such a build | An update can replace the jar while daemons using the earlier revision remain alive. Their rewrites differ from those the worker was built with. The agent argument is already in their JVM arguments. A new daemon loads the new jar, and the first task sync it answers enables the Tooling API route again. |
@@ -93,7 +95,7 @@ org.gradle.jvmargs=<the arguments there already> "-javaagent:<settings directory
 - Every sync that could use the Tooling API and starts in a block takes the block's route, in every checkout. A sync still running when the block ends keeps its route.
 - A sync with no choice is logged as forced with its reason and does not count for either route: a worker's first sync of a build, a build without the agent or Isolated Projects, a task sync after the Tooling API did not answer, any [back-off in the table above](#how-a-sync-runs), and a Tooling API sync that asks Gradle afresh.
 - A task block does not clear a suspect Tooling API entry. A task run uses a separate configuration cache entry and neither reads nor writes the Tooling API one. The changed sync stamp stays with the build, so its next Tooling API sync still asks afresh, however many task blocks came between.
-- `bin/entangle status` shows the current block's route and when the block ends.
+- `bin/entangle status` shows the current block's route, when the block ends, and when the next block of the other route begins.
 
 Every 10th Tooling API sync of a build that stored models is audited:
 
@@ -125,6 +127,9 @@ Every 10th Tooling API sync of a build that stored models is audited:
 | `routed.gradleSaid` | Tooling API only: Gradle's configuration cache line |
 | `routed.daemon`, `routed.daemonStartedForRequest`, `routed.daemonAgeSeconds` | The daemon's process id, and whether it started for this sync or how long it had been up. On the task route, the root project's task writes them to `daemon` beside the reports |
 | `routed.afresh` | Tooling API only: whether the sync stamp changed since the last request, so Gradle read every project |
+| `routed.first` | Tooling API only: whether this was the worker's first Tooling API request for the build since it started |
+| `routed.ownDaemon` | Tooling API only: whether the request went to a daemon kept for the checkout's syncs |
+| `routed.agent` | The agent revision of the build's own daemons, from the last task sync. Restart reuse needs revision 2 in the daemon that answers |
 | `routed.tooling` | The first line of what happened to the Tooling API request when the task ran after it |
 | `routed.discardedProject`, `routed.discardedFact` | For a sync discarded by verification: the project and whether its build script or its `src` listing disagreed |
 | `routed.audited`, `routed.audit`, `routed.auditSeconds`, `routed.differs`, `routed.reordered` | The [audit](#comparing-the-two-routes) |

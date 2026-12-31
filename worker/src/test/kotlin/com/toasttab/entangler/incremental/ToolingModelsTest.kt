@@ -21,10 +21,12 @@ import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.syncArguments
+import org.gradle.tooling.BuildAction
 import org.gradle.tooling.GradleConnectionException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.File
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -41,6 +43,30 @@ import kotlin.io.path.walk
 
 private val LIMIT = Duration.ofMinutes(10)
 private val GRACE = Duration.ofMinutes(1)
+private val KEY = actionKey(Path.of("/the/settings/of/a/worker"))
+private const val HEAP = "300m"
+private const val REUSED = "Configuration cache entry reused."
+
+private fun reloaded(agents: ArrayList<String>, key: String): BuildAction<HashMap<String, String>> {
+    val loader =
+        object : URLClassLoader(arrayOf(SyncAction::class.java.protectionDomain.codeSource.location), SyncAction::class.java.classLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> =
+                if (name.startsWith(
+                        "com.toasttab.entangler.incremental."
+                    )
+                ) {
+                    findLoadedClass(name) ?: findClass(name)
+                } else {
+                    super.loadClass(name, resolve)
+                }
+        }
+    val made =
+        loader.loadClass(
+            SyncAction::class.java.name
+        ).getDeclaredConstructor(ArrayList::class.java, String::class.java).newInstance(agents, key)
+    @Suppress("UNCHECKED_CAST")
+    return made as BuildAction<HashMap<String, String>>
+}
 
 private val repository: Path = Path.of(System.getProperty("entangler.launcher")).parent.parent
 
@@ -48,7 +74,8 @@ private val agent: Path = Path.of(System.getProperty("entangler.agent"))
 
 private class Build(
     isolated: Boolean,
-    private val marked: Boolean = true
+    private val marked: Boolean = true,
+    dedicated: Boolean = false,
 ) {
     val root: Path = Files.createTempDirectory("incremental").toRealPath()
     val out: Path = root.resolveSibling("${root.fileName}-out")
@@ -66,18 +93,21 @@ private class Build(
     val route =
         Route(
             { SyncRoute.ON },
+            dedicated,
             agent,
             root.resolveSibling("no-user-home"),
             { files -> files.joinToString("|") { if (it.exists()) it.readText() else "" } },
             Instant::now,
         )
-    private val daemon = ToolingModels(agent, route.revision, Duration.ofMinutes(1), GRACE)
+    private val daemon = ToolingModels(agent, route.accepted, KEY, Duration.ofMinutes(1), GRACE, HEAP, ::SyncAction)
     val models =
         ModelSource { build, arguments, output, limit, stop, own ->
             fetches += own
             daemon.fetch(build, arguments, output, limit, stop, own)
         }
-    val runner = IncrementalRunner(counted, route, models, Instant::now, { _, _ -> }, Blocks { 0 }, { 0.0 }, AUDIT_EVERY, logged::add)
+    val runner =
+        IncrementalRunner(counted, route, models, Instant::now, { _, _ ->
+        }, Blocks { 0 }, { 0.0 }, AUDIT_EVERY, Suspects(root.resolveSibling("asked")), logged::add)
 
     init {
         listOf("gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties").forEach {
@@ -253,6 +283,56 @@ class ToolingModelsTest {
     }
 
     @Test
+    fun `uses the checkout daemon even if the build's own daemons have the agent`() {
+        val build = Build(isolated = true, dedicated = true)
+        build.synced(build.runner)
+        val own = build.out.resolve(DAEMON_FILE).readText().substringBefore(' ')
+
+        val kept = build.synced(build.runner)
+        val again = build.synced(build.runner)
+        val byTask = build.synced(GradleProcess)
+        val answered = build.logged.filter { ": Gradle daemon " in it }.map { it.substringAfter(": Gradle daemon ").substringBefore(',') }
+
+        assertThat(build.fetches).containsExactly(true, true)
+        assertThat(kept).isEqualTo(byTask)
+        assertThat(again).isEqualTo(byTask)
+        assertThat(answered).hasSize(2)
+        assertThat(answered.toSet()).hasSize(1)
+        assertThat(answered).doesNotContain(own)
+        assertThat(ProcessHandle.of(answered.first().toLong()).get().info().arguments().get().toList()).contains("-Xmx$HEAP")
+        assertThat(build.logged.last()).contains("having read 0 of 3 projects again")
+        assertThat(build.runner.routes().last()).endsWith("next by the Tooling API on a Gradle daemon kept for this checkout's syncs")
+    }
+
+    @Test
+    fun `a restarted worker reuses Gradle's cache while a client without the stable key starts fresh`() {
+        val build = Build(isolated = true)
+        val restarted = { key: String -> ToolingModels(agent, build.route.accepted, key, Duration.ofMinutes(1), GRACE, null, ::reloaded) }
+        val printed = { key: String ->
+            restarted(key).fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
+            build.output.readText()
+        }
+        build.synced(build.runner)
+        val marked = build.marker
+        val first = build.synced(build.runner)
+
+        val again = restarted(KEY).fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
+        val found = build.output.readText()
+        val plain = printed("a key without the token")
+        val plainAgain = printed("a key without the token")
+
+        assertThat(marked).isEqualTo(build.route.revision)
+        assertThat(found).contains(REUSED)
+        assertThat(
+            again.filterKeys {
+                it.startsWith(PROJECT)
+            }.values
+        ).containsExactlyElementsIn(first.filterKeys { !it.startsWith("shared/") }.values)
+        assertThat(plain).doesNotContain(REUSED)
+        assertThat(plainAgain).doesNotContain(REUSED)
+    }
+
+    @Test
     fun `cancels a timed out fetch and starts the next one from scratch`() {
         val build = Build(isolated = true)
 
@@ -262,7 +342,7 @@ class ToolingModelsTest {
             }
         val dropped =
             assertThrows<StoppedException> {
-                ToolingModels(agent, build.route.revision, Duration.ofMinutes(1), Duration.ZERO)
+                ToolingModels(agent, build.route.accepted, KEY, Duration.ofMinutes(1), Duration.ZERO, null, ::SyncAction)
                     .fetch(build.root, build.arguments, build.output, Duration.ZERO, CompletableFuture(), false)
             }
         val fetched = build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)

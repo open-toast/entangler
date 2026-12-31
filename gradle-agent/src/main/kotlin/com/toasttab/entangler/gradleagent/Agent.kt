@@ -87,7 +87,7 @@ private fun refused(version: String, patches: Map<String, Patch>, plugins: Path?
         return "the daemon's class path names no Gradle distribution"
     }
     return patches.entries.firstNotNullOfOrNull { (name, patch) ->
-        val jar = plugins.resolve("${patch.module}-$version.jar")
+        val jar = plugins.resolve("${patch.module}-$version.jar").normalize()
         val bytes = JarFile(jar.toFile()).use { held -> held.getEntry("$name.class")?.let { held.getInputStream(it).readBytes() } }
         val found = bytes?.let(::sha256)
         when {
@@ -103,7 +103,7 @@ internal const val MARKER = "entangler.gradle.agent"
 /**
  * Bump this whenever the rewrites change. Clients rely on [MARKER] to detect daemons still running an older agent.
  */
-internal const val REVISION = "1"
+internal const val REVISION = "2"
 
 private const val DAEMON = "org.gradle.launcher.daemon.bootstrap.GradleDaemon"
 private const val DAEMON_JAR = "gradle-daemon-main"

@@ -86,7 +86,9 @@ class IncrementalRunnerTest {
         }
 
     private fun runner(route: Route): IncrementalRunner =
-        IncrementalRunner(task, route, models, { NOW }, { series, _ -> measured += series }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
+        IncrementalRunner(task, route, models, {
+            NOW
+        }, { series, _ -> measured += series }, Blocks { SEED }, { LOAD }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
 
     private fun run(runner: IncrementalRunner, stop: CompletableFuture<Unit> = CompletableFuture()): Int =
         runner.run(command, build, output, LIMIT, stop)
@@ -215,7 +217,8 @@ class IncrementalRunnerTest {
         places.agent("9.9.4")
         places.reported("9.9.4", isolated = true)
         var readable = true
-        val route = Route({ SyncRoute.ON }, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
+        val route =
+            Route({ SyncRoute.ON }, false, places.agent, places.userHome, { if (readable) "" else error("the disk cannot be read") }) { NOW }
         route.learn(build, out, TASK_ROUTE, byTask = true)
         val runner = runner(route)
         readable = false
@@ -280,7 +283,10 @@ class IncrementalRunnerTest {
                 duringTask = runner.routes()
                 error("the task could not start")
             }
-        runner = IncrementalRunner(slow, route, watched, { now }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
+        runner =
+            IncrementalRunner(slow, route, watched, {
+                now
+            }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
 
         assertThrows<IllegalStateException> { run(runner) }
 
@@ -369,9 +375,12 @@ class IncrementalRunnerTest {
     fun `falls back to the task on timeout and retries the Tooling API after 30 minutes`() {
         val route = places.eligible()
         var now = NOW
-        val timed = Route({ SyncRoute.ON }, places.agent, places.userHome, { "" }) { now }
+        val timed = Route({ SyncRoute.ON }, false, places.agent, places.userHome, { "" }) { now }
         timed.learn(build, out, TASK_ROUTE, byTask = true)
-        val runner = IncrementalRunner(task, timed, models, { now }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, logged::add)
+        val runner =
+            IncrementalRunner(task, timed, models, {
+                now
+            }, { _, _ -> }, Blocks { SEED }, { LOAD }, EVERY, Suspects(places.base.resolve("asked")), logged::add)
         fetch = { throw StoppedException("took longer than 1200 s") }
 
         assertThat(run(runner)).isEqualTo(0)

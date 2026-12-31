@@ -15,10 +15,12 @@
 
 package com.toasttab.entangler.incremental
 
+import com.toasttab.entangler.analyzer.api.sha256
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import java.lang.management.ManagementFactory
+import java.nio.file.Path
 
 internal interface ProjectModel {
     val json: String
@@ -40,18 +42,30 @@ internal const val DAEMON_STARTED = "daemon started"
 
 internal const val AGENT_MARKER = "entangler.gradle.agent"
 
+internal const val STABLE_KEY = "entangler.stable-key"
+
+internal fun actionKey(owner: Path): String {
+    val classes =
+        listOf(SyncAction::class.java, FetchAction::class.java, ProjectModel::class.java).joinToString(" ") { type ->
+            val bytes = type.getResourceAsStream("${type.simpleName}.class")?.use { it.readBytes() } ?: ByteArray(0)
+            sha256(bytes)
+        }
+    return "$STABLE_KEY ${sha256("$owner $classes")}"
+}
+
 internal const val UNMARKED = "entangler: this Gradle daemon's agent marker is not the one expected, it is: "
 
 /**
- * Check the daemon's marker against [agent] before requesting any models. Gradle can cache incorrect models without the expected agent, and a
+ * Check the daemon's marker against [agents] before requesting any models. Gradle can cache incorrect models without the expected agent, and a
  * failed action stores nothing.
  */
 internal class SyncAction(
-    private val agent: String
+    private val agents: ArrayList<String>,
+    val key: String
 ) : BuildAction<HashMap<String, String>> {
     override fun execute(controller: BuildController): HashMap<String, String> {
         val marker = System.getProperty(AGENT_MARKER)
-        check(marker == agent) { UNMARKED + marker }
+        check(marker in agents) { UNMARKED + marker }
         val fetches = ArrayList<FetchAction>()
         for (project in controller.buildModel.projects) {
             fetches.add(FetchAction(project))

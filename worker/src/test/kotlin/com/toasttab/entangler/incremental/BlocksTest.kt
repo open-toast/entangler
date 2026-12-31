@@ -58,6 +58,29 @@ class BlocksTest {
     }
 
     @Test
+    fun `turn finds the first block with a different route`() {
+        val start = blocks.at(Instant.parse("2026-01-02T00:00:00Z"))
+        val turn = blocks.turn(start)
+        val between = generateSequence(blocks.at(start.ends)) { blocks.at(it.ends) }.takeWhile { it.index < turn.index }.toList()
+
+        assertThat(turn.tooling).isNotEqualTo(start.tooling)
+        assertThat(turn.index).isGreaterThan(start.index)
+        assertThat(between.all { it.tooling == start.tooling }).isTrue()
+    }
+
+    @Test
+    fun `across seeds both routes are equally likely and repeat as often as they switch`() {
+        val drawn =
+            (0L until 400).map { seed ->
+                (0L until 500).map { Blocks { seed * 7919 - 1500000 }.at(Instant.ofEpochSecond(it * 1800)).tooling }
+            }
+        val alike = drawn.sumOf { run -> run.zipWithNext().count { (before, after) -> before == after } }
+
+        assertThat(drawn.sumOf { run -> run.count { it } }).isIn(99_000..101_000)
+        assertThat(alike).isIn(98_800..100_800)
+    }
+
+    @Test
     fun `requests the seed only on the first draw`() {
         var asked = 0
         val lazy = Blocks { 7L.also { asked++ } }

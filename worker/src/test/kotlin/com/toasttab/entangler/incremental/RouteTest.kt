@@ -41,6 +41,29 @@ class RouteTest {
     }
 
     @Test
+    fun `uses the build's daemons if the agent jar supports their older revision`() {
+        places.agent("9.9.4", revision = "2", serves = "1")
+        places.reported("9.9.4", isolated = true, marker = "1")
+        val route = places.route().also { it.learn(build, places.out, TASK_ROUTE, byTask = true) }
+
+        assertThat(route.accepted).containsExactly("2", "1").inOrder()
+        assertThat(route.declined(build)).isNull()
+        assertThat(route.shared(build)).isTrue()
+        assertThat(route.marker(build)).isEqualTo("1")
+        assertThat(places.route().marker(build)).isNull()
+    }
+
+    @Test
+    fun `skips the build's own daemons in per-checkout mode`() {
+        places.eligible()
+        val route = places.route(dedicated = true).also { it.learn(build, places.out, TASK_ROUTE, byTask = true) }
+
+        assertThat(route.declined(build)).isNull()
+        assertThat(route.shared(build)).isFalse()
+        assertThat(route.describe().last()).endsWith("next by the Tooling API on a Gradle daemon kept for this checkout's syncs")
+    }
+
+    @Test
     fun `uses a dedicated daemon if the build's daemons lack the agent`() {
         val without = places.eligible(marker = null)
 
@@ -203,7 +226,7 @@ class RouteTest {
     @Test
     fun `quotes the agent argument when its directory contains a space`() {
         val spaced = places.base.resolve("Application Support").createDirectories().resolve("gradle-agent.jar")
-        val route = Route({ SyncRoute.ON }, spaced, places.userHome, { "" }) { NOW }
+        val route = Route({ SyncRoute.ON }, false, spaced, places.userHome, { "" }) { NOW }
 
         assertThat(route.argument).isEqualTo("\"-javaagent:$spaced\"")
         assertThat(places.route().argument).isEqualTo("-javaagent:${places.agent}")

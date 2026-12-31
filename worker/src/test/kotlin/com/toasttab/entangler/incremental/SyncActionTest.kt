@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.management.ManagementFactory
 import java.lang.reflect.Proxy
+import java.nio.file.Path
 
 private inline fun <reified T> standIn(crossinline answer: (String, List<Any?>) -> Any?): T =
     Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { proxy, method, arguments ->
@@ -86,7 +87,7 @@ class SyncActionTest {
                 ":lib" to Reported("lib", emptyMap()),
             )
 
-        val result = SyncAction("1").execute(controller(models))
+        val result = SyncAction(arrayListOf("1", "0"), "a key").execute(controller(models))
 
         assertThat(result)
             .containsExactly(
@@ -105,16 +106,34 @@ class SyncActionTest {
 
     @Test
     fun `a build with no projects returns no models`() {
-        assertThat(SyncAction("1").execute(controller(emptyMap())).keys).containsExactly("daemon", "daemon started")
+        assertThat(SyncAction(arrayListOf("1", "0"), "a key").execute(controller(emptyMap())).keys).containsExactly("daemon", "daemon started")
+    }
+
+    @Test
+    fun `queries daemons marked with any accepted agent revision`() {
+        System.setProperty(AGENT_MARKER, "0")
+
+        assertThat(SyncAction(arrayListOf("1", "0"), "a key").execute(controller(emptyMap())).keys).containsExactly("daemon", "daemon started")
+    }
+
+    @Test
+    fun `request keys start with the agent's expected prefix and stay stable per installation`() {
+        val one = actionKey(Path.of("/settings/one"))
+
+        assertThat(one).startsWith("entangler.stable-key ")
+        assertThat(one).hasLength("entangler.stable-key ".length + 64)
+        assertThat(actionKey(Path.of("/settings/one"))).isEqualTo(one)
+        assertThat(actionKey(Path.of("/settings/two"))).isNotEqualTo(one)
+        assertThat(SyncAction(arrayListOf("1"), one).key).isEqualTo(one)
     }
 
     @Test
     fun `skips model requests if the daemon's agent marker is missing or mismatched`() {
         val asked = controller(mapOf(":" to Reported("root", emptyMap())))
 
-        val other = assertThrows<IllegalStateException> { SyncAction("2").execute(asked) }
+        val other = assertThrows<IllegalStateException> { SyncAction(arrayListOf("2"), "a key").execute(asked) }
         System.clearProperty(AGENT_MARKER)
-        val none = assertThrows<IllegalStateException> { SyncAction("1").execute(asked) }
+        val none = assertThrows<IllegalStateException> { SyncAction(arrayListOf("1", "0"), "a key").execute(asked) }
 
         assertThat(other).hasMessageThat().isEqualTo(UNMARKED + "1")
         assertThat(none).hasMessageThat().isEqualTo(UNMARKED + "null")
