@@ -41,24 +41,31 @@ internal class Hosted<S : Any>(
         halves[user]?.let { half -> within { call(half) } }
 
     fun close() {
-        for (half in halves.values) {
-            try {
-                (half as? AutoCloseable)?.close()
-            } catch (_: Exception) {
+        within {
+            for (half in halves.values) {
+                try {
+                    (half as? AutoCloseable)?.close()
+                } catch (_: Exception) {
+                }
             }
         }
         loader.close()
     }
 
+    /**
+     * Run [block] on a fresh thread because state the tool leaves on a reused thread can keep its class loader alive.
+     */
     private fun <T> within(block: () -> T): T {
-        val thread = Thread.currentThread()
-        val previous = thread.contextClassLoader
-        thread.contextClassLoader = loader
-        try {
-            return block()
-        } finally {
-            thread.contextClassLoader = previous
-        }
+        var answer: Result<T>? = null
+        Thread
+            .ofVirtual()
+            .name(THREAD)
+            .start {
+                Thread.currentThread().contextClassLoader = loader
+                answer = runCatching(block)
+            }
+            .join()
+        return checkNotNull(answer).getOrThrow()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -130,3 +137,4 @@ private class SharedParent(
 }
 
 private const val LOADER_LIMIT = 2
+private const val THREAD = "tool half"

@@ -29,6 +29,10 @@ class Probe :
     var closed = false
         private set
 
+    @Volatile
+    var closedOn: Thread? = null
+        private set
+
     override fun analyze(request: ToolRequest<ProbeSettings>): ToolReply =
         error("nothing to analyze")
 
@@ -43,6 +47,7 @@ class Probe :
 
     override fun close() {
         closed = true
+        closedOn = Thread.currentThread()
     }
 }
 

@@ -129,6 +129,22 @@ class LoadersTest {
     }
 
     @Test
+    fun `tool requests and close calls run on separate threads that exit before returning`() {
+        val jars = listOf(jar("a"))
+        val asked = loaders.ask(USER, "a", jars) { Thread.currentThread() }
+        val created = loaders.askCreated(USER) { Thread.currentThread() }.single()
+        val first = loaders.ask(USER, "a", jars) { it as Probe }
+        used("b")
+
+        used("c")
+
+        val threads = listOf(asked, created, checkNotNull(first.closedOn))
+        assertThat(threads.toSet()).hasSize(threads.size)
+        assertThat(threads).doesNotContain(Thread.currentThread())
+        assertThat(threads.map { it.isAlive }).containsExactly(false, false, false)
+    }
+
+    @Test
     fun `reuses the loader's tool half`() {
         val jars = listOf(jar("a"))
 
