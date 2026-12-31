@@ -43,9 +43,11 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
+import com.toasttab.entangler.analyzer.api.sha256 as apiSha256
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
 private const val SOURCE = "app/src/main/kotlin/A.kt"
@@ -1012,11 +1014,14 @@ class WiringsTest {
     @Test
     fun `discards a sync if a build script changes mid-sync and retries on the next relevant file`() {
         val synced = SyncedRepository()
-        val wirings = synced.wirings()
+        val logged = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
         val edits = "sleep 0.05\necho '// written while Gradle ran' >> \"\$here/app/build.gradle\"\n"
         synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits)
 
         assertThat(wirings.sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(logged.single { " stores nothing: " in it }).contains(" began at ")
+        assertThat(logged.single { " stores nothing: " in it }).contains(" stores nothing: app/build.gradle was written at ")
         assertThat(synced.models()).isEmpty()
 
         standIn(synced.main)
@@ -1065,8 +1070,15 @@ class WiringsTest {
         val synced = SyncedRepository()
         synced.main.resolve("gradle/extra.gradle").writeText("// extra\n")
         synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + "rm \"\$here/gradle/extra.gradle\"\n")
+        val logged = CopyOnWriteArrayList<String>()
 
-        assertThat(synced.wirings().sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(synced.wirings(GradleProcess, Instant::now, logged::add).sync(synced.worktree))
+            .startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(
+            logged.single {
+                " stores nothing: " in it
+            }
+        ).endsWith(" stores nothing: gradle/extra.gradle is no longer among the build logic")
         assertThat(synced.models()).isEmpty()
     }
 
@@ -1122,6 +1134,29 @@ class WiringsTest {
     }
 
     @Test
+    fun `reports a build script mismatch only if Gradle read different content from disk`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        val app = { read: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "read": "$read", "sections": {}}""" }
+        val held = apiSha256(synced.main.resolve("app/build.gradle").readBytes())
+        val logged = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
+        synced.report(synced.main, rootProject, app(held), emptyMap())
+        wirings.sync(synced.worktree)
+        val agreeing = logged.count { ": Gradle read " in it }
+
+        synced.report(synced.main, rootProject, app("0123456789abcdef0123"), emptyMap())
+        wirings.sync(synced.worktree)
+
+        assertThat(agreeing).isEqualTo(0)
+        assertThat(
+            logged.single {
+                ": Gradle read " in it
+            }
+        ).contains(": Gradle read app/build.gradle as 0123456789ab, and the checkout has held ${held.take(12)} since ")
+    }
+
+    @Test
     fun `notifies the runner only if the requested file still needs a sync`() {
         val synced = SyncedRepository()
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
@@ -1139,7 +1174,8 @@ class WiringsTest {
                     told.add(build)
                 }
             }
-        val wirings = synced.wirings(runner, Instant::now) {}
+        val logged = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings(runner, Instant::now, logged::add)
         wirings.sync(synced.worktree)
 
         wirings.need(synced.worktree, added)
@@ -1151,6 +1187,7 @@ class WiringsTest {
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
 
         assertThat(after).containsExactly(synced.main)
+        assertThat(logged.single { " stored a model that still gives " in it }).contains(" still gives $added a reason to sync: ")
         assertThat(told).containsExactly(synced.main)
         assertThat(wirings.outdated(synced.worktree, added)).isEmpty()
     }

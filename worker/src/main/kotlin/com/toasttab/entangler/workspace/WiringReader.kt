@@ -245,6 +245,8 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
     val script: String? = null
     val scriptHash: String? = null
 
+    val read: String? = null
+
     val sets: List<String>? = null
 
     val synced: Long = 0

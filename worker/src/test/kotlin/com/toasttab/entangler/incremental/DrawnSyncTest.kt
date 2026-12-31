@@ -279,6 +279,29 @@ class DrawnSyncTest {
     }
 
     @Test
+    fun `reruns the task if the root reports a different Gradle or fails to confirm Isolated Projects`() {
+        sync()
+        fetch = { answered() + ("project :" to root("9.9.4", false)) }
+        val off = sync()
+        val relearned = places.route(SyncRoute.HALF).declined(build)
+        places.reported("9.9.4", isolated = true)
+        fetch = { answered() + ("project :" to root("9.9.5", true)) }
+        route.learn(build, out, TASK_ROUTE, byTask = true)
+        val other = sync()
+        fetch = { answered() - "project :" }
+        route.learn(build, out, TASK_ROUTE, byTask = true)
+        val silent = sync()
+
+        assertThat(off.route).isEqualTo("the task after the Tooling API")
+        assertThat(off.tooling).isEqualTo("Gradle answered otherwise than the build was known: Isolated Projects is not active in the build")
+        assertThat(relearned).isNull()
+        assertThat(other.tooling).isEqualTo("Gradle answered otherwise than the build was known: the build runs Gradle 9.9.5, not 9.9.4")
+        assertThat(silent.tooling).endsWith("the root project's model does not say whether Isolated Projects is active")
+        assertThat(logged.count { "so the task runs and says what the build is" in it }).isEqualTo(3)
+        assertThat(out.resolve("%app.json").readText()).isEqualTo(taskApp)
+    }
+
+    @Test
     fun `verification failures report the project and field without values`() {
         val script = build.file("lib/build.gradle.kts", "plugins { java }")
         script.setLastModifiedTime(FileTime.from(now - Duration.ofSeconds(1)))

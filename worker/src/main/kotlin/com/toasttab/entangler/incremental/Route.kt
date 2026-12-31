@@ -142,6 +142,26 @@ internal class Route(
         last[build] = "$route at ${clock()}"
     }
 
+    /**
+     * Check [root] on every Tooling API request for [build]. The Gradle version can change or Isolated Projects can turn
+     * off without any change to the files used to validate the cached settings.
+     */
+    fun contradicted(build: Path, root: String?): String? {
+        val now = runCatching { REPORT.decodeFromString<RootReport>(root.orEmpty()).gradle }.getOrNull()
+        val version = known(build)?.version
+        return when {
+            now == null -> "$CONTRADICTED the root project's model does not say whether Isolated Projects is active"
+            !now.isolated -> "$CONTRADICTED Isolated Projects is not active in the build"
+            now.version != version -> "$CONTRADICTED the build runs Gradle ${now.version}, not $version"
+            else -> null
+        }
+    }
+
+    fun forget(build: Path) {
+        facts.remove(build)
+        keep(build, null)
+    }
+
     fun failed(build: Path, cause: String) {
         failures[build] = "a sync through the Tooling API failed at ${clock()} ($cause)"
     }
@@ -212,6 +232,8 @@ private class GradleReport @SkippedByGeneratedSerializer constructor() {
 }
 
 private val REPORT = Json { ignoreUnknownKeys = true }
+
+internal const val CONTRADICTED = "Gradle answered otherwise than the build was known:"
 
 internal const val TASK_ROUTE = "the task"
 

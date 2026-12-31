@@ -58,9 +58,11 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -514,6 +516,19 @@ internal class Wirings(
             written(root, files + catalogs(build) + own(build, module), running.started)
     }
 
+    private fun behind(root: Path, build: String, reported: List<ProjectReport>, started: Instant) {
+        for (project in reported) {
+            val script = project.script?.let(root::resolve)?.takeIf { it.exists() } ?: continue
+            val held = sha256(script.readBytes())
+            if (project.read != null && project.read != held) {
+                log(
+                    "sync of $root ${shown(build)} began at $started: Gradle read ${project.script} as ${project.read.take(SHOWN_HASH)}, " +
+                        "and the checkout has held ${held.take(SHOWN_HASH)} since ${script.getLastModifiedTime().toInstant()}"
+                )
+            }
+        }
+    }
+
     private fun written(root: Path, files: List<String>, since: Instant): Boolean =
         files.any { root.resolve(it).toFile().lastModified() > since.toEpochMilli() }
 
@@ -964,6 +979,11 @@ internal class Wirings(
         views.changed()
         if (!failed && result != null && relPath != null && outdated(worktree, relPath).any { it.first == build }) {
             runner.unsatisfied(root.resolve(build))
+            log(
+                "sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: ${outdated(worktree, relPath).first {
+                    it.first == build
+                }.second}"
+            )
         }
         val told =
             result ?: if (running.stop.isDone) {
@@ -1113,9 +1133,18 @@ internal class Wirings(
         val included = reported.firstOrNull { it.path == ":" }?.included.orEmpty()
         val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
         val read = files + reported.mapNotNull { it.script } + catalogs(build)
-        if (before.any { it !in files } || written(root, read, started)) {
+        val gone = before.firstOrNull { it !in files }
+        val later = read.firstOrNull { root.resolve(it).toFile().lastModified() > started.toEpochMilli() }
+        if (gone != null) {
+            log("sync of $root ${shown(build)} began at $started and stores nothing: $gone is no longer among the build logic")
             return null
         }
+        if (later != null) {
+            val written = Instant.ofEpochMilli(root.resolve(later).toFile().lastModified())
+            log("sync of $root ${shown(build)} began at $started and stores nothing: $later was written at $written")
+            return null
+        }
+        behind(root, build, reported, started)
         val logic = logic(root, files, follows)
         val directory = store(worktree.repo.main, build).createDirectories()
         val file = directory.resolve("$logic.json")
@@ -1258,6 +1287,7 @@ private const val STOPPED = "stopped"
 private const val CHANGED = "changed"
 private const val FAILED_OUTCOME = "failed"
 private const val FAILURE_NOTED = 300
+private const val SHOWN_HASH = 12
 private const val MILLIS = 1000.0
 private const val TASK = "entanglerModel"
 

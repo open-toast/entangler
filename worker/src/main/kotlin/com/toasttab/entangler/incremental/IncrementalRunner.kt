@@ -331,6 +331,12 @@ internal class IncrementalRunner(
                 Answer.FAILED
             }
 
+            failure.startsWith(CONTRADICTED) -> {
+                route.forget(asked.build)
+                log("sync of ${asked.build} through the Tooling API is thrown away, so the task runs and says what the build is: $failure")
+                Answer.FAILED
+            }
+
             TOOK_LONGER in failure -> {
                 route.slow(asked.build, SLOW_BACK_OFF)
                 log("sync of ${asked.build} through the Tooling API $failure, so the task runs for ${SLOW_BACK_OFF.toMinutes()} min")
@@ -375,7 +381,7 @@ internal class IncrementalRunner(
             val started = clock()
             val fetched = models.fetch(asked.build, arguments, output, limit, stop, own)
             val answered = clock()
-            val stale = stale(fetched, asked.root, started)
+            val stale = stale(fetched, asked.root, started) ?: route.contradicted(asked.build, fetched["$PROJECT:"])
             if (stale == null) {
                 write(fetched, asked.out)
                 told(asked.build, fetched, output, started, answered)

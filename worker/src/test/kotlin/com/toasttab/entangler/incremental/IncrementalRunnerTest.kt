@@ -94,7 +94,10 @@ class IncrementalRunnerTest {
         runner.run(command, build, output, LIMIT, stop)
 
     private fun lib(script: String, held: String): Map<String, String> =
-        mapOf("project :lib" to """{"path":":lib","dir":"lib","script":"$script","read":"${sha256(held.toByteArray())}","sets":[]}""")
+        mapOf(
+            "project :" to root("9.9.4", true),
+            "project :lib" to """{"path":":lib","dir":"lib","script":"$script","read":"${sha256(held.toByteArray())}","sets":[]}""",
+        )
 
     private fun written(path: String, text: String, age: Duration): Path =
         build.file(path, text).also { it.setLastModifiedTime(FileTime.from(NOW - age)) }
@@ -357,7 +360,7 @@ class IncrementalRunnerTest {
         written("late/build \"it\".gradle.kts", "plugins { java }", Duration.ofSeconds(-1))
         val kept =
             lib("lib/build.gradle.kts", "plugins { java }") +
-                mapOf("project :late" to lib("late/build \\\"it\\\".gradle.kts", "").values.single())
+                mapOf("project :late" to lib("late/build \\\"it\\\".gradle.kts", "").getValue("project :lib"))
         fetch = { kept + mapOf("project :bare" to """{"path":":bare","script":null,"read":null}""") }
 
         assertThat(run(runner)).isEqualTo(0)
@@ -409,7 +412,10 @@ class IncrementalRunnerTest {
         build.resolve("lib/src/main").createDirectories()
         build.resolve("lib/src/test \"x\"").createDirectories()
         val model = { sets: String ->
-            mapOf("project :lib" to """{"path":":lib","dir":"lib","script":null,"read":null,"sets":[$sets],"included":[]}""")
+            mapOf(
+                "project :" to root("9.9.4", true),
+                "project :lib" to """{"path":":lib","dir":"lib","script":null,"read":null,"sets":[$sets],"included":[]}""",
+            )
         }
         fetch = { model(""""main"""") }
 
