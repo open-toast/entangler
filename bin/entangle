@@ -191,8 +191,12 @@ start_worker() {
     # No collection runs on a timer: each one ages the compiled code, and a worker that analyzes nothing for a while loses it.
     DEFAULT_JVM_OPTS="-Xms4g -Xmx4g -XX:MaxMetaspaceSize=1g $marking -XX:-G1UseAdaptiveIHOP \
         -Djava.util.concurrent.ForkJoinPool.common.parallelism=2 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true $access"
+    kept=""
+    if [ -f "$config/jvm-options" ]; then
+        kept=$(tr '\n' ' ' <"$config/jvm-options")
+    fi
     ENTANGLER_PORT="$port" ENTANGLER_LOGS="$logs" ENTANGLER_CACHE="$cache" ENTANGLER_RUNTIME="$runtime" ENTANGLER_CONFIG="$config" \
-        GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
+        GIT_OPTIONAL_LOCKS=0 nohup "$java_bin" $DEFAULT_JVM_OPTS $kept ${JAVA_OPTS:-} ${ENTANGLER_OPTS:-} \
         -cp "$dist/lib/*:$home/extensions/*" com.toasttab.entangler.MainKt serve "$home" \
         >>"$out" 2>&1 </dev/null &
     worker=$!

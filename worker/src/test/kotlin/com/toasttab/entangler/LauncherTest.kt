@@ -567,6 +567,18 @@ class LauncherTest {
     }
 
     @Test
+    fun `all launchers put JVM options from settings between launcher and caller options`() {
+        val settings = home.resolve("settings").createDirectories()
+        Files.writeString(settings.resolve("jvm-options"), "-XX:MaxMetaspaceSize=3g\n-Dkept=1\n")
+
+        val words = started(mapOf("ENTANGLER_CONFIG" to settings.toString(), "ENTANGLER_OPTS" to "-Xmx3g"))
+
+        assertThat(words)
+            .containsAtLeast("-XX:MaxMetaspaceSize=1g", "-XX:MaxMetaspaceSize=3g", "-Dkept=1", "-Xmx3g", "com.toasttab.entangler.MainKt")
+            .inOrder()
+    }
+
+    @Test
     fun `a source checkout runs the locally built worker with its extension jars`() {
         assertThat(started(emptyMap())).containsAtLeast("-cp", "$home/build/install/worker/lib/*:$home/extensions/*").inOrder()
     }

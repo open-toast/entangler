@@ -119,13 +119,19 @@ The worker reads these environment variables at startup:
 | `ENTANGLER_TASK_WAIT_MS` | 15000 | How long the note about Gradle tasks waits for analysis |
 | `ENTANGLER_IDLE_MINUTES` | 120 | The worker exits after this long with no hook events and no MCP connection |
 | `ENTANGLER_JAVA` | See below | The `java` executable used to run the worker |
-| `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below |
+| `JAVA_OPTS`, `ENTANGLER_OPTS` | Empty | JVM options, applied in that order after the defaults below and after the kept ones |
 
 For example, to give the worker a larger heap:
 
 ```sh
 bin/entangle stop
 ENTANGLER_OPTS="-Xms6g -Xmx6g" bin/entangle start
+```
+
+An agent's hook starts the worker when it is not running, with that agent's environment, so options given in the environment last only until the worker next starts some other way. Options written to `jvm-options` in the settings directory that `bin/entangle where` prints, one or more to a line, are applied after the defaults whoever starts the worker:
+
+```sh
+echo "-Xms6g -Xmx6g -XX:MaxMetaspaceSize=3g" >"$(bin/entangle where | sed -n 's/^config //p')/jvm-options"
 ```
 
 The launcher reads these variables on every run. Set them in the environment for hooks and commands as well as for worker startup:
