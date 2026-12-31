@@ -1009,6 +1009,10 @@ internal class Guidance(
         settle()
     }
 
+    fun entered(id: String) {
+        sessions.get(id).checkouts.values.toList().forEach { checkout -> checkout.differed.handle { _, _ -> }.join() }
+    }
+
     fun settle() {
         while (true) {
             val under = pending.toTypedArray().ifEmpty { return }

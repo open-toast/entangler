@@ -361,6 +361,8 @@ internal class Ticks : Deadlines {
     }
 }
 
+private val unheld: (Path) -> Unit = {}
+
 internal abstract class GuidanceSetup {
     protected val logic = Paused()
     protected val synced = SyncedRepository().also { it.watching = logic }
@@ -411,7 +413,7 @@ internal abstract class GuidanceSetup {
     protected var reading: (Path) -> Unit = {}
 
     @Volatile
-    protected var entering: (Path) -> Unit = {}
+    protected var entering: (Path) -> Unit = unheld
     protected val read =
         Looking(
             { root ->
@@ -472,7 +474,11 @@ internal abstract class GuidanceSetup {
         guidance: Guidance = this.guidance
     ): String {
         val event = harness.event(HookPayload.read("""{"hook_event_name":"$name","session_id":"$session","cwd":"${synced.main}"$more}""")!!)!!
-        return harness.reply(event, guidance.handle(event))
+        val reply = harness.reply(event, guidance.handle(event))
+        if (entering === unheld) {
+            guidance.entered(session)
+        }
+        return reply
     }
 
     protected fun changeBuild() {
