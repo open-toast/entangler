@@ -119,6 +119,58 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `reports a git failure once at turn end and repeats it only after a successful scan`() {
+        sync()
+        hook("SessionStart")
+        silence()
+        glance()
+        val first = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
+        val again = hook("Stop")
+        answer()
+        glance()
+        val answered = hook("Stop")
+        silence()
+        glance()
+        val later = holding(hook("Stop"))
+
+        assertThat(first).isEqualTo(unanswered())
+        assertThat(entry).contains(""""hold":["unanswered"]""")
+        assertThat(entry).contains(""""unread":1""")
+        assertThat(again).isEqualTo(NOTHING)
+        assertThat(answered).isEqualTo(NOTHING)
+        assertThat(later).isEqualTo(unanswered())
+    }
+
+    @Test
+    fun `a git failure on the second turn-end attempt is reported once in the next reply`() {
+        sync()
+        hook("SessionStart")
+        silence()
+        glance()
+
+        val ended = hook("Stop", ENDING_AGAIN)
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""carried":["unanswered"]""")
+        assertThat(prompted).isEqualTo(unanswered())
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `skips git warnings at turn end during an unfinished merge`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(".git/MERGE_HEAD").writeText("0".repeat(40) + "\n")
+        glance()
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
     fun `uses the committed version when a file was too large to read before the edit`() {
         sync()
         synced.main.resolve(SOURCE).writeText(BEFORE + "// filler\n".repeat(120_000))

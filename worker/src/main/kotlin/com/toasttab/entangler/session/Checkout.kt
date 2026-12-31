@@ -41,6 +41,10 @@ internal class Checkout(
 
     var more = false
 
+    var unanswered = false
+
+    var saidUnanswered = false
+
     var lookStarted: Duration = Duration.ZERO
 
     var rewritten = false

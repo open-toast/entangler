@@ -133,6 +133,15 @@ internal class Wording(
             "finish: $command check ${checkouts.joinToString(" ") { named(it, within) }}\n"
     }
 
+    fun unanswered(checkouts: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
+        return "entangler: git could not report on $them, so it is not known which source files this session's shell commands " +
+            "changed in $there, nor what the analyzers find in its changes there: ${checkouts.joinToString(" ") { named(it, within) }}\n" +
+            "This is not said again until git has answered. If you changed source files there, name each to this before you " +
+            "finish: $command check <file>...\n"
+    }
+
     fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED

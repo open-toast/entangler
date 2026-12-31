@@ -78,6 +78,7 @@ Planning during a stop reads each fact that plans share once: the one-second reu
 
 A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:
 
+- A checkout git could not report on, with no merge, rebase, cherry-pick or revert unfinished in it, is listed once, with the `check` command for the files the agent names: which files a shell command changed in it is not known. It is listed again only after a look that git answered.
 - A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
 - A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has and the analyses that are unfinished. A later stop that finds the same analyses of the same content still unfinished does not wait for them and does not list the file: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. Analyses planned anew since the file was listed, as after another file of the session or an analyzer's rules changed, are not the ones that stop found: a later stop waits for them and lists the file again if they are unfinished. A later stop waits for the file's planning too, unless the planning the earlier stop found unfinished is still under way: then it passes the file. Once that planning has ended, the analyses it started are not ones the earlier stop found, so a later stop waits for them and lists the file once more if they are unfinished. A file that waits on a sync is covered by the sync's line.
 - Findings that cannot be placed before or after the session, as [Findings](#findings) says, are listed once each, whether or not the stop is also held for findings.
@@ -85,7 +86,7 @@ A stop does not pass with something unknown. It is held once, with one line for 
 A stop the harness says was already held once (`stop_hook_active`) cannot be held again, and is looked at all the same: it scans, plans and waits as any stop does, and its entry in the event log holds the same counts. What it finds goes to the next reply the session's own agent reads, at a prompt or a tool call:
 
 - Findings are told there as at any reply. The stop counts none of them as told.
-- A file an analyzer could not say anything about, a file that holds unplaced findings, a file whose analyses are still unfinished then, and a checkout that is still not read then each get the line a hold would have given them. A file whose analyses ended in between gets no line, and what they found is told.
+- A file an analyzer could not say anything about, a file that holds unplaced findings, a file whose analyses are still unfinished then, a checkout that is still not read then, and a checkout git still cannot report on each get the line a hold would have given them. A file whose analyses ended in between gets no line, and what they found is told.
 - A file an earlier stop already listed as unfinished, for the same analyses, is passed as at any later stop.
 - A subagent's stop that was already held once leaves the same to the session's own agent, which answers for the subagent's files from then on.
 
@@ -97,7 +98,7 @@ With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this
 
 Three kinds of unfinished file pass a later stop, each having been listed once with the `check` command that waits for it: one whose same analyses are still running, one whose planning is still the planning the earlier stop found under way, and one the worker is [planning again by itself](#a-build-rewriting-a-files-classes) after a build rewrote its classes. What their analyses find reaches the agent with its next reply, or holds the next stop that finds them finished.
 
-The stop's entry in the event log counts the checkouts that were not read as `unread`, the files whose planning had started as `replanned`, the files it passed unfinished as `unfinished`, and each unfinished analysis or planning as `pending`.
+The stop's entry in the event log counts the checkouts that were not read or that git could not report on as `unread`, the files whose planning had started as `replanned`, the files it passed unfinished as `unfinished`, and each unfinished analysis or planning as `pending`.
 
 Every entry says what its reply was:
 
@@ -106,10 +107,10 @@ Every entry says what its reply was:
 | `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event, and what its reply would have told once is told with a later reply |
 | `unsent` | True when the reply was ready only after the harness had stopped waiting for the hook, going by the seconds its hooks wait at that moment, counted from when the worker received the event. The findings such a reply carried are not counted as told: they go out with the next reply, and the entry's `told` is empty. Nor does anything else it said once count as said: what it told once of a file, of the build or of the session is told again, and a stop it held is held again for the same |
 | `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is looked at and not held |
-| `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unplaced`, `unfinished`, `unread` |
+| `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered` |
 | `shown` | The findings a hold listed, whether an earlier reply told them or not: file, analyzer, rule and line. `told` holds only those among them that no reply told before |
-| `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread` |
-| `notices` | The messages of any other reply, in order: `standing`, `tasks`, then what a stop that could not be held left to it (`rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread`), then `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
+| `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered` |
+| `notices` | The messages of any other reply, in order: `standing`, `tasks`, then what a stop that could not be held left to it (`rebuilding`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered`), then `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
 
 ### Subagents
 

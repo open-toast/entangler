@@ -172,6 +172,23 @@ class WordingTest {
     }
 
     @Test
+    fun `names checkouts git could not inspect and shows how to check specific files`() {
+        val checkouts = listOf("/work", "/else where").map(Path::of)
+        val unknown = "so it is not known which source files this session's shell commands changed in"
+        val later =
+            "This is not said again until git has answered. If you changed source files there, name each to this before you " +
+                "finish: '/opt/my tools/bin/entangle' check <file>...\n"
+
+        assertThat(wording.unanswered(checkouts.take(1), Path.of("/work"))).isEqualTo(
+            "entangler: git could not report on 1 checkout, $unknown it, nor what the analyzers find in its changes there: .\n$later"
+        )
+        assertThat(wording.unanswered(checkouts, null)).isEqualTo(
+            "entangler: git could not report on 2 checkouts, $unknown them, nor what the analyzers find in its changes there: " +
+                "/work '/else where'\n$later"
+        )
+    }
+
+    @Test
     fun `lists unfinished files with the command that waits for analysis`() {
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val waits = "Before you finish, run this, which waits for it and then prints what the analyzers find: '/opt/my tools/bin/entangle' check"

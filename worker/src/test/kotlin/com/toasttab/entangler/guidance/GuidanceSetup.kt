@@ -424,6 +424,7 @@ internal abstract class GuidanceSetup {
             },
         )
     protected val ticks = Ticks()
+    private var pointed = ""
     protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =
         Guidance(
@@ -563,6 +564,21 @@ internal abstract class GuidanceSetup {
             "commands changed in $there, nor what the analyzers find in its changes there. That is read once git answers, and what " +
             "is found reaches you with a later tool call. If you changed source files there, run this before you finish: " +
             "${home.launcher} check ${checkouts.joinToString(" ")}\n"
+    }
+
+    protected fun unanswered(): String =
+        "entangler: git could not report on 1 checkout, so it is not known which source files this session's shell commands " +
+            "changed in it, nor what the analyzers find in its changes there: .\nThis is not said again until git has answered. " +
+            "If you changed source files there, name each to this before you finish: ${home.launcher} check <file>...\n"
+
+    protected fun silence() {
+        val head = synced.main.resolve(".git/HEAD")
+        pointed = head.readText()
+        head.writeText("unreadable\n")
+    }
+
+    protected fun answer() {
+        synced.main.resolve(".git/HEAD").writeText(pointed)
     }
 
     protected fun holding(reply: String): String? =

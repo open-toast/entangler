@@ -40,6 +40,8 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
+import com.toasttab.entangler.workspace.gitDirectory
+import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
@@ -576,16 +578,22 @@ internal class Guidance(
         ending.late.forEach { it.unfinished() }
         val unwired = owned().map { it.worktree }.distinct().filter { it !in second }.map { it.root }
         val unread = (unlooked + unwired).distinct()
-        record.unread = unread.size
+        val unanswered =
+            session.checkouts.values
+                .filter { (actor == null || it.commander == actor) && it.unanswered && !it.saidUnanswered }
+                .map { it.worktree.root }
+                .filter { it !in unread }
+        record.unread = unread.size + unanswered.size
         record.replanned = span.counted(PLANNED)
         stats.record("files of the session at stop", edited.size.toLong())
         stats.record("files planned again at stop", record.replanned.toLong())
         stats.record("files passed unfinished at stop", record.passed.toLong())
         if (event.held) {
             val kinds = listOfNotNull(SAID_FINDINGS.takeIf { holding.isNotEmpty() }, SAID_SYNC.takeIf { waiting.isNotEmpty() })
-            carry(session, record, fresh, kinds, ending, unread, unplaced.keys.toList())
+            carry(session, record, fresh, kinds, ending, unread, unanswered, unplaced.keys.toList())
             return null
         }
+        unanswered.forEach { session.checkouts.getValue(it).saidUnanswered = true }
         if (unplaced.isNotEmpty()) {
             record.hold += SAID_UNPLACED
         }
@@ -595,12 +603,16 @@ internal class Guidance(
                 unplaced.takeIf { it.isNotEmpty() }?.let { unplaced(it, event, record.shown) },
                 undone.takeIf { it.isNotEmpty() }?.let { unfinished(it, event) },
                 unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) },
+                unanswered.takeIf { it.isNotEmpty() }?.let { wording.unanswered(it, event.cwd) },
             )
         if (undone.isNotEmpty()) {
             record.hold += SAID_UNFINISHED
         }
         if (unread.isNotEmpty()) {
             record.hold += SAID_UNREAD
+        }
+        if (unanswered.isNotEmpty()) {
+            record.hold += SAID_UNANSWERED
         }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
     }
@@ -612,6 +624,7 @@ internal class Guidance(
         kinds: List<String>,
         ending: Ending<FileState>,
         unread: List<Path>,
+        unanswered: List<Path>,
         unplaced: List<FileState>,
     ) {
         retract(record, fresh)
@@ -623,13 +636,14 @@ internal class Guidance(
                 SAID_UNPLACED.takeIf { unplaced.isNotEmpty() },
                 SAID_UNFINISHED.takeIf { ending.undone.isNotEmpty() },
                 SAID_UNREAD.takeIf { unread.isNotEmpty() },
+                SAID_UNANSWERED.takeIf { unanswered.isNotEmpty() },
             )
         val before = session.carried
         session.carried =
             Carried(
                 (before?.undone.orEmpty() + ending.undone).distinct(),
                 (before?.unanalyzed.orEmpty() + untold).distinct(),
-                (before?.unread.orEmpty() + unread).distinct(),
+                (before?.unread.orEmpty() + unread + unanswered).distinct(),
                 (before?.unplaced.orEmpty() + unplaced).distinct(),
             )
     }
@@ -644,11 +658,10 @@ internal class Guidance(
             (left - undone.toSet())
                 .mapNotNull { state -> unanalyzed(session, state)?.let { state to it } }
                 .partition { it.second.unsettled }
-        val unread =
-            carried.unread
-                .mapNotNull { session.checkouts[it] }
-                .filter { it.survey != null || wirings.known(it.worktree) == null }
-                .map { it.worktree.root }
+        val (silent, late) = carried.unread.mapNotNull { session.checkouts[it] }.partition { it.survey == null && it.unanswered }
+        val unread = late.filter { it.survey != null || wirings.known(it.worktree) == null }.map { it.worktree.root }
+        val unanswered = silent.filter { !it.saidUnanswered }
+        unanswered.forEach { it.saidUnanswered = true }
         val unplaced =
             carried.unplaced
                 .filter { it in mine && it.current != null }
@@ -660,6 +673,7 @@ internal class Guidance(
             unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event, mutableListOf()) },
             undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
             unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
+            unanswered.map { it.worktree.root }.takeIf { it.isNotEmpty() }?.let { SAID_UNANSWERED to wording.unanswered(it, event.cwd) },
         )
     }
 
@@ -1138,6 +1152,8 @@ internal class Guidance(
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
         checkout.more = survey?.whole == false
+        checkout.unanswered = survey == null && unanswerable(checkout.worktree.root)
+        checkout.saidUnanswered = checkout.saidUnanswered && survey == null
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         val taken = checkout.seen.toMap()
@@ -1174,6 +1190,9 @@ internal class Guidance(
         }
         replan(session, adopted)
     }
+
+    private fun unanswerable(root: Path): Boolean =
+        gitDirectory(root) != null && !operationUnderWay(root)
 
     private fun replan(session: Session, changed: Set<FileState>) {
         val roots = changed.mapTo(mutableSetOf()) { it.worktree.root }
