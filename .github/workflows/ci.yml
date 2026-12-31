@@ -54,7 +54,7 @@ jobs:
         with:
           name: regression
           path: |
-            regression/build/reports/tests
+            */build/reports/tests
             regression/build/regression-worker/logs
             regression/build/installation/var/agent-session.jsonl
             regression/build/installation/var/regression-scripted/llmposter.log

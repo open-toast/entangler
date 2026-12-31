@@ -78,6 +78,7 @@ class StatusTest {
     private fun works(id: String, module: String) {
         sessions.get(id)
         scheduler.submit(Target(synced.worktree, "$module/$id.kt", "class A"), holder = id).getValue("keeping").join()
+        scheduler.settle()
     }
 
     @Test
