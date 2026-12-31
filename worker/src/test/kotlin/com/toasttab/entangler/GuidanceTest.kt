@@ -1157,6 +1157,24 @@ class GuidanceTest {
     }
 
     @Test
+    fun `saves Gradle configuration errors for the next reply when the turn cannot end`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// not allowed\n")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        settle()
+
+        val held = holding(hook("Stop"))
+        val told = hook("PostToolUse", SEARCH)
+
+        assertThat(held).contains(naming(SOURCE))
+        assertThat(told).contains("Gradle cannot configure this build as the checkout is now")
+    }
+
+    @Test
     fun `the next editor inherits findings for a file changed by a shell command`() {
         sync()
         hook("SessionStart")
