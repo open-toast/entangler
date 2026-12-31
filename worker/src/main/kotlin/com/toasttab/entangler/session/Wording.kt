@@ -164,6 +164,13 @@ internal class Wording(
             Why.SKIPPED ->
                 "entangler: static analysis did not run here on $named$reason. What the analyzers would find is not known.$build $run\n"
 
+            Why.UNTRACED -> {
+                val them = if (files.size == 1) "it" else "them"
+                "entangler: what $named held before this session changed $them is not known, so it is not known which of the " +
+                    "findings in $them now are from this session. This prints every finding it has for $them: $command check " +
+                    "${if (more > 0) named(checkout, within) else shown}\n"
+            }
+
             Why.EARLIER -> {
                 val known = if (said.isEmpty()) ", so it" else "$reason. So it"
                 val them = if (files.size == 1) "it" else "them"

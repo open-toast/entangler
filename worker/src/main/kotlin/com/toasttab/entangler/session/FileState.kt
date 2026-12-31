@@ -41,6 +41,8 @@ internal class FileState(
     var baseline: Snapshot? = null
     var baselineKnown = false
 
+    var untraced = false
+
     var before: String? = null
     var current: Snapshot? = null
     var edited = false

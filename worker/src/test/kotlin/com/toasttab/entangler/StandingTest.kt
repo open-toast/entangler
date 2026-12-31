@@ -184,6 +184,38 @@ class StandingTest {
     }
 
     @Test
+    fun `without a baseline, analyzers with findings mark the file unmeasured and count none as introduced`() {
+        val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)
+        val now =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt" to ended(Outcome.OK, listOf(plain)),
+                "detekt-tr" to ended(Outcome.OK, listOf(typed))
+            )
+        val broken =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt-tr" to
+                    CompletableFuture.completedFuture(
+                        Analysis(Verdict(Outcome.DEGRADED, emptyList(), errors = listOf(error)), Duration.ZERO, false)
+                    ),
+            )
+
+        val introduced = now.unresolved(null, alone = true, unsynced = false, resolves = resolving, known = false)
+        val unplaced = now.unplaced(null, alone = false, unsynced = false, resolves = resolving, known = false)
+        val unmeasured = now.unmeasured(null, alone = true, resolves = resolving, known = false) { false }!!
+
+        assertThat(introduced.values.flatten()).isEmpty()
+        assertThat(unplaced).isEmpty()
+        assertThat(unmeasured.analyzers).containsExactly("detekt", "detekt-tr").inOrder()
+        assertThat(unmeasured.why).isEqualTo(Why.UNTRACED)
+        assertThat(unmeasured.said).isEmpty()
+        assertThat(now.unmeasured(null, alone = true, resolves = resolving, known = true) { false }).isNull()
+        assertThat(broken.introduced("detekt-tr", null, AT_ONCE, alone = true, known = false)).isInstanceOf(Reading.Unreliable::class.java)
+        assertThat((broken.introduced("detekt-tr", null, AT_ONCE, alone = true) as Reading.Findings).list).containsExactly(error)
+    }
+
+    @Test
     fun `checks every analyzer's baseline regardless of how many files the session changed`() {
         val lint = Finding("lint", "NewApi", "too new", 1, 1)
         val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)

@@ -267,7 +267,7 @@ internal class Guidance(
     private fun wake(session: Session) {
         session.resting = false
         for (state in session.files.values.filter { it.edited }) {
-            baselineLater(session, state, state.before)
+            baselineLater(session, state, state.before, !state.untraced)
             state.before = null
             refreshLater(session, state)
         }
@@ -440,8 +440,9 @@ internal class Guidance(
             val stamped = runCatching { Files.getLastModifiedTime(state.worktree.root.resolve(state.relPath)) }.getOrNull()
             val disk = readSource(file) ?: continue
             if (!state.baselineKnown) {
-                val committed = readCommitted(state.worktree.root, "HEAD", listOf(state.relPath)) ?: continue
-                establishBaseline(state, committed[state.relPath])
+                val committed = readCommitted(state.worktree.root, "HEAD", listOf(state.relPath))
+                state.untraced = committed == null
+                establishBaseline(state, committed?.get(state.relPath))
             }
             state.edited = true
             state.owner = event.agent
@@ -852,7 +853,8 @@ internal class Guidance(
     private fun unanalyzed(session: Session, state: FileState): Unanalyzed? =
         state.current?.let { current ->
             val unsynced = { unsynced(state, current) }
-            current.unanalyzed(::resolves, unsynced) ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, unsynced)
+            current.unanalyzed(::resolves, unsynced)
+                ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, !state.untraced, unsynced)
         }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, kinds: MutableList<String>): String {
@@ -917,7 +919,7 @@ internal class Guidance(
                     record.late += analyzer
                     continue
                 }
-                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone(session, state))) {
+                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone(session, state), !state.untraced)) {
                     Reading.Pending -> {
                         record.pending++
                         record.late += analyzer
@@ -991,14 +993,14 @@ internal class Guidance(
 
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
-        return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves)
+        return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves, !state.untraced)
     }
 
     private fun unplaced(session: Session, state: FileState): List<Pair<Finding, String>> {
         val current = state.current ?: return emptyList()
         val lines = current.content.lines()
         return current
-            .unplaced(state.baseline, alone(session, state), unsynced(state, current), ::resolves)
+            .unplaced(state.baseline, alone(session, state), unsynced(state, current), ::resolves, !state.untraced)
             .flatMap { (analyzer, findings) -> findings.zip(keys(analyzer, findings, lines)) }
     }
 
@@ -1140,7 +1142,7 @@ internal class Guidance(
                 continue
             }
             val state = state(session, root.resolve(relPath)) ?: continue
-            baselineLater(session, state, before)
+            baselineLater(session, state, before, relPath !in survey.unknown)
             ownership.assign(session, state, owner, written)
             state.edited = true
             state.needed = true
@@ -1234,9 +1236,10 @@ internal class Guidance(
         later(session, state)
     }
 
-    private fun baselineLater(session: Session, state: FileState, content: String?) {
+    private fun baselineLater(session: Session, state: FileState, content: String?, known: Boolean) {
         if (!state.baselineKnown) {
-            state.baseline = content?.let { Snapshot(it, wirings.of(state.worktree), null, roster) }
+            state.baseline = content?.takeIf { known }?.let { Snapshot(it, wirings.of(state.worktree), null, roster) }
+            state.untraced = !known
             state.baselineKnown = true
             later(session, state)
         }

@@ -101,14 +101,19 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
-    fun `withholds findings when git can't read the previous file content`() {
+    fun `tracks edits when git cannot read the committed file and reports the missing baseline once at Stop`() {
         sync()
         corrupt(synced.main, BEFORE)
         synced.main.resolve(SOURCE).writeText(AFTER)
 
         hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        val second = hook("Stop")
 
-        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(first).isEqualTo(untraced(SOURCE))
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(second).isEqualTo(NOTHING)
     }
 
     @Test
@@ -154,6 +159,37 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `counts only findings added by the session's shell command when the file had uncommitted findings`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(4)))
+    }
+
+    @Test
+    fun `the Stop hook reports the missing baseline once if git could not read the initial checkout status`() {
+        sync()
+        entering = { error("git cannot report on it") }
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val first = holding(hook("Stop"))
+        val second = hook("Stop")
+
+        assertThat(first).isEqualTo(untraced(SOURCE))
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(second).isEqualTo(NOTHING)
+    }
+
+    @Test
     @Timeout(60)
     fun `shell commands wait for the initial scan of checkout changes`() {
         sync()
@@ -190,15 +226,17 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
-    fun `a session claims a file that already differed at checkout only after a later edit`() {
+    fun `the session owns edits between checkout discovery and the first scan but lacks a baseline`() {
         sync()
         synced.main.resolve(OTHER).writeText(MARKED)
         time = Files.getLastModifiedTime(synced.main.resolve(OTHER)).toInstant() - Duration.ofMinutes(1)
         hook("SessionStart")
 
         hook("PostToolUse", SHELL)
+        looked()
 
-        assertThat(held()).contains("$OTHER\n  2:1 detekt Marked")
+        assertThat(holding(hook("Stop"))).isEqualTo(untraced(OTHER))
+        assertThat(guidance.left("s")).isEmpty()
     }
 
     @Test

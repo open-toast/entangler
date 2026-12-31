@@ -122,6 +122,22 @@ class WordingTest {
     }
 
     @Test
+    fun `the Stop hook lists files with unknown original content and the command to print current findings`() {
+        val files = (1..6).map { Path.of("/work/app/F$it.kt") }
+        val work = Path.of("/work")
+
+        assertThat(wording.unanalyzed(files.take(1), "", Why.UNTRACED, emptyList(), emptyList(), work, work)).isEqualTo(
+            "entangler: what app/F1.kt held before this session changed it is not known, so it is not known which of the findings " +
+                "in it now are from this session. This prints every finding it has for it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
+        )
+        assertThat(wording.unanalyzed(files, "", Why.UNTRACED, emptyList(), emptyList(), work, work)).isEqualTo(
+            "entangler: what app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt and 1 more held before this session changed them is " +
+                "not known, so it is not known which of the findings in them now are from this session. This prints every finding " +
+                "it has for them: '/opt/my tools/bin/entangle' check .\n"
+        )
+    }
+
+    @Test
     fun `the Stop hook lists files skipped by analyzers with reasons and build tasks`() {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
         val builders = listOf(":app:compileDebugKotlin", ":lib:compileDebugKotlin")

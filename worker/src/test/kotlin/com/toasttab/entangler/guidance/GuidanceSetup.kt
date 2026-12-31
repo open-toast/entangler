@@ -582,6 +582,10 @@ internal abstract class GuidanceSetup {
             "file. Check them against your changes before you finish.\n$file\n" +
             findings.joinToString("") { "  $it\n" }
 
+    protected fun untraced(file: String): String =
+        "entangler: what $file held before this session changed it is not known, so it is not known which of the findings in it " +
+            "now are from this session. This prints every finding it has for it: ${home.launcher} check $file\n"
+
     protected fun shell(command: String): String =
         ""","tool_name":"Bash","tool_input":{"command":"${command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}"}"""
 

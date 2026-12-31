@@ -24,6 +24,8 @@ internal enum class Why {
     SKIPPED,
 
     EARLIER,
+
+    UNTRACED,
 }
 
 internal class Unanalyzed(
@@ -39,9 +41,10 @@ internal fun Snapshot.unresolved(
     alone: Boolean,
     unsynced: Boolean,
     resolves: (String) -> Boolean,
+    known: Boolean = true,
 ): Map<String, List<Finding>> {
     val said = if (unsynced) analyses.keys.filterNot(resolves) else analyses.keys
-    return said.associateWith { (introduced(it, baseline, AT_ONCE, alone) as? Reading.Findings)?.list.orEmpty() }
+    return said.associateWith { (introduced(it, baseline, AT_ONCE, alone, known) as? Reading.Findings)?.list.orEmpty() }
 }
 
 internal fun Snapshot.unplaced(
@@ -49,10 +52,11 @@ internal fun Snapshot.unplaced(
     alone: Boolean,
     unsynced: Boolean,
     resolves: (String) -> Boolean,
+    known: Boolean = true,
 ): Map<String, List<Finding>> {
     val said = if (unsynced) analyses.keys.filterNot(resolves) else analyses.keys
     return said
-        .associateWith { (introduced(it, baseline, AT_ONCE, alone) as? Reading.Findings)?.unplaced.orEmpty() }
+        .associateWith { (introduced(it, baseline, AT_ONCE, alone, known) as? Reading.Findings)?.unplaced.orEmpty() }
         .filterValues { it.isNotEmpty() }
 }
 
@@ -78,15 +82,24 @@ internal fun Snapshot.unanalyzed(resolves: (String) -> Boolean, unsynced: () -> 
     }
 }
 
-internal fun Snapshot.unmeasured(baseline: Snapshot?, alone: Boolean, resolves: (String) -> Boolean, unsynced: () -> Boolean): Unanalyzed? {
+internal fun Snapshot.unmeasured(
+    baseline: Snapshot?,
+    alone: Boolean,
+    resolves: (String) -> Boolean,
+    known: Boolean = true,
+    unsynced: () -> Boolean,
+): Unanalyzed? {
     val withheld =
         analyses.keys.filter { analyzer ->
             (reading(analyzer, AT_ONCE) as? Reading.Findings)?.list?.isNotEmpty() == true &&
-                introduced(analyzer, baseline, AT_ONCE, alone) is Reading.Unreliable &&
+                introduced(analyzer, baseline, AT_ONCE, alone, known) is Reading.Unreliable &&
                 (!resolves(analyzer) || !unsynced())
         }
     if (withheld.isEmpty()) {
         return null
+    }
+    if (!known) {
+        return Unanalyzed(withheld, "", false, Why.UNTRACED, emptyList())
     }
     val before = baseline?.unanalyzed(resolves) { false }
     return Unanalyzed(withheld, before?.said.orEmpty(), before?.unsettled == true, Why.EARLIER, before?.builders.orEmpty())

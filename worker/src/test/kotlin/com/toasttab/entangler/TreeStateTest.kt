@@ -156,9 +156,11 @@ class TreeStateTest {
         val touched = readSurvey(root, null, entered, differed, emptyMap())!!
 
         assertThat(differed.stamps.keys).containsExactly("src/Kept.kt", "src/New.kt")
+        assertThat(differed.contents).containsExactly("src/Kept.kt", "class Changed\n", "src/New.kt", "class New\n")
         assertThat(differed.whole).isTrue()
         assertThat(untouched.changed).isEmpty()
-        assertThat(touched.changed).containsExactly("src/Kept.kt", "class Kept\n")
+        assertThat(touched.changed).containsExactly("src/Kept.kt", "class Changed\n")
+        assertThat(touched.unknown).isEmpty()
     }
 
     @Test
@@ -171,7 +173,7 @@ class TreeStateTest {
         Files.setLastModifiedTime(copied, FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
 
         val known = readSurvey(root, null, entered, differed, emptyMap())!!
-        val partly = readSurvey(root, null, entered, Differing(differed.stamps, whole = false), emptyMap())!!
+        val partly = readSurvey(root, null, entered, Differing(differed.stamps, whole = false, differed.contents), emptyMap())!!
         val unknown = readSurvey(root, null, entered, null, emptyMap())!!
         val seen = readSurvey(root, null, entered, differed, known.modified)!!
 
@@ -179,6 +181,26 @@ class TreeStateTest {
         assertThat(partly.changed).isEmpty()
         assertThat(unknown.changed).isEmpty()
         assertThat(seen.changed).isEmpty()
+    }
+
+    @Test
+    fun `the original content is unknown if the initial git status was unknown or the content was not saved`() {
+        val root = repository()
+        val entered = FileTime.from(Instant.now().minusSeconds(60))
+        root.resolve("src/Kept.kt").writeText("class Changed\n")
+        root.resolve("src/New.kt").writeText("class New\n")
+        val unkept = Differing(mapOf("src/Kept.kt" to FileTime.from(Instant.EPOCH)), whole = true, emptyMap())
+
+        val unrecorded = readSurvey(root, null, entered, null, emptyMap())!!
+        val partly = readSurvey(root, null, entered, Differing(emptyMap(), whole = false, emptyMap()), emptyMap())!!
+        val dropped = readSurvey(root, null, entered, unkept, emptyMap())!!
+
+        assertThat(unrecorded.unknown).containsExactly("src/Kept.kt", "src/New.kt")
+        assertThat(unrecorded.changed).containsExactly("src/Kept.kt", null, "src/New.kt", null)
+        assertThat(partly.unknown).containsExactly("src/New.kt")
+        assertThat(partly.changed).containsExactly("src/Kept.kt", "class Kept\n", "src/New.kt", null)
+        assertThat(dropped.unknown).containsExactly("src/Kept.kt")
+        assertThat(dropped.changed).containsExactly("src/Kept.kt", null, "src/New.kt", null)
     }
 
     @Test

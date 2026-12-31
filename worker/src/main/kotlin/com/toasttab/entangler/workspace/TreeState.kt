@@ -53,7 +53,8 @@ internal class Survey(
     val commit: String?,
     val changed: Map<String, String?>,
     val modified: Map<String, FileTime>,
-    val differing: Set<String>
+    val differing: Set<String>,
+    val unknown: Set<String>,
 ) {
     val whole = changed.size < MAX_DISCOVERED
 }
@@ -126,7 +127,8 @@ internal fun rewriting(root: Path): Boolean =
 
 internal class Differing(
     val stamps: Map<String, FileTime>,
-    val whole: Boolean
+    val whole: Boolean,
+    val contents: Map<String, String>,
 )
 
 internal class Looking(
@@ -138,7 +140,16 @@ internal fun readDiffering(root: Path): Differing? =
     runCatching {
         readTreeState(root)?.let { tree ->
             val stamps = tree.present.filter(::isSource).associateWith { Files.getLastModifiedTime(root.resolve(it)) }
-            Differing(stamps, tree.whole)
+            var kept = 0L
+            val contents =
+                stamps.entries.mapNotNull { (relPath, stamp) ->
+                    val file = root.resolve(relPath)
+                    readSource(file)
+                        ?.takeIf { kept + it.length <= KEPT_CHARACTERS && runCatching { Files.getLastModifiedTime(file) }.getOrNull() == stamp }
+                        ?.also { kept += it.length }
+                        ?.let { relPath to it }
+                }
+            Differing(stamps, tree.whole, contents.toMap())
         }
     }.getOrNull()
 
@@ -152,6 +163,7 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
             val commits = if (since != null && tree.commit != null && tree.commit != since) readCommitsSince(root, since) else emptyList()
             val changed = linkedMapOf<String, String?>()
             val modified = mutableMapOf<String, FileTime>()
+            val unknown = mutableSetOf<String>()
             var passed = true
             for ((files, revision, present) in commits.map { Triple(it.files, "${it.id}^", false) } + Triple(tree.present, "HEAD", true)) {
                 val fresh =
@@ -170,12 +182,28 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
                 val taken = fresh.take(MAX_DISCOVERED - changed.size)
                 val before = readCommitted(root, revision, taken.map { it.first }) ?: return null
                 taken.forEach { (relPath, written) ->
-                    changed[relPath] = before[relPath]
+                    val committed = before[relPath]
+                    when {
+                        differed == null || (!differed.whole && committed == null && relPath !in differed.stamps) -> {
+                            changed[relPath] = null
+                            unknown += relPath
+                        }
+
+                        relPath in differed.stamps -> {
+                            val kept = differed.contents[relPath]?.takeIf { differed.stamps.getValue(relPath) <= entered }
+                            changed[relPath] = kept
+                            if (kept == null) {
+                                unknown += relPath
+                            }
+                        }
+
+                        else -> changed[relPath] = committed
+                    }
                     modified[relPath] = written
                 }
                 passed = passed && (present || taken.size == fresh.size)
             }
-            Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet())
+            Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet(), unknown)
         }
     return survey.getOrNull()
 }
@@ -336,6 +364,8 @@ internal const val NUL = '\u0000'
 private const val LINE_FEED: Byte = 10
 private const val UNTRACKED_LIMIT = 5_000
 private const val MAX_DISCOVERED = 40
+
+private const val KEPT_CHARACTERS = 8_000_000L
 private const val MAX_FILE_BYTES = 1_000_000L
 private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'
