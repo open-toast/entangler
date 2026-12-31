@@ -1133,11 +1133,7 @@ internal class Wirings(
         val redone = times == 1
         if (left) {
             runner.unsatisfied(root.resolve(build))
-            log(
-                "sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: ${outdated(worktree, relPath).first {
-                    it.first == build
-                }.second}"
-            )
+            log("sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: $reason")
         }
         val told =
             result ?: if (running.stop.isDone) {
