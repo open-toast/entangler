@@ -18,6 +18,7 @@ package com.toasttab.entangler.regression
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.client.Installation
+import com.toasttab.entangler.client.deleteTree
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
@@ -44,6 +45,10 @@ private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
 private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
 private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
+private const val FORMATTER = "app/src/main/kotlin/com/example/todo/TaskFormatter.kt"
+private const val UNBUILT_CORE = "not built here: the classes of core (:core:compileKotlin builds them)."
+private const val UNCHECKED_RELEASE =
+    "not checked for release: the release classes of app are not built here (:app:compileReleaseKotlin builds them)"
 private const val ISOLATED = "-Dorg.gradle.unsafe.isolated-projects=true"
 private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urgency.kt"
 private const val SPOTLESS = "spotless"
@@ -335,7 +340,7 @@ class ShapesTest {
 
     @Test
     @Order(22)
-    fun `the synced classpath matches Gradle's compile classpath for each project shape`() {
+    fun `the synced classpath matches Gradle's entries and order for each project shape`() {
         val compiled =
             listOf(
                 Triple("$SOURCES/Titles.kt", ":notes", "compileDebugKotlin"),
@@ -348,8 +353,10 @@ class ShapesTest {
             )
 
         val differing = compiled.associate { (file, project, task) -> file to differences(file, project, task) }.filterValues { it.isNotEmpty() }
+        val misplaced = compiled.mapNotNull { (file, project, task) -> shapes.misplaced(shapes.assembled(file), shapes.given(project, task)) }
 
         assertThat(differing).isEmpty()
+        assertThat(misplaced).isEmpty()
     }
 
     @Test
@@ -386,6 +393,40 @@ class ShapesTest {
     @Order(25)
     fun `configures every project with Gradle project isolation enabled`() {
         assertThat(shapes.passes(listOf("tasks", "--all", "--offline", "-q", "--configuration-cache", ISOLATED))).isTrue()
+    }
+
+    @Test
+    @Order(26)
+    fun `an Android file uses a JVM dependency's missing jar once it is built`() {
+        val outputs = listOf("core/build", "debugtools/build").map(shapes.worktree::resolve)
+        val build = listOf(":core:jar", ":debugtools:jar", "--offline")
+        val properties = shapes.worktree.resolve("gradle.properties")
+        val held = properties.readText()
+        val apart = { assembled: Assembled, given: Given ->
+            shapes.differences(assembled, given) +
+                listOfNotNull(shapes.misplaced(assembled, given))
+        }
+        val unbuilt = shapes.check(FORMATTER).getValue(FORMATTER).getValue(TYPED)
+        shapes.gradle(build)
+        val given = shapes.given(":app", "compileDebugKotlin")
+        val differing = apart(shapes.assembled(FORMATTER), given)
+        val built = shapes.check(FORMATTER).getValue(FORMATTER).getValue(TYPED)
+        outputs.forEach(::deleteTree)
+        properties.writeText("$held\norg.gradle.unsafe.isolated-projects=true\n")
+        try {
+            shapes.sync()
+            val isolated = shapes.check(FORMATTER).getValue(FORMATTER).getValue(TYPED)
+            shapes.gradle(build)
+
+            assertThat(listOf(unbuilt, built, isolated).map { it.outcome to it.note })
+                .containsExactly("DEGRADED" to UNBUILT_CORE, OK to UNCHECKED_RELEASE, "DEGRADED" to UNBUILT_CORE)
+                .inOrder()
+            assertThat(differing).isEmpty()
+            assertThat(apart(shapes.assembled(FORMATTER), given)).isEmpty()
+        } finally {
+            properties.writeText(held)
+            shapes.sync()
+        }
     }
 
     companion object {

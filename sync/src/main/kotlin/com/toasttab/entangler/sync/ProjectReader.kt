@@ -219,7 +219,7 @@ class ProjectReader(
         val unread = sortedMapOf<String, String>()
         for (name in tasks) {
             try {
-                read[name] = task(name).read<FileCollection>("libraries").files.map(::rel)
+                read[name] = files(task(name).read("libraries")).map(::rel)
             } catch (failure: Exception) {
                 unread[name] = why(failure)
             }

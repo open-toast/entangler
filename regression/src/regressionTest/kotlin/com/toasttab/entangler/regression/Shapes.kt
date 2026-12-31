@@ -210,6 +210,15 @@ internal class Shapes(
         return libraries + entries + friends + friendly + output + sources
     }
 
+    fun misplaced(assembled: Assembled, given: Given): String? {
+        val mine = assembled.entries.filter { it in given.libraries }
+        val theirs = given.libraries.filter { it in mine }
+        return mine
+            .zip(theirs)
+            .firstOrNull { (held, named) -> held != named }
+            ?.let { (held, named) -> "the worker's classpath has ${named(held)} where Gradle gives the compiler ${named(named)}" }
+    }
+
     private fun lacking(entries: List<Path>, others: List<Path>, own: Set<String>): List<String> {
         val hashes by lazy { others.filter { it.isRegularFile() }.mapTo(mutableSetOf(), ::hash) }
         val local by lazy { others.filter { it.startsWith(worktree) }.flatMapTo(own.toMutableSet(), ::classes) }
@@ -263,6 +272,7 @@ private val BUILT =
         ":agenda:generateJvmMainLintModel",
         ":agenda:generateJvmTestLintModel",
         ":clock:generateJvmMainLintModel",
+        ":app:generateDebugRFile",
     )
 private val SUITE_BUILT = listOf("notes/build/intermediates/built_in_kotlinc/debugJourneyTest", "notes/build/generated/ksp/debugJourneyTest")
 private const val SUITE_COMPILE = "compileDebugJourneyTestKotlin"
