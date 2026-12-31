@@ -427,7 +427,7 @@ The worker reads lint models with an XML parser that rejects document types.
 
 ## Stats
 
-`Stats` records values in memory and writes them to [JSON-lines logs](../bin/README.md#state-on-disk) at shutdown and at a hook event when the last write was at least ten minutes ago. A series joins its name and dimensions with `|`.
+`Stats` records values in memory and writes them to [JSON-lines logs](../bin/README.md#state-on-disk) at shutdown and at a hook event when the last write was at least ten minutes ago. A series joins its name and dimensions with `|`. One write happens at a time, and `stats` writes before it reads and waits for a write under way, so its table never shows part of a write.
 
 Each JSON line contains `at` (Unix milliseconds), `series`, `count`, `mean`, `highest` and an encoded HdrHistogram with two significant digits. `bin/entangle stats [hours]` merges histograms and prints count, mean, p50, p90, p99 and maximum, converting `µs` series to milliseconds.
 

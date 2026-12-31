@@ -24,7 +24,7 @@ import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 
-internal class Journal(
+internal open class Journal(
     private val directory: Path,
     name: String
 ) {
@@ -32,7 +32,7 @@ internal class Journal(
     private val earlier = directory.resolve("$name.1.jsonl")
     private val appending = ReentrantLock()
 
-    fun append(line: String) {
+    open fun append(line: String) {
         appending.withLock {
             directory.createDirectories()
             if (file.exists() && Files.size(file) > ROTATE_BYTES) {

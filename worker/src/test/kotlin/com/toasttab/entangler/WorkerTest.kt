@@ -41,6 +41,7 @@ import kotlin.io.path.writeText
 private const val STARTED = """{"hook_event_name":"SessionStart","session_id":"s"}"""
 private const val PING = """{"jsonrpc":"2.0","id":1,"method":"ping"}"""
 private const val STALLED = "buf on app/item.proto"
+private val WRITTEN_AT_TEN_MINUTES = listOf("\"series\":\"heap used MB\"", "\"series\":\"hook µs|claude|SessionStart\"")
 private val IDLE = Duration.ofMinutes(120)
 private val SESSION_IDLE = Duration.ofMinutes(30)
 
@@ -202,7 +203,7 @@ class WorkerTest {
         deadlines.pass(Duration.ofMinutes(10))
         val before = written.exists()
         hook()
-        await { written.exists() }
+        await { written.exists() && WRITTEN_AT_TEN_MINUTES.all { series -> written.readLines().any { series in it } } }
         deadlines.pass(Duration.ofSeconds(40))
         hook()
         val counted = ask("CMD stats\n").lines().map { it.split(" | ") }.filter { it.size > 1 }.associate { it[0].removePrefix("| ") to it[1] }

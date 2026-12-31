@@ -29,6 +29,8 @@ import java.time.InstantSource
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.io.path.useLines
 
 internal class Stats(
@@ -37,6 +39,7 @@ internal class Stats(
     private val onError: (String, Throwable) -> Unit
 ) : AutoCloseable {
     private val series = ConcurrentHashMap<String, Recorder>()
+    private val writing = ReentrantLock()
 
     fun record(name: String, value: Long) {
         series.computeIfAbsent(name) { Recorder(SIGNIFICANT_DIGITS) }.recordValue(value.coerceAtLeast(0))
@@ -47,22 +50,27 @@ internal class Stats(
     }
 
     fun flush() {
-        val at = clock.instant().toEpochMilli()
-        try {
-            for ((name, recorder) in series) {
-                val interval = recorder.intervalHistogram
-                if (interval.totalCount == 0L) {
-                    continue
+        writing.withLock {
+            val at = clock.instant().toEpochMilli()
+            try {
+                for ((name, recorder) in series) {
+                    val interval = recorder.intervalHistogram
+                    if (interval.totalCount == 0L) {
+                        continue
+                    }
+                    val line = Flushed(at, name, interval.totalCount, interval.mean, interval.maxValue, encode(interval))
+                    log.append(Json.encodeToString(line))
                 }
-                val line = Flushed(at, name, interval.totalCount, interval.mean, interval.maxValue, encode(interval))
-                log.append(Json.encodeToString(line))
+            } catch (failure: Exception) {
+                onError("stats", failure)
             }
-        } catch (failure: Exception) {
-            onError("stats", failure)
         }
     }
 
-    fun report(window: Duration): String {
+    fun report(window: Duration): String =
+        writing.withLock { table(window) }
+
+    private fun table(window: Duration): String {
         val files = log.files()
         if (files.isEmpty()) {
             return "no stats recorded yet\n"

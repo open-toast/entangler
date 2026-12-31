@@ -16,15 +16,39 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.harness.await
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.readLines
 
 private val HOUR = Duration.ofHours(1)
 
+private class Halting(
+    directory: Path
+) : Journal(directory, "stats") {
+    val reached = CountDownLatch(1)
+    val released = CountDownLatch(1)
+    private val appended = AtomicInteger()
+
+    override fun append(line: String) {
+        if (appended.incrementAndGet() == 2) {
+            reached.countDown()
+            released.await()
+        }
+        super.append(line)
+    }
+}
+
+@Timeout(60)
 class StatsTest {
     private val directory = Files.createTempDirectory("stats")
     private val errors = CopyOnWriteArrayList<String>()
@@ -103,8 +127,57 @@ class StatsTest {
         stats().use { assertThat(it.report(HOUR)).isEqualTo("no stats recorded yet\n") }
     }
 
-    private fun stats() =
-        Stats(Journal(directory, "stats"), { now }) { where, failure -> errors += "$where: $failure" }
+    private fun stats(journal: Journal = Journal(directory, "stats")) =
+        Stats(journal, { now }) { where, failure -> errors += "$where: $failure" }
+
+    private fun <T> beside(work: () -> T): CompletableFuture<T> {
+        val result = CompletableFuture<T>()
+        val thread = Thread.ofPlatform().start { result.complete(work()) }
+        await { result.isDone || thread.state == Thread.State.WAITING }
+        return result
+    }
+
+    @Test
+    fun `a report requested midway through a flush includes all series in that flush`() {
+        val journal = Halting(directory)
+        stats(journal).use { stats ->
+            stats.record("hooks", 7)
+            stats.record("runs", 9)
+            val flushing = CompletableFuture.runAsync(stats::flush)
+            journal.reached.await()
+
+            val reported = beside { stats.report(HOUR) }
+            journal.released.countDown()
+            flushing.join()
+
+            assertThat(reported.join().lines().drop(2)).containsAtLeast("| hooks | 1 | 7 | 7 | 7 | 7 | 7 |", "| runs | 1 | 9 | 9 | 9 | 9 | 9 |")
+        }
+        assertThat(errors).isEmpty()
+    }
+
+    @Test
+    fun `a concurrent flush writes all its lines after the first flush finishes`() {
+        val journal = Halting(directory)
+        stats(journal).use { stats ->
+            stats.record("hooks", 7)
+            stats.record("runs", 9)
+            val first = CompletableFuture.runAsync(stats::flush)
+            journal.reached.await()
+            stats.record("hooks", 8)
+            stats.record("runs", 10)
+            now += HOUR
+
+            val second = beside(stats::flush)
+            journal.released.countDown()
+            first.join()
+            second.join()
+
+            val stamps = journal.file.readLines().map { it.substringAfter("\"at\":").substringBefore(',').toLong() }
+            assertThat(stamps).hasSize(4)
+            assertThat(stamps).isInOrder()
+        }
+        assertThat(errors).isEmpty()
+    }
 
     @Test
     fun `skips stats lines that do not contain a flushed series`() {
