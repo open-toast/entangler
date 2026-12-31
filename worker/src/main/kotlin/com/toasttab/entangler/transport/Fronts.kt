@@ -18,6 +18,7 @@ package com.toasttab.entangler.transport
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import com.toasttab.entangler.Deadlines
 import com.toasttab.entangler.harness.Answer
 import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.harness.Harness
@@ -35,9 +36,11 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -71,29 +74,48 @@ internal class Fronts(
     @Volatile
     private var http: HttpServer? = null
 
-    fun listenUnix(socket: Path) {
+    fun listenUnix(socket: Path, deadlines: Deadlines) {
         Files.deleteIfExists(socket)
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
         server.bind(UnixDomainSocketAddress.of(socket))
         unix = server
+        accepting(deadlines, server::accept)
+    }
+
+    fun accepting(deadlines: Deadlines, accept: () -> SocketChannel) {
         Thread.ofVirtual().name("unix-accept").start {
-            try {
-                while (true) {
-                    val channel = server.accept()
-                    handlers.execute {
-                        try {
-                            channel.use { serve(BufferedInputStream(Channels.newInputStream(it)), Channels.newOutputStream(it)) }
-                        } catch (failure: Exception) {
-                            if (!closed) {
-                                onError("unix connection", failure)
-                            }
-                        }
+            var failed = 0
+            var first: Exception? = null
+            while (!closed) {
+                try {
+                    val channel = accept()
+                    first?.let { onError("unix accept, $failed times in a row before a connection was accepted, the first time", it) }
+                    failed = 0
+                    first = null
+                    handlers.execute { served(channel) }
+                } catch (failure: Exception) {
+                    if (closed) {
+                        break
                     }
+                    if (first == null) {
+                        first = failure
+                        onError("unix accept, tried again every ${ACCEPT_PAUSE.toMillis()} ms", failure)
+                    }
+                    failed++
+                    val resumed = CompletableFuture<Unit>()
+                    deadlines.after(ACCEPT_PAUSE) { resumed.complete(Unit) }
+                    resumed.join()
                 }
-            } catch (failure: Exception) {
-                if (!closed) {
-                    throw failure
-                }
+            }
+        }
+    }
+
+    private fun served(channel: SocketChannel) {
+        try {
+            channel.use { serve(BufferedInputStream(Channels.newInputStream(it)), Channels.newOutputStream(it)) }
+        } catch (failure: Exception) {
+            if (!closed) {
+                onError("unix connection", failure)
             }
         }
     }
@@ -264,3 +286,5 @@ private const val MCP_TOOL_DESCRIPTION = "Receives a hook event and returns the 
 internal const val HOOK_PATH = "/hook/"
 
 private val REPEATED_WITHIN = Duration.ofSeconds(5)
+
+internal val ACCEPT_PAUSE: Duration = Duration.ofMillis(100)

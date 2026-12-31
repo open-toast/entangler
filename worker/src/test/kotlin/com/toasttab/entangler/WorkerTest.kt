@@ -25,9 +25,11 @@ import java.net.ServerSocket
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
@@ -165,6 +167,26 @@ class WorkerTest {
         assertThat(logged().single()).startsWith("error in http listener: java.net.BindException")
         assertThat(installation.resolve("run/worker.sock").exists()).isFalse()
         assertThat(installation.resolve("run/given").exists()).isFalse()
+        assertThat(deadlines.size).isEqualTo(0)
+    }
+
+    @Test
+    fun `exits with code 1, closes the port and releases the lock if the socket listener fails to start`() {
+        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        installation.resolve("run/worker.sock/held").createDirectories()
+
+        serve(port)
+        val ended = runCatching { status.join() }.getOrNull()
+        val free = ServerSocket(port, 1, InetAddress.getLoopbackAddress()).use { it.isBound }
+        val locked =
+            FileChannel.open(installation.resolve("run/worker.lock"), StandardOpenOption.WRITE).use { channel ->
+                runCatching { channel.tryLock() }.getOrNull() != null
+            }
+
+        assertThat(ended).isEqualTo(1)
+        assertThat(logged().single()).startsWith("error in startup: java.nio.file.DirectoryNotEmptyException")
+        assertThat(free).isTrue()
+        assertThat(locked).isTrue()
         assertThat(deadlines.size).isEqualTo(0)
     }
 

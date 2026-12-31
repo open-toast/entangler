@@ -215,12 +215,20 @@ internal class Worker(
             System.err.println("entangler: port ${home.port} is taken, perhaps by another installation's worker. $PORT_ADVICE")
             return 1
         }
-        home.given.writeText(given(HARNESSES))
-        fronts.listenUnix(home.socket)
-        log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort}")
-        Thread.ofVirtual().name("updates").start(updates::refresh)
-        Thread.ofVirtual().name("sweep").start(::tidy)
-        idle.touch()
+        try {
+            home.given.writeText(given(HARNESSES))
+            fronts.listenUnix(home.socket, deadlines)
+            log.line("ready pid=${ProcessHandle.current().pid()} port=${fronts.httpPort}")
+            Thread.ofVirtual().name("updates").start(updates::refresh)
+            Thread.ofVirtual().name("sweep").start(::tidy)
+            idle.touch()
+        } catch (failure: Throwable) {
+            log.failure("startup", failure)
+            System.err.println("entangler: the worker could not start: $failure")
+            fronts.close()
+            lock?.channel()?.close()
+            return 1
+        }
         return ended.join()
     }
 

@@ -130,7 +130,7 @@ class LauncherTest {
         get() = runtime.resolve("entangler/$PORT").createDirectories().resolve("worker.sock")
 
     private fun listen() {
-        worker.listenUnix(socket)
+        worker.listenUnix(socket, Never)
     }
 
     private fun listenAndLeave(said: String = "") {
@@ -240,7 +240,7 @@ class LauncherTest {
         val first = replies.readLine()
         worker.close()
         socket.deleteIfExists()
-        replaced.listenUnix(socket)
+        replaced.listenUnix(socket, Never)
         asked.await(1, TimeUnit.MINUTES)
         bridge.outputStream.write("$PING\n".toByteArray())
         bridge.outputStream.flush()

@@ -30,6 +30,7 @@ import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.harness.Setup
 import com.toasttab.entangler.harness.await
+import com.toasttab.entangler.transport.ACCEPT_PAUSE
 import com.toasttab.entangler.transport.END
 import com.toasttab.entangler.transport.Fronts
 import com.toasttab.entangler.transport.MCP_TOOL
@@ -39,15 +40,19 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
 import java.net.Socket
+import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
+import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -140,7 +145,7 @@ class FrontsTest {
         )
     private val directories = mutableListOf<Path>()
     private val port by lazy { fronts.also { it.listenHttp(0) }.httpPort!! }
-    private val socket by lazy { socketPath().also(fronts::listenUnix) }
+    private val socket by lazy { socketPath().also { fronts.listenUnix(it, Never) } }
 
     /** Use `/tmp` because a path under the test's temporary directory can be too long for a Unix socket address. */
     private fun socketPath(): Path =
@@ -170,13 +175,50 @@ class FrontsTest {
         val reported = { what: String, failure: Throwable -> failures.put("$what: ${failure.message}") }
 
         Fronts(HARNESSES, { Answer() }, admin, { _, _ -> TIMINGS }, {}, reported).use { failing ->
-            val listening = socketPath().also(failing::listenUnix)
+            val listening = socketPath().also { failing.listenUnix(it, Never) }
 
             assertThat(ask(listening, "CMD status\n")).isEmpty()
             assertThat(failures.take()).isEqualTo("unix connection: broken")
             assertThat(ask(listening, "CMD status\n")).isEqualTo(DONE)
         }
         assertThat(failures).isEmpty()
+    }
+
+    @Test
+    fun `logs accept failures, waits before retrying and counts consecutive failures on success`() {
+        val failures = LinkedBlockingQueue<String>()
+        val pauses = LinkedBlockingQueue<Pair<Duration, () -> Unit>>()
+        val refused = AtomicInteger(3)
+        val listening = socketPath()
+        val reported = { what: String, failure: Throwable -> failures.put("$what: ${failure.message}") }
+
+        ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { server ->
+            server.bind(UnixDomainSocketAddress.of(listening))
+            Fronts(HARNESSES, { Answer() }, { DONE }, { _, _ -> TIMINGS }, {}, reported).use { failing ->
+                val pausing =
+                    Deadlines { delay, task ->
+                        pauses.put(delay to task)
+                        Deadline {}
+                    }
+                failing.accepting(pausing) {
+                    if (refused.getAndDecrement() > 0) {
+                        throw IOException("Too many open files")
+                    }
+                    server.accept()
+                }
+                val paused = List(3) { pauses.take().also { (_, resume) -> resume() }.first }
+                val answered = ask(listening, "CMD status\n")
+
+                assertThat(paused).containsExactly(ACCEPT_PAUSE, ACCEPT_PAUSE, ACCEPT_PAUSE)
+                assertThat(answered).isEqualTo(DONE)
+                assertThat(failures.take()).isEqualTo("unix accept, tried again every 100 ms: Too many open files")
+                assertThat(failures.take())
+                    .isEqualTo("unix accept, 3 times in a row before a connection was accepted, the first time: Too many open files")
+                assertThat(ask(listening, "CMD status\n")).isEqualTo(DONE)
+                assertThat(failures).isEmpty()
+                assertThat(pauses).isEmpty()
+            }
+        }
     }
 
     @Test
@@ -306,7 +348,7 @@ class FrontsTest {
     fun `returns an empty reply when a hook fails`() {
         val failures = CopyOnWriteArrayList<String>()
         Fronts(HARNESSES, { error("broken") }, { "" }, { _, _ -> "" }, {}) { what, _ -> failures += what }.use { failing ->
-            assertThat(ask(socketPath().also(failing::listenUnix), "HOOK poster\n$EVENT")).isEqualTo(NOTHING)
+            assertThat(ask(socketPath().also { failing.listenUnix(it, Never) }, "HOOK poster\n$EVENT")).isEqualTo(NOTHING)
         }
 
         assertThat(failures).containsExactly("hook")
@@ -318,7 +360,7 @@ class FrontsTest {
         val tries = AtomicInteger()
         val hook = { _: Event -> if (tries.incrementAndGet() == 1) error("broken") else Answer(hold = ANSWER) }
         Fronts(HARNESSES, hook, { "" }, { _, _ -> "" }, {}) { _, _ -> }.use { failing ->
-            val listening = socketPath().also(failing::listenUnix)
+            val listening = socketPath().also { failing.listenUnix(it, Never) }
 
             val first = ask(listening, "HOOK caller\n$marked")
             val again = ask(listening, "HOOK caller\n$marked")
