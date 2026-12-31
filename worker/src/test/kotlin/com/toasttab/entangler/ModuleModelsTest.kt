@@ -435,6 +435,30 @@ class ModuleModelsTest {
         assertThat(suite.sources).doesNotContain(set)
         assertThat(suite.unbuilt.single { it.classes == "debugBehaviorTest classes" }.sources).containsExactly(java, kotlin).inOrder()
         assertThat(suite.facts.tests.unit).containsAtLeast(java, kotlin)
+        assertThat(suite.assumed)
+            .isEqualTo(
+                "The sources of app/src/behaviorTest are taken to be in its java and kotlin directories: the build was synced before a " +
+                    "sync read where a source set keeps them."
+            )
+        assertThat(checkout.find().assumed).isNull()
+    }
+
+    @Test
+    fun `uses synced compile task source directories of any name when no lint model covers the source set`() {
+        val read = listOf("app/src/behaviorTest/scenarios", "app/build/made/suite", "/elsewhere/shared").joinToString { "\"$it\"" }
+        val sources = """, "sources": {"compileDebugBehaviorTestKotlin": [$read]}"""
+        val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestKotlin"""", more = sources)
+        val scenarios = checkout.root.resolve("app/src/behaviorTest/scenarios").createDirectories()
+        val kotlin = checkout.root.resolve("app/src/behaviorTest/kotlin").createDirectories()
+        val made = checkout.root.resolve("app/build/made/suite")
+
+        val suite = checkout.find("src/behaviorTest")!!
+
+        assertThat(suite.sources).containsAtLeast(scenarios, made)
+        assertThat(suite.sources).doesNotContain(kotlin)
+        assertThat(suite.sources.none { it.startsWith("/elsewhere") }).isTrue()
+        assertThat(suite.unbuilt.single { it.classes == "debugBehaviorTest classes" }.sources).containsExactly(scenarios)
+        assertThat(suite.assumed).isNull()
     }
 
     @Test

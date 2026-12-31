@@ -221,6 +221,8 @@ data class ResourceClass(
  *     this module and its dependencies
  * @property resources resource classes in [entries] from this module and its dependencies for which sync identified the
  *     generating task
+ * @property assumed the final sentence of a note, or null if no assumption was needed. For a source set without a lint model,
+ *     it gives the assumed source location when sync didn't provide one
  */
 data class ModuleClasspath(
     val module: String,
@@ -248,6 +250,7 @@ data class ModuleClasspath(
     val classes: ClassListing,
     val built: List<Built>,
     val resources: List<ResourceClass>,
+    val assumed: String?,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

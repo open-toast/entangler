@@ -24,6 +24,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Callable
 
 class ProjectReaderTest {
     private val checkout = Checkout()
@@ -46,6 +47,7 @@ class ProjectReaderTest {
             "umbrellas", emptyList<String>(),
             "compiles", emptyList<String>(),
             "friends", emptyMap<String, Any>(),
+            "sources", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
         )
@@ -74,6 +76,33 @@ class ProjectReaderTest {
             mapOf(
                 "compileDebugKotlin" to emptyList<String>(),
                 "compileDebugUnitTestKotlin" to listOf("build/jars/debug/classes.jar", "/elsewhere/fixtures.jar")
+            )
+        )
+    }
+
+    @Test
+    fun `reports source directories for each Kotlin compile task using the root directory for a file tree`() {
+        checkout.file("src/suite/sources/A.kt")
+        checkout.file("loose/B.kt")
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java)
+        project.tasks.register("compileSuiteKotlin", KotlinCompile::class.java) {
+            it.source(
+                arrayOf(
+                    Callable {
+                        project.fileTree("src/suite/sources")
+                    }
+                ),
+                project.layout.buildDirectory.dir("generated/suite"),
+                "loose/B.kt"
+            )
+            it.source(Callable<Any> { error("not set up") })
+        }
+        project.tasks.register("compileOldKotlin", FriendlessCompile::class.java)
+
+        assertThat(checkout.reported()["sources"]).isEqualTo(
+            mapOf(
+                "compileDebugKotlin" to emptyList<String>(),
+                "compileSuiteKotlin" to listOf("src/suite/sources", "build/generated/suite", "loose/B.kt")
             )
         )
     }

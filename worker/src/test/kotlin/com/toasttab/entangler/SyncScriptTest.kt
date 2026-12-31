@@ -192,6 +192,28 @@ class SyncScriptTest {
     }
 
     @Test
+    fun `reports each Kotlin compile task's configured source directories regardless of name`() {
+        val root = Files.createTempDirectory("renaming").toRealPath()
+        val reported = root.resolve("reported")
+        root.resolve("settings.gradle").writeText("rootProject.name = 'renaming'\n")
+        root.resolve("build.gradle").writeText(
+            """
+            plugins {
+                id 'org.jetbrains.kotlin.jvm'
+            }
+
+            kotlin.sourceSets.test.kotlin.srcDirs = ['src/test/scenarios']
+            """.trimIndent()
+        )
+
+        syncOf(root, reported).build()
+        val project = WiringReader(builtIn.parsers).project("", ProjectReport.of(parseObject(reported.resolve("%.json").readText())!!))
+
+        assertThat(project.sources?.get("compileTestKotlin")).containsExactly("src/test/scenarios")
+        assertThat(project.sources?.get("compileKotlin")).containsExactly("src/main/kotlin", "src/main/java")
+    }
+
+    @Test
     fun `distinguishes the detekt task run by check from tasks registered for each source set`() {
         val detekt = synced.detekt!!
 

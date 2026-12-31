@@ -95,6 +95,7 @@ internal class WiringReader(
             builders = report.builders,
             friends = report.friends,
             fixtures = report.fixtures,
+            sources = report.sources,
         )
 
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
@@ -231,6 +232,8 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
 
     val friends: Map<String, List<String>>? = null
     val fixtures: List<List<String>> = emptyList()
+
+    val sources: Map<String, List<String>>? = null
 
     companion object {
         fun of(project: JsonObject): ProjectReport =

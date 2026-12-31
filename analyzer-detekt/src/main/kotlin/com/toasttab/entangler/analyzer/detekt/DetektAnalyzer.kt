@@ -364,7 +364,7 @@ internal class DetektAnalyzer(
                 .take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
         classpath?.let { moved(target, it, whole) }?.let { return rebuilding(it.and("and the file has compiler errors")) }
-        val said = "${reply.errors.size} compiler errors, first at $shown"
+        val said = "${reply.errors.size} compiler errors, first at $shown" + classpath?.assumed?.let { " $it" }.orEmpty()
         val against = classpath?.described(host.files::exists)
         val messages = reply.errors.map { it.message }
         val lacked = lacked(inputs, messages)

@@ -188,6 +188,8 @@ private const val LINT_MODEL = "LintModel"
  *     the checkout are relative to its root. Null if the sync omitted this information.
  * @property fixtures test fixture jars for other projects, grouped by variant with the default variant first. Empty if the sync
  *     omitted them.
+ * @property sources source directories and individual files outside those directories, keyed by Kotlin compile task name. Paths
+ *     inside the checkout are relative to its root. Null if the sync omitted this information.
  */
 class ProjectWiring(
     val build: String,
@@ -209,6 +211,7 @@ class ProjectWiring(
     val builders: Map<String, String> = emptyMap(),
     val friends: Map<String, List<String>>? = null,
     val fixtures: List<List<String>> = emptyList(),
+    val sources: Map<String, List<String>>? = null,
 ) {
     /** The suffix that identifies the build in task descriptions, or an empty string for the checkout's own build. */
     val elsewhere: String = if (build.isEmpty()) "" else " in the build at $build"

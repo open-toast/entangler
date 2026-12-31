@@ -484,9 +484,23 @@ class DetektVerdictTest {
                 "not built here: the debugBehaviorTest classes of app (:app:compileDebugBehaviorTestKotlin builds them). 1 compiler errors"
             )
         assertThat(verdict.note).doesNotContain("Drawers'")
+        assertThat(verdict.note).doesNotContain("taken to be")
         assertThat(verdict.unbuilt).containsExactly(set)
         assertThat(verdict.errors).isEmpty()
         assertThat(verdict.findings).isEmpty()
+    }
+
+    @Test
+    fun `compiler errors list assumed source roots when sync found none for the source set`() {
+        val detekt = TypedDetekt()
+        val assumed = "The sources of app/src/suite are taken to be in its java and kotlin directories."
+        detekt.build.usual = detekt.compiled.copy(assumed = assumed)
+        detekt.tools.reply = { erring(CompileError(3, 14, "Unresolved reference 'Drawers'.", "UNRESOLVED_IMPORT")) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note).isEqualTo("1 compiler errors, first at 3:14 Unresolved reference 'Drawers'. $assumed")
     }
 
     @Test

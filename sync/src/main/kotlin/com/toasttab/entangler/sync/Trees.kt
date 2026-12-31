@@ -24,6 +24,7 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.util.PatternSet
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.Callable
 
 /**
  * Returns the files, directories and filter patterns in a task or extension's file collection. Describes each file tree by
@@ -64,6 +65,14 @@ fun ProjectReader.trees(held: Any?): List<Entry> {
             is FileSystemLocation -> found += tree(value.asFile)
 
             is Iterable<*> -> value.forEach(::add)
+
+            is Array<*> -> value.forEach(::add)
+
+            is Callable<*> ->
+                try {
+                    add(value.call())
+                } catch (_: Exception) {
+                }
 
             is CharSequence -> found += tree(project.file(value.toString()))
         }

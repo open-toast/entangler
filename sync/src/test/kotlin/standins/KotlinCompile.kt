@@ -25,6 +25,12 @@ abstract class KotlinCompile :
     DefaultTask(),
     KotlinJvmCompile {
     abstract val friendPaths: ConfigurableFileCollection
+
+    private val sourceFiles: ConfigurableFileCollection = project.objects.fileCollection()
+
+    fun source(vararg sources: Any) {
+        sourceFiles.from(*sources)
+    }
 }
 
 abstract class FriendlessCompile :

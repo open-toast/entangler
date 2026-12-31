@@ -182,6 +182,7 @@ internal fun compiledAgainst(root: Path, module: String, entries: List<Path>, st
         classes = ClassListing.of(entries, Instant.now()),
         built = emptyList(),
         resources = emptyList(),
+        assumed = null,
     )
 
 internal fun sourcesOfKind(kind: SourceKind): SourceFacts =

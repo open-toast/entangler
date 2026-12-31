@@ -509,7 +509,13 @@ internal class ModuleModels(
         val main = covered?.main
         val shared = if (place.test && beyond == null) fixtureModels(worktree, module).flatMap { it.fixtures } else emptyList()
         val tests = if (place.test) place.coverage.test + place.coverage.fixtures + shared else emptyList()
-        val suited = beyond?.let { roots(worktree, module, it.directory) }.orEmpty()
+        val declared = suite?.let { sourced(worktree, project, module, it) }
+        val suited = declared ?: beyond?.let { roots(worktree, module, it.directory) }.orEmpty()
+        val assumed =
+            beyond?.takeIf { declared == null }?.let {
+                "The sources of $module/${it.directory} are taken to be in its java and kotlin directories: the build was synced before " +
+                    "a sync read where a source set keeps them."
+            }
         val visible = (main.orEmpty() + place.coverage.main + tests + suited).distinct()
         val kind = if (beyond == null) place.kind else SourceKind.UNIT_TESTS
         val held =
@@ -647,6 +653,7 @@ internal class ModuleModels(
             classes,
             built,
             generated,
+            assumed,
         )
     }
 
@@ -954,6 +961,12 @@ internal class ModuleModels(
             }
             .distinct()
 
+    private fun sourced(worktree: Worktree, project: ProjectWiring?, module: String, suite: String): List<String>? {
+        val held = project?.sources?.entries?.firstOrNull { it.key.equals("compile${suite}Kotlin", ignoreCase = true) }?.value ?: return null
+        val base = worktree.root.resolve(module)
+        return held.map(worktree.root::resolve).filter { it.startsWith(base) }.map { base.relativize(it).toString() }
+    }
+
     private fun roots(worktree: Worktree, module: String, directory: String): List<String> =
         SOURCE_ROOTS.map { "$directory/$it" }.filter { worktree.root.resolve(module).resolve(it).isDirectory() }.ifEmpty { listOf(directory) }
 
@@ -964,7 +977,8 @@ internal class ModuleModels(
                 project?.compiles?.firstOrNull { it.equals("compile$suite$compiler", ignoreCase = true) }
             }
                 ?: return null
-        val sources = roots(worktree, module, directory).map(worktree.root.resolve(module)::resolve).filter { it.isDirectory() }
+        val held = sourced(worktree, project, module, suite) ?: roots(worktree, module, directory)
+        val sources = held.map(worktree.root.resolve(module)::resolve).filter { it.isDirectory() }
         return Unbuilt(
             module,
             "$suite classes",

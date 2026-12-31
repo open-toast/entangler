@@ -98,6 +98,7 @@ class ProjectReader(
                 "umbrellas" to graph.umbrellas,
                 "compiles" to compiles,
                 "friends" to friends(compiles),
+                "sources" to sources(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
             )
@@ -188,6 +189,14 @@ class ProjectReader(
                 } catch (_: Exception) {
                     null
                 }
+            }
+            .toMap(sortedMapOf())
+
+    private fun sources(compiles: List<String>): Map<String, List<String>> =
+        compiles
+            .filter { implements(classes[it], KOTLIN_COMPILE) }
+            .mapNotNull { name ->
+                task(name).field("sourceFiles")?.let { given -> name to trees(given).mapNotNull { it["path"] as? String }.distinct() }
             }
             .toMap(sortedMapOf())
 
