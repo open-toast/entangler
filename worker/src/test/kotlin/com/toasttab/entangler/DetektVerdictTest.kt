@@ -32,6 +32,8 @@ import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.engine.REREAD
+import com.toasttab.entangler.engine.WALKED
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
@@ -1054,6 +1056,43 @@ class DetektVerdictTest {
         assertThat(unread).isEqualTo("not checked for release: no sync read what compileReleaseKotlin compiles")
         assertThat(detekt.run().note).isEqualTo("not checked for release: nothing says when its classes were compiled")
         assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, false, false, false)
+    }
+
+    @Test
+    fun `scans each class source directory once per turn end across files and repeated plans`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        detekt.used()
+        detekt.root.resolve("app/src/main/kotlin/app").createDirectories()
+        val files = (1..3).map { "app/src/main/kotlin/app/Planned$it.kt" }
+        files.forEach { detekt.root.resolve(it).writeText(CONTENT) }
+        val lib = Built(detekt.lib, Long.MAX_VALUE, detekt.root, listOf(detekt.root.resolve("lib/src/main")))
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(lib))
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = listOf(lib)))
+        val plans = { files.flatMap { file -> List(2) { (detekt.analyzer.plan(detekt.engine.target(file, CONTENT)) as Plan.Run).fingerprint } } }
+
+        val (walked, first) = Span().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
+        val (again, second) = Span().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
+
+        val made = detekt.compiled.sources.size + 1
+        assertThat(listOf(walked, again)).containsExactly(made, made)
+        assertThat(second).isEqualTo(first)
+    }
+
+    @Test
+    fun `rereads a module's classpath once per turn end across files that skip another variant`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Later.kt").writeText("package app\n")
+        detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(compiled = 1))
+        val files = (1..3).map { "app/src/main/kotlin/app/Planned$it.kt" }
+        val plans = { files.flatMap { file -> List(2) { (detekt.analyzer.plan(detekt.engine.target(file, CONTENT)) as Plan.Run).fingerprint } } }
+
+        val (reread, first) = Span().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
+        val (again, second) = Span().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
+
+        assertThat(listOf(reread, again)).containsExactly(1, 1)
+        assertThat(second).isEqualTo(first)
     }
 
     @Test

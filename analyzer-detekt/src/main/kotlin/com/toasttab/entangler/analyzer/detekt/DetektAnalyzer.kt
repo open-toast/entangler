@@ -275,20 +275,8 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun latest(path: Path): List<Pair<Path, Long>> {
-        if (!Files.exists(path)) {
-            return emptyList()
-        }
-        var held = emptyList<Pair<Path, Long>>()
-        val keep = { file: Path, facts: BasicFileAttributes ->
-            if (facts.isRegularFile) {
-                held = (held + (file to facts.lastModifiedTime().toMillis())).sortedByDescending { it.second }.take(LATEST_KEPT)
-            }
-            false
-        }
-        Files.find(path, Int.MAX_VALUE, keep).use { it.count() }
-        return held
-    }
+    private fun latest(path: Path): List<Pair<Path, Long>> =
+        host.build.written(path).sortedByDescending { it.second }.take(LATEST_KEPT)
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
         if (reported == null) {
@@ -334,8 +322,9 @@ internal class DetektAnalyzer(
         val made =
             classpath.built.flatMap { built ->
                 (built.inputs ?: built.set.sources)
-                    .flatMap(host.build::kotlin)
-                    .filter { (file, written) -> file != own && written >= built.oldest && (built.root == root || lent(root, file, built)) }
+                    .flatMap(host.build::written)
+                    .filter { (file, written) -> file != own && written >= built.oldest && file.toString().endsWith(KOTLIN) }
+                    .filter { (file, _) -> built.root == root || lent(root, file, built) }
                     .map { (file, written) -> file to FileTime.fromMillis(written) }
             }
         val untimed = classpath.uses.filter { module -> classpath.built.none { it.set.module == module } }

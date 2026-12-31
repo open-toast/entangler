@@ -20,6 +20,7 @@ import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Settings
+import com.toasttab.entangler.Span
 import com.toasttab.entangler.analyzer.api.Baselines
 import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Checkout
@@ -71,7 +72,8 @@ internal class AnalyzerHost(
     private val differing = Fresh<Path, List<String>>(FRESH)
     private val written = Fresh<Path, Long>(FRESH)
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
-    private val kotlin = Fresh<Path, List<Pair<Path, Long>>>(Duration.ZERO)
+    private val walked = Fresh<Path, List<Pair<Path, Long>>>(Duration.ZERO)
+    private val reread = Fresh<List<Any?>, Unit>(Duration.ZERO)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
     private val pools = CopyOnWriteArrayList<Loaders<*>>()
 
@@ -121,7 +123,10 @@ internal class AnalyzerHost(
         models.compiled(worktree(checkout), module, task)
 
     override fun reread(checkout: Checkout, module: String, sources: String, task: String?) =
-        models.reread(worktree(checkout), module, sources, task)
+        reread.get(listOf(checkout.root, module, sources, task)) {
+            Span.current()?.count(REREAD)
+            models.reread(worktree(checkout), module, sources, task)
+        }
 
     override fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath> =
         models.asked(worktree(checkout), module, sources)
@@ -147,11 +152,12 @@ internal class AnalyzerHost(
     override fun differing(checkout: Checkout): List<String> =
         differing.get(checkout.root) { readTreeState(it)?.present.orEmpty() }
 
-    override fun kotlin(path: Path): List<Pair<Path, Long>> =
-        kotlin.get(path) { under ->
+    override fun written(path: Path): List<Pair<Path, Long>> =
+        walked.get(path) { under ->
+            Span.current()?.count(WALKED)
             val found = mutableListOf<Pair<Path, Long>>()
             val keep = { file: Path, facts: BasicFileAttributes ->
-                if (facts.isRegularFile && file.toString().endsWith(KOTLIN)) {
+                if (facts.isRegularFile) {
                     found += file to facts.lastModifiedTime().toMillis()
                 }
                 false
@@ -194,3 +200,7 @@ internal class AnalyzerHost(
     private fun worktree(checkout: Checkout): Worktree =
         checkout as Worktree
 }
+
+internal const val WALKED = "walked"
+
+internal const val REREAD = "reread"

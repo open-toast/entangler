@@ -152,7 +152,7 @@ interface Build {
     /**
      * Refreshes the compile classpath for [sources] in [module] so the next lookup reflects what's on disk. Otherwise, the
      * cache may still hold the classpath from before a build started rewriting it. If [task] is set, also refreshes the
-     * classpath read from that compile task during sync.
+     * classpath read from that compile task during sync. Each classpath is refreshed only once per span of work.
      */
     fun reread(checkout: Checkout, module: String, sources: String, task: String?)
 
@@ -190,11 +190,11 @@ interface Build {
     fun differing(checkout: Checkout): List<String>
 
     /**
-     * Returns all Kotlin files at or under [path] with their last modification times in epoch milliseconds, or an empty
-     * list if [path] doesn't exist. Reads the listing once per span and on every request outside a span. There is no
-     * time-based cache.
+     * Returns all files at or under [path] with their last modification times in epoch milliseconds, or an empty list if
+     * [path] doesn't exist. Reads the listing once per span and on every request outside a span. There is no time-based
+     * cache.
      */
-    fun kotlin(path: Path): List<Pair<Path, Long>>
+    fun written(path: Path): List<Pair<Path, Long>>
 
     /**
      * Returns the latest modification time of the code generation inputs for the module at [directory], in epoch

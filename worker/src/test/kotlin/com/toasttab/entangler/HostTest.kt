@@ -113,32 +113,31 @@ class HostTest {
     }
 
     @Test
-    fun `lists Kotlin files under a path once per span and on every request outside a span`() {
+    fun `lists files under a path once per span and on every request outside a span`() {
         val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
         val sources = engine.synced.worktree.root.resolve("app/src/main").createDirectories()
         val first = sources.resolve("kotlin").createDirectories().resolve("A.kt")
         first.writeText("class A\n")
         Files.setLastModifiedTime(first, FileTime.fromMillis(WRITTEN))
-        sources.resolve("strings.xml").writeText("<resources/>")
         val second = sources.resolve("kotlin/B.kt")
         val build = engine.host.build
 
-        val before = build.kotlin(sources)
+        val before = build.written(sources)
         val during =
             Span().use { span ->
                 span.during {
-                    val seen = build.kotlin(sources)
+                    val seen = build.written(sources)
                     second.writeText("class B\n")
-                    seen + build.kotlin(sources)
+                    seen + build.written(sources)
                 }
             }
-        val after = build.kotlin(sources).map { it.first }
+        val after = build.written(sources).map { it.first }
 
         assertThat(before).containsExactly(first to WRITTEN)
         assertThat(during).containsExactly(first to WRITTEN, first to WRITTEN)
         assertThat(after).containsExactly(first, second)
-        assertThat(build.kotlin(first)).containsExactly(first to WRITTEN)
-        assertThat(build.kotlin(sources.resolve("gone"))).isEmpty()
+        assertThat(build.written(first)).containsExactly(first to WRITTEN)
+        assertThat(build.written(sources.resolve("gone"))).isEmpty()
     }
 
     @Test
