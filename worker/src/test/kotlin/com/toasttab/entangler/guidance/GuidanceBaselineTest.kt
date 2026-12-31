@@ -24,6 +24,7 @@ import com.toasttab.entangler.parseObject
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 internal class GuidanceBaselineTest : GuidanceSetup() {
@@ -229,15 +230,39 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
     }
 
     @Test
-    fun `withholds and counts findings when analysis of the previous file contents is unreliable`() {
+    fun `the Stop hook blocks once for an unreliable baseline and counts withheld findings`() {
         sync()
         synced.main.resolve(SOURCE).writeText(BROKEN)
         synced.git("commit", "--quiet", "-am", "broken")
 
         synced.main.resolve(SOURCE).writeText(AFTER)
+        val edited = hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+        val recorded = events.file.readLines().last()
+        val second = hook("Stop")
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(first).isEqualTo(
+            "entangler: static analysis could not be completed for what $SOURCE held before this session changed it, so it is not " +
+                "known which of the findings in it now are from this session. This prints every finding it has for it: " +
+                "${home.launcher} check $SOURCE\n"
+        )
+        assertThat(recorded).contains(""""hold":["unanalyzed"],"analyses"""")
+        assertThat(second).isEqualTo(NOTHING)
+        assertThat(Report.render(events.file)).contains("findings told to the agent: 0, withheld as unreliable: 2")
+    }
+
+    @Test
+    fun `an unreliable baseline does not block Stop when the file has no current findings`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(BROKEN)
+        synced.git("commit", "--quiet", "-am", "broken")
+
+        synced.main.resolve(SOURCE).writeText(CLEAN)
         hook("PostToolUse", EDIT)
+        settle()
 
         assertThat(hook("Stop")).isEqualTo(NOTHING)
-        assertThat(Report.render(events.file)).contains("findings told to the agent: 0, withheld as unreliable: 2")
     }
 }

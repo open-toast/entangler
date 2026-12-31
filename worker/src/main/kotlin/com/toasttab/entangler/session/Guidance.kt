@@ -461,7 +461,7 @@ internal class Guidance(
         val waiting = edited.mapNotNull { state -> syncing(state)?.let { state to it } }
         val facts =
             edited.map { state ->
-                val found = if (state in holding) null else unanalyzed(state)
+                val found = if (state in holding) null else unanalyzed(session, state)
                 AtEnd(
                     state,
                     holding = state in holding,
@@ -531,7 +531,7 @@ internal class Guidance(
     private fun rebuilt(session: Session, actor: String?, event: Event): String? {
         val given =
             ownership.mine(session, actor).filter { state ->
-                !state.marked(Mark.UNANALYZED) && !retrying(state) && unanalyzed(state)?.let { named(state, it) } == true
+                !state.marked(Mark.UNANALYZED) && !retrying(state) && unanalyzed(session, state)?.let { named(state, it) } == true
             }
         given.forEach { it.mark(Mark.UNANALYZED) }
         return given.takeIf {
@@ -673,8 +673,11 @@ internal class Guidance(
         }
     }
 
-    private fun unanalyzed(state: FileState): Unanalyzed? =
-        state.current?.let { current -> current.unanalyzed(::resolves) { unsynced(state, current) } }
+    private fun unanalyzed(session: Session, state: FileState): Unanalyzed? =
+        state.current?.let { current ->
+            val unsynced = { unsynced(state, current) }
+            current.unanalyzed(::resolves, unsynced) ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, unsynced)
+        }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, record: Record): String {
         untold.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
@@ -704,8 +707,9 @@ internal class Guidance(
         val table = wirings.of(failed.first().first.worktree).tasks
         val tasks = table.common().filter { task -> table.covered[task].orEmpty().any { it in analyzers } }
         val files = failed.map { (state, _) -> state.worktree.root.resolve(state.relPath) }
-        val first = failed.first().second
-        return wording.unanalyzed(files, first.said, first.why, failed.flatMap { it.second.builders }.distinct(), tasks, cwd)
+        val first = failed.first()
+        val builders = failed.flatMap { it.second.builders }.distinct()
+        return wording.unanalyzed(files, first.second.said, first.second.why, builders, tasks, first.first.worktree.root, cwd)
     }
 
     fun left(id: String): List<Told> =

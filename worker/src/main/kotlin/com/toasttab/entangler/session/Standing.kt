@@ -22,6 +22,8 @@ internal enum class Why {
     FAILED,
 
     SKIPPED,
+
+    EARLIER,
 }
 
 internal class Unanalyzed(
@@ -62,4 +64,18 @@ internal fun Snapshot.unanalyzed(resolves: (String) -> Boolean, unsynced: () -> 
             found.flatMap { it.second.tasks }.distinct(),
         )
     }
+}
+
+internal fun Snapshot.unmeasured(baseline: Snapshot?, alone: Boolean, resolves: (String) -> Boolean, unsynced: () -> Boolean): Unanalyzed? {
+    val withheld =
+        analyses.keys.filter { analyzer ->
+            (reading(analyzer, AT_ONCE) as? Reading.Findings)?.list?.isNotEmpty() == true &&
+                introduced(analyzer, baseline, AT_ONCE, alone) is Reading.Unreliable &&
+                (!resolves(analyzer) || !unsynced())
+        }
+    if (withheld.isEmpty()) {
+        return null
+    }
+    val before = baseline?.unanalyzed(resolves) { false }
+    return Unanalyzed(withheld, before?.said.orEmpty(), before?.unsettled == true, Why.EARLIER, before?.builders.orEmpty())
 }

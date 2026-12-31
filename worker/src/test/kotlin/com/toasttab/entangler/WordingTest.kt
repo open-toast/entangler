@@ -89,15 +89,35 @@ class WordingTest {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
         val said = "2 compiler errors, first at 3:1 Unresolved reference 'x'."
 
-        assertThat(wording.unanalyzed(files, said, Why.FAILED, emptyList(), listOf("lint", "detektMain"), Path.of("/work"))).isEqualTo(
+        assertThat(
+            wording.unanalyzed(files, said, Why.FAILED, emptyList(), listOf("lint", "detektMain"), Path.of("/work"), Path.of("/work"))
+        ).isEqualTo(
             "entangler: static analysis could not be completed here for app/A.kt app/B.kt: 2 compiler errors, first at 3:1 " +
                 "Unresolved reference 'x'. When that is not an error in the change, the classes it names have not been built " +
                 "here, and what the analyzers would find is not known. These Gradle tasks check it: lint, detektMain.\n"
         )
-        assertThat(wording.unanalyzed(files.take(1), "", Why.FAILED, emptyList(), emptyList(), null)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.FAILED, emptyList(), emptyList(), Path.of("/work"), null)).isEqualTo(
             "entangler: static analysis could not be completed here for /work/app/A.kt. When that is not an error in the change, " +
                 "the classes it names have not been built here, and what the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
+        )
+    }
+
+    @Test
+    fun `the Stop hook lists files with no reliable baseline and the command to print their findings`() {
+        val files = (1..6).map { Path.of("/work/app/F$it.kt") }
+        val work = Path.of("/work")
+
+        assertThat(wording.unanalyzed(files.take(2), "1 compiler errors.", Why.EARLIER, emptyList(), emptyList(), work, work)).isEqualTo(
+            "entangler: static analysis could not be completed for what app/F1.kt app/F2.kt held before this session changed " +
+                "them: 1 compiler errors. So it is not known which of the findings in them now are from this session. This prints " +
+                "every finding it has for them: '/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt\n"
+        )
+        assertThat(wording.unanalyzed(files, "", Why.EARLIER, listOf(":app:classes"), emptyList(), work, work)).isEqualTo(
+            "entangler: static analysis could not be completed for what app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt and 1 " +
+                "more held before this session changed them, so it is not known which of the findings in them now are from this " +
+                "session. This Gradle task builds what they lack: :app:classes. This prints every finding it has for them: " +
+                "'/opt/my tools/bin/entangle' check .\n"
         )
     }
 
@@ -106,12 +126,14 @@ class WordingTest {
         val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
         val builders = listOf(":app:compileDebugKotlin", ":lib:compileDebugKotlin")
 
-        assertThat(wording.unanalyzed(files, "nothing is built yet.", Why.SKIPPED, builders, listOf("lint"), Path.of("/work"))).isEqualTo(
+        assertThat(
+            wording.unanalyzed(files, "nothing is built yet.", Why.SKIPPED, builders, listOf("lint"), Path.of("/work"), Path.of("/work"))
+        ).isEqualTo(
             "entangler: static analysis did not run here on app/A.kt app/B.kt: nothing is built yet. What the analyzers would " +
                 "find is not known. These Gradle tasks build what they lack: :app:compileDebugKotlin, :lib:compileDebugKotlin. " +
                 "These Gradle tasks check it: lint.\n"
         )
-        assertThat(wording.unanalyzed(files.take(1), "", Why.SKIPPED, emptyList(), emptyList(), null)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.SKIPPED, emptyList(), emptyList(), Path.of("/work"), null)).isEqualTo(
             "entangler: static analysis did not run here on /work/app/A.kt. What the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
         )

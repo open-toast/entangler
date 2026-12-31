@@ -23,6 +23,7 @@ import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.unanalyzed
+import com.toasttab.entangler.session.unmeasured
 import com.toasttab.entangler.session.unresolved
 import com.toasttab.entangler.workspace.Wiring
 import org.junit.jupiter.api.Test
@@ -144,5 +145,38 @@ class StandingTest {
         val now = snapshot("detekt" to ended(Outcome.FAILED, note = "a build was rewriting the classes", unsettled = true))
 
         assertThat(now.unanalyzed(resolving) { false }!!.unsettled).isTrue()
+    }
+
+    @Test
+    fun `marks a file unmeasured when an analyzer finds issues but its baseline is unreliable`() {
+        val before = snapshot("detekt" to ended(Outcome.DEGRADED, note = "did not compile"), "spotless" to ended(Outcome.OK))
+        val now = snapshot("detekt" to ended(Outcome.OK, listOf(plain)), "spotless" to ended(Outcome.OK))
+
+        val found = now.unmeasured(before, alone = true, resolves = resolving) { false }!!
+
+        assertThat(found.analyzers).containsExactly("detekt")
+        assertThat(found.said).isEqualTo("did not compile")
+        assertThat(found.why).isEqualTo(Why.EARLIER)
+    }
+
+    @Test
+    fun `keeps a file measured if analyzers find nothing or their baselines are reliable`() {
+        val unbelieved = snapshot("detekt" to ended(Outcome.DEGRADED))
+        val believed = snapshot("detekt" to ended(Outcome.OK))
+        val clean = snapshot("detekt" to ended(Outcome.OK))
+        val holding = snapshot("detekt" to ended(Outcome.OK, listOf(plain)))
+
+        assertThat(clean.unmeasured(unbelieved, alone = true, resolves = resolving) { false }).isNull()
+        assertThat(holding.unmeasured(believed, alone = true, resolves = resolving) { false }).isNull()
+        assertThat(holding.unmeasured(null, alone = true, resolves = resolving) { false }).isNull()
+    }
+
+    @Test
+    fun `type resolution keeps the file measured while the build is unsynced`() {
+        val before = snapshot("detekt-tr" to ended(Outcome.DEGRADED))
+        val now = snapshot("detekt-tr" to ended(Outcome.OK, listOf(typed)))
+
+        assertThat(now.unmeasured(before, alone = true, resolves = resolving) { true }).isNull()
+        assertThat(now.unmeasured(before, alone = true, resolves = resolving) { false }!!.analyzers).containsExactly("detekt-tr")
     }
 }
