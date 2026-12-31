@@ -71,6 +71,8 @@ A stop works in steps that share one deadline, `ENTANGLER_STOP_WAIT_MS` after it
 3. Plan every file of the session again, the files that held findings first. Planning runs four files at a time across sessions, because a plan reads the disk, can start five analyses and can close compiler sessions.
 4. Wait for syncs, then for analyses.
 
+When a sync that files of a session wait on ends, the worker plans the session's files in that checkout again at once, off the events' threads and without waiting for the session's next event. A stop that comes right after a sync then finds what planning reads of the new build already read. Before, such a stop planned every file against the new build inside its wait: 5 to 9 s for 29 to 53 files in the event log, where a stop's planning otherwise takes 1 ms a file at the median.
+
 Planning during a stop reads each fact that plans share once: the one-second reuse of file attributes, classpaths, git status and source-set listings lasts for the whole stop, so a session's files in one module cost one read of the module and not one a second. A fact the worker is told has changed is read again.
 
 A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:

@@ -307,9 +307,31 @@ internal class Guidance(
 
     private fun awaiting(session: Session, actor: String?, event: Event): String? {
         val waiting = ownership.mine(session, actor).mapNotNull { state -> syncing(state)?.let { state to it } }
+        warm(session, waiting)
         val told = session.awaiting
         session.awaiting = waiting.isNotEmpty()
         return if (told || waiting.isEmpty()) null else awaiting(waiting, event, finishing = false)
+    }
+
+    private fun warm(session: Session, waiting: List<Pair<FileState, Wirings.Syncing>>) {
+        for ((pending, files) in waiting.groupBy { it.second.pending }) {
+            val worktrees = files.map { it.first.worktree }.distinct()
+            val planned =
+                pending !in session.warming && files.first().second.whenEnded { background.execute { warmed(session, pending, worktrees) } }
+            if (planned) {
+                session.warming += pending
+            }
+        }
+    }
+
+    private fun warmed(session: Session, pending: Any, worktrees: List<Worktree>) {
+        val wired = worktrees.associateWith(wirings::of)
+        session.turn.withLock {
+            session.warming -= pending
+            if (!session.resting) {
+                rewire(session, session.files.values.filter { it.edited && it.worktree in worktrees }, wired)
+            }
+        }
     }
 
     private fun unbuilt(session: Session, actor: String?, event: Event): String? {

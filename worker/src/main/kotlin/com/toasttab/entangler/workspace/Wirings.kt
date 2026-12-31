@@ -139,7 +139,10 @@ internal class Wirings(
         val elapsed: Duration,
         val usual: Duration?,
         val pending: Any,
-    )
+    ) {
+        fun whenEnded(then: () -> Unit): Boolean =
+            (pending as? CompletableFuture<*>)?.thenRun(then) != null
+    }
 
     private class Found(
         val newest: BuildModel?,

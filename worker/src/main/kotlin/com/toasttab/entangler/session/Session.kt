@@ -78,6 +78,8 @@ internal class Session(
 
     var carried: Carried? = null
 
+    val warming = mutableSetOf<Any>()
+
     var awaited: Set<Any> = emptySet()
 
     fun rest() {

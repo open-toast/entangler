@@ -23,12 +23,32 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
 internal class GuidanceSyncTest : GuidanceSetup() {
+    @Test
+    @Timeout(60)
+    fun `replans a waiting file when sync finishes without another session event`() {
+        changeBuild()
+        hook("PostToolUse", EDIT)
+        settle()
+        marked.plans.clear()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+
+        letSync()
+        marked.held.acquire()
+        gate.countDown()
+        guidance.settle()
+
+        assertThat(marked.plans.map { it.first }).contains(synced.main.resolve(SOURCE))
+    }
+
     @Test
     fun `defers type resolution findings during a build script sync and tells the agent once`() {
         changeBuild()
