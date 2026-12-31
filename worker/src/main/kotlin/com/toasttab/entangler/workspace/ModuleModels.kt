@@ -812,6 +812,8 @@ internal class ModuleModels(
         if (last?.stamp == stamp) {
             return if (last.classes == listed) last else last.copy(classes = listed)
         }
+        val compiled = compiled("$root|$module|$task", own)
+        val inputs = project.sources?.get(task)?.let { made(root, project, it) }
         return ModuleClasspath(
             module = module,
             test = kind != SourceKind.MAIN,
@@ -825,7 +827,7 @@ internal class ModuleModels(
             origin = base,
             stamp = stamp,
             sources = (main + mine + shared).distinct(),
-            compiled = compiled("$root|$module|$task", own),
+            compiled = compiled,
             uses = (held.keys + lacked).map { it.first }.filter { it != module }.distinct(),
             modeled = true,
             checks = emptyList(),
@@ -840,7 +842,8 @@ internal class ModuleModels(
             resources = generated,
             assumed = null,
             task = task,
-            inputs = project.sources?.get(task)?.let { made(root, project, it) },
+            inputs = inputs,
+            itself = Built(itself, compiled, root, inputs).takeIf { own.isNotEmpty() },
             absent = absent,
             vanished = vanished,
         )

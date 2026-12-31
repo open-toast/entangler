@@ -233,6 +233,8 @@ data class ResourceClass(
  *     model
  * @property inputs all inputs used to build the module's own classes, as reported by [madeFrom] for [task], or null if sync
  *     didn't read the task's sources
+ * @property itself the source set containing these sources and the compilation time of its classes in [entries], or null if
+ *     the classes are missing or the source set is unknown
  * @property absent jars in [entries] under this checkout that were missing when the classpath was read
  * @property vanished jars in [absent] that existed the previous time the classpath was read
  */
@@ -265,6 +267,7 @@ data class ModuleClasspath(
     val assumed: String?,
     val task: String? = null,
     val inputs: List<Path>? = null,
+    val itself: Built? = null,
     val absent: List<Path> = emptyList(),
     val vanished: List<Path> = emptyList(),
 ) {

@@ -461,8 +461,8 @@ internal class DetektAnalyzer(
             return Verdict(Outcome.DEGRADED, findings, "not built here: $missing.$assumed", !reply.reused, unbuilt = lacked, against = against)
         }
         val all = compilerFindings(reply.errors, generating = false)
-        val outdated =
-            behind(target.checkout.root, target.content, messages, classpath?.built.orEmpty(), sourced + inputs.candidates, host.files::source)
+        val made = classpath?.built.orEmpty() + listOfNotNull(classpath?.itself)
+        val outdated = behind(target.checkout.root, target.content, messages, made, sourced + inputs.candidates, host.files::source)
         if (outdated.isNotEmpty()) {
             val sets =
                 outdated.joinToString(", ") { found ->

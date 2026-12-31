@@ -739,6 +739,31 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `defers analysis without errors for a package added to the same source set since the last build`() {
+        val detekt = TypedDetekt()
+        val added = "app/src/main/kotlin/app/fresh/Fresh.kt"
+        detekt.root.resolve(added).also { it.parent.createDirectories() }.writeText("package app.fresh\n\nclass Fresh\n")
+        val main = Unbuilt("app", "debug classes", listOf(detekt.root.resolve("app/src/main/kotlin")), ":app:compileDebugKotlin", "")
+        detekt.build.usual = detekt.compiled.copy(compiled = COMPILED, itself = Built(main, COMPILED, detekt.root))
+        val unknown = CompileError(3, 12, "Unresolved reference 'fresh'.", "UNRESOLVED_REFERENCE")
+        val unresolved = CompileError(5, 20, "Unresolved reference 'Fresh'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.path.endsWith(added)) told() else erring(unknown, unresolved) }
+
+        val verdict = detekt.run("package app\n\nimport app.fresh.Fresh\n\nfun newest(): Fresh = Fresh()\n")
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the debug classes of app are behind $added, which declares Fresh (:app:compileDebugKotlin compiles them). " +
+                    "Read as source, $added did not give the compiler Fresh: the compiler knows a package from the classes it has of it, " +
+                    "and has none of app.fresh. Check again once they are compiled."
+            )
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler).isEmpty()
+        assertThat(verdict.unbuilt.map { it.task }).containsExactly(":app:compileDebugKotlin")
+    }
+
+    @Test
     fun `defers a file's own error until the stale classes it references are rebuilt`() {
         val detekt = TypedDetekt()
         detekt.fixtures()

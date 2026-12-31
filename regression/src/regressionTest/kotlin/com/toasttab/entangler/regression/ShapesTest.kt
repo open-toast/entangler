@@ -457,6 +457,32 @@ class ShapesTest {
         }
     }
 
+    @Test
+    @Order(28)
+    fun `defers analysis and names the compile task for imports from a package added since the module built`() {
+        val file = "$SOURCES/Newest.kt"
+        val added = "$SOURCES/fresh/Fresh.kt"
+        shapes.worktree.resolve(added).parent.createDirectories()
+        try {
+            scratch(added, FRESH) {
+                scratch(file, NEWEST) {
+                    val said = shapes.check(file).getValue(file).getValue(TYPED)
+
+                    assertThat(listOf(said.outcome, said.note.substringBefore(" Read as source")))
+                        .containsExactly(
+                            "DEGRADED",
+                            "not analyzed yet: the debug classes of notes are behind $added, which declares Fresh " +
+                                "(:notes:compileDebugKotlin compiles them)."
+                        )
+                        .inOrder()
+                    assertThat(said.findings).isEmpty()
+                }
+            }
+        } finally {
+            shapes.worktree.resolve(added).parent.deleteIfExists()
+        }
+    }
+
     companion object {
         @JvmStatic
         @BeforeAll
@@ -538,6 +564,30 @@ private val PROBING =
     /** The name of the build the app runs as. */
     fun probed(): String = Probe.NAME
     """.trimIndent() + "\n"
+
+private val FRESH =
+    """
+    package com.example.todo.notes.fresh
+
+    /** A mark made today. */
+    class Fresh(
+        val day: Int
+    )
+
+    """.trimIndent()
+
+private val NEWEST =
+    """
+    package com.example.todo.notes
+
+    import com.example.todo.notes.fresh.Fresh
+
+    /** The mark made last. */
+    class Newest(
+        val mark: Fresh
+    )
+
+    """.trimIndent()
 
 private val PINNED_NOTE =
     """

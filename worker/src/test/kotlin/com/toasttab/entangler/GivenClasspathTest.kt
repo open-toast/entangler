@@ -108,6 +108,9 @@ class GivenClasspathTest {
         assertThat(listOf(given.variant, given.task, given.module)).containsExactly("debug", UNIT_TESTS, "app").inOrder()
         assertThat(listOf(given.modeled, given.test, given.android)).containsExactly(true, true, true)
         assertThat(given.compiled).isEqualTo(WRITTEN)
+        assertThat(given.itself?.let { listOf(it.set.task, it.compiled, it.inputs) })
+            .containsExactly(":app:$UNIT_TESTS", WRITTEN, given.inputs)
+            .inOrder()
         assertThat(given.origin).isEqualTo(root.resolve("app"))
     }
 
