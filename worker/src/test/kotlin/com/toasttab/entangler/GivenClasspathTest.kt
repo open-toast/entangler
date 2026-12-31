@@ -60,7 +60,10 @@ private const val GIVEN =
      "compiles": ["compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin"],
      "sources": {"compileKotlin": ["plain/src/main/kotlin"], "compileTestKotlin": ["plain/src/test/kotlin"]},
      "outputs": {"compileKotlin": "plain/build/classes/kotlin/main", "compileJava": "plain/build/classes/java/main"},
+     "offers": [["plain/build/libs/plain.jar"]], "fixtures": [["plain/build/libs/plain-test-fixtures.jar"]],
+     "builders": {"plain/build/libs/plain.jar": ":plain:jar", "plain/build/libs/plain-test-fixtures.jar": ":plain:testFixturesJar"},
      "classpaths": {"compileTestKotlin": ["plain/build/classes/kotlin/main"],
+       "compileIntegrationTestKotlin": ["plain/build/libs/plain.jar", "plain/build/libs/plain-test-fixtures.jar"],
        "compileTestFixturesKotlin": ["plain/build/classes/kotlin/main", "plain/build/generated/R.jar", "plain/build/generated/classes"]}}
   ]
 }"""
@@ -106,6 +109,47 @@ class GivenClasspathTest {
         assertThat(listOf(given.modeled, given.test, given.android)).containsExactly(true, true, true)
         assertThat(given.compiled).isEqualTo(WRITTEN)
         assertThat(given.origin).isEqualTo(root.resolve("app"))
+    }
+
+    @Test
+    fun `tracks inputs for classpath source sets whose files identify a single synced compile task`() {
+        val classes = file("app/build/jars/debug/classes.jar", WRITTEN + 2_000)
+        file("app/build/jars/debug/R.jar", WRITTEN + 1_000)
+        file("app/build/jars/debugTestFixtures/fixtures.jar")
+        file("lib/build/libs/lib.jar")
+        file("plain/build/classes/kotlin/main/META-INF/plain.kotlin_module")
+        root.resolve("plain/build/classes/java/main").createDirectories()
+
+        val tests = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+        val main = checkNotNull(models.compiled(worktree, "app", "compileDebugKotlin"))
+        val made = tests.built.associate { it.set.named to it.inputs }
+
+        assertThat(made)
+            .containsExactly(
+                "the debug classes of app",
+                listOf(root.resolve("app/src/main")),
+                "the debug test fixtures of app",
+                listOf(root.resolve("app/src/testFixtures")),
+                "the classes of lib",
+                null,
+                "the classes of plain",
+                listOf(root.resolve("plain/src/main")),
+            )
+        assertThat(tests.inputs).containsExactly(Path.of("/elsewhere/generated"), root.resolve("app/src/test"))
+        assertThat(tests.built.first().oldest).isEqualTo(classes.toFile().lastModified())
+        assertThat(main.inputs).containsExactly(root.resolve("app/src/main"))
+        assertThat(checkNotNull(models.compiled(worktree, "app", "compileDebugSoloTestKotlin")).inputs).isNull()
+    }
+
+    @Test
+    fun `uses synced source set inputs for a classpath jar produced by that source set's jar task`() {
+        file("plain/build/libs/plain.jar")
+        file("plain/build/libs/plain-test-fixtures.jar")
+
+        val suite = checkNotNull(models.compiled(worktree, "plain", "compileIntegrationTestKotlin"))
+
+        assertThat(suite.built.associate { it.set.named to it.inputs })
+            .containsExactly("the classes of plain", listOf(root.resolve("plain/src/main")), "the test fixtures of plain", null)
     }
 
     @Test

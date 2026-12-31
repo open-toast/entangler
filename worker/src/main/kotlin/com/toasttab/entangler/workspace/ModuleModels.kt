@@ -33,6 +33,7 @@ import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Unbuilt
+import com.toasttab.entangler.analyzer.api.madeFrom
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.monotonic
@@ -686,6 +687,7 @@ internal class ModuleModels(
             reported.filter { !it.startsWith('/') }.associateWith { path ->
                 wired.owner(path)?.takeIf { path in known(it) }?.let { owner -> owner to (owner.dir to fixtures(owner, path)) }
             }
+        val owners = sets.values.filterNotNull().associate { (owner, set) -> set to owner }
         val compiling =
             sets.mapNotNullTo(mutableSetOf()) { (path, found) ->
                 found?.takeIf { (owner, _) -> root.resolve(path).isDirectory() && !written(owner, root, root.resolve(path)) }?.second
@@ -763,14 +765,27 @@ internal class ModuleModels(
                 .mapNotNull { (set, files) ->
                     val local = Local(set.first, null, set.second)
                     val jars = files.filter { it.name.endsWith(JAR) }
-                    if (jars.isNotEmpty()) {
-                        named(worktree, root, local, label, jars)
-                    } else {
-                        val theirs = if (set.second) Classes.FIXTURES else Classes.MAIN
-                        val directories = if (set.second) FIXTURE_DIRECTORIES else MAIN_DIRECTORIES
-                        val scoped = label.takeIf { varies(worktree, set.first) }.orEmpty()
-                        built(worktree, root, set.first, scoped, theirs, directories, compiled("$root|${set.first}|${set.second}|$task", files))
-                    }
+                    val found =
+                        if (jars.isNotEmpty()) {
+                            named(worktree, root, local, label, jars)
+                        } else {
+                            val theirs = if (set.second) Classes.FIXTURES else Classes.MAIN
+                            val directories = if (set.second) FIXTURE_DIRECTORIES else MAIN_DIRECTORIES
+                            val scoped = label.takeIf { varies(worktree, set.first) }.orEmpty()
+                            built(
+                                worktree,
+                                root,
+                                set.first,
+                                scoped,
+                                theirs,
+                                directories,
+                                compiled("$root|${set.first}|${set.second}|$task", files)
+                            )
+                        }
+                    found?.copy(
+                        inputs = owners[set]?.let { inputs(root, it, files) },
+                        oldest = jars.minOfOrNull { it.toFile().lastModified() } ?: found.compiled,
+                    )
                 } + standing.values.mapNotNull { it.built }
         val stale = standing.values.flatMap { it.stale }.distinct()
         val listed = ClassListing.of(entries, clock.instant())
@@ -822,8 +837,33 @@ internal class ModuleModels(
             resources = generated,
             assumed = null,
             task = task,
+            inputs = project.sources?.get(task)?.let { made(root, project, it) },
         )
     }
+
+    private fun inputs(root: Path, owner: ProjectWiring, files: List<Path>): List<Path>? {
+        val sources = owner.sources ?: return null
+        val tasks = files.map { compilers(root, owner, sources.keys, it) }
+        val task = tasks.flatten().distinct().singleOrNull()?.takeIf { tasks.none(Set<String>::isEmpty) } ?: return null
+        return made(root, owner, sources.getValue(task))
+    }
+
+    private fun compilers(root: Path, owner: ProjectWiring, tasks: Set<String>, file: Path): Set<String> {
+        val path = root.relativize(file).toString()
+        val kotlin = { middle: String -> "$COMPILE$middle$KOTLIN_TASK" }
+        val middle = { compiler: String -> compiler.removePrefix(COMPILE).removeSuffix(JAVAC).removeSuffix(JAVA).removeSuffix(KOTLIN_TASK) }
+        val writing = owner.outputs.filterValues { it == path }.keys.map { kotlin(middle(it)) }
+        val jarred =
+            listOfNotNull(owner.builders[path]?.substringAfterLast(':'))
+                .filter { it.endsWith(JAR_TASK, ignoreCase = true) }
+                .map { kotlin(it.dropLast(JAR_TASK.length).replaceFirstChar(Char::uppercase)) }
+        val segments = root.resolve(owner.dir).relativize(file).map(Path::toString).toSet()
+        val placed = tasks.filter { it.removePrefix(COMPILE).removeSuffix(KOTLIN_TASK).replaceFirstChar(Char::lowercase) in segments }
+        return (writing + jarred + placed).filterTo(mutableSetOf()) { it in tasks }
+    }
+
+    private fun made(root: Path, project: ProjectWiring, sources: List<String>): List<Path> =
+        madeFrom(root.resolve(project.dir), sources.map(root::resolve))
 
     private fun known(project: ProjectWiring): Set<String> =
         (project.offers.flatten() + project.fixtures.flatten() + project.classes + project.outputs.values).toSet()
@@ -1269,6 +1309,7 @@ private val RESOURCE_DIRECTORIES = listOf("src/main/res")
 
 /** Keep both Java suffixes after Kotlin. Mixed source sets search in reverse because Java compiles last. */
 private val COMPILERS = listOf("Kotlin", "Java", "JavaWithJavac")
+private const val JAR_TASK = "jar"
 
 private val PLAIN_COMPILES = listOf("compileKotlin", "compileJava", "compileTest")
 private const val UNIT_TEST = "UnitTest"

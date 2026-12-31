@@ -164,11 +164,17 @@ data class Unbuilt(
  * @property set the source set, including its source directories and Kotlin compile task
  * @property compiled the latest possible compilation time for these classes, in epoch milliseconds
  * @property root the checkout where the build compiled the classes
+ * @property inputs the build inputs from [madeFrom] if the classpath files for this source set identify exactly one Kotlin
+ *     compile task whose sources sync read, or null otherwise
+ * @property oldest the modification time of the oldest classpath file for this source set, in epoch milliseconds. The classes
+ *     exclude any changes made after that time.
  */
 data class Built(
     val set: Unbuilt,
     val compiled: Long,
-    val root: Path
+    val root: Path,
+    val inputs: List<Path>? = null,
+    val oldest: Long = compiled,
 )
 
 /**
@@ -225,6 +231,8 @@ data class ResourceClass(
  *     it gives the assumed source location when sync didn't provide one
  * @property task the Kotlin compile task that supplied the classpath during sync, or null if the classpath came from a lint
  *     model
+ * @property inputs all inputs used to build the module's own classes, as reported by [madeFrom] for [task], or null if sync
+ *     didn't read the task's sources
  */
 data class ModuleClasspath(
     val module: String,
@@ -254,6 +262,7 @@ data class ModuleClasspath(
     val resources: List<ResourceClass>,
     val assumed: String?,
     val task: String? = null,
+    val inputs: List<Path>? = null,
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and
@@ -279,4 +288,24 @@ data class ModuleClasspath(
         )
 }
 
+/**
+ * Returns the paths to check for inputs newer than a source set's compiled classes. Includes the [sources] that sync read
+ * from the compile task and their parent directories strictly inside [module] and outside its `build` directory. The parent
+ * directories cover inputs to code generation stored alongside the sources.
+ *
+ * Omits paths already covered by another path and the module's build script. Sync picks up classpath changes from the
+ * script.
+ */
+fun madeFrom(module: Path, sources: List<Path>): List<Path> {
+    val made = module.resolve(BUILD_DIRECTORY)
+    val holding =
+        sources
+            .filter { it.startsWith(module) && !it.startsWith(made) }
+            .mapNotNull { it.parent }
+            .filter { it != module && it.startsWith(module) }
+    val all = (sources + holding).distinct()
+    return all.filter { path -> all.none { it != path && path.startsWith(it) } }
+}
+
 private const val STAMP_SHOWN = 8
+private const val BUILD_DIRECTORY = "build"
