@@ -76,6 +76,15 @@ With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this
 
 The stop's entry in the event log counts the checkouts that were not read as `unread`, the files whose planning had started as `replanned`, the files it passed unfinished as `unfinished`, and each unfinished analysis or planning as `pending`.
 
+Every entry says what its reply was:
+
+| Field | Values |
+|---|---|
+| `heard` | False when the agent does not read the reply: the event waited more than four seconds to be handled, or the harness shows its agent nothing before a tool call. Nothing is gathered or held for such an event |
+| `held` | At a stop, whether the harness said the stop had already been held once. Such a stop is not looked at |
+| `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `unanalyzed`, `unfinished`, `unread` |
+| `notices` | The messages of any other reply, in order: `standing`, `tasks`, `unconfigured`, `sync`, `unbuilt`, `rebuilding`, `unchecked`, `findings` |
+
 ### Subagents
 
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone.

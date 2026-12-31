@@ -2845,6 +2845,82 @@ class GuidanceTest {
     }
 
     @Test
+    fun `logs which kinds of lines blocked the turn from ending`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        hook("Stop")
+        val findings = events.file.readLines().last()
+        marked.failing = true
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        hook("Stop")
+
+        assertThat(findings).contains(""""heard":true,"held":false,"hold":["findings"],"analyses"""")
+        assertThat(events.file.readLines().last()).contains(""""heard":true,"held":false,"hold":["unanalyzed"],"analyses"""")
+    }
+
+    @Test
+    fun `logs the previous block without listing any lines on the second attempt to end the turn`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        hook("Stop", ENDING_AGAIN)
+
+        assertThat(events.file.readLines().last()).contains(""""heard":true,"held":true,"analyses"""")
+    }
+
+    @Test
+    fun `logs the message types in each reply`() {
+        sync()
+        hook("SessionStart")
+        val started = events.file.readLines().last()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+
+        hook("PostToolUse", SEARCH)
+
+        assertThat(started).contains(""""heard":true,"notices":["standing"],"analyses"""")
+        assertThat(events.file.readLines().last()).contains(""""heard":true,"notices":["findings"],"analyses"""")
+    }
+
+    @Test
+    fun `logs a reply as unheard when the event was handled too late`() {
+        sync()
+        val late =
+            Guidance(
+                Worktrees(Unwatched),
+                wirings,
+                scheduler,
+                builtIn,
+                sessions,
+                events,
+                settings,
+                stats,
+                home.launcher,
+                Duration.ZERO,
+                clock,
+                stamps,
+                read,
+                ticks,
+            )
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT, guidance = late)
+        settle()
+
+        val reply = hook("Stop", guidance = late)
+
+        assertThat(reply).isEqualTo(NOTHING)
+        assertThat(events.file.readLines().last()).contains(""""heard":false,"held":false,"analyses"""")
+    }
+
+    @Test
     fun `sends no guidance and records nothing when the mode is off`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)

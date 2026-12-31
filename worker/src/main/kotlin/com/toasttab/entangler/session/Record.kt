@@ -17,6 +17,7 @@ package com.toasttab.entangler.session
 
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.harness.Event
+import com.toasttab.entangler.harness.Moment
 import com.toasttab.entangler.log.LoggedAnalysis
 import com.toasttab.entangler.log.LoggedEvent
 import com.toasttab.entangler.log.StopSteps
@@ -60,6 +61,12 @@ internal class Record {
 
     val unchecked = mutableListOf<String>()
 
+    var heard = true
+
+    val hold = mutableListOf<String>()
+
+    val notices = mutableListOf<String>()
+
     val analyzed: Boolean
         get() = analyses.isNotEmpty() || pending > 0
 
@@ -102,9 +109,25 @@ internal class Record {
             released = released.toList().ifEmpty { null },
             tasks = tasks,
             unchecked = unchecked.toList().ifEmpty { null },
+            heard = heard,
+            held = event.held.takeIf { event.moment == Moment.STOP || event.moment == Moment.SUBAGENT_STOP },
+            hold = hold.toList().ifEmpty { null },
+            notices = notices.toList().ifEmpty { null },
             analyses = analyses.toList(),
             told = fresh.map { ToldFinding(it.relPath, it.finding.analyzer, it.finding.rule, it.finding.line) },
         )
 }
 
 private const val NOTE_KEPT = 300
+
+internal const val SAID_FINDINGS = "findings"
+internal const val SAID_SYNC = "sync"
+internal const val SAID_REBUILDING = "rebuilding"
+internal const val SAID_UNANALYZED = "unanalyzed"
+internal const val SAID_UNFINISHED = "unfinished"
+internal const val SAID_UNREAD = "unread"
+internal const val SAID_STANDING = "standing"
+internal const val SAID_TASKS = "tasks"
+internal const val SAID_UNCONFIGURED = "unconfigured"
+internal const val SAID_UNBUILT = "unbuilt"
+internal const val SAID_UNCHECKED = "unchecked"

@@ -41,13 +41,19 @@ import kotlinx.serialization.json.Json
  * @property unanalyzed number of files in the session for which an analyzer had no result at the end of the turn
  * @property unread number of checkouts the worker hadn't finished reading when the wait at the end of the turn expired
  * @property replanned number of files in the session for which the worker planned analysis again at the end of the turn
- * @property unfinished number of files the worker let through at the end of the turn with planning or analysis still
- *     pending because it had flagged them at the end of an earlier turn
+ * @property unfinished number of files the worker let through at the end of the turn with planning or analysis still pending
+ *     because it had flagged them at the end of an earlier turn
  * @property steps time spent on each step at the end of the turn
  * @property listed background tasks the harness listed, each with its type, status and ID
  * @property released subagents the worker considered stopped at the end of the turn
  * @property tasks results for the Gradle tasks requested by a shell command
  * @property unchecked rules the reply identified as ones an analyzer can't check
+ * @property heard whether the worker handled the event in time for the agent to see the reply and the harness shows hook
+ *     replies for this event
+ * @property held whether the harness reported that a hook had already blocked the turn or subagent from ending. The worker
+ *     won't block it again.
+ * @property hold line types in a blocking reply, in the order the lines appeared
+ * @property notices message types in a nonblocking reply, in the order the messages appeared
  * @property analyses analyses used to prepare the reply
  * @property told findings the reply reported to the agent for the first time
  */
@@ -76,6 +82,10 @@ data class LoggedEvent(
     val released: List<String>? = null,
     val tasks: TasksAsked? = null,
     val unchecked: List<String>? = null,
+    val heard: Boolean? = null,
+    val held: Boolean? = null,
+    val hold: List<String>? = null,
+    val notices: List<String>? = null,
     @EncodeDefault val analyses: List<LoggedAnalysis> = emptyList(),
     @EncodeDefault val told: List<ToldFinding> = emptyList(),
 ) {

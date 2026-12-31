@@ -102,9 +102,10 @@ internal class Guidance(
             val started = monotonic()
             val heard = started - arrived < heardWithin && (event.moment != Moment.BEFORE_TOOL || event.harness.hearsBeforeTools)
             val record = Record()
+            record.heard = heard
             val fresh = mutableListOf<Told>()
             var blocked: String? = null
-            var advice: String? = null
+            var advice: Pair<String, String>? = null
             if (session.resting) {
                 wake(session)
             }
@@ -121,7 +122,7 @@ internal class Guidance(
                 session.running += actor
             }
             when (event.moment) {
-                Moment.SESSION_START -> advice = greet(session, concerned)
+                Moment.SESSION_START -> advice = greet(session, concerned)?.let { SAID_STANDING to it }
 
                 Moment.BEFORE_TOOL -> {
                     before(session, event)
@@ -138,7 +139,7 @@ internal class Guidance(
                         val found = gather(session, deadline, record, { mine(session, actor) }, near)
                         val advised = session.away { gradle.advise(session, event) }
                         record.tasks = advised?.record
-                        advice = advised?.note
+                        advice = advised?.note?.let { SAID_TASKS to it }
                         fresh += found.filterNot { it in advised?.told.orEmpty() }
                     }
                 }
@@ -173,7 +174,7 @@ internal class Guidance(
                     (session.shells.values + session.own.values).forEach { it.rested(at) }
                     if (heard) {
                         if (!session.greeted) {
-                            advice = greet(session, concerned)
+                            advice = greet(session, concerned)?.let { SAID_STANDING to it }
                         }
                         fold(session, concerned, monotonic())
                         fresh += gather(session, monotonic(), record, { mine(session, actor) }, near)
@@ -201,25 +202,39 @@ internal class Guidance(
                         }
                     }
             }
-            val unchecked = if (heard && event.moment in DURING) unchecked(session, record) else null
+            val during = heard && event.moment in DURING
+            val unchecked = if (during) unchecked(session, record) else null
+            val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record.later) else emptyList()
+            record.notices += notes.map { it.first }
             log.append(record.entry(event, at, started, fresh, blocked != null).line())
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             if (blocked != null) {
                 return Answer(hold = blocked)
             }
-            val notes =
-                listOfNotNull(
-                    advice,
-                    unconfigured(session, actor),
-                    if (heard && event.moment in DURING) awaiting(session, actor, event) else null,
-                    if (heard && event.moment in DURING) unbuilt(session, actor, event) else null,
-                    if (heard && event.moment in DURING) rebuilt(session, actor, event) else null,
-                    unchecked,
-                    wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }
-                )
-            return Answer(advice = notes.joinToString("\n").takeIf { notes.isNotEmpty() })
+            return Answer(advice = notes.joinToString("\n") { it.second }.takeIf { notes.isNotEmpty() })
         }
+    }
+
+    private fun notes(
+        session: Session,
+        event: Event,
+        during: Boolean,
+        advice: Pair<String, String>?,
+        unchecked: String?,
+        fresh: List<Told>,
+        later: Int,
+    ): List<Pair<String, String>> {
+        val actor = event.agent
+        return listOfNotNull(
+            advice,
+            unconfigured(session, actor)?.let { SAID_UNCONFIGURED to it },
+            if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
+            if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
+            if (during) rebuilt(session, actor, event)?.let { SAID_REBUILDING to it } else null,
+            unchecked?.let { SAID_UNCHECKED to it },
+            wording.introduced(fresh, later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
+        )
     }
 
     private fun wake(session: Session) {
@@ -470,16 +485,21 @@ internal class Guidance(
         val untold = unsaid.filter { (state, found) -> state.unanalyzed != state.current?.content && state !in retried && !named(state, found) }
         val reason =
             when {
-                holding.isNotEmpty() ->
+                holding.isNotEmpty() -> {
+                    record.hold += SAID_FINDINGS
                     wording.remaining(
                         holding.map { it.worktree.root.resolve(it.relPath) },
                         holding.map { it.worktree.root }.distinct(),
                         event.cwd,
                     )
+                }
 
-                waiting.isNotEmpty() -> awaiting(waiting, event, finishing = true).also { session.awaiting = true }
+                waiting.isNotEmpty() -> {
+                    record.hold += SAID_SYNC
+                    awaiting(waiting, event, finishing = true).also { session.awaiting = true }
+                }
 
-                else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event) }
+                else -> settled(session, untold).takeIf { it.isNotEmpty() }?.let { unanalyzed(it, event, record) }
             }
         val told = holding + waiting.map { it.first } + gone
         val late = (replanning + record.unfinished + retried).distinct()
@@ -499,6 +519,12 @@ internal class Guidance(
                 undone.takeIf { it.isNotEmpty() }?.let { unfinished(it, event) },
                 unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) },
             )
+        if (undone.isNotEmpty()) {
+            record.hold += SAID_UNFINISHED
+        }
+        if (unread.isNotEmpty()) {
+            record.hold += SAID_UNREAD
+        }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
     }
 
@@ -664,9 +690,15 @@ internal class Guidance(
         }
     }
 
-    private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event): String {
+    private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, record: Record): String {
         untold.forEach { (state, _) -> state.unanalyzed = state.current?.content }
         val (unsettled, failed) = untold.partition { it.second.unsettled }
+        if (unsettled.isNotEmpty()) {
+            record.hold += SAID_REBUILDING
+        }
+        if (failed.isNotEmpty()) {
+            record.hold += SAID_UNANALYZED
+        }
         val notices =
             listOfNotNull(
                 unsettled
