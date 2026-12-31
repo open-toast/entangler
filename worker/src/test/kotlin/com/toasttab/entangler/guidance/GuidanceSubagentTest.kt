@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.linkedTo
@@ -619,6 +620,29 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         assertThat(own.split("cannot check ListsFiles, WalksFiles in app")).hasSize(2)
         assertThat(repeated).doesNotContain("cannot check")
         assertThat(after).doesNotContain("cannot check")
+    }
+
+    @Test
+    fun `reports Gradle configuration errors once per agent that edited the build's files`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        synced.main.resolve("app/build.gradle").writeText("// not allowed\n")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val unchanged = hook("PostToolUse", SEARCH)
+        val subagent = hook("PostToolUse", SEARCH + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        val edited = hook("PostToolUse", CALLER_EDIT)
+        wirings.settle(synced.worktree, OTHER, SYNC_LIMIT)
+        val own = edited + hook("PostToolUse", SEARCH)
+        val again = hook("PostToolUse", SEARCH + BY_A) + hook("PostToolUse", SEARCH)
+
+        assertThat(unchanged).doesNotContain("Gradle cannot configure")
+        assertThat(subagent.split("> Not allowed here")).hasSize(2)
+        assertThat(own.split("> Not allowed here")).hasSize(2)
+        assertThat(again).doesNotContain("Gradle cannot configure")
     }
 
     @Test

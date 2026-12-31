@@ -239,6 +239,22 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    fun `tracks an oversized file with an unknown baseline if the pre-edit event was missed`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER + "// padding\n".repeat(100_000))
+        Files.setLastModifiedTime(synced.main.resolve(SOURCE), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(LONGER)
+
+        hook("PostToolUse", EDIT)
+        settle()
+        val first = holding(hook("Stop"))
+
+        assertThat(first).isEqualTo(untraced(SOURCE))
+        assertThat(guidance.left("s")).isEmpty()
+    }
+
+    @Test
     fun `the Stop hook reports the missing baseline once if git could not read the initial checkout status`() {
         sync()
         entering = { error("git cannot report on it") }
