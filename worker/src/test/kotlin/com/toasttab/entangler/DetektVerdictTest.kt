@@ -86,6 +86,17 @@ private const val TASKED_APP =
             {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
 
+private const val SUITE_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compile": {"models": []},
+        "compiles": ["compileDebugKotlin", "compileDebugScreenTestKotlin"],
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileDebugScreenTestKotlin": ["app/src/screenTest/kotlin"]},
+        "classpaths": {"compileDebugKotlin": [], "compileDebugScreenTestKotlin": []},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "app/src/main/kotlin"}]},
+            {"name": "detektScreenTest", "typed": true, "checked": true, "sources": [{"path": "app/src/screenTest/kotlin"}]}
+        ]}}}"""
+
 private const val JAR = "app/build/merged/classes.jar"
 private const val UNBUILT_JAR =
     "not built here: $JAR, which app/src/main compiles against (:app:compileDebugKotlin builds what it compiles against)"
@@ -574,6 +585,23 @@ class DetektVerdictTest {
         assertThat(settings.own.single().content).contains("fun member() = 1")
         assertThat(settings.beside).isEmpty()
         assertThat(after.fingerprint).isNotEqualTo(before.fingerprint)
+    }
+
+    @Test
+    fun `reads a test suite source only with files from the detekt task covering its directory`() {
+        val detekt = TypedDetekt(SUITE_APP.format(CLI))
+        val suite = "app/src/screenTest/kotlin/app"
+        detekt.root.resolve(
+            suite
+        ).createDirectories().resolve("Steps.kt").writeText("package app\n\ninternal fun <R> onScreen(steps: () -> R): R = steps()\n")
+        detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Main.kt").writeText("package app\n\nfun main() = 1\n")
+        detekt.tools.reply = { told(emptyList()) }
+        val content = "package app\n\nfun checks() = onScreen { 1 }\n"
+
+        val verdict = (detekt.analyzer.plan(detekt.engine.target("$suite/Checks.kt", content)) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.own.map { it.relPath }).containsExactly("$suite/Steps.kt")
     }
 
     @Test

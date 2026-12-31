@@ -76,6 +76,12 @@ private const val CALLER =
 private const val DEEP = "package app.deep\n\nfun deep(): Int = 3\n\nobject Deep {\n    fun member(): Int = 4\n}\n"
 private const val SIBLING = "package app\n\nfun sibling(): Int = 1\n"
 private const val DEPENDENCY = "package lib\n\nfun dependency(): Int = 2\n"
+private const val STEPPING = "package app\n\nfun stepping(): Int = stepped { it + 1 } + named { it + 2 }\n"
+private const val STEPPED_COMPILED = "package app\n\ninternal fun <R> stepped(steps: (Int) -> R): R = steps(1)\n"
+private const val STEPPED = "package app\n\ninternal fun <R> stepped(start: String = \"1\", steps: (Int) -> R): R = steps(start.toInt())\n"
+private const val NAMED_COMPILED = "@file:JvmName(\"Steps\")\n\npackage app\n\nfun <R> named(steps: (Int) -> R): R = steps(1)\n"
+private const val NAMED = "@file:JvmName(\"Steps\")\n\npackage app\n\nfun <R> named(start: Int = 1, steps: (Int) -> R): R = steps(start)\n"
+private const val SELF_STEPPING = "$STEPPED\nfun stepping(): Int = stepped { it + 1 }\n"
 
 private fun compiled(work: Path, classes: Path, classpath: String, vararg files: Pair<String, String>): Path {
     val written =
@@ -107,13 +113,28 @@ private val ownClasses: Path by lazy {
         "app/deep/Deep.kt" to DEEP
     )
 }
+private val earlierClasses: Path by lazy {
+    compiled(
+        directory.resolve("earlier-src"),
+        directory.resolve("earlier"),
+        stdlib,
+        "app/Stepped.kt" to STEPPED_COMPILED,
+        "app/Named.kt" to NAMED_COMPILED
+    )
+}
 private val dependency: Path by lazy {
     compiled(directory.resolve("dep-src"), directory.resolve("dep"), stdlib, "lib/Dependency.kt" to DEPENDENCY)
 }
 
-private fun asked(content: String, own: List<DetektSource>, beside: List<DetektSource> = emptyList()): ToolRequest<DetektSettings> =
+private fun asked(
+    content: String,
+    own: List<DetektSource>,
+    beside: List<DetektSource> = emptyList(),
+    classes: Path = ownClasses,
+    name: String = "Caller.kt",
+): ToolRequest<DetektSettings> =
     ToolRequest(
-        path = directory.resolve("src/main/kotlin/app/Caller.kt").toString(),
+        path = directory.resolve("src/main/kotlin/app/$name").toString(),
         content = content,
         checkout = directory.toString(),
         environment = "origins",
@@ -128,8 +149,8 @@ private fun asked(content: String, own: List<DetektSource>, beside: List<DetektS
             buildUponDefaultConfig = true,
             plugins = listOf(rules.toString()),
             pluginsName = "origins",
-            classpath = listOf(ownClasses.toString(), dependency.toString(), stdlib),
-            friends = emptyList(),
+            classpath = listOf(classes.toString(), dependency.toString(), stdlib),
+            friends = listOf(classes.toString()),
             jvmTarget = "21",
             compiler = DetektCompiler.PLAIN,
             baseline = null,
@@ -155,6 +176,44 @@ class SourceOriginTest {
                 "7 member() is declared in LIBRARY",
             )
             assertThat(told(together)).containsExactly("7 dependency() is declared in LIBRARY")
+        }
+    }
+
+    @Test
+    fun `rules see a task source function as source even if its compiled signature differs`() {
+        val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
+        DetektTool().use { tool ->
+            val alone = tool.analyze(asked(STEPPING, emptyList(), classes = earlierClasses))
+            val together = tool.analyze(asked(STEPPING, task, classes = earlierClasses))
+            val again = tool.analyze(asked(STEPPING, task, classes = earlierClasses))
+
+            assertThat(told(alone)).containsExactly("3 stepped { it + 1 } is declared in LIBRARY", "3 named { it + 2 } is declared in LIBRARY")
+            assertThat(told(together)).isEmpty()
+            assertThat(together.reused).isFalse()
+            assertThat(told(again)).isEmpty()
+            assertThat(again.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `rules see the target file's function as source even if its compiled signature differs`() {
+        DetektTool().use { tool ->
+            val reply = tool.analyze(asked(SELF_STEPPING, emptyList(), classes = earlierClasses, name = "Stepped.kt"))
+
+            assertThat(told(reply).filter { it.startsWith("5 ") }).isEmpty()
+            assertThat(reply.errors).isEmpty()
+        }
+    }
+
+    @Test
+    fun `keeps the setup when no class directory contains a compiled copy of a task source`() {
+        val added = listOf(DetektSource("src/main/kotlin/app/Added.kt", "package app\n\nfun added(): Int = 5\n"))
+        DetektTool().use { tool ->
+            val before = tool.analyze(asked(STEPPING, emptyList(), classes = earlierClasses))
+            val after = tool.analyze(asked(STEPPING, added, classes = earlierClasses))
+
+            assertThat(told(after)).isEqualTo(told(before))
+            assertThat(after.reused).isTrue()
         }
     }
 }

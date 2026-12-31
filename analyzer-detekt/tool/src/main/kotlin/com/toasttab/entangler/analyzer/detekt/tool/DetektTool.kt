@@ -53,6 +53,7 @@ import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.components.collectDiagnostics
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinCompilerPluginsProvider
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaLibraryModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.config.CompilerConfiguration
@@ -76,7 +77,8 @@ import kotlin.concurrent.withLock
  * task. If the target fails to compile, the analyzer retries with only the sources from the target's detekt task and uses the
  * retry result if the target compiles.
  *
- * The analyzer always reads the files in the target's detekt task as source, as detekt does.
+ * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their
+ * top-level declarations.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
@@ -160,10 +162,17 @@ class DetektTool internal constructor(
         val settings = request.settings
         val relPath = Path.of(request.checkout).relativize(Path.of(request.path)).toString()
         var reused = true
-        val setup =
+        val created = {
             slot.setup {
                 reused = false
                 create(request, !slot.unplugged)
+            }
+        }
+        val sources = settings.own + DetektSource(relPath, request.content)
+        val setup =
+            created().takeIf { it.reads(sources) } ?: run {
+                dispose(slot)
+                created().also { it.reads(sources) }
             }
         val target = setup.file(relPath, request.content, settings.own + settings.beside)
         val errors = mutableListOf<CompileError>()
@@ -319,6 +328,7 @@ private class Setup(
     private val rules: List<RuleDescriptor>
     private val module: KaSourceModule
     private val compilerPlugins: CompilerPlugins?
+    private val superseded: Superseded?
 
     init {
         val friends = request.friends
@@ -371,6 +381,12 @@ private class Setup(
                 } else {
                     null
                 }
+            superseded =
+                if (request.full) {
+                    Superseded(module.directRegularDependencies.filterIsInstance<KaLibraryModule>(), request.classpath)
+                } else {
+                    null
+                }
             compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
             settings.close()
@@ -380,6 +396,9 @@ private class Setup(
 
     fun file(relPath: String, content: String, beside: List<DetektSource>): KtFile =
         kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content })
+
+    fun reads(sources: List<DetektSource>): Boolean =
+        superseded?.read(sources) != false
 
     fun forget() {
         released = leftovers.clear(module.project) && released
