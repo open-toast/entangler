@@ -20,6 +20,8 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
+import com.toasttab.entangler.session.AT_ONCE
+import com.toasttab.entangler.session.Reading
 import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.session.Why
 import com.toasttab.entangler.session.unanalyzed
@@ -178,5 +180,45 @@ class StandingTest {
 
         assertThat(now.unmeasured(before, alone = true, resolves = resolving) { true }).isNull()
         assertThat(now.unmeasured(before, alone = true, resolves = resolving) { false }!!.analyzers).containsExactly("detekt-tr")
+    }
+
+    @Test
+    fun `checks typed and lint baselines only for the sole changed file or a file that fails to compile`() {
+        val lint = Finding("lint", "NewApi", "too new", 1, 1)
+        val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)
+        val unread =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt" to ended(Outcome.OK),
+                "detekt-tr" to CompletableFuture(),
+                "lint" to CompletableFuture()
+            )
+        val now =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt" to ended(Outcome.OK, listOf(plain)),
+                "detekt-tr" to ended(Outcome.OK, listOf(typed)),
+                "lint" to ended(Outcome.OK, listOf(lint)),
+            )
+        val broken =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt-tr" to
+                    CompletableFuture.completedFuture(
+                        Analysis(Verdict(Outcome.DEGRADED, emptyList(), errors = listOf(error)), Duration.ZERO, false)
+                    ),
+            )
+        val asked = { snapshot: Snapshot, analyzer: String, alone: Boolean ->
+            snapshot.introduced(analyzer, unread, AT_ONCE, alone) is Reading.Pending
+        }
+
+        assertThat(listOf("detekt-tr", "lint").map { asked(now, it, true) }).containsExactly(true, true)
+        assertThat(listOf("detekt-tr", "lint").map { asked(now, it, false) }).containsExactly(false, false)
+        assertThat(
+            listOf("detekt", "spotless").flatMap {
+                listOf(asked(now, it, true), asked(now, it, false))
+            }
+        ).containsExactly(false, false, false, false)
+        assertThat(listOf(true, false).map { asked(broken, "detekt-tr", it) }).containsExactly(true, true)
     }
 }
