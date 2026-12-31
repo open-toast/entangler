@@ -219,19 +219,28 @@ internal class Fronts(
         return answer(harness, if (payload.cwd == null) payload.copy(cwd = cwd) else payload)
     }
 
-    private fun repeated(event: Event): Boolean {
-        val mark = event.mark ?: return false
-        val told = listOf(event.harness.name, event.session, event.agent, event.moment, mark)
-        return recent.asMap().putIfAbsent(told, Unit) != null
-    }
+    private fun told(event: Event): List<Any?>? =
+        event.mark?.let { listOf(event.harness.name, event.session, event.agent, event.moment, it) }
 
-    private fun answer(harness: Harness?, payload: HookPayload): String =
-        try {
-            harness?.event(payload)?.takeUnless(::repeated)?.let { harness.reply(it, hook(it)) } ?: NOTHING
+    private fun repeated(event: Event): Boolean =
+        told(event)?.let { recent.asMap().putIfAbsent(it, Unit) != null } == true
+
+    private fun answer(harness: Harness?, payload: HookPayload): String {
+        val event =
+            try {
+                harness?.event(payload)?.takeUnless(::repeated) ?: return NOTHING
+            } catch (failure: Exception) {
+                onError("hook", failure)
+                return NOTHING
+            }
+        return try {
+            harness.reply(event, hook(event))
         } catch (failure: Exception) {
+            told(event)?.let(recent::invalidate)
             onError("hook", failure)
             NOTHING
         }
+    }
 
     private fun readLine(input: InputStream): String {
         val line = ByteArrayOutputStream()

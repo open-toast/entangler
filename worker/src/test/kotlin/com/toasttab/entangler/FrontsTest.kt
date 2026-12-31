@@ -313,6 +313,23 @@ class FrontsTest {
     }
 
     @Test
+    fun `retries a marked event on redelivery if handling failed`() {
+        val marked = """{"hook_event_name":"Stop","session_id":"s","agent_id":"m1"}"""
+        val tries = AtomicInteger()
+        val hook = { _: Event -> if (tries.incrementAndGet() == 1) error("broken") else Answer(hold = ANSWER) }
+        Fronts(HARNESSES, hook, { "" }, { _, _ -> "" }, {}) { _, _ -> }.use { failing ->
+            val listening = socketPath().also(failing::listenUnix)
+
+            val first = ask(listening, "HOOK caller\n$marked")
+            val again = ask(listening, "HOOK caller\n$marked")
+
+            assertThat(first).isEqualTo(NOTHING)
+            assertThat(again).isEqualTo(ANSWER)
+            assertThat(ask(listening, "HOOK caller\n$marked")).isEqualTo(NOTHING)
+        }
+    }
+
+    @Test
     fun `offers one MCP tool and routes calls to the harness whose hooks use it`() {
         McpConnection(socket).use { client ->
             val initialized = client.call("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}""")
