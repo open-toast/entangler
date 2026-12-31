@@ -890,6 +890,18 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `explains why other variants were skipped when sync could not read the compile classpath`() {
+        val unread = """"sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}, "unread": {"compileDebugKotlin": "the sync ran online"},"""
+        val detekt = TypedDetekt(UNTASKED_APP.format(CLI).replace(""""sections":""", """$unread "sections":"""))
+        detekt.build.usual = detekt.compiled.copy(task = null)
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note)
+            .isEqualTo("not checked for release: the sync could not read what compileDebugKotlin compiles against: the sync ran online")
+    }
+
+    @Test
     fun `reports compile errors when another built variant's synced task lacks a referenced symbol`() {
         val library = Files.createTempDirectory("library").toRealPath()
         library.resolve("lib").createDirectories().resolve("Api.class").writeText("")

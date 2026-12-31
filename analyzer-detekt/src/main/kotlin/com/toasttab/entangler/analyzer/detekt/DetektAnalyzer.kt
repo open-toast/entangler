@@ -211,7 +211,8 @@ internal class DetektAnalyzer(
         val task = usual.task
         if (task == null) {
             val variants = owner.compile?.apart?.variants.orEmpty().filter { !it.equals(usual.variant, ignoreCase = true) }
-            return Others(emptyList(), variants.joinToString(", ").takeIf { it.isNotEmpty() }, UNREAD, usual.module, null)
+            val why = owner.unread(target.relPath)?.let { (unread, reason) -> "the sync could not read what $unread compiles against: $reason" }
+            return Others(emptyList(), variants.joinToString(", ").takeIf { it.isNotEmpty() }, why ?: UNREAD, usual.module, null)
         }
         val lacking = { other: ModuleClasspath -> names(target.content, usual.entries - other.entries.toSet(), host.files::packages) }
         val tasks = owner.compiling(target.relPath).filter { it != task }

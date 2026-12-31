@@ -84,6 +84,7 @@ class ProjectReader(
         val graph = TaskGraph(this)
         val offers = offers(compilation.usual, false)
         val compiles = types.keys.filter { name -> name.startsWith("compile") && COMPILERS.any(name::endsWith) }.sorted()
+        val compiled = classpaths(compiles)
         val reported =
             entry(
                 "path" to project.path,
@@ -101,7 +102,8 @@ class ProjectReader(
                 "compiles" to compiles,
                 "friends" to friends(compiles),
                 "sources" to sources(compiles),
-                "classpaths" to classpaths(compiles),
+                "classpaths" to compiled.read,
+                "unread" to compiled.unread,
                 "outputs" to outputs(compiles),
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
                 "builders" to builders(offers.flatten().toSet())
@@ -208,18 +210,28 @@ class ProjectReader(
             }
             .toMap(sortedMapOf())
 
-    private fun classpaths(compiles: List<String>): Map<String, List<String>> =
-        compiles
-            .filter { implements(classes[it], KOTLIN_COMPILE) }
-            .mapNotNull { name ->
-                try {
-                    name to task(name).read<FileCollection>("libraries").files.map(::rel)
-                } catch (failure: Exception) {
-                    unable(failure)
-                    null
-                }
+    private fun classpaths(compiles: List<String>): Compiled {
+        val tasks = compiles.filter { implements(classes[it], KOTLIN_COMPILE) }
+        if (!project.gradle.startParameter.isOffline) {
+            return Compiled(emptyMap(), tasks.associateWithTo(sortedMapOf()) { ONLINE })
+        }
+        val read = sortedMapOf<String, List<String>>()
+        val unread = sortedMapOf<String, String>()
+        for (name in tasks) {
+            try {
+                read[name] = task(name).read<FileCollection>("libraries").files.map(::rel)
+            } catch (failure: Exception) {
+                unread[name] = why(failure)
             }
-            .toMap(sortedMapOf())
+        }
+        return Compiled(read, unread)
+    }
+
+    private fun why(failure: Throwable): String {
+        val causes = generateSequence(failure) { it.cause }.take(CAUSES).toList()
+        val said = causes.map { it.message.orEmpty().lineSequence().first() }.filter { it.isNotEmpty() }
+        return listOfNotNull(said.firstOrNull(), said.lastOrNull()).distinct().joinToString(" ").take(UNABLE_LENGTH)
+    }
 
     private fun outputs(compiles: List<String>): Map<String, String> =
         compiles
@@ -241,6 +253,14 @@ class ProjectReader(
             emptyList()
         }
 }
+
+private class Compiled(
+    val read: Map<String, List<String>>,
+    val unread: Map<String, String>,
+)
+
+/** The reason recorded in each compile task's `unread` entry when an online sync skips all classpaths. */
+const val ONLINE = "the sync ran online"
 
 private const val UNABLE_LENGTH = 300
 

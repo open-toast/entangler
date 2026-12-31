@@ -49,6 +49,7 @@ class ProjectReaderTest {
             "friends", emptyMap<String, Any>(),
             "sources", emptyMap<String, Any>(),
             "classpaths", emptyMap<String, Any>(),
+            "unread", emptyMap<String, Any>(),
             "outputs", emptyMap<String, Any>(),
             "generates", emptyList<String>(),
             "builders", emptyMap<String, String>()
@@ -84,12 +85,10 @@ class ProjectReaderTest {
 
     @Test
     fun `reports Kotlin compile classpaths in task order and each compile task's output directory`() {
+        project.gradle.startParameter.isOffline = true
         project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) {
             it.libraries.from("/sdk/android.jar", project.layout.buildDirectory.file("jars/debug/R.jar"), "/elsewhere/library.jar")
             it.destinationDirectory.set(project.layout.buildDirectory.dir("classes/debug"))
-        }
-        project.tasks.register("compileDebugUnitTestKotlin", KotlinCompile::class.java) {
-            it.libraries.from(Callable<Any> { error("not resolved") })
         }
         project.tasks.register("compileDebugJavaWithJavac")
         project.tasks.register("compileOldKotlin", FriendlessCompile::class.java)
@@ -99,7 +98,48 @@ class ProjectReaderTest {
         assertThat(reported["classpaths"]).isEqualTo(
             mapOf("compileDebugKotlin" to listOf("/sdk/android.jar", "build/jars/debug/R.jar", "/elsewhere/library.jar"))
         )
+        assertThat((reported["unread"] as Map<*, *>).keys).containsExactly("compileOldKotlin")
         assertThat(reported["outputs"]).isEqualTo(mapOf("compileDebugKotlin" to "build/classes/debug"))
+    }
+
+    @Test
+    fun `records Gradle's classpath error for the failed task and reads the others`() {
+        project.gradle.startParameter.isOffline = true
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) { it.libraries.from("/sdk/android.jar") }
+        project.tasks.register("compileReleaseKotlin", KotlinCompile::class.java) {
+            it.libraries.from(
+                Callable<Any> {
+                    throw IllegalStateException(
+                        "Could not resolve all files for configuration ':releaseCompileClasspath'.",
+                        IllegalStateException("No cached version of com.example:missing:1.0 available for offline mode.")
+                    )
+                }
+            )
+        }
+
+        val reported = checkout.reported()
+
+        assertThat(reported["classpaths"]).isEqualTo(mapOf("compileDebugKotlin" to listOf("/sdk/android.jar")))
+        assertThat(reported["unread"])
+            .isEqualTo(
+                mapOf(
+                    "compileReleaseKotlin" to
+                        "Could not resolve all files for configuration ':releaseCompileClasspath'. " +
+                        "No cached version of com.example:missing:1.0 available for offline mode."
+                )
+            )
+    }
+
+    @Test
+    fun `online sync skips all compile classpaths and records why for each task`() {
+        project.tasks.register("compileDebugKotlin", KotlinCompile::class.java) { it.libraries.from("/sdk/android.jar") }
+        project.tasks.register("compileReleaseKotlin", KotlinCompile::class.java) { it.libraries.from(Callable<Any> { error("fetched") }) }
+
+        val reported = checkout.reported()
+
+        assertThat(reported["classpaths"]).isEqualTo(emptyMap<String, List<String>>())
+        assertThat(reported["unread"])
+            .isEqualTo(mapOf("compileDebugKotlin" to "the sync ran online", "compileReleaseKotlin" to "the sync ran online"))
     }
 
     @Test

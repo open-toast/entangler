@@ -194,6 +194,8 @@ private const val LINT_MODEL = "LintModel"
  *     checkout are relative to its root. Empty if the sync omitted them.
  * @property outputs class output directories relative to the checkout, keyed by compile task name. Empty if the sync omitted
  *     them.
+ * @property unread reason the sync couldn't read each classpath, keyed by Kotlin compile task name. Each value is Gradle's
+ *     error message or, for every task in an online sync, [UNREAD_ONLINE].
  */
 class ProjectWiring(
     val build: String,
@@ -218,6 +220,7 @@ class ProjectWiring(
     val sources: Map<String, List<String>>? = null,
     val classpaths: Map<String, List<String>> = emptyMap(),
     val outputs: Map<String, String> = emptyMap(),
+    val unread: Map<String, String> = emptyMap(),
 ) {
     /**
      * Returns the names of Kotlin compile tasks in this project whose source directories contain [relPath] and whose
@@ -230,6 +233,16 @@ class ProjectWiring(
             .keys
             .sorted()
 
+    /**
+     * Returns a Kotlin compile task's name and the reason the sync couldn't read its classpath. Picks the first task by
+     * name among those that compile [relPath] and have unread classpaths, or returns null if there are none.
+     */
+    fun unread(relPath: String): Pair<String, String>? =
+        unread.entries
+            .filter { (task, _) -> sources?.get(task).orEmpty().any { relPath.startsWith("$it/") } }
+            .minByOrNull { it.key }
+            ?.toPair()
+
     /** The suffix that identifies the build in task descriptions, or an empty string for the checkout's own build. */
     val elsewhere: String = if (build.isEmpty()) "" else " in the build at $build"
 
@@ -241,3 +254,6 @@ class ProjectWiring(
     fun section(id: String): Any? =
         sections[id]
 }
+
+/** The reason [ProjectWiring.unread] reports for each Kotlin compile task when an online sync skips all classpaths. */
+const val UNREAD_ONLINE = "the sync ran online"

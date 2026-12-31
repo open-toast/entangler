@@ -16,7 +16,9 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.toasttab.entangler.analyzer.api.ProjectWiring
+import com.toasttab.entangler.analyzer.api.UNREAD_ONLINE
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.analyzer.api.strings
@@ -103,6 +105,35 @@ class SyncScriptTest {
         assertThat(unread.tasks["spotlessNotesCheck"]).containsExactly("spotless")
         assertThat(unread.tasks).doesNotContainKey("spotlessKotlinCheck")
         assertThat(unread.umbrellas).contains("spotlessCheck")
+    }
+
+    @Test
+    fun `saves the sync with other tasks and the reason a compile classpath was unavailable offline`() {
+        val unfetched = "\nsourceSets { extra }\ndependencies { extraImplementation 'com.example:missing:1.0' }\n"
+        val build = FormattedBuild(RULES, "http://127.0.0.1:9/elsewhere", unfetched)
+        build.root.resolve("gradle.properties").writeText("kotlin.stdlib.default.dependency=false\n")
+
+        build.sync("--offline").build()
+        val project = build.rootProject()
+
+        assertWithMessage(project.unread.toString()).that(project.classpaths.keys).containsExactly("compileKotlin", "compileTestKotlin")
+        assertThat(project.unread.keys).containsExactly("compileExtraKotlin")
+        assertThat(
+            project.unread.getValue("compileExtraKotlin")
+        ).contains("No cached version of com.example:missing:1.0 available for offline mode")
+        assertThat(project.unread("src/extra/kotlin/A.kt")?.first).isEqualTo("compileExtraKotlin")
+        assertThat(project.unread("src/main/kotlin/A.kt")).isNull()
+    }
+
+    @Test
+    fun `the model records online sync as the reason each compile classpath was skipped`() {
+        val build = FormattedBuild(RULES)
+
+        build.sync().build()
+        val project = build.rootProject()
+
+        assertThat(project.classpaths).isEmpty()
+        assertThat(project.unread).containsExactly("compileKotlin", UNREAD_ONLINE, "compileTestKotlin", UNREAD_ONLINE)
     }
 
     @Test
