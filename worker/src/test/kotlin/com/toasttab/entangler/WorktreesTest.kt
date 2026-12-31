@@ -225,6 +225,13 @@ class WorktreesTest {
     }
 
     @Test
+    fun `includes named checkouts plus the starting checkout or those the command switches to`() {
+        assertThat(concerned("python3 fix.py $linked/a.kt", main)).containsExactly(linked, main).inOrder()
+        assertThat(concerned("cd $linked && python3 fix.py", main)).containsExactly(linked)
+        assertThat(concerned("cat $main/a.kt; cd \$HERE && ls", linked)).containsExactly(main)
+    }
+
+    @Test
     fun `uses the cd destination or current directory when a command names no checkout`() {
         assertThat(concerned("git status && ./gradlew detekt", linked.resolve("app"))).containsExactly(linked)
         assertThat(concerned("cd app && ./gradlew detekt", linked)).containsExactly(linked)

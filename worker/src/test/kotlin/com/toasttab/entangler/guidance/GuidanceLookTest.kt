@@ -22,6 +22,7 @@ import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.corrupt
 import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
@@ -406,6 +407,26 @@ internal class GuidanceLookTest : GuidanceSetup() {
         hook("PreToolUse", SHELL, session = "other")
         synced.main.resolve(OTHER).writeText(MARKED)
         hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        assertThat(held("other")).contains("$OTHER\n  2:1 detekt Marked")
+    }
+
+    @Test
+    fun `assigns local shell edits to the session even when the command names a path in another checkout`() {
+        sync()
+        val there = linkedTo(synced.main).root
+        val naming = shell("python3 rewrite.py $there/notes.txt")
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", naming, session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", naming, session = "other")
         guidance.settle("other")
 
         hook("PreToolUse", SHELL)

@@ -118,10 +118,10 @@ internal class Worktrees(
     fun concerned(command: String, directory: Path?): List<Worktree> {
         val expanded = expand(command)
         val named = PATHS.findAll(expanded).mapNotNull { path -> runCatching { at(Path.of(path.value)) }.getOrNull() }.distinct().toList()
-        if (named.isNotEmpty() || directory == null) {
+        if (directory == null) {
             return named
         }
-        return visits(expanded, directory).orEmpty().mapNotNull { runCatching { at(it) }.getOrNull() }.distinct()
+        return (named + visits(expanded, directory).orEmpty().mapNotNull { runCatching { at(it) }.getOrNull() }).distinct()
     }
 
     fun ranIn(command: String, directory: Path): Worktree? =
