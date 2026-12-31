@@ -237,6 +237,8 @@ data class ResourceClass(
  *     the classes are missing or the source set is unknown
  * @property absent jars in [entries] under this checkout that were missing when the classpath was read
  * @property vanished jars in [absent] that existed the previous time the classpath was read
+ * @property unsure one reason per source set whose classes in [entries] can't be compared with their inputs. Either the
+ *     compilation time is unknown or sync didn't read the inputs
  */
 data class ModuleClasspath(
     val module: String,
@@ -270,6 +272,7 @@ data class ModuleClasspath(
     val itself: Built? = null,
     val absent: List<Path> = emptyList(),
     val vanished: List<Path> = emptyList(),
+    val unsure: List<String> = emptyList(),
 ) {
     /**
      * Returns a one-line summary for the event log when analysis fails, including the classpath origin and how many boot and

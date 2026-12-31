@@ -845,6 +845,37 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `a clean result warns the agent once when class freshness cannot be verified`() {
+        val detekt = TypedDetekt()
+        val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
+        val unread = "cannot tell whether the classes of kit are behind their sources, as no sync read what they are compiled from"
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib", "kit"), unsure = listOf(untimed, unread))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isEqualTo("$untimed; $unread")
+        assertThat(
+            verdict.unchecked
+        ).isEqualTo(Unchecked("app", listOf("findings that depend on classes that may be behind their sources"), null))
+    }
+
+    @Test
+    fun `returns compiler errors on request with a warning that class freshness is unknown`() {
+        val detekt = TypedDetekt()
+        val untimed = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), unsure = listOf(untimed))
+        detekt.tools.reply = { erring(MISMATCH) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler).hasSize(1)
+        assertThat(verdict.doubt).isEqualTo(untimed)
+    }
+
+    @Test
     fun `names the file skipped because too many files declare the unresolved name`() {
         val detekt = TypedDetekt()
         detekt.fixtures()

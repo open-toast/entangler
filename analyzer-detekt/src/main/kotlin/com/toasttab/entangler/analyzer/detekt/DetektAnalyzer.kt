@@ -441,7 +441,17 @@ internal class DetektAnalyzer(
                 }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
         val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
-        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), known.note, cold, unchecked = known.left)
+        val classpath = inputs.classpath
+        val unsure = classpath?.unsure.orEmpty()
+        val uncompared = unsure.joinToString("; ").takeIf { it.isNotEmpty() }
+        val left =
+            if (classpath == null || unsure.isEmpty()) {
+                known.left
+            } else {
+                Unchecked(classpath.module, listOf(BEHIND_UNCHECKED) + known.left?.rules.orEmpty(), known.left?.task)
+            }
+        val note = listOfNotNull(uncompared, known.note).joinToString("; ").takeIf { it.isNotEmpty() }
+        return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), note, cold, unchecked = left)
     }
 
     private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
@@ -531,11 +541,13 @@ internal class DetektAnalyzer(
             )
         }
         val steady = classpath != null && host.steady(target, classpath)
-        val told = inputs.generating?.takeIf { steady }?.let { compilerFindings(reply.errors, it) }.orEmpty()
+        val unsure = classpath?.unsure.orEmpty()
+        val told = inputs.generating?.takeIf { steady && unsure.isEmpty() }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         val certain = told.size == all.size || reply.errors.all { it.kind == CompileError.SYNTAX }
         val doubt =
             when {
                 certain -> null
+                unsure.isNotEmpty() -> unsure.first()
                 inputs.generating == null -> "what the file compiles against is not known for certain"
                 !steady -> "the classes it compiles against are missing or were changing"
                 else -> "the build may have code yet to generate"
@@ -683,6 +695,7 @@ internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LATEST_KEPT = 2
 private const val UNREAD = "the sync read no classpath of the file's compile task"
+private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 

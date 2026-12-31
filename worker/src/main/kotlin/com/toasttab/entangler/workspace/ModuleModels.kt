@@ -44,6 +44,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
 import java.time.InstantSource
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -189,6 +190,8 @@ internal class ModuleModels(
     private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, ::monotonic, ::look)
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
+    private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
+    private val counts = ConcurrentHashMap<String, MutableSet<String>>()
     private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
     fun find(worktree: Worktree, module: String, sources: String): ModuleClasspath? =
@@ -196,6 +199,20 @@ internal class ModuleModels(
 
     private fun find(worktree: Worktree, module: String, sources: String, variant: String?): ModuleClasspath? =
         seen(Sources(worktree, module, sources, variant)).classpath
+
+    fun counted(): String? {
+        val sets = counts.remove(HELD)?.size ?: return null
+        val untimed = counts.remove(UNTIMED)?.size ?: 0
+        val unread = counts.remove(UNREAD)?.size ?: 0
+        return "classpaths read since the sync before hold the classes of $sets source sets: nothing says when those of $untimed " +
+            "were compiled, and no sync read what those of $unread are compiled from"
+    }
+
+    private fun count(what: String, root: Path, sets: Collection<Pair<String, Boolean>>) {
+        if (sets.isNotEmpty()) {
+            counts.computeIfAbsent(what) { ConcurrentHashMap.newKeySet() } += sets.map { (dir, fixtures) -> "$root|$dir|$fixtures" }
+        }
+    }
 
     fun compiled(worktree: Worktree, module: String, task: String): ModuleClasspath? =
         seen(Sources(worktree, module, "", null, task)).classpath
@@ -717,6 +734,12 @@ internal class ModuleModels(
         val label = variant.replaceFirstChar(Char::lowercase)
         val ownMain = module to false
         val ownFixtures = module to true
+        val scope = { dir: String -> label.takeIf { varies(worktree, dir) }.orEmpty() }
+        val uncompiled =
+            sets
+                .mapNotNull { (path, found) -> found?.let { (owner, set) -> uncompiled(worktree, owner, set, scope(set.first), path) } }
+                .filter { it.first in held.keys && (it.first != ownMain || kind != SourceKind.MAIN) }
+                .toMap()
         val standing =
             (lacked - held.keys).filter { it != ownMain }.associateWith { (dir, fixtures) ->
                 val scoped = label.takeIf { varies(worktree, dir) }
@@ -758,13 +781,13 @@ internal class ModuleModels(
             listOfNotNull(
                 if (missing) unbuilt(worktree, module, label, Classes.MAIN, main.map { base.relativize(it).toString() }) else null,
                 itself.takeIf { own.isEmpty() }
-            ) + standing.values.mapNotNull { it.unbuilt }
+            ) + standing.values.mapNotNull { it.unbuilt } + uncompiled.values
         val entries = (there + standing.values.flatMap { it.entries } + own).distinct()
         val friendly = (friends + standing.filterKeys { it in befriended }.values.flatMap { it.entries } + own).distinct()
-        val built =
+        val timed =
             held
                 .filterKeys { it != ownMain || kind != SourceKind.MAIN }
-                .mapNotNull { (set, files) ->
+                .mapValues { (set, files) ->
                     val local = Local(set.first, null, set.second)
                     val jars = files.filter { it.name.endsWith(JAR) }
                     val (oldest, newest) = if (jars.isEmpty()) timed("$root|${set.first}|${set.second}|$task", files) else 0L to 0L
@@ -774,12 +797,11 @@ internal class ModuleModels(
                         } else {
                             val theirs = if (set.second) Classes.FIXTURES else Classes.MAIN
                             val directories = if (set.second) FIXTURE_DIRECTORIES else MAIN_DIRECTORIES
-                            val scoped = label.takeIf { varies(worktree, set.first) }.orEmpty()
                             built(
                                 worktree,
                                 root,
                                 set.first,
-                                scoped,
+                                scope(set.first),
                                 theirs,
                                 directories,
                                 newest
@@ -789,7 +811,23 @@ internal class ModuleModels(
                         inputs = owners[set]?.let { inputs(root, it, files) },
                         oldest = jars.minOfOrNull { it.toFile().lastModified() } ?: oldest,
                     )
-                } + standing.values.mapNotNull { it.built }
+                }
+        val built = timed.values.filterNotNull() + standing.values.mapNotNull { it.built }
+        val untimed =
+            (timed.filterValues { it == null }.keys + standing.filterValues { it.built == null && it.unbuilt == null }.keys)
+                .filter { set -> set !in uncompiled.keys }
+                .filter { set -> sets.any { (path, found) -> found?.second == set && sourced(found.first, root, root.resolve(path)) != false } }
+        val unread =
+            timed.filter { (set, found) -> found != null && found.inputs == null && !modeled(worktree, root, set.first, set.second) }.keys
+        val titled = { set: Pair<String, Boolean> ->
+            set(worktree, set.first, scope(set.first), if (set.second) Classes.FIXTURES else Classes.MAIN, emptyList()) { false }.named
+        }
+        val unsure =
+            untimed.map { "$UNCOMPARED ${titled(it)} are behind their sources, as nothing says when they were compiled" } +
+                unread.map { "$UNCOMPARED ${titled(it)} are behind their sources, as no sync read what they are compiled from" }
+        count(HELD, root, timed.keys + standing.filterValues { it.entries.isNotEmpty() }.keys)
+        count(UNTIMED, root, untimed)
+        count(UNREAD, root, unread)
         val stale = standing.values.flatMap { it.stale }.distinct()
         val listed = ClassListing.of(entries, clock.instant())
         val generated = generated(worktree, entries)
@@ -809,7 +847,8 @@ internal class ModuleModels(
                 built.hashCode(),
                 listed.contents,
                 generated.hashCode(),
-                friendly.hashCode()
+                friendly.hashCode(),
+                unsure.hashCode()
             )
                 .joinToString("|")
         if (last?.stamp == stamp) {
@@ -849,8 +888,35 @@ internal class ModuleModels(
             itself = Built(itself, compiled, root, inputs).takeIf { own.isNotEmpty() },
             absent = absent,
             vanished = vanished,
+            unsure = unsure,
         )
     }
+
+    private fun uncompiled(
+        worktree: Worktree,
+        owner: ProjectWiring,
+        set: Pair<String, Boolean>,
+        variant: String,
+        path: String
+    ): Pair<Pair<String, Boolean>, Unbuilt>? {
+        val root = worktree.root
+        val directory = root.resolve(path)
+        if (path.endsWith(JAR) || directory.exists() || sourced(owner, root, directory) != true) {
+            return null
+        }
+        val task = owner.outputs.entries.first { root.resolve(it.value) == directory }.key
+        val kotlin = COMPILE + task.removePrefix(COMPILE).removeSuffix(JAVAC).removeSuffix(JAVA).removeSuffix(KOTLIN_TASK) + KOTLIN_TASK
+        val sources = owner.sources?.get(kotlin).orEmpty().map(root::resolve).filter { it.isDirectory() }
+        val named = set(worktree, set.first, variant, if (set.second) Classes.FIXTURES else Classes.MAIN, emptyList()) { false }
+        return set to named.copy(sources = sources, task = "${owner.path.trimEnd(':')}:$task")
+    }
+
+    private fun modeled(worktree: Worktree, root: Path, module: String, fixtures: Boolean): Boolean =
+        if (fixtures) {
+            fixtureModels(worktree, module).any { it.fixtures.isNotEmpty() }
+        } else {
+            mainCoverage(root, wiring(worktree).at(module)) != null
+        }
 
     private fun inputs(root: Path, owner: ProjectWiring, files: List<Path>): List<Path>? {
         val sources = owner.sources ?: return null
@@ -1145,6 +1211,10 @@ internal class ModuleModels(
         if (marked > 0) {
             return marked to marked
         }
+        return listings.get(directories) { listed(directories) }
+    }
+
+    private fun listed(directories: List<Path>): Pair<Long, Long> {
         val written = mutableListOf<Long>()
         val keep = { file: Path, facts: BasicFileAttributes ->
             if (facts.isRegularFile && file.toString().endsWith(CLASS)) {
@@ -1262,12 +1332,15 @@ internal class ModuleModels(
         return if (there.all { written(project, root, it) }) there else emptyList()
     }
 
-    private fun written(project: ProjectWiring?, root: Path, directory: Path): Boolean {
-        val task = project?.outputs?.entries?.firstOrNull { root.resolve(it.value) == directory }?.key ?: return true
+    private fun written(project: ProjectWiring?, root: Path, directory: Path): Boolean =
+        holds(directory, CLASS) || sourced(project, root, directory) != true
+
+    private fun sourced(project: ProjectWiring?, root: Path, directory: Path): Boolean? {
+        val task = project?.outputs?.entries?.firstOrNull { root.resolve(it.value) == directory }?.key ?: return null
         val kotlin = task.endsWith(KOTLIN_TASK)
         val beside = if (kotlin) task else COMPILE + task.removePrefix(COMPILE).removeSuffix(JAVAC).removeSuffix(JAVA) + KOTLIN_TASK
-        val sources = project.sources?.get(beside)?.map(root::resolve) ?: return true
-        return holds(directory, CLASS) || sources.none { holds(it, if (kotlin) KOTLIN_SOURCE else JAVA_SOURCE) }
+        val sources = project.sources?.get(beside)?.map(root::resolve) ?: return null
+        return sources.any { holds(it, if (kotlin) KOTLIN_SOURCE else JAVA_SOURCE) }
     }
 
     private fun holds(directory: Path, suffix: String): Boolean =
@@ -1292,6 +1365,10 @@ internal class ModuleModels(
 }
 
 private const val COMPILE = "compile"
+private const val UNCOMPARED = "cannot tell whether"
+private const val HELD = "held"
+private const val UNTIMED = "untimed"
+private const val UNREAD = "unread"
 private const val KOTLIN_TASK = "Kotlin"
 private const val JAVAC = "JavaWithJavac"
 private const val JAVA = "Java"

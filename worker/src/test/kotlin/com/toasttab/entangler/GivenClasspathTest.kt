@@ -129,6 +129,130 @@ class GivenClasspathTest {
     }
 
     @Test
+    fun `reports a module with missing classes only as unbuilt`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.uses).containsExactly("lib", "plain")
+        assertThat(given.built.map { it.set.module }).containsNoneOf("lib", "plain")
+        assertThat(given.unbuilt.map { it.named }).containsAtLeast("the classes of lib", "the classes of plain")
+        assertThat(given.unsure).isEmpty()
+    }
+
+    @Test
+    fun `reports unknown compile time for an empty class directory with no synced task`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        root.resolve("lib/build/classes").createDirectories()
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.built.map { it.set.module }).doesNotContain("lib")
+        assertThat(given.unbuilt.map { it.named }).doesNotContain("the classes of lib")
+        assertThat(
+            given.unsure
+        ).containsExactly("cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled")
+    }
+
+    @Test
+    fun `empty class directories are current when their tasks have no sources`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        root.resolve("plain/build/classes/kotlin/main").createDirectories()
+        root.resolve("plain/build/classes/java/main").createDirectories()
+        file("plain/src/main/kotlin/plain/notes.txt")
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.built.map { it.set.module }).doesNotContain("plain")
+        assertThat(given.unbuilt.map { it.named }).doesNotContain("the classes of plain")
+        assertThat(given.unsure).isEmpty()
+    }
+
+    @Test
+    fun `reports an unbuilt module and names the task with sources but no output directory`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        root.resolve("plain/build/classes/kotlin/main").createDirectories()
+        val sources = file("plain/src/main/kotlin/plain/Held.java").parent.parent
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.unbuilt.filter { it.module == "plain" }.map { "${it.named} (${it.task}) ${it.sources}" })
+            .containsExactly("the classes of plain (:plain:compileJava) [$sources]")
+        assertThat(given.unsure).isEmpty()
+    }
+
+    @Test
+    fun `reports an unbuilt module if one compiler built but another has sources and no output directory`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("plain/build/classes/kotlin/main/META-INF/plain.kotlin_module")
+        file("plain/build/classes/kotlin/main/plain/Kept.class")
+        file("plain/src/main/kotlin/plain/Held.java")
+        file("plain/src/main/kotlin/plain/Kept.kt")
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.built.map { it.set.module }).contains("plain")
+        assertThat(given.unbuilt.filter { it.module == "plain" }.map { "${it.named} (${it.task})" })
+            .containsExactly("the classes of plain (:plain:compileJava)")
+    }
+
+    @Test
+    fun `counts source sets and those with unknown class freshness across classpath reads until queried`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("lib/build/libs/lib.jar")
+        file("app/build/jars/debug/classes.jar")
+        root.resolve("plain/build/classes/kotlin/main").createDirectories()
+        file("plain/src/main/kotlin/plain/notes.txt")
+        val before = models.counted()
+
+        models.compiled(worktree, "app", UNIT_TESTS)
+        models.reread(worktree, "app", "src/test", UNIT_TESTS)
+        models.compiled(worktree, "app", UNIT_TESTS)
+
+        assertThat(before).isNull()
+        assertThat(models.counted())
+            .isEqualTo(
+                "classpaths read since the sync before hold the classes of 3 source sets: nothing says when those of 0 were compiled, " +
+                    "and no sync read what those of 1 are compiled from"
+            )
+        assertThat(models.counted()).isNull()
+    }
+
+    @Test
+    fun `cannot verify jar freshness without synced build information or a lint model for the module`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("lib/build/libs/lib.jar")
+        file("plain/build/classes/kotlin/main/META-INF/plain.kotlin_module")
+
+        val given = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(given.built.map { it.set.module }).containsAtLeast("lib", "plain")
+        assertThat(given.unsure)
+            .containsExactly("cannot tell whether the classes of lib are behind their sources, as no sync read what they are compiled from")
+    }
+
+    @Test
+    fun `lists class files in a markerless directory once per span and again outside a span`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("plain/build/classes/java/main/plain/Old.class", WRITTEN - 3_000)
+        val oldest = { checkNotNull(models.compiled(worktree, "app", UNIT_TESTS)).built.single { it.set.module == "plain" }.oldest }
+
+        val during =
+            Span().use { span ->
+                span.during {
+                    val seen = oldest()
+                    file("plain/build/classes/java/main/plain/Older.class", WRITTEN - 9_000)
+                    models.reread(worktree, "app", "src/test", UNIT_TESTS)
+                    listOf(seen, oldest())
+                }
+            }
+        models.reread(worktree, "app", "src/test", UNIT_TESTS)
+
+        assertThat(during).containsExactly(WRITTEN - 3_000, WRITTEN - 3_000)
+        assertThat(oldest()).isEqualTo(WRITTEN - 9_000)
+    }
+
+    @Test
     fun `tracks inputs for classpath source sets whose files identify a single synced compile task`() {
         val classes = file("app/build/jars/debug/classes.jar", WRITTEN + 2_000)
         file("app/build/jars/debug/R.jar", WRITTEN + 1_000)

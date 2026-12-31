@@ -76,6 +76,9 @@ internal class Wirings(
     private val log: (String) -> Unit,
     private val git: (root: Path, arguments: List<String>) -> String?,
 ) {
+    @Volatile
+    var tally: () -> String? = { null }
+
     private class Attempt(
         val at: Instant,
         val running: Boolean,
@@ -626,6 +629,7 @@ internal class Wirings(
             }
         val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
         log("sync of $root $summary")
+        tally()?.let { log("before the sync of $root ${shown(build)}, $it") }
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
         val attempt = Attempt(started, running = false, failed = failed, asked, said, failures, ended)
         if (relPath != null && result != null && attempt.retried) {

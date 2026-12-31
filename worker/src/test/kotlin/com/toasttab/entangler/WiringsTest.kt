@@ -894,4 +894,20 @@ class WiringsTest {
         assertThat(during.distinct()).containsExactly(true, false).inOrder()
         assertThat(wirings.running(synced.worktree)).isFalse()
     }
+
+    @Test
+    fun `logs the summary of earlier classpath reads after sync only if one is available`() {
+        val synced = SyncedRepository()
+        val log = CopyOnWriteArrayList<String>()
+        val wirings = synced.wirings({ _, _, _, _, _ -> 1 }, Instant::now) { log += it }
+        val said = mutableListOf<String?>("classpaths read hold the classes of 2 source sets", null)
+        wirings.tally = { said.removeFirst() }
+
+        wirings.sync(synced.worktree)
+        wirings.sync(synced.worktree)
+
+        val told = log.single { "classpaths read" in it }
+        assertThat(told).startsWith("before the sync of ${synced.worktree.root} ")
+        assertThat(told).endsWith(", classpaths read hold the classes of 2 source sets")
+    }
 }
