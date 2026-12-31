@@ -16,19 +16,17 @@
 package com.toasttab.entangler.analyzer.detekt.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Watched
+import com.toasttab.entangler.analyzer.api.held
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.lang.management.ManagementFactory
-import java.lang.ref.WeakReference
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.util.ServiceLoader
-import javax.management.ObjectName
 
 private const val LOADERS = 3
-private const val DIAGNOSTICS = "com.sun.management:type=DiagnosticCommand"
 private val SHARED = listOf(ToolHalf::class.java.packageName, DetektSettings::class.java.packageName)
 private val directory = Files.createTempDirectory("detekt-unloading")
 private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
@@ -42,37 +40,20 @@ private class SharedParent : ClassLoader(getPlatformClassLoader()) {
 
 class UnloadingTest {
     @Test
-    fun `all detekt class loaders are collectible after detekt and its tool halves close`() {
+    fun `closing both detekt tool halves and their class loader releases the loader`() {
         val closed = List(LOADERS) { ranAndClosed() }
-        collect()
 
-        assertThat(closed.count { it.get() != null }).isEqualTo(0)
+        assertThat(held(closed)).isEmpty()
     }
 
-    /**
-     * Even with age-based retention disabled, the first GC ages soft references. The heap histogram triggers a second GC
-     * that clears those unused since the first.
-     */
-    private fun collect() {
-        ManagementFactory.getMemoryMXBean().gc()
-        val server = ManagementFactory.getPlatformMBeanServer()
-        val _ =
-            server.invoke(
-                ObjectName(DIAGNOSTICS),
-                "gcClassHistogram",
-                arrayOf(emptyArray<String>()),
-                arrayOf(Array<String>::class.java.name)
-            )
-    }
-
-    private fun ranAndClosed(): WeakReference<ClassLoader> {
+    private fun ranAndClosed(): Watched {
         val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
-        val made = mutableListOf<WeakReference<ClassLoader>>()
+        val made = mutableListOf<Watched>()
         Thread
             .ofVirtual()
             .start {
                 URLClassLoader(classpath.toTypedArray(), SharedParent()).use { loader ->
-                    made += WeakReference(loader)
+                    made += Watched(loader)
                     Thread.currentThread().contextClassLoader = loader
                     val halves = List(2) { half(loader) }
                     halves.forEach { it.analyze(request("shared", directory, jar, "package app\n\nfun f() {\n}\n")) }

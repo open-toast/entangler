@@ -16,23 +16,22 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.analyzer.api.Watched
+import com.toasttab.entangler.analyzer.api.held
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.lang.management.ManagementFactory
-import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.management.ObjectName
 import kotlin.io.path.name
 
 private const val TOOL_SETS = 5
 private const val ROUNDS = 3
 private const val LOADER_LIMIT = 2
-private const val DIAGNOSTICS = "com.sun.management:type=DiagnosticCommand"
 private val USERS = listOf("detekt", "detekt-tr")
 
 class ToolSetsTest {
@@ -44,46 +43,30 @@ class ToolSetsTest {
 
     @Test
     fun `cycling through excess tool sets keeps the live class loader count within the limit`() {
-        val made = mutableListOf<WeakReference<ClassLoader>>()
+        val made = mutableListOf<Watched>()
 
         repeat(ROUNDS) {
             repeat(TOOL_SETS) { set ->
                 USERS.forEach { user -> analyzed(user, "tool set $set", made) }
             }
         }
-        collect()
+        val held = held(made)
 
         assertThat(made.size).isEqualTo(ROUNDS * TOOL_SETS)
-        assertThat(made.count { it.get() != null }).isAtMost(LOADER_LIMIT)
+        assertWithMessage(held.joinToString("\n")).that(held.size).isAtMost(LOADER_LIMIT)
     }
 
-    private fun analyzed(user: String, name: String, made: MutableList<WeakReference<ClassLoader>>) {
+    private fun analyzed(user: String, name: String, made: MutableList<Watched>) {
         val request = ToolRequest("$directory/src/main/kotlin/app/File.kt", "package app\n\nfun f() {\n}\n", "$directory", "shared", 2, SETTINGS)
         val rules =
             loaders.ask(user, name, classpath) { half ->
                 val loader = half.javaClass.classLoader
                 if (made.none { it.get() === loader }) {
-                    made += WeakReference(loader)
+                    made += Watched(loader)
                 }
                 half.analyze(request).findings.map { it.rule }
             }
         assertThat(rules).contains("EmptyFunctionBlock")
-    }
-
-    /**
-     * Even with age-based retention disabled, the first GC ages soft references. The heap histogram triggers a second GC
-     * that clears those unused since the first.
-     */
-    private fun collect() {
-        ManagementFactory.getMemoryMXBean().gc()
-        val server = ManagementFactory.getPlatformMBeanServer()
-        val _ =
-            server.invoke(
-                ObjectName(DIAGNOSTICS),
-                "gcClassHistogram",
-                arrayOf(emptyArray<String>()),
-                arrayOf(Array<String>::class.java.name)
-            )
     }
 }
 

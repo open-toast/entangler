@@ -72,6 +72,7 @@ dependencies {
     testImplementation(project(":harness-devin"))
     testImplementation(project(":harness-opencode"))
     testImplementation(project(":harness-pi"))
+    testImplementation(testFixtures(project(":analyzer-api")))
     testImplementation(testFixtures(project(":harness-api")))
     testImplementation(gradleTestKit())
 
@@ -104,7 +105,6 @@ dependencies {
 }
 
 friendOf(configurations.testRuntimeClasspath.get(), "analyzer-")
-unloadingTests()
 
 fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
     val launcher = layout.settingsDirectory.file("bin/entangle")

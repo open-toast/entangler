@@ -16,56 +16,37 @@
 package com.toasttab.entangler.analyzer.lint.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Watched
+import com.toasttab.entangler.analyzer.api.held
 import com.toasttab.entangler.analyzer.lint.tool.late.LateChecks
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.lang.management.ManagementFactory
-import java.lang.ref.WeakReference
 import java.net.URLClassLoader
 import java.nio.file.Path
-import javax.management.ObjectName
 
 private const val LOADERS = 3
-private const val DIAGNOSTICS = "com.sun.management:type=DiagnosticCommand"
 
 class UnloadingTest {
     @TempDir
     lateinit var temporary: Path
 
     @Test
-    fun `all lint class loaders are collectible after lint and its tool half close`() {
+    fun `closing the lint tool half and its class loader releases the loader`() {
         val root = temporary.toRealPath()
         val checks = checksJar(root.resolve("checks.jar"), LateChecks::class.java)
         val file = root.resolve("app/src/main/kotlin/Probe.kt")
 
         val closed = List(LOADERS) { ranAndClosed(root, checks, file) }
-        collect()
 
-        assertThat(closed.count { it.get() != null }).isEqualTo(0)
+        assertThat(held(closed)).isEmpty()
     }
 
-    /**
-     * Even with age-based retention disabled, the first GC ages soft references. The heap histogram triggers a second GC
-     * that clears those unused since the first.
-     */
-    private fun collect() {
-        ManagementFactory.getMemoryMXBean().gc()
-        val server = ManagementFactory.getPlatformMBeanServer()
-        val _ =
-            server.invoke(
-                ObjectName(DIAGNOSTICS),
-                "gcClassHistogram",
-                arrayOf(emptyArray<String>()),
-                arrayOf(Array<String>::class.java.name)
-            )
-    }
-
-    private fun ranAndClosed(root: Path, checks: Path, file: Path): WeakReference<ClassLoader> {
-        val made = mutableListOf<WeakReference<ClassLoader>>()
+    private fun ranAndClosed(root: Path, checks: Path, file: Path): Watched {
+        val made = mutableListOf<Watched>()
         Thread
             .ofVirtual()
             .start {
-                withLint({ URLClassLoader(it, SharedParent()).also { loader -> made += WeakReference(loader) } }) { half ->
+                withLint({ URLClassLoader(it, SharedParent()).also { loader -> made += Watched(loader) } }) { half ->
                     half.lint(root, checks, file, "MAIN")
                 }
             }
