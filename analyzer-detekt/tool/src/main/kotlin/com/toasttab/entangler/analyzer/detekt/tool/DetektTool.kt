@@ -122,8 +122,7 @@ class DetektTool internal constructor(
         val settings = request.settings
         val slots = if (settings.full) fullSlots else lightSlots
         val slot = slots.enter(request.environment) { Slot(request.environment) }
-        val turn = slot.turn.takeIf { settings.full }
-        turn?.lock()
+        slot.turn.lock()
         try {
             return try {
                 answer(slot, request)
@@ -134,14 +133,10 @@ class DetektTool internal constructor(
                 unplugged(slot, request, failure)
             }
         } catch (failure: Throwable) {
-            if (turn == null) {
-                slots.drop(slot)
-            } else {
-                dispose(slot)
-            }
+            dispose(slot)
             throw failure
         } finally {
-            turn?.unlock()
+            slot.turn.unlock()
             slots.leave(slot, request.limit)
         }
     }
@@ -386,10 +381,6 @@ private class Setup(
     fun file(relPath: String, content: String, beside: List<DetektSource>): KtFile =
         kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content })
 
-    /**
-     * Call this only after the request finishes on a setup that handles one request at a time.
-     * Cleanup clears files for the whole project, including those of any concurrent request.
-     */
     fun forget() {
         released = leftovers.clear(module.project) && released
     }

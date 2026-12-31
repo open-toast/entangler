@@ -81,7 +81,7 @@ The classpath stamp includes when each resource class jar was written, so a clas
 
 `DetektTool` runs detekt on in-memory Kotlin content using the build's rules, suppression, path filters and baseline matching.
 
-- Cache setups by configuration, plugins and compiler inputs. Syntax-only requests can share a setup; type-resolution requests within a setup take turns.
+- Cache setups by configuration, plugins and compiler inputs. Requests within a setup take turns, with or without type resolution, so one thread at a time is inside its compiler session. Requests in different setups run concurrently.
 - Rebuild a failed setup on its next request.
 - Reread a rebuilt classpath jar before creating a setup that uses it. This clears the jar’s old entries for every setup in the process. Wait for setup creation to finish and block new setup creation during the reread.
 - Return unsuppressed `Error` issues after applying the request's baseline.
