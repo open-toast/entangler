@@ -311,6 +311,15 @@ class ProjectReaderTest {
     }
 
     @Test
+    fun `identifies the tasks that build the project's jar and its test fixtures jar`() {
+        project.pluginManager.apply("java-library")
+        project.pluginManager.apply("java-test-fixtures")
+
+        assertThat(checkout.reported()["builders"])
+            .isEqualTo(mapOf("build/libs/fixture-test-fixtures.jar" to ":testFixturesJar", "build/libs/fixture.jar" to ":jar"))
+    }
+
+    @Test
     fun `lists only the task that builds the jar the project offers`() {
         project.pluginManager.apply("java-library")
         project.tasks.register("sourcesJar", Jar::class.java) { it.archiveClassifier.set("sources") }

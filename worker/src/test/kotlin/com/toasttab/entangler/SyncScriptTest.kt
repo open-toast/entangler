@@ -193,7 +193,7 @@ class SyncScriptTest {
     }
 
     @Test
-    fun `reports a separate JVM test fixtures jar and both main and fixture sources as test compile friends`() {
+    fun `JVM test fixtures have a separate jar and task, and tests list main and test fixtures as friends`() {
         val root = Files.createTempDirectory("lending").toRealPath()
         val reported = root.resolve("reported")
         root.resolve("settings.gradle").writeText("rootProject.name = 'lending'\ninclude ':lender', ':user'\n")
@@ -222,6 +222,14 @@ class SyncScriptTest {
 
         assertThat(lender.fixtures).containsExactly(listOf("lender/build/libs/lender-test-fixtures.jar"))
         assertThat(lender.offers).containsExactly(listOf("lender/build/libs/lender.jar"))
+        assertThat(lender.builders)
+            .containsExactly(
+                "lender/build/libs/lender.jar",
+                ":lender:jar",
+                "lender/build/libs/lender-test-fixtures.jar",
+                ":lender:testFixturesJar",
+            )
+        assertThat(lender.sources?.get("compileTestFixturesKotlin")).contains("lender/src/testFixtures/kotlin")
         assertThat(lender.friends?.get("compileKotlin")).isEmpty()
         assertThat(lender.friends?.get("compileTestFixturesKotlin")).contains("lender/build/classes/kotlin/main")
         assertThat(

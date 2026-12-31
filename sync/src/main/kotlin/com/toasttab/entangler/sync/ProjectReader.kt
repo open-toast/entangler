@@ -123,6 +123,7 @@ class ProjectReader(
         val sections = READERS.mapNotNull { reader -> reader.read(this)?.let { reader.id to it } }
         val graph = TaskGraph(this)
         val offers = offers(compilation.usual, false)
+        val fixtures = offers(compilation.usual, true)
         val reported =
             entry(
                 "path" to project.path,
@@ -133,7 +134,7 @@ class ProjectReader(
                 "compile" to compilation.entry,
                 "sections" to sections.associateTo(linkedMapOf()) { (id, section) -> id to section.entry(graph) },
                 "offers" to offers,
-                "fixtures" to offers(compilation.usual, true),
+                "fixtures" to fixtures,
                 "classes" to classes(),
                 "tasks" to graph.tasks,
                 "umbrellas" to graph.umbrellas,
@@ -146,7 +147,7 @@ class ProjectReader(
                 "unvisited" to compiled.unvisited,
                 "outputs" to outputs,
                 "generates" to classes.filterValues { type -> GENERATORS.any { implements(type, it) } }.keys.sorted(),
-                "builders" to builders(offers.flatten().toSet())
+                "builders" to builders((offers + fixtures).flatten().toSet())
             )
         val shared = sections.filter { it.second.shared.isNotEmpty() }.associate { (id, section) -> id to section.shared }
         return Model(JsonOutput.toJson(reported), shared)
