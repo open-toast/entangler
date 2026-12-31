@@ -146,7 +146,8 @@ internal class Worker(
             stats,
             home.launcher,
             HEARD_WITHIN,
-            FileClock(home.run.resolve("stamp")),
+            InstantSource.system(),
+            FileClock(home.stamp),
             ::readSurvey,
             DELAYED,
         )

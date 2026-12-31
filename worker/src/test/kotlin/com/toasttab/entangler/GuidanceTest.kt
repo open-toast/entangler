@@ -355,8 +355,9 @@ class GuidanceTest {
     private var ahead = Duration.ZERO
 
     private var time: Instant? = null
-    private val stamps = FileClock(Files.createTempDirectory("stamps").resolve("stamp"))
-    private val clock = InstantSource { time ?: stamps.instant() }
+    private val clock = InstantSource { time ?: Instant.now() }
+    private val written = FileClock(Files.createTempDirectory("stamps").resolve("stamp"))
+    private val stamps = InstantSource { time ?: written.instant() }
 
     @Volatile
     private var reading: (Path) -> Unit = {}
@@ -379,6 +380,7 @@ class GuidanceTest {
             home.launcher,
             Duration.ofHours(1),
             clock,
+            stamps,
             read,
             ticks,
         )
@@ -461,6 +463,7 @@ class GuidanceTest {
             home.launcher,
             Duration.ofHours(1),
             clock,
+            stamps,
             read,
             ticks,
         )
@@ -537,6 +540,7 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                stamps,
                 read,
                 ticks,
             )
@@ -571,6 +575,7 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                stamps,
                 read,
                 ticks,
             )
@@ -600,6 +605,7 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                stamps,
                 read,
                 ticks,
             )
@@ -1008,6 +1014,7 @@ class GuidanceTest {
                 home.launcher,
                 Duration.ofHours(1),
                 clock,
+                stamps,
                 read,
                 ticks,
             )

@@ -89,6 +89,8 @@ Claude Code sends a subagent's tool calls with the session's id and an `agent_id
 
 Codex's hooks carry no subagent id, so every file is the session's.
 
+When shell commands ran and when a session entered a checkout are compared with when files were modified, so the worker reads those times from the clock the file system stamps files with: once for each hook event, and once when a session enters a checkout, it writes the one-byte file `stamp` in its runtime directory and takes that file's modification time. Linux stamps files from a clock that runs up to a tick behind the system clock, so a file a command wrote as it started would otherwise be stamped before the command.
+
 ### Sessions in one checkout
 
 A checkout scan detects changes but cannot identify who made them. The worker records the interval between each command's before and after events for each session and checkout. It assigns files to sessions by modification time:

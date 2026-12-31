@@ -76,6 +76,7 @@ internal class Guidance(
     launcher: Path,
     private val heardWithin: Duration,
     private val clock: InstantSource,
+    private val stamps: InstantSource,
     private val read: (root: Path, since: String?, entered: FileTime, seen: Map<String, FileTime>) -> Survey?,
     private val timer: Timer,
 ) {
@@ -96,7 +97,7 @@ internal class Guidance(
         }
         val session = sessions.get(event.session)
         val arrived = monotonic()
-        val at = clock.instant()
+        val at = stamps.instant()
         session.turn.withLock {
             val started = monotonic()
             val heard = started - arrived < heardWithin && (event.moment != Moment.BEFORE_TOOL || event.harness.hearsBeforeTools)
@@ -839,7 +840,7 @@ internal class Guidance(
     }
 
     private fun checkout(session: Session, worktree: Worktree): Checkout =
-        session.checkouts.getOrPut(worktree.root) { Checkout(worktree, clock.instant()).also { it.commit = readHead(worktree.root) } }
+        session.checkouts.getOrPut(worktree.root) { Checkout(worktree, stamps.instant()).also { it.commit = readHead(worktree.root) } }
 
     private fun look(session: Session, checkout: Checkout, series: String?): CompletableFuture<Unit> {
         val asked = monotonic()

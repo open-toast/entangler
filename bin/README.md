@@ -199,7 +199,7 @@ The launcher creates the runtime directory with access restricted to the current
 | Cache | `update.json` | The latest update-check result |
 | Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The worker clears the first two at startup. It deletes other entries with no writes for a day, at startup and when closing idle compiler sessions, at most once an hour |
 | Settings | `mode` | The saved mode, if set |
-| Runtime | `worker.sock`, `worker.lock`, `given` | The Unix socket, the single-worker lock, and harness-specific hook environment variables. The worker writes the variables at startup; the launcher reads them to suppress replies to hooks run by another harness |
+| Runtime | `worker.sock`, `worker.lock`, `given`, `stamp`, `commands/` | The Unix socket, the single-worker lock, and harness-specific hook environment variables. The worker writes the variables at startup; the launcher reads them to suppress replies to hooks run by another harness. `stamp` is the file the worker writes to read the file system's clock, and `commands/` holds the output of each command the worker runs while it runs |
 
 To remove an installation, run `uninstall` and `stop`, then delete the four directories that `where` prints and the installation itself.
 

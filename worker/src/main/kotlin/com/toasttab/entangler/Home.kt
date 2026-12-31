@@ -39,6 +39,8 @@ internal class Home(
     val lock: Path = run.resolve("worker.lock")
 
     val given: Path = run.resolve("given")
+
+    val stamp: Path = run.resolve("stamp")
     val mode: Path = directories.config.resolve("mode")
     val logs: Path = directories.logs
     val update: Path = directories.cache.resolve("update.json")
@@ -72,4 +74,6 @@ internal fun homeOf(root: Path, environment: Map<String, String>): Home? {
 
 private const val WORKER_JAR = "lib/worker.jar"
 private const val PORT = "ENTANGLER_PORT"
-private val DIRECTORIES = listOf("ENTANGLER_LOGS", "ENTANGLER_CACHE", "ENTANGLER_RUNTIME", "ENTANGLER_CONFIG")
+
+internal const val RUNTIME = "ENTANGLER_RUNTIME"
+private val DIRECTORIES = listOf("ENTANGLER_LOGS", "ENTANGLER_CACHE", RUNTIME, "ENTANGLER_CONFIG")
