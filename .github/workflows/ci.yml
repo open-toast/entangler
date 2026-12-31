@@ -65,7 +65,7 @@ jobs:
           if-no-files-found: ignore
 
   harnesses-macos:
-    name: Harnesses, launcher and installer on macOS
+    name: Harnesses, launcher, installer and workspace on macOS
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -79,13 +79,17 @@ jobs:
         run: >
           ./gradlew
           :harness-api:test :harness-antigravity:test :harness-claude:test :harness-codex:test :harness-devin:test :harness-opencode:test :harness-pi:test
+          :analyzer-api:test
           :worker:test --tests '*LauncherTest*' --tests '*FrontsTest*' --tests '*InstallTest*'
+          --tests '*ModuleModelsTest*' --tests '*WiringsTest*' --tests '*WiringTest*' --tests '*SyncQueueTest*' --tests '*HostTest*'
+          --tests '*WorktreesTest*' --tests '*TreeStateTest*' --tests '*DirectoryWatcherTest*' --tests '*DiskTest*' --tests '*CompiledTest*'
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: harnesses-macos
           path: |
             worker/build/reports/tests
+            analyzer-api/build/reports/tests
             harness-*/build/reports/tests
           if-no-files-found: ignore
 
