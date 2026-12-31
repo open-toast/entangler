@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.AT_ONCE
+import com.toasttab.entangler.session.Checkout
 import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Mark
 import com.toasttab.entangler.session.Reading
@@ -117,6 +118,37 @@ class SessionsTest {
         assertThat(sessions.resting).isEqualTo(1)
         assertThat(sessions.rested).isEqualTo(1 to 2)
         assertThat(sessions.size).isEqualTo(1)
+    }
+
+    @Test
+    fun `idle sessions drop checkout scans while sessions with recent events stay active`() {
+        val sessions = sessions()
+        val session = sessions.get("s")
+        val there = Checkout(checkout, START)
+        there.looked = true
+        there.survey = CompletableFuture()
+        session.checkouts[checkout.root] = there
+        now += IDLE + Duration.ofSeconds(1)
+        val awake = sessions.get("awake")
+
+        sessions.rest()
+
+        assertThat(there.looked).isFalse()
+        assertThat(there.survey).isNull()
+        assertThat(awake.resting).isFalse()
+        assertThat(sessions.resting).isEqualTo(1)
+    }
+
+    @Test
+    fun `a session is active if its last event falls within the interval or on its boundary`() {
+        val sessions = sessions()
+        sessions.get("old")
+        time += Duration.ofMinutes(10)
+        sessions.get("new")
+
+        assertThat(sessions.active(Duration.ofMinutes(10))).isEqualTo(2)
+        assertThat(sessions.active(Duration.ofMinutes(10) - Duration.ofMillis(1))).isEqualTo(1)
+        assertThat(sessions.active(Duration.ZERO)).isEqualTo(1)
     }
 
     @Test
