@@ -74,7 +74,25 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
     }
 
     @Test
-    fun `on resume skips files whose committed contents git can no longer read`() {
+    fun `after idle, reports session changes but excludes preexisting uncommitted changes`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PreToolUse", EDIT)
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val first = held()
+        ahead += IDLE + Duration.ofMinutes(1)
+        sessions.rest()
+
+        val returned = held()
+
+        assertThat(lines(first)).containsExactly(4)
+        assertThat(lines(returned)).containsExactly(4)
+    }
+
+    @Test
+    fun `after idle, still checks the session's file when git can no longer read its committed content`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
@@ -83,12 +101,11 @@ internal class GuidanceBaselineTest : GuidanceSetup() {
         sessions.rest()
         corrupt(synced.main, BEFORE)
 
-        val returned = hook("UserPromptSubmit")
+        hook("UserPromptSubmit")
         settle()
-        val stopped = hook("Stop")
+        val stopped = holding(hook("Stop"))
 
-        assertThat(returned + stopped).doesNotContain("detekt Marked")
-        assertThat(stopped).isEqualTo(NOTHING)
+        assertThat(stopped).isEqualTo(naming(SOURCE))
     }
 
     @Test

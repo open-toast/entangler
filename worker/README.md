@@ -153,10 +153,11 @@ A checkout scan detects changes but cannot identify who made them. The worker re
 | What a session holds | Kept after its last event |
 |---|---|
 | Which files it changed, reported findings, the checkouts it works in | 12 hours, then the session is forgotten |
-| Baseline and current content, analyses and wiring | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
+| Each changed file's content before the session first changed it | 12 hours, with the session |
+| Current content, analyses and wiring | `ENTANGLER_AGENT_IDLE_MINUTES`, 20 by default |
 | Compiler sessions used by its analyses, and lint's cached trees for those sessions | The same interval, unless another active session uses them |
 
-The next event after the idle interval rereads changed files against the checkout's commit and retains the record of reported findings. Pre-existing uncommitted changes then count in full. The worker omits files whose committed content git cannot supply until another change.
+The next event after the idle interval rereads changed files against what each held before the session first changed it, and retains the record of reported findings, so what a file held uncommitted before the session is not the session's after a rest either. Git is not asked again, so a checkout git cannot read then keeps its files.
 
 At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by default. When the limit is exceeded, the worker releases the compiler state held by the session with the oldest last request. Compiler sessions shared by another holder remain open. A live agent session holds 0.2 to 0.3 GB of compiler state, up to about 2.4 GB for eight sessions in the default 4 GB heap. `check` and benchmark analyses have no agent holder. Per-analyzer capacity and idle limits also apply; see [settings](../bin/README.md#settings).
 

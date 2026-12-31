@@ -73,6 +73,7 @@ internal class Session(
         resting = true
         files.values.removeIf { !it.edited }
         for (state in files.values) {
+            state.before = state.baseline?.content
             state.baseline = null
             state.baselineKnown = false
             state.current = null

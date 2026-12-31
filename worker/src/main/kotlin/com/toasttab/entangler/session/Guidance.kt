@@ -249,16 +249,10 @@ internal class Guidance(
 
     private fun wake(session: Session) {
         session.resting = false
-        for ((root, states) in session.files.values.filter { it.edited }.groupBy { it.worktree.root }) {
-            val committed = readCommitted(root, "HEAD", states.map { it.relPath })
-            for (state in states) {
-                if (committed == null) {
-                    state.edited = false
-                } else {
-                    baselineLater(session, state, committed[state.relPath])
-                    refreshLater(session, state)
-                }
-            }
+        for (state in session.files.values.filter { it.edited }) {
+            baselineLater(session, state, state.before)
+            state.before = null
+            refreshLater(session, state)
         }
     }
 
