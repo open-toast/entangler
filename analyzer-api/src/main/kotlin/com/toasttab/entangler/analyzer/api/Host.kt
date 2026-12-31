@@ -126,10 +126,11 @@ interface Build {
     fun wiring(checkout: Checkout): Synced
 
     /**
-     * Returns true if any build needed to analyze [relPath] has a stale sync for this checkout. A true result means a sync
-     * has been requested.
+     * Returns true if any build needed to analyze [target] has a stale sync for this checkout. If so, requests a sync for
+     * edited files and files explicitly submitted for analysis. Files that were only [read][Target.read] don't trigger a
+     * sync.
      */
-    fun outdated(checkout: Checkout, relPath: String): Boolean
+    fun outdated(target: Target): Boolean
 
     /**
      * Returns a sentence fragment to follow the name of the sync for the build containing [relPath]. It gives the time of

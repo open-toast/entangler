@@ -77,11 +77,14 @@ interface Checkout {
  *
  * @property checkout the checkout containing the file
  * @property relPath the file's path relative to the checkout root
+ * @property read whether the file was only read. A read alone shouldn't trigger Gradle because nobody edited the file or
+ *     requested a check.
  */
 class Target(
     val checkout: Checkout,
     val relPath: String,
-    val content: String
+    val content: String,
+    val read: Boolean = false,
 ) {
     /** The SHA-256 hash of the UTF-8 bytes of [content], in hexadecimal. */
     val hash: String

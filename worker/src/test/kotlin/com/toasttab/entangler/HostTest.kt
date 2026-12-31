@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.engine.AnalyzerHost
@@ -366,7 +367,7 @@ class HostTest {
 
         val looked = wirings.outdated(synced.worktree, "app/src/main/kotlin/A.kt").isNotEmpty()
         val before = wirings.underWay()
-        val outdated = host.outdated(synced.worktree, "app/src/main/kotlin/A.kt")
+        val outdated = host.outdated(Target(synced.worktree, "app/src/main/kotlin/A.kt", ""))
         val asked = wirings.underWay()
         wirings.settle(synced.worktree, "app/src/main/kotlin/A.kt", Duration.ofMinutes(2))
 
@@ -375,7 +376,27 @@ class HostTest {
         assertThat(outdated).isTrue()
         assertThat(asked).isEqualTo(1)
         assertThat(synced.runs(synced.main)).isEqualTo(2)
-        assertThat(host.outdated(synced.worktree, "app/src/main/kotlin/A.kt")).isFalse()
+        assertThat(host.outdated(Target(synced.worktree, "app/src/main/kotlin/A.kt", ""))).isFalse()
+    }
+
+    @Test
+    fun `defers read-only analysis after a build script change without requesting a sync`() {
+        val synced = SyncedRepository()
+        lateinit var wirings: Wirings
+        val host = hostOver(synced.home, synced.worktree) { wirings = it }
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+
+        val outdated = host.outdated(Target(synced.worktree, "app/src/main/kotlin/A.kt", "", read = true))
+        val asked = wirings.underWay()
+        val changed = host.outdated(Target(synced.worktree, "app/src/main/kotlin/A.kt", ""))
+        val then = wirings.underWay()
+        wirings.settle(synced.worktree, "app/src/main/kotlin/A.kt", Duration.ofMinutes(2))
+
+        assertThat(outdated).isTrue()
+        assertThat(asked).isEqualTo(0)
+        assertThat(changed).isTrue()
+        assertThat(then).isEqualTo(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 
     @Test
@@ -387,12 +408,12 @@ class HostTest {
 
         val counted =
             Span().use { span ->
-                span.during { repeat(2) { files.forEach { file -> host.outdated(synced.worktree, file) } } }
+                span.during { repeat(2) { files.forEach { file -> host.outdated(Target(synced.worktree, file, "")) } } }
                 span.counted(SYNC_ASKED)
             }
         val next =
             Span().use { span ->
-                span.during { host.outdated(synced.worktree, files.first()) }
+                span.during { host.outdated(Target(synced.worktree, files.first(), "")) }
                 span.counted(SYNC_ASKED)
             }
 

@@ -481,7 +481,7 @@ internal class DetektAnalyzer(
 
     private fun generating(target: Target, classpath: ModuleClasspath): Boolean? {
         val checkout = target.checkout
-        if (host.build.outdated(checkout, target.relPath) || !classpath.modeled) {
+        if (host.build.outdated(target) || !classpath.modeled) {
             return null
         }
         val modules = classpath.uses + classpath.module

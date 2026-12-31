@@ -440,7 +440,7 @@ internal class Guidance(
             val (worktree, relPath) = worktrees.find(file) ?: return@let
             val content = readSource(file)
             if (content != null && worktree.root.resolve(relPath) !in session.files) {
-                apart { scheduler.submit(Target(worktree, relPath, content), holder = session.id) }
+                apart { scheduler.submit(Target(worktree, relPath, content, read = true), holder = session.id) }
             }
         }
         val edited = mutableSetOf<FileState>()

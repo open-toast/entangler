@@ -35,7 +35,7 @@ inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): Mo
         when {
             found != null -> rescripted
             owner.compile == null -> "$module does not run Android lint, whose model is where a classpath comes from"
-            build.outdated(checkout, target.relPath) -> rescripted
+            build.outdated(target) -> rescripted
             else -> null
         }
     val borrowed = owner.compile?.borrowed(sources)
@@ -126,7 +126,7 @@ fun Host.tasked(target: Target, named: String? = null): Tasked? {
     val read = owner.compiling(target.relPath)
     val task = (if (named == null) read.firstOrNull() else named.takeIf(read::contains)) ?: return null
     val sources = sourcesOf(target.relPath, module)
-    if (build.outdated(checkout, target.relPath)) {
+    if (build.outdated(target)) {
         return Tasked(null, Plan.Skip("classpath", unsynced(module, sources, build.failedSync(checkout, target.relPath)), sync = true))
     }
     val found = build.compiled(checkout, module, task) ?: return null

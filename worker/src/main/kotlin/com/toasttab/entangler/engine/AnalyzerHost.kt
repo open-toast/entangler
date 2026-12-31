@@ -36,6 +36,7 @@ import com.toasttab.entangler.analyzer.api.Printed
 import com.toasttab.entangler.analyzer.api.Processes
 import com.toasttab.entangler.analyzer.api.Scratch
 import com.toasttab.entangler.analyzer.api.Synced
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.ToolHalves
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.WholeJars
@@ -119,13 +120,13 @@ internal class AnalyzerHost(
     override fun wiring(checkout: Checkout): Synced =
         wirings.of(worktree(checkout))
 
-    override fun outdated(checkout: Checkout, relPath: String): Boolean {
-        val worktree = worktree(checkout)
-        val outdated = wirings.outdated(worktree, relPath).isNotEmpty()
-        if (outdated) {
-            asked.get(worktree.root to worktree.moduleOf(relPath)) {
+    override fun outdated(target: Target): Boolean {
+        val worktree = worktree(target.checkout)
+        val outdated = wirings.outdated(worktree, target.relPath).isNotEmpty()
+        if (outdated && !target.read) {
+            asked.get(worktree.root to worktree.moduleOf(target.relPath)) {
                 Span.current()?.count(SYNC_ASKED)
-                wirings.ask(worktree, relPath)
+                wirings.ask(worktree, target.relPath)
             }
         }
         return outdated

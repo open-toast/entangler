@@ -46,7 +46,7 @@ internal class Check(
         return printed + tally.line()
     }
 
-    fun synced(worktree: Worktree, relPath: String) {
+    private fun synced(worktree: Worktree, relPath: String) {
         wirings.need(worktree, relPath)
         wirings.settle(worktree, relPath, LIMIT)
     }

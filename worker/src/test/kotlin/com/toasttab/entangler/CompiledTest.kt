@@ -17,7 +17,6 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.cli.Compiled
-import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -30,6 +29,11 @@ private const val APP =
     """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "compiles": ["compileDebugKotlin"],
         "sections": {"lint": {"agp": "9.5.1"}}}"""
 
+private const val SCRIPTED_ROOT = """{"path": ":", "dir": "", "script": "build.gradle"}"""
+private const val SCRIPTED_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": ["app/build/model/debug"]},
+        "compiles": ["compileDebugKotlin"], "sections": {"lint": {"agp": "9.5.1"}}}"""
+
 private fun tasked(jar: Path): String =
     """{"path": ":app", "dir": "app", "compile": {"models": ["app/build/model/debug"]}, "compiles": ["compileDebugKotlin"],
         "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]}, "classpaths": {"compileDebugKotlin": ["$jar"]},
@@ -39,8 +43,7 @@ class CompiledTest {
     private val engine = SyncedEngine(ROOT, APP)
     private val module: Path = engine.synced.worktree.root.resolve("app")
     private val file: Path = module.resolve("src/main/kotlin").createDirectories().resolve("A.kt")
-    private val asked = mutableListOf<Pair<Worktree, String>>()
-    private val compiled = Compiled(Worktrees(Unwatched), { worktree, relPath -> asked += worktree to relPath }, engine.host, emptyList())
+    private val compiled = Compiled(Worktrees(Unwatched), engine.wirings, engine.host, emptyList())
 
     private fun model(): Path {
         val model = module.resolve("build/model/debug").createDirectories()
@@ -57,7 +60,7 @@ class CompiledTest {
     }
 
     @Test
-    fun `waits for build syncs before reporting the file's module, variant, model and compile classpath`() {
+    fun `prints the file's module, variant, model and compile classpath`() {
         val model = model()
         val classes = module.resolve("build/classes").createDirectories()
 
@@ -77,7 +80,6 @@ class CompiledTest {
 
             """.trimIndent()
         )
-        assertThat(asked.map { it.second }).containsExactly("app/src/main/kotlin/A.kt")
     }
 
     @Test
@@ -104,7 +106,7 @@ class CompiledTest {
         val tasked = SyncedEngine(ROOT, tasked(jar))
         val root = tasked.synced.worktree.root
         val source = root.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
-        val read = Compiled(Worktrees(Unwatched), { _, _ -> }, tasked.host, emptyList())
+        val read = Compiled(Worktrees(Unwatched), tasked.wirings, tasked.host, emptyList())
 
         val said = read.print(source, lint = false)
         val linted = read.print(source, lint = true)
@@ -118,10 +120,45 @@ class CompiledTest {
     }
 
     @Test
+    fun `reports that the classpath needs a sync after a build script change without requesting one`() {
+        val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
+        val main = scripted.synced.main
+        val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
+        val read = Compiled(Worktrees(Unwatched), scripted.wirings, scripted.host, emptyList())
+        main.resolve("app/build.gradle").writeText("// changed\n")
+
+        val said = read.print(source, lint = false)
+        val linted = read.print(source, lint = true)
+
+        val waits = "a build script changed since the build was synced: what app/src/main compiles against is known once it is synced again"
+        assertThat(listOf(said, linted).distinct()).containsExactly("app/src/main/kotlin/A.kt\n  none $waits\n")
+        assertThat(scripted.wirings.underWay()).isEqualTo(0)
+        assertThat(scripted.synced.runs(main)).isEqualTo(1)
+    }
+
+    @Test
+    fun `waits for the current sync before printing file details`() {
+        val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
+        val main = scripted.synced.main
+        val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
+        val read = Compiled(Worktrees(Unwatched), scripted.wirings, scripted.host, emptyList())
+        main.resolve("app/build.gradle").writeText("// changed\n")
+        scripted.wirings.need(scripted.synced.worktree, "app/src/main/kotlin/A.kt")
+
+        val said = read.print(source, lint = false)
+
+        assertThat(said)
+            .isEqualTo(
+                "app/src/main/kotlin/A.kt\n  none no worktree has built a lint model that covers app/src/main (the sync named no task that writes one)\n"
+            )
+        assertThat(scripted.synced.runs(main)).isEqualTo(2)
+    }
+
+    @Test
     fun `reports files outside a checkout without requesting a sync`() {
         val outside = Files.createTempDirectory("outside").toRealPath().resolve("A.kt")
 
         assertThat(compiled.print(outside, lint = false)).isEqualTo("$outside: not in a git checkout with a Gradle wrapper\n")
-        assertThat(asked).isEmpty()
+        assertThat(engine.wirings.underWay()).isEqualTo(0)
     }
 }

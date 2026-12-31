@@ -66,6 +66,23 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
     }
 
     @Test
+    fun `uses read-only analysis for reads but not for edits or proposed edits`() {
+        sync()
+        val read = synced.main.resolve(OTHER).also { it.writeText(MARKED) }
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        marked.plans.clear()
+
+        hook("PostToolUse", ""","tool_name":"Read","tool_input":{"file_path":"$read"}""")
+        hook("PreToolUse", PROPOSAL)
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", PROPOSAL)
+        settle()
+
+        assertThat(marked.plans.map { it.first }.distinct()).containsExactly(read, synced.main.resolve(SOURCE))
+        assertThat(marked.onlyRead.distinct()).containsExactly(read)
+    }
+
+    @Test
     fun `timed checks report per-analyzer findings and cache hits for supplied content even if disk differs`() {
         sync()
         val check = Check(Worktrees(Unwatched), wirings, scheduler)

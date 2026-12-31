@@ -178,6 +178,8 @@ internal class Marked(
 
     val plans = CopyOnWriteArrayList<Pair<Path, Thread>>()
 
+    val onlyRead = CopyOnWriteArrayList<Path>()
+
     @Volatile
     var gate: CountDownLatch? = null
 
@@ -202,6 +204,9 @@ internal class Marked(
 
     override fun plan(target: Target): Plan {
         plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()
+        if (target.read) {
+            onlyRead.add(target.checkout.root.resolve(target.relPath))
+        }
         planning?.let {
             held.release()
             it.await()

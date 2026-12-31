@@ -23,20 +23,21 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.analyzer.api.sourcesOf
-import com.toasttab.entangler.workspace.Worktree
+import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
 import java.nio.file.Path
+import java.time.Duration
 
 internal class Compiled(
     private val worktrees: Worktrees,
-    private val synced: (Worktree, String) -> Unit,
+    private val wirings: Wirings,
     private val host: Host,
     private val analyzers: List<Analyzer>,
 ) {
     fun print(path: Path, lint: Boolean): String {
         val (worktree, relPath) = worktrees.find(path) ?: return outside(path)
-        synced(worktree, relPath)
-        val target = Target(worktree, relPath, "")
+        wirings.settle(worktree, relPath, WAIT)
+        val target = Target(worktree, relPath, "", read = true)
         val owner = host.build.wiring(worktree).owner(relPath)
         val tasks = if (lint) listOf(null) else owner?.compiling(relPath).orEmpty().ifEmpty { listOf(null) }
         owner?.dir?.let { module -> tasks.forEach { host.build.reread(worktree, module, sourcesOf(relPath, module), it) } }
@@ -65,3 +66,5 @@ internal class Compiled(
             classpath.sources.map { "source $it" } +
             classpath.unbuilt.map { "unbuilt ${it.named}${it.builder?.let { task -> " ($task)" }.orEmpty()}" }
 }
+
+private val WAIT = Duration.ofMinutes(5)

@@ -90,11 +90,14 @@ internal class SyncedEngine(
     val synced = SyncedRepository()
     val host: AnalyzerHost
 
+    lateinit var wirings: Wirings
+        private set
+
     var ahead: Duration = Duration.ZERO
 
     init {
         synced.report(synced.main, rootProject, app, states)
-        host = hostOver(synced.home, synced.worktree, clock = { Instant.now() + ahead })
+        host = hostOver(synced.home, synced.worktree, clock = { Instant.now() + ahead }) { wirings = it }
     }
 
     fun target(relPath: String, content: String): Target =
