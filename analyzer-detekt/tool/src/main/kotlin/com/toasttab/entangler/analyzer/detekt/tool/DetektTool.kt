@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.shared.EventThread
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
+import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.kotlinFile
 import dev.detekt.api.Config
@@ -94,6 +95,10 @@ class DetektTool internal constructor(
     private val lightSlots = Places(clock, ::dispose)
     private val fullSlots = Places(clock, ::dispose)
 
+    init {
+        PlatformEnd.opened()
+    }
+
     override fun trim(idle: Duration): Int =
         lightSlots.trim(idle) + fullSlots.trim(idle)
 
@@ -106,6 +111,7 @@ class DetektTool internal constructor(
     override fun close() {
         lightSlots.close()
         fullSlots.close()
+        PlatformEnd.closed()
     }
 
     override fun analyze(request: ToolRequest<DetektSettings>): ToolReply {

@@ -32,6 +32,7 @@ import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.shared.EventThread
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
+import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import org.w3c.dom.Element
 import java.io.File
 import java.nio.file.Path
@@ -54,6 +55,7 @@ class LintTool :
         AnsweredFolders.install()
         AnsweredVariant.install()
         EventThread.retire()
+        PlatformEnd.opened()
     }
 
     override fun trim(idle: Duration): Int =
@@ -68,6 +70,7 @@ class LintTool :
     override fun close() {
         seats.close()
         UastEnvironment.disposeApplicationEnvironment()
+        PlatformEnd.closed()
     }
 
     override fun analyze(request: ToolRequest<LintSettings>): ToolReply {

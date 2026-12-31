@@ -23,6 +23,8 @@ import org.gradle.kotlin.dsl.project
  * Configures this project as the tool half of its parent analyzer module. The jar name includes both project names. The tool
  * compiles against the parent module and shares its settings package and contract with the worker at runtime without bundling
  * either in the jar.
+ *
+ * The test JVM disables age-based retention of soft references so tests can detect other references to a closed class loader.
  */
 fun Project.toolHalf() {
     val analyzer = path.substringBeforeLast(':')
@@ -37,4 +39,6 @@ fun Project.toolHalf() {
         "testImplementation"(project(analyzer))
         "testImplementation"(testFixtures(project(":analyzer-api")))
     }
+
+    testJvm("-XX:SoftRefLRUPolicyMSPerMB=0")
 }
