@@ -234,6 +234,34 @@ class StandingTest {
     }
 
     @Test
+    fun `marks every finding in an unowned file as unplaced and none as introduced or unmeasured`() {
+        val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)
+        val now =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt" to ended(Outcome.OK, listOf(plain)),
+                "detekt-tr" to ended(Outcome.OK, listOf(typed))
+            )
+        val broken =
+            snapshot(
+                "spotless" to ended(Outcome.OK),
+                "detekt-tr" to
+                    CompletableFuture.completedFuture(
+                        Analysis(Verdict(Outcome.DEGRADED, emptyList(), errors = listOf(error)), Duration.ZERO, false)
+                    ),
+            )
+
+        val introduced = now.unresolved(null, alone = true, unsynced = false, resolves = resolving, shared = true)
+        val unplaced = now.unplaced(null, alone = true, unsynced = false, resolves = resolving, shared = true)
+
+        assertThat(introduced.values.flatten()).isEmpty()
+        assertThat(unplaced).containsExactly("detekt", listOf(plain), "detekt-tr", listOf(typed))
+        assertThat(now.unplaced(null, alone = true, unsynced = false, resolves = resolving)).isEmpty()
+        assertThat(now.unmeasured(null, alone = true, resolves = resolving, shared = true) { false }).isNull()
+        assertThat(broken.introduced("detekt-tr", null, AT_ONCE, alone = true, shared = true)).isInstanceOf(Reading.Unreliable::class.java)
+    }
+
+    @Test
     fun `checks every analyzer's baseline regardless of how many files the session changed`() {
         val lint = Finding("lint", "NewApi", "too new", 1, 1)
         val error = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference", 1, 1)

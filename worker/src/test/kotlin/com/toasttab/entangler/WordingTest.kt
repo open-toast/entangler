@@ -340,6 +340,29 @@ class WordingTest {
     }
 
     @Test
+    fun `groups findings by file and labels them unowned when the editing session is unknown`() {
+        val files = (1..7).map { Path.of("/work/app/F$it.kt") }
+        val listed = listOf(told("app/F1.kt", "Ignored", 3))
+        val shares = "changed in a checkout this session shares with another session, and static analysis cannot tell which session changed"
+        val counted = "These findings are in what changed and are counted as no session's. Check them against your changes before you finish.\n"
+
+        assertThat(wording.shared(listed, 0, files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+            "entangler: 1 file $shares it: no session edited it with a tool, and the shell commands of more than one session ran " +
+                "there when it changed, or of none. $counted" + "app/F1.kt\n  3:3 detekt Ignored: says so\n"
+        )
+        assertThat(wording.shared(listed, 2, files.take(2), listOf(Path.of("/work")), null)).isEqualTo(
+            "entangler: 2 files $shares each: no session edited each with a tool, and the shell commands of more than one session " +
+                "ran there when each changed, or of none. $counted" +
+                "/work/app/F1.kt\n  3:3 detekt Ignored: says so\n" +
+                "and 2 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
+                "/work/app/F1.kt /work/app/F2.kt\n"
+        )
+        assertThat(wording.shared(listed, 4, files, listOf(Path.of("/work")), Path.of("/work"))).endsWith(
+            "and 4 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check .\n"
+        )
+    }
+
+    @Test
     fun `lists each unformatted file once in the format command and quotes paths the shell would split`() {
         val findings =
             listOf(told("app/Two Words.kt", UNFORMATTED, 1), told("app/Two Words.kt", UNFORMATTED, 2), told("app/It's.kt", UNFORMATTED, 1)) +

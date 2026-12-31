@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.session.Checkout
+import com.toasttab.entangler.session.Claim
 import com.toasttab.entangler.session.Claims
 import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Ownership
@@ -195,8 +196,8 @@ class OwnershipTest {
 
         val taken = claims.takes(finder, tree.root, file, null)
 
-        assertThat(taken).isFalse()
-        assertThat(claims.takes(editor, tree.root, file, null)).isTrue()
+        assertThat(taken).isEqualTo(Claim.OTHERS)
+        assertThat(claims.takes(editor, tree.root, file, null)).isEqualTo(Claim.MINE)
     }
 
     @Test
@@ -286,7 +287,7 @@ class OwnershipTest {
         val file = tree.root.resolve("A.kt")
         val asked = AtomicBoolean()
         val other = AtomicReference<Thread>()
-        val taken = AtomicBoolean()
+        val taken = AtomicReference<Claim>()
         lateinit var claims: Claims
         val clock =
             InstantSource {
@@ -305,6 +306,6 @@ class OwnershipTest {
         val mine = claims.takes(first, tree.root, file, null)
         other.get().join()
 
-        assertThat(listOf(mine, taken.get())).containsExactly(true, false).inOrder()
+        assertThat(listOf(mine, taken.get())).containsExactly(Claim.MINE, Claim.OTHERS).inOrder()
     }
 }

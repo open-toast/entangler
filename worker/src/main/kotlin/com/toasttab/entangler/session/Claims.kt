@@ -41,21 +41,32 @@ internal class Claims(
     }
 
     @Synchronized
-    fun takes(session: Session, root: Path, file: Path, written: Instant?): Boolean {
+    fun takes(session: Session, root: Path, file: Path, written: Instant?): Claim {
         if (editedByAnother(session, file)) {
-            return false
+            return Claim.OTHERS
+        }
+        if (editors[file] === session) {
+            holders[file] = session
+            return Claim.MINE
         }
         val ran = if (written == null) emptyList() else sessions().filter { it.shells[root]?.covers(written) == true }
-        val others = ran.filter { it !== session }
-        val holder =
+        val held = holder(file)
+        val near =
             when {
-                ran.isEmpty() || (others.isNotEmpty() && others.size < ran.size) -> holder(file) ?: session
-                others.isEmpty() -> session
-                else -> others.first()
+                ran.isNotEmpty() -> ran
+                held != null -> listOf(held)
+                else -> sessions().filter { it === session || works(it, root) }
             }
-        holders[file] = holder
-        return holder === session
+        if (near.size == 1) {
+            holders[file] = near.single()
+            return if (near.single() === session) Claim.MINE else Claim.OTHERS
+        }
+        holders.remove(file)
+        return if (session in near) Claim.SHARED else Claim.OTHERS
     }
+
+    private fun works(session: Session, root: Path): Boolean =
+        session.shells[root] != null && session.lastEvent >= clock.instant() - EDITOR_QUIET
 
     @Synchronized
     fun heldByAnother(session: Session, file: Path): Boolean =
@@ -82,6 +93,14 @@ internal class Claims(
         }
         return true
     }
+}
+
+internal enum class Claim {
+    MINE,
+
+    OTHERS,
+
+    SHARED,
 }
 
 private val EDITOR_QUIET = Duration.ofMinutes(5)

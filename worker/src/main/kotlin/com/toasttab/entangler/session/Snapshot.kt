@@ -92,14 +92,17 @@ internal class Snapshot(
      * Type resolution uses the current contents of other files even for [baseline]. Unless this file is [alone] among the
      * edits, a finding in both versions may have come from another edit.
      */
-    fun introduced(analyzer: String, baseline: Snapshot?, wait: Wait, alone: Boolean, known: Boolean = true): Reading {
+    fun introduced(analyzer: String, baseline: Snapshot?, wait: Wait, alone: Boolean, known: Boolean = true, shared: Boolean = false): Reading {
         val now = reading(analyzer, wait)
         if (roster.establishes(analyzer, Ground.COMPILES) && now is Reading.Unreliable) {
-            return uncompiled(analyzer, baseline, wait).takeIf { known } ?: now
+            return uncompiled(analyzer, baseline, wait).takeIf { known && !shared } ?: now
         }
         val whole = analyses[analyzer]?.let(AT_ONCE)?.verdict?.whole == true
         if (now !is Reading.Findings || whole) {
             return now
+        }
+        if (shared) {
+            return Reading.Findings(emptyList(), now.list)
         }
         if (!known) {
             return Reading.Unreliable(now.list.size)

@@ -602,6 +602,13 @@ internal abstract class GuidanceSetup {
             "file. Check them against your changes before you finish.\n$file\n" +
             findings.joinToString("") { "  $it\n" }
 
+    protected fun shared(file: String, vararg findings: String): String =
+        "entangler: 1 file changed in a checkout this session shares with another session, and static analysis cannot tell " +
+            "which session changed it: no session edited it with a tool, and the shell commands of more than one session ran " +
+            "there when it changed, or of none. These findings are in what changed and are counted as no session's. Check them " +
+            "against your changes before you finish.\n$file\n" +
+            findings.joinToString("") { "  $it\n" }
+
     protected fun untraced(file: String): String =
         "entangler: what $file held before this session changed it is not known, so it is not known which of the findings in it " +
             "now are from this session. This prints every finding it has for it: ${home.launcher} check $file\n"

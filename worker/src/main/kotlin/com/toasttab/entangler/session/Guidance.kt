@@ -878,7 +878,7 @@ internal class Guidance(
         state.current?.let { current ->
             val unsynced = { unsynced(state, current) }
             current.unanalyzed(::resolves, unsynced)
-                ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, !state.untraced, unsynced)
+                ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, !state.untraced, state.shared, unsynced)
         }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, kinds: MutableList<String>): String {
@@ -943,7 +943,8 @@ internal class Guidance(
                     record.late += analyzer
                     continue
                 }
-                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone(session, state), !state.untraced)) {
+                val known = !state.untraced
+                when (val reading = current.introduced(analyzer, state.baseline, AT_ONCE, alone(session, state), known, state.shared)) {
                     Reading.Pending -> {
                         record.pending++
                         record.late += analyzer
@@ -1017,18 +1018,24 @@ internal class Guidance(
 
     private fun unresolved(state: FileState, alone: Boolean): Map<String, List<Finding>> {
         val current = state.current ?: return emptyMap()
-        return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves, !state.untraced)
+        return current.unresolved(state.baseline, alone, unsynced(state, current), ::resolves, !state.untraced, state.shared)
     }
 
     private fun unplaced(session: Session, state: FileState): List<Pair<Finding, String>> {
         val current = state.current ?: return emptyList()
         val lines = current.content.lines()
         return current
-            .unplaced(state.baseline, alone(session, state), unsynced(state, current), ::resolves, !state.untraced)
+            .unplaced(state.baseline, alone(session, state), unsynced(state, current), ::resolves, !state.untraced, state.shared)
             .flatMap { (analyzer, findings) -> findings.zip(keys(analyzer, findings, lines)) }
     }
 
-    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, event: Event, listed: MutableList<Told>): String {
+    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, event: Event, listed: MutableList<Told>): String =
+        listOf(false, true)
+            .map { shared -> shared to found.filterKeys { it.shared == shared } }
+            .filter { it.second.isNotEmpty() }
+            .joinToString("") { (shared, files) -> unplaced(files, shared, event, listed) }
+
+    private fun unplaced(found: Map<FileState, List<Pair<Finding, String>>>, shared: Boolean, event: Event, listed: MutableList<Told>): String {
         val files = found.keys.sortedBy { it.worktree.root.resolve(it.relPath).toString() }
         val untold =
             files.flatMap { state ->
@@ -1041,13 +1048,13 @@ internal class Guidance(
         files.forEach { state -> state.unplaced += found.getValue(state).map { it.second } }
         val shown = untold.take(MAX_TOLD)
         listed += shown
-        return wording.unplaced(
-            shown,
-            untold.size - shown.size,
-            files.map { it.worktree.root.resolve(it.relPath) },
-            files.map { it.worktree.root }.distinct(),
-            event.cwd,
-        )
+        val paths = files.map { it.worktree.root.resolve(it.relPath) }
+        val checkouts = files.map { it.worktree.root }.distinct()
+        return if (shared) {
+            wording.shared(shown, untold.size - shown.size, paths, checkouts, event.cwd)
+        } else {
+            wording.unplaced(shown, untold.size - shown.size, paths, checkouts, event.cwd)
+        }
     }
 
     private fun unsynced(state: FileState, current: Snapshot): Boolean =
@@ -1166,11 +1173,13 @@ internal class Guidance(
             if (survey.modified[relPath]?.let { stamp -> taken[relPath]?.let { it >= stamp } } == true) {
                 continue
             }
-            if (!sessions.claims.takes(session, root, root.resolve(relPath), written)) {
+            val claim = sessions.claims.takes(session, root, root.resolve(relPath), written)
+            if (claim == Claim.OTHERS) {
                 continue
             }
             val state = state(session, root.resolve(relPath)) ?: continue
             baselineLater(session, state, before, relPath !in survey.unknown)
+            state.shared = state.shared || claim == Claim.SHARED
             ownership.assign(session, state, owner, written)
             state.edited = true
             state.needed = true

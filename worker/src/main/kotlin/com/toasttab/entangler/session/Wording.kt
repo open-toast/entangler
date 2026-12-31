@@ -74,6 +74,27 @@ internal class Wording(
         ) { from(it.file, within) }
     }
 
+    fun shared(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+        val (them, each) = if (files.size == 1) "1 file" to "it" else "${files.size} files" to "each"
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val checked = if (files.size > MAX_NAMED) checkouts else files
+        val rest =
+            if (more > 0) {
+                "and $more more, which this prints among every finding it has for what it checks: $command check " +
+                    "${checked.joinToString(" ") { named(it, within) }}\n"
+            } else {
+                ""
+            }
+        return render(
+            "entangler: $them changed in a checkout this session shares with another session, and static analysis cannot tell " +
+                "which session changed $each: no session edited $each with a tool, and the shell commands of more than one " +
+                "session ran there when $each changed, or of none. These findings are in what changed and are counted as no " +
+                "session's. Check them against your changes before you finish.",
+            listed,
+            rest,
+        ) { from(it.file, within) }
+    }
+
     private fun from(path: Path, within: Path?): String =
         (if (within != null && path.startsWith(within)) within.relativize(path) else path).toString().ifEmpty { "." }
 

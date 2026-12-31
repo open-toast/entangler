@@ -135,10 +135,12 @@ A checkout scan detects changes but cannot identify who made them. The worker re
 | The file was last modified | It belongs to |
 |---|---|
 | While only one session's shell command ran in the checkout | That session, whichever session's scan finds it |
-| While no session's command ran, or while several sessions' did | The session that already has it, if that session sent an event in the last five minutes, otherwise the session whose scan finds it |
+| While several sessions' commands ran | No session: it cannot be told whose change it is |
+| While no session's command ran | The session a scan gave it to last, if that session sent an event in the last five minutes. Otherwise the session whose scan finds it, if no other session has run a command in the checkout and sent an event in the last five minutes, and else no session |
 
 - Direct edits take priority over scan assignments. The file belongs to the editing session as long as that session has sent an event in the last five minutes.
 - The worker stops reporting a file to a session after another session takes ownership.
+- A file that belongs to no session is taken in by each session that may have changed it: those whose commands ran when it changed, or with none running those that work in the checkout and whose scan finds it. Everything the analyzers find in it is unplaced for each of them, whatever it held before: no reply tells it as introduced, and the first stop of each session is held once to list it, saying that the file changed in a checkout the session shares and that it cannot be told which session changed it. The entry's `hold` names the line `unplaced`. The file stays so for the session, also after a later change that is the session's own.
 - A command with no reported end counts as running until the session's next prompt or the end of its turn.
 - The latest 64 spans per session and checkout are stored separately; earlier spans are combined into one.
 

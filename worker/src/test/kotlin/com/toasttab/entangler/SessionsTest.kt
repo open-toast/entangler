@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.AT_ONCE
 import com.toasttab.entangler.session.Checkout
+import com.toasttab.entangler.session.Claim
 import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Mark
 import com.toasttab.entangler.session.Reading
@@ -302,15 +303,15 @@ class SessionsTest {
 
         val found = sessions.claims.takes(finder, checkout.root, edited, START.plusSeconds(5))
 
-        assertThat(found).isFalse()
+        assertThat(found).isEqualTo(Claim.OTHERS)
         assertThat(sessions.claims.heldByAnother(finder, edited)).isTrue()
-        assertThat(sessions.claims.takes(doer, checkout.root, edited, START.plusSeconds(5))).isTrue()
-        assertThat(sessions.claims.takes(finder, checkout.root, edited, START.plusSeconds(25))).isTrue()
+        assertThat(sessions.claims.takes(doer, checkout.root, edited, START.plusSeconds(5))).isEqualTo(Claim.MINE)
+        assertThat(sessions.claims.takes(finder, checkout.root, edited, START.plusSeconds(25))).isEqualTo(Claim.MINE)
         assertThat(sessions.claims.heldByAnother(doer, edited)).isTrue()
     }
 
     @Test
-    fun `the owner keeps the file if no session or two sessions ran commands during the edit`() {
+    fun `neither session owns an edit made while both or neither ran commands in the checkout`() {
         val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
@@ -319,10 +320,45 @@ class SessionsTest {
 
         val unheld = sessions.claims.takes(first, checkout.root, edited, START)
 
-        assertThat(unheld).isTrue()
-        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isFalse()
-        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(25))).isFalse()
-        assertThat(sessions.claims.takes(first, checkout.root, edited, START.plusSeconds(25))).isTrue()
+        assertThat(unheld).isEqualTo(Claim.SHARED)
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isEqualTo(Claim.SHARED)
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(25))).isEqualTo(Claim.SHARED)
+        assertThat(sessions.claims.takes(first, checkout.root, edited, START.plusSeconds(25))).isEqualTo(Claim.SHARED)
+        assertThat(sessions.claims.heldByAnother(first, edited)).isFalse()
+        assertThat(sessions.claims.heldByAnother(second, edited)).isFalse()
+    }
+
+    @Test
+    fun `an edit during two sessions' commands stays with its editor and cannot be claimed by a third`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
+        val first = sessions.get("first")
+        val second = sessions.get("second")
+        val third = sessions.get("third")
+        first.shells.getOrPut(checkout.root, ::Shells).began(START)
+        second.shells.getOrPut(checkout.root, ::Shells).began(START)
+        third.shells.getOrPut(checkout.root, ::Shells).run {
+            began(START.minusSeconds(20))
+            ended(START.minusSeconds(10))
+        }
+
+        val outside = sessions.claims.takes(third, checkout.root, edited, START.plusSeconds(1))
+        sessions.claims.edits(first, edited)
+
+        assertThat(outside).isEqualTo(Claim.OTHERS)
+        assertThat(sessions.claims.takes(first, checkout.root, edited, START.plusSeconds(1))).isEqualTo(Claim.MINE)
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isEqualTo(Claim.OTHERS)
+    }
+
+    @Test
+    fun `the session that finds an edit made outside commands owns it once the other session goes idle`() {
+        val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
+        sessions.get("first").shells.getOrPut(checkout.root, ::Shells).began(START)
+
+        time += Duration.ofMinutes(6)
+        val second = sessions.get("second")
+        second.shells.getOrPut(checkout.root, ::Shells).began(START)
+
+        assertThat(sessions.claims.takes(second, checkout.root, edited, null)).isEqualTo(Claim.MINE)
     }
 
     @Test
@@ -335,7 +371,7 @@ class SessionsTest {
         time += Duration.ofMinutes(6)
         sessions.get("second")
 
-        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isTrue()
+        assertThat(sessions.claims.takes(second, checkout.root, edited, START.plusSeconds(1))).isEqualTo(Claim.MINE)
         assertThat(sessions.claims.heldByAnother(first, edited)).isTrue()
     }
 

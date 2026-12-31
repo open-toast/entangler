@@ -508,7 +508,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
-    fun `the first session to scan claims a file changed while both sessions ran shell commands`() {
+    fun `an edit during two sessions' shell commands stays unowned and each session sees its findings once`() {
         sync()
         hook("SessionStart")
         hook("SessionStart", session = "other")
@@ -521,8 +521,76 @@ internal class GuidanceLookTest : GuidanceSetup() {
         guidance.settle("other")
         settle()
 
-        assertThat(held()).contains("$OTHER\n  2:1 detekt Marked")
+        val mine = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
+        val theirs = holding(hook("Stop", session = "other"))
+
+        assertThat(mine).isEqualTo(shared(OTHER, asserted(2)))
+        assertThat(entry).contains(""""hold":["unplaced"]""")
+        assertThat(theirs).isEqualTo(shared(OTHER, asserted(2)))
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(guidance.left("other")).isEmpty()
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
         assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `withholds findings from unowned files throughout the turn`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL)
+        hook("PreToolUse", SHELL, session = "other")
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a tool edit keeps the file with its session through a change during both sessions' shell commands`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", EDIT)
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        hook("PreToolUse", SHELL)
+        hook("PreToolUse", SHELL, session = "other")
+        synced.main.resolve(SOURCE).writeText(LONGER)
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+        settle()
+
+        assertThat(held()).isEqualTo("$SOURCE\n  ${asserted(3)}\n  ${asserted(4)}\n")
+        assertThat(hook("Stop", session = "other")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `an edit outside shell commands belongs to neither session sharing the checkout`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL, session = "other")
+        hook("PostToolUse", SHELL, session = "other")
+        guidance.settle("other")
+        hook("PreToolUse", SHELL)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SEARCH)
+        looked()
+        hook("PostToolUse", SEARCH, session = "other")
+        guidance.settle("other")
+        settle()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(shared(OTHER, asserted(2)))
+        assertThat(holding(hook("Stop", session = "other"))).isEqualTo(shared(OTHER, asserted(2)))
+        assertThat(guidance.left("s")).isEmpty()
     }
 
     @Test

@@ -42,9 +42,10 @@ internal fun Snapshot.unresolved(
     unsynced: Boolean,
     resolves: (String) -> Boolean,
     known: Boolean = true,
+    shared: Boolean = false,
 ): Map<String, List<Finding>> {
     val said = if (unsynced) analyses.keys.filterNot(resolves) else analyses.keys
-    return said.associateWith { (introduced(it, baseline, AT_ONCE, alone, known) as? Reading.Findings)?.list.orEmpty() }
+    return said.associateWith { (introduced(it, baseline, AT_ONCE, alone, known, shared) as? Reading.Findings)?.list.orEmpty() }
 }
 
 internal fun Snapshot.unplaced(
@@ -53,10 +54,11 @@ internal fun Snapshot.unplaced(
     unsynced: Boolean,
     resolves: (String) -> Boolean,
     known: Boolean = true,
+    shared: Boolean = false,
 ): Map<String, List<Finding>> {
     val said = if (unsynced) analyses.keys.filterNot(resolves) else analyses.keys
     return said
-        .associateWith { (introduced(it, baseline, AT_ONCE, alone, known) as? Reading.Findings)?.unplaced.orEmpty() }
+        .associateWith { (introduced(it, baseline, AT_ONCE, alone, known, shared) as? Reading.Findings)?.unplaced.orEmpty() }
         .filterValues { it.isNotEmpty() }
 }
 
@@ -87,12 +89,13 @@ internal fun Snapshot.unmeasured(
     alone: Boolean,
     resolves: (String) -> Boolean,
     known: Boolean = true,
+    shared: Boolean = false,
     unsynced: () -> Boolean,
 ): Unanalyzed? {
     val withheld =
         analyses.keys.filter { analyzer ->
             (reading(analyzer, AT_ONCE) as? Reading.Findings)?.list?.isNotEmpty() == true &&
-                introduced(analyzer, baseline, AT_ONCE, alone, known) is Reading.Unreliable &&
+                introduced(analyzer, baseline, AT_ONCE, alone, known, shared) is Reading.Unreliable &&
                 (!resolves(analyzer) || !unsynced())
         }
     if (withheld.isEmpty()) {
