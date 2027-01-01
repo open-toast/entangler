@@ -16,17 +16,23 @@
 package com.toasttab.entangler.analyzer.detekt.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.vfs.StandardFileSystems
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.InstantSource
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -85,6 +91,63 @@ class RebuiltJarTest {
             assertThat(second.errors).isEmpty()
             assertThat(second.reused).isFalse()
         }
+    }
+
+    @Test
+    fun `an unreadable jar fails the request and a new setup resolves its contents once readable`() {
+        val directory = Files.createTempDirectory("unread-jar")
+        val jar = directory.resolve("lib.jar")
+        val whole = directory.resolve("whole.jar")
+        write(whole, directory.resolve("whole"), "Api" to "public class Api { public static int one() { return 1; } }")
+        Files.write(jar, byteArrayOf(1, 2, 3))
+        val written = Files.getLastModifiedTime(jar)
+        val source = "package app\n\nfun one(): Int = lib.Api.one()\n"
+        DetektTool().use { tool ->
+            tool.analyze(request("beside", directory, whole, "package app\n\nfun kept(): Int = 1\n"))
+            val unread = runCatching { tool.analyze(request("unread", directory, jar, source)) }
+            Files.copy(whole, jar, StandardCopyOption.REPLACE_EXISTING)
+            Files.setLastModifiedTime(jar, written)
+            val read = tool.analyze(request("read", directory, jar, source))
+
+            assertThat(unread.exceptionOrNull()).hasMessageThat().startsWith("$jar, a jar of the classpath, cannot be read: ")
+            assertThat(read.errors).isEmpty()
+        }
+    }
+
+    @Test
+    fun `rereading jars during setup fails the request and the next setup succeeds`() {
+        val directory = Files.createTempDirectory("reread-jar")
+        val jar = directory.resolve("lib.jar")
+        write(jar, directory.resolve("lib"), "Api" to "public class Api { public static int one() { return 1; } }")
+        val source = "package app\n\nfun made(): List<Int> = listOf(lib.Api.one())\n"
+        var reading = true
+        val across = { libraries: List<Any>, classpath: List<String> ->
+            if (reading) {
+                (VirtualFileManager.getInstance().getFileSystem(StandardFileSystems.JAR_PROTOCOL) as CoreJarFileSystem).clearHandlersCache()
+            }
+            Superseded(libraries, classpath)
+        }
+        DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, across).use { tool ->
+            val split = runCatching { tool.analyze(request("split", directory, jar, source)) }
+            reading = false
+            val whole = tool.analyze(request("split", directory, jar, source))
+
+            assertThat(
+                split.exceptionOrNull()
+            ).hasMessageThat().endsWith(", a jar of the classpath, was read again while the compiler session was built")
+            assertThat(whole.errors).isEmpty()
+        }
+    }
+
+    @Test
+    fun `an empty jar counts as readable`() {
+        val directory = Files.createTempDirectory("empty-jar")
+        val jar = directory.resolve("empty.jar")
+        JarOutputStream(jar.outputStream()).close()
+
+        val reply = DetektTool().use { it.analyze(request("empty", directory, jar, "package app\n\nfun made(): List<Int> = listOf(1)\n")) }
+
+        assertThat(reply.errors).isEmpty()
     }
 
     @Test

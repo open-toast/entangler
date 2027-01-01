@@ -7,7 +7,7 @@ The tool halves of [detekt](../analyzer-detekt/README.md) and [lint](../analyzer
 | `Places` | Pool sessions by key; evict unused sessions by idle time or least recent use; defer disposal of evicted sessions until their last user finishes |
 | `kotlinFile` | Create an in-memory Kotlin file using its disk path, normalize line endings, remove a leading byte order mark and resolve references from the module's other supplied source files before using compiled classes. Given a `ParsedFiles`, use the file made for an earlier call for a supplied source whose text equals the text that file was made from, and drop the files the call does not name |
 | `Leftovers` | Clear compiler caches between requests while analysis is idle in the project, and report whether everything was cleared |
-| `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change |
+| `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change, or when a tool half says an environment was built that did not hold a jar as it is |
 | `EventThread` | Register a retired thread as IntelliJ's dispatch thread |
 | `PlatformEnd` | Shut down the IntelliJ platform's scheduler threads and low-memory listener when a class loader's last tool half closes, so the JVM can unload the class loader |
 

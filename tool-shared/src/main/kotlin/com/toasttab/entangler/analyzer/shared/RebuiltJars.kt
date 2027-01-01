@@ -20,6 +20,7 @@ import com.intellij.openapi.vfs.StandardFileSystems
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
@@ -29,6 +30,7 @@ internal object RebuiltJars {
     private val building = ReentrantReadWriteLock()
     private val opened = mutableMapOf<String, Long>()
     private var reported = false
+    private val unread = AtomicBoolean()
 
     /**
      * Do not call this from [build]. Clearing the shared jar cache waits for all active builds to finish, including
@@ -36,7 +38,7 @@ internal object RebuiltJars {
      */
     fun <T> fresh(classpath: Collection<String>, build: () -> T): T {
         checking.withLock {
-            var rebuilt = false
+            var rebuilt = unread.getAndSet(false)
             for (entry in classpath) {
                 if (!entry.endsWith(".jar")) {
                     continue
@@ -50,6 +52,10 @@ internal object RebuiltJars {
             }
         }
         return building.readLock().withLock(build)
+    }
+
+    fun reread() {
+        unread.set(true)
     }
 
     private fun drop() {

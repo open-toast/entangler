@@ -88,6 +88,7 @@ The classpath stamp includes when each resource class jar was written, so a clas
 - Cache setups by configuration, plugins and compiler inputs. Requests within a setup take turns, with or without type resolution, so one thread at a time is inside its compiler session. Requests in different setups run concurrently.
 - Rebuild a failed setup on its next request.
 - Reread a rebuilt classpath jar before creating a setup that uses it, the first time and when a setup is built again to hide a compiled copy. This clears the jar’s old entries for every setup in the process. Wait for setup creation to finish and block new setup creation during the reread.
+- Fail a request whose setup does not hold a jar of its classpath as the jar is: one that could not be opened when it was first read, which is otherwise kept for every setup as a jar that holds nothing, or one read again while the setup was built. Every name such a jar declares would be reported as unresolved. The next setup built reads every jar again.
 - Return unsuppressed `Error` issues after applying the request's baseline.
 - With type resolution, return syntax or compiler errors without running rules. Ignore `SEALED_INHERITOR_IN_DIFFERENT_MODULE`.
 - With type resolution, compile with the request's language and API versions, compiler arguments and compiler plugins from the Kotlin compile task covering the file’s sources.

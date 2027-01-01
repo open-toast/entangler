@@ -398,12 +398,12 @@ private class Setup(
                 } else {
                     null
                 }
-            superseded =
-                if (request.full) {
-                    hiding(module.directRegularDependencies.filterIsInstance<KaLibraryModule>(), request.classpath)
-                } else {
-                    null
-                }
+            val libraries = module.directRegularDependencies.filterIsInstance<KaLibraryModule>()
+            superseded = if (request.full) hiding(libraries, request.classpath) else null
+            unread(request.classpath, libraries.map { it.contentScope })?.let {
+                RebuiltJars.reread()
+                error(it)
+            }
             unhidden = UNHIDDEN.takeIf { superseded?.blind == true }
             compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
