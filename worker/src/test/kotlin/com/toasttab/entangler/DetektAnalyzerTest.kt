@@ -61,6 +61,15 @@ class DetektAnalyzerTest {
     }
 
     @Test
+    fun `if git cannot list builds, skips only Kotlin files with or without type resolution`() {
+        val files = listOf("app/src/main/kotlin/A.kt", "build.gradle.kts", "README.md")
+
+        val plans = listOf(false, true).map { full -> unlisted(files) { DetektAnalyzer(full, it, Loaders(DetektSettings::class.java)) } }
+
+        assertThat(plans.distinct()).containsExactly(listOf(UNLISTED, UNLISTED, "NotApplicable"))
+    }
+
+    @Test
     fun `uses detekt defaults when the task names no config`() {
         assertThat(plan("", emptyList())).isInstanceOf(Plan.Run::class.java)
     }

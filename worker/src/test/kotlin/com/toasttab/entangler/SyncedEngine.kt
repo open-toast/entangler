@@ -15,6 +15,9 @@
 
 package com.toasttab.entangler
 
+import com.toasttab.entangler.analyzer.api.Analyzer
+import com.toasttab.entangler.analyzer.api.Host
+import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.BaselineSlices
@@ -113,3 +116,14 @@ internal class SyncedEngine(
     fun target(relPath: String, content: String): Target =
         Target(synced.worktree, relPath, content)
 }
+
+internal fun unlisted(files: List<String>, made: (Host) -> Analyzer): List<String> {
+    val synced = SyncedRepository()
+    val analyzer = made(hostOver(synced.home, synced.worktree, git = { _, _ -> null }))
+    return files.map { file ->
+        val plan = analyzer.plan(Target(synced.worktree, file, ""))
+        (plan as? Plan.Skip)?.let { "${it.code}: ${it.reason}" } ?: plan.toString()
+    }
+}
+
+internal const val UNLISTED = "git: git gave no answer about which Gradle builds the checkout has: check again"

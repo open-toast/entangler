@@ -56,6 +56,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.unlisted
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
@@ -173,6 +174,9 @@ internal class DetektAnalyzer(
         val checkout = target.checkout
         val disk = host.files
         val wiring = host.build.wiring(checkout)
+        if (SCRIPTS.any(target.relPath::endsWith)) {
+            host.unlisted(checkout)?.let { return it }
+        }
         val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
         if (detekt.classpath.isEmpty()) {
             return Plan.Skip(
@@ -1024,6 +1028,8 @@ internal const val DETEKT_LISTED = "directories listed for detekt"
 internal const val DETEKT_TYPED = "detekt-tr"
 private const val COST = 30
 private const val TYPED_COST = 40
+
+private val SCRIPTS = listOf(KOTLIN, "${KOTLIN}s")
 private const val TOOL_HALF = "analyzer-detekt-tool.jar"
 
 internal fun Synced.detekt(relPath: String, typed: Boolean): Pair<DetektWiring, DetektTask>? =

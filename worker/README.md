@@ -301,7 +301,7 @@ An analyzer that covers a file and returns a result other than `OK` includes a n
 | `no worktree has built <modules>, so what the file imports from there is missing: build the module once` | buf | Build the module; the sync identifies no task |
 | `Gradle could not resolve <tool>'s jars: ...`, `the last sync could not read ...` | detekt, lint, Spotless, buf | No known next step; the note includes Gradle's error |
 | `<file> is gone, a config of <task>` | detekt | Restore the file |
-| `git gave no answer about which Gradle builds the checkout has: check again` | The `classpath` command | Check again: the worker asks git again at the next request. The analyzers themselves still take such a file for one they do not cover |
+| `git gave no answer about which Gradle builds the checkout has: check again` | All, and the `classpath` command | Check again: the worker asks git again at the next request. Spotless skips every file of such a checkout, lint the files it reads, detekt Kotlin files and scripts, and buf protobuf files: nothing says which of them a project's analyzer covers |
 | `not inside a synced Gradle module`, `<module> does not run Android lint, whose model is where a classpath comes from`, `the files of the root project are not ones lint is run on here`, `Spotless reads the files of its <format> format as <encoding> ...` | detekt with type resolution, lint, Spotless | Run the analyzer's Gradle task; the worker cannot analyze this file |
 | `the Spotless tool half is not built` | Spotless | None here: the installation is incomplete |
 | What a tool printed when it failed, `plan failed: ...` | All | None |
