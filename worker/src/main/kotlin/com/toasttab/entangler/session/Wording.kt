@@ -38,14 +38,12 @@ internal class Wording(
     fun introduced(findings: List<Told>, later: Int): String =
         render("This repository's static analysis reports problems your changes introduced. Fix them now.", findings, more(later)) { it.relPath }
 
-    fun remaining(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+    fun remaining(listed: List<Told>, more: Int, files: List<Path>, cwd: Path?): String {
         val have = if (files.size == 1) "1 file has" else "${files.size} files have"
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
-        val checked = if (files.size > MAX_NAMED) checkouts else files
         val rest =
             if (more > 0) {
-                "and $more more, which this prints among every finding it has for what it checks: $command check " +
-                    "${checked.joinToString(" ") { named(it, within) }}\n"
+                "and $more more, which this prints among every finding it has for what it checks: ${check(files, within)}\n"
             } else {
                 ""
             }
@@ -54,14 +52,12 @@ internal class Wording(
         }
     }
 
-    fun unplaced(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+    fun unplaced(listed: List<Told>, more: Int, files: List<Path>, cwd: Path?): String {
         val them = if (files.size == 1) "1 file" else "${files.size} files"
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
-        val checked = if (files.size > MAX_NAMED) checkouts else files
         val rest =
             if (more > 0) {
-                "and $more more, which this prints among every finding it has for what it checks: $command check " +
-                    "${checked.joinToString(" ") { named(it, within) }}\n"
+                "and $more more, which this prints among every finding it has for what it checks: ${check(files, within)}\n"
             } else {
                 ""
             }
@@ -75,14 +71,12 @@ internal class Wording(
         ) { from(it.file, within) }
     }
 
-    fun shared(listed: List<Told>, more: Int, files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+    fun shared(listed: List<Told>, more: Int, files: List<Path>, cwd: Path?): String {
         val (them, each) = if (files.size == 1) "1 file" to "it" else "${files.size} files" to "each"
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
-        val checked = if (files.size > MAX_NAMED) checkouts else files
         val rest =
             if (more > 0) {
-                "and $more more, which this prints among every finding it has for what it checks: $command check " +
-                    "${checked.joinToString(" ") { named(it, within) }}\n"
+                "and $more more, which this prints among every finding it has for what it checks: ${check(files, within)}\n"
             } else {
                 ""
             }
@@ -102,6 +96,12 @@ internal class Wording(
     private fun named(path: Path, within: Path?): String =
         word(from(path, within))
 
+    private fun check(files: List<Path>, within: Path?): String {
+        val more = files.size - MAX_CHECKED
+        val rest = if (more > 0) "\nThat names $MAX_CHECKED of the ${files.size} files. Name the other $more to it the same way." else ""
+        return "$command check ${files.take(MAX_CHECKED).joinToString(" ") { named(it, within) }}$rest"
+    }
+
     fun found(tasks: List<String>, findings: List<Told>, later: Int): String =
         render(
             "entangler: the analyzers behind ${tasks.joinToString(", ")} report these problems in the source files this branch changes. " +
@@ -110,16 +110,15 @@ internal class Wording(
             more(later),
         ) { it.relPath }
 
-    fun syncing(tasks: List<String>, syncing: Wirings.Syncing, checkout: Path): String {
+    fun syncing(tasks: List<String>, syncing: Wirings.Syncing, files: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val usual = syncing.usual?.let { "That took ${it.toSeconds()} s the last time and has" } ?: "It has"
         return "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, nothing can " +
             "be said of what ${tasks.joinToString(", ")} would find. $usual run for ${syncing.elapsed.toSeconds()} s. This waits for it " +
-            "and then says in seconds what those tasks would find in the source files this branch changes: $command check ${word(
-                checkout.toString()
-            )}\n"
+            "and then says in seconds what those tasks would find in the source files this branch changes: ${check(files, within)}\n"
     }
 
-    fun awaiting(files: List<Path>, checkouts: List<Path>, syncing: Wirings.Syncing, cwd: Path?, finishing: Boolean): String {
+    fun awaiting(files: List<Path>, syncing: Wirings.Syncing, cwd: Path?, finishing: Boolean): String {
         val usual = syncing.usual?.let { "That took ${it.toSeconds()} s the last time and has" } ?: "It has"
         val asking =
             syncing.held?.let { "the sync that asks Gradle how the build is set up now has not started: it $it. Until it has run" }
@@ -136,7 +135,6 @@ internal class Wording(
         val more = files.size - MAX_NAMED
         val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
         val them = if (files.size == 1) "$named compiles" else "$named${if (more > 0) " and $more more" else ""} compile"
-        val checked = if (more > 0) checkouts.joinToString(" ") { named(it, within) } else named
         val next =
             if (finishing) {
                 "Before you finish, run this, which waits for it and then prints what the analyzers find:"
@@ -144,7 +142,7 @@ internal class Wording(
                 "What is found then reaches you with a later tool call or before you finish. This waits for it and then prints it:"
             }
         return "entangler: a build file changed, and $asking, it cannot be said whether $them for every variant the build has. $time $next " +
-            "$command check $checked\n"
+            "${check(files, within)}\n"
     }
 
     fun rebuilding(files: List<Path>, cwd: Path?): String {
@@ -179,9 +177,9 @@ internal class Wording(
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
         return "entangler: $them could not be read within ${limit.toSeconds()} s, so it is not known yet which source files this " +
-            "session's shell commands changed in $there, nor what the analyzers find in its changes there. That is read once git " +
-            "answers, and what is found reaches you with a later tool call. If you changed source files there, run this before you " +
-            "finish: $command check ${checkouts.joinToString(" ") { named(it, within) }}\n"
+            "session's shell commands changed in $there, nor what the analyzers find in its changes there: " +
+            "${checkouts.joinToString(" ") { named(it, within) }}\nThat is read once git answers, and what is found reaches you " +
+            "with a later tool call. If you changed source files there, name each to this before you finish: $command check <file>...\n"
     }
 
     fun unanswered(checkouts: List<Path>, cwd: Path?): String {
@@ -203,17 +201,16 @@ internal class Wording(
             "before you finish: $command check <file>...\n"
     }
 
-    fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?, before: String = "you finish"): String {
+    fun unfinished(files: List<Path>, cwd: Path?, before: String = "you finish"): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED
         val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
         val them = if (more > 0) "$named and $more more" else named
-        val checked = if (more > 0) checkouts.joinToString(" ") { named(it, within) } else named
         return "entangler: static analysis of $them is not finished, so what it finds is not known yet. Before $before, run " +
-            "this, which waits for it and then prints what the analyzers find: $command check $checked\n"
+            "this, which waits for it and then prints what the analyzers find: ${check(files, within)}\n"
     }
 
-    fun unanalyzed(files: List<Path>, said: String, why: Why, builders: List<String>, tasks: List<String>, checkout: Path, cwd: Path?): String {
+    fun unanalyzed(files: List<Path>, said: String, why: Why, builders: List<String>, tasks: List<String>, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED
         val shown = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
@@ -237,8 +234,8 @@ internal class Wording(
             Why.UNTRACED -> {
                 val them = if (files.size == 1) "it" else "them"
                 "entangler: what $named held before this session changed $them is not known, so it is not known which of the " +
-                    "findings in $them now are from this session. This prints every finding it has for $them: $command check " +
-                    "${if (more > 0) named(checkout, within) else shown}\n"
+                    "findings in $them now are from this session. This prints every finding it has for $them: " +
+                    "${check(files, within)}\n"
             }
 
             Why.EARLIER -> {
@@ -246,7 +243,7 @@ internal class Wording(
                 val them = if (files.size == 1) "it" else "them"
                 "entangler: static analysis could not be completed for what $named held before this session changed $them$known " +
                     "is not known which of the findings in $them now are from this session.$build This prints every finding it " +
-                    "has for $them: $command check ${if (more > 0) named(checkout, within) else shown}\n"
+                    "has for $them: ${check(files, within)}\n"
             }
         }
     }
@@ -342,6 +339,8 @@ internal class Wording(
 internal const val MAX_TOLD = 15
 
 internal const val MAX_NAMED = 5
+
+internal const val MAX_CHECKED = 20
 private const val MAX_MESSAGE = 300
 private val PLAIN_WORD = Regex("""[\w@%+=:,./-]+""")
 

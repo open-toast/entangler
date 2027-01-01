@@ -281,7 +281,7 @@ internal class GuidanceGradleTest : GuidanceSetup() {
 
         assertThat(advised).contains("nothing can be said of what detekt would find")
         assertThat(advised).containsMatch("That took \\d+ s the last time and has run for \\d+ s\\.")
-        assertThat(advised).contains("find in the source files this branch changes: ${home.launcher} check ${synced.main}\n")
+        assertThat(advised).contains("find in the source files this branch changes: ${home.launcher} check app/build.gradle app/src/C.kt\n")
         letSync()
         assertThat(wirings.syncing(synced.worktree, "app/src/C.kt")).isNull()
         assertThat(hook("PreToolUse", GRADLE)).contains("found no problems")

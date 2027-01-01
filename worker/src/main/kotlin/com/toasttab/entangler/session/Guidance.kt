@@ -294,12 +294,7 @@ internal class Guidance(
         if (unfinished.isEmpty()) {
             return null
         }
-        return wording.unfinished(
-            unfinished.map { it.worktree.root.resolve(it.relPath) },
-            unfinished.map { it.worktree.root }.distinct(),
-            event.cwd,
-            "you commit or push",
-        )
+        return wording.unfinished(unfinished.map { it.worktree.root.resolve(it.relPath) }, event.cwd, "you commit or push")
     }
 
     private fun scope(session: Session, event: Event, concerned: List<Checkout>): List<Checkout> {
@@ -439,13 +434,7 @@ internal class Guidance(
 
     private fun awaiting(waiting: List<Pair<FileState, Wirings.Syncing>>, event: Event, finishing: Boolean): String {
         val states = waiting.map { it.first }
-        return wording.awaiting(
-            states.map { it.worktree.root.resolve(it.relPath) },
-            states.map { it.worktree.root }.distinct(),
-            waiting.first().second,
-            event.cwd,
-            finishing
-        )
+        return wording.awaiting(states.map { it.worktree.root.resolve(it.relPath) }, waiting.first().second, event.cwd, finishing)
     }
 
     private fun greet(session: Session, concerned: List<Checkout>): String? =
@@ -945,7 +934,6 @@ internal class Guidance(
             listed.map { told(it.first, it.second) },
             standing.size - listed.size,
             files.map { it.worktree.root.resolve(it.relPath) },
-            files.map { it.worktree.root }.distinct(),
             event.cwd,
         )
     }
@@ -1083,11 +1071,7 @@ internal class Guidance(
         }
 
     private fun unfinished(states: List<FileState>, event: Event): String =
-        wording.unfinished(
-            states.map { it.worktree.root.resolve(it.relPath) },
-            states.map { it.worktree.root }.distinct(),
-            event.cwd,
-        )
+        wording.unfinished(states.map { it.worktree.root.resolve(it.relPath) }, event.cwd)
 
     private fun settle(session: Session, actor: String?, states: List<FileState>, deadline: Duration, before: Before): List<FileState> {
         val syncing = states.mapNotNull { state -> syncing(state)?.let { state to it } }
@@ -1165,7 +1149,7 @@ internal class Guidance(
         val files = failed.map { (state, _) -> state.worktree.root.resolve(state.relPath) }
         val first = failed.first()
         val builders = failed.flatMap { it.second.builders }.distinct()
-        return wording.unanalyzed(files, first.second.said, first.second.why, builders, tasks, first.first.worktree.root, cwd)
+        return wording.unanalyzed(files, first.second.said, first.second.why, builders, tasks, cwd)
     }
 
     fun left(id: String): List<Told> =
@@ -1304,11 +1288,10 @@ internal class Guidance(
         val shown = untold.take(MAX_TOLD)
         listed += shown
         val paths = files.map { it.worktree.root.resolve(it.relPath) }
-        val checkouts = files.map { it.worktree.root }.distinct()
         return if (shared) {
-            wording.shared(shown, untold.size - shown.size, paths, checkouts, event.cwd)
+            wording.shared(shown, untold.size - shown.size, paths, event.cwd)
         } else {
-            wording.unplaced(shown, untold.size - shown.size, paths, checkouts, event.cwd)
+            wording.unplaced(shown, untold.size - shown.size, paths, event.cwd)
         }
     }
 

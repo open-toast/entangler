@@ -52,28 +52,31 @@ class WordingTest {
                 "begins after the sync of /other ., which has run for 90 s",
             )
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
-        val work = listOf(Path.of("/work"))
         val changed =
             "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, it cannot be " +
                 "said whether"
 
-        assertThat(wording.awaiting(files.take(1), work, first, Path.of("/work"), finishing = false)).isEqualTo(
+        assertThat(wording.awaiting(files.take(1), first, Path.of("/work"), finishing = false)).isEqualTo(
             "$changed app/F1.kt compiles for every variant the build has. It has run for 3 s. What is found then reaches you with a later " +
                 "tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
         )
-        assertThat(wording.awaiting(files.take(2), work, later, null, finishing = true)).isEqualTo(
+        assertThat(wording.awaiting(files.take(2), later, null, finishing = true)).isEqualTo(
             "$changed /work/app/F1.kt /work/app/F2.kt compile for every variant the build has. That took 40 s the last time and has run " +
                 "for 12 s. Before you finish, run this, which waits for it and then prints what the analyzers find: " +
                 "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt\n"
         )
-        assertThat(wording.awaiting(files.take(1), work, held, Path.of("/work"), finishing = false)).isEqualTo(
+        assertThat(wording.awaiting(files.take(1), held, Path.of("/work"), finishing = false)).isEqualTo(
             "entangler: a build file changed, and the sync that asks Gradle how the build is set up now has not started: it begins after " +
                 "the sync of /other ., which has run for 90 s. Until it has run, it cannot be said whether app/F1.kt compiles for every " +
                 "variant the build has. It was asked for 12 s ago, and took 40 s the last time. What is found then reaches you with a " +
                 "later tool call or before you finish. This waits for it and then prints it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
         )
-        assertThat(wording.awaiting(files, work, first, null, finishing = true)).contains("/work/app/F5.kt and 1 more compile for every variant")
-        assertThat(wording.awaiting(files, work, first, null, finishing = true)).endsWith("'/opt/my tools/bin/entangle' check /work\n")
+        assertThat(wording.awaiting(files, first, null, finishing = true)).contains("/work/app/F5.kt and 1 more compile for every variant")
+        assertThat(
+            wording.awaiting(files, first, null, finishing = true)
+        ).endsWith(
+            "'/opt/my tools/bin/entangle' check /work/app/F1.kt /work/app/F2.kt /work/app/F3.kt /work/app/F4.kt /work/app/F5.kt /work/app/F6.kt\n"
+        )
     }
 
     @Test
@@ -134,13 +137,13 @@ class WordingTest {
         val said = "2 compiler errors, first at 3:1 Unresolved reference 'x'."
 
         assertThat(
-            wording.unanalyzed(files, said, Why.FAILED, emptyList(), listOf("lint", "detektMain"), Path.of("/work"), Path.of("/work"))
+            wording.unanalyzed(files, said, Why.FAILED, emptyList(), listOf("lint", "detektMain"), Path.of("/work"))
         ).isEqualTo(
             "entangler: static analysis could not be completed here for app/A.kt app/B.kt: 2 compiler errors, first at 3:1 " +
                 "Unresolved reference 'x'. When that is not an error in the change, the classes it names have not been built " +
                 "here, and what the analyzers would find is not known. These Gradle tasks check it: lint, detektMain.\n"
         )
-        assertThat(wording.unanalyzed(files.take(1), "", Why.FAILED, emptyList(), emptyList(), Path.of("/work"), null)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.FAILED, emptyList(), emptyList(), null)).isEqualTo(
             "entangler: static analysis could not be completed here for /work/app/A.kt. When that is not an error in the change, " +
                 "the classes it names have not been built here, and what the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
@@ -152,16 +155,16 @@ class WordingTest {
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val work = Path.of("/work")
 
-        assertThat(wording.unanalyzed(files.take(2), "1 compiler errors.", Why.EARLIER, emptyList(), emptyList(), work, work)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(2), "1 compiler errors.", Why.EARLIER, emptyList(), emptyList(), work)).isEqualTo(
             "entangler: static analysis could not be completed for what app/F1.kt app/F2.kt held before this session changed " +
                 "them: 1 compiler errors. So it is not known which of the findings in them now are from this session. This prints " +
                 "every finding it has for them: '/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt\n"
         )
-        assertThat(wording.unanalyzed(files, "", Why.EARLIER, listOf(":app:classes"), emptyList(), work, work)).isEqualTo(
+        assertThat(wording.unanalyzed(files, "", Why.EARLIER, listOf(":app:classes"), emptyList(), work)).isEqualTo(
             "entangler: static analysis could not be completed for what app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt and 1 " +
                 "more held before this session changed them, so it is not known which of the findings in them now are from this " +
                 "session. This Gradle task builds what they lack: :app:classes. This prints every finding it has for them: " +
-                "'/opt/my tools/bin/entangle' check .\n"
+                "'/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt app/F6.kt\n"
         )
     }
 
@@ -170,14 +173,14 @@ class WordingTest {
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val work = Path.of("/work")
 
-        assertThat(wording.unanalyzed(files.take(1), "", Why.UNTRACED, emptyList(), emptyList(), work, work)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.UNTRACED, emptyList(), emptyList(), work)).isEqualTo(
             "entangler: what app/F1.kt held before this session changed it is not known, so it is not known which of the findings " +
                 "in it now are from this session. This prints every finding it has for it: '/opt/my tools/bin/entangle' check app/F1.kt\n"
         )
-        assertThat(wording.unanalyzed(files, "", Why.UNTRACED, emptyList(), emptyList(), work, work)).isEqualTo(
+        assertThat(wording.unanalyzed(files, "", Why.UNTRACED, emptyList(), emptyList(), work)).isEqualTo(
             "entangler: what app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt and 1 more held before this session changed them is " +
                 "not known, so it is not known which of the findings in them now are from this session. This prints every finding " +
-                "it has for them: '/opt/my tools/bin/entangle' check .\n"
+                "it has for them: '/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt app/F6.kt\n"
         )
     }
 
@@ -187,31 +190,32 @@ class WordingTest {
         val builders = listOf(":app:compileDebugKotlin", ":lib:compileDebugKotlin")
 
         assertThat(
-            wording.unanalyzed(files, "nothing is built yet.", Why.SKIPPED, builders, listOf("lint"), Path.of("/work"), Path.of("/work"))
+            wording.unanalyzed(files, "nothing is built yet.", Why.SKIPPED, builders, listOf("lint"), Path.of("/work"))
         ).isEqualTo(
             "entangler: static analysis did not run here on app/A.kt app/B.kt: nothing is built yet. What the analyzers would " +
                 "find is not known. These Gradle tasks build what they lack: :app:compileDebugKotlin, :lib:compileDebugKotlin. " +
                 "These Gradle tasks check it: lint.\n"
         )
-        assertThat(wording.unanalyzed(files.take(1), "", Why.SKIPPED, emptyList(), emptyList(), Path.of("/work"), null)).isEqualTo(
+        assertThat(wording.unanalyzed(files.take(1), "", Why.SKIPPED, emptyList(), emptyList(), null)).isEqualTo(
             "entangler: static analysis did not run here on /work/app/A.kt. What the analyzers would find is not known. Their " +
                 "Gradle tasks check it.\n"
         )
     }
 
     @Test
-    fun `lists timed-out checkouts with the timeout and the command to check them`() {
+    fun `names timed-out checkouts with the timeout and shows how to check specific files`() {
         val checkouts = listOf("/work", "/else where").map(Path::of)
         val unknown = "so it is not known yet which source files this session's shell commands changed in"
         val later =
-            "nor what the analyzers find in its changes there. That is read once git answers, and what is found reaches you with a " +
-                "later tool call. If you changed source files there, run this before you finish: '/opt/my tools/bin/entangle' check"
+            "That is read once git answers, and what is found reaches you with a later tool call. If you changed source files " +
+                "there, name each to this before you finish: '/opt/my tools/bin/entangle' check <file>...\n"
 
         assertThat(wording.unread(checkouts.take(1), Duration.ofSeconds(20), Path.of("/work"))).isEqualTo(
-            "entangler: 1 checkout could not be read within 20 s, $unknown it, $later .\n"
+            "entangler: 1 checkout could not be read within 20 s, $unknown it, nor what the analyzers find in its changes there: .\n$later"
         )
         assertThat(wording.unread(checkouts, Duration.ofMillis(1500), null)).isEqualTo(
-            "entangler: 2 checkouts could not be read within 1 s, $unknown them, $later /work '/else where'\n"
+            "entangler: 2 checkouts could not be read within 1 s, $unknown them, nor what the analyzers find in its changes there: " +
+                "/work '/else where'\n$later"
         )
     }
 
@@ -233,17 +237,30 @@ class WordingTest {
     }
 
     @Test
+    fun `during sync a Gradle command lists changed source files to check after sync`() {
+        val syncing = Wirings.Syncing(Duration.ofSeconds(3), Duration.ofSeconds(40), Instant.EPOCH)
+        val files = listOf("/work/app/A.kt", "/work/app/B.kt").map(Path::of)
+
+        assertThat(wording.syncing(listOf("detekt"), syncing, files, Path.of("/work"))).isEqualTo(
+            "entangler: a build file changed, and Gradle is being asked how the build is set up now. Until it answers, nothing can be " +
+                "said of what detekt would find. That took 40 s the last time and has run for 3 s. This waits for it and then says in " +
+                "seconds what those tasks would find in the source files this branch changes: '/opt/my tools/bin/entangle' check " +
+                "app/A.kt app/B.kt\n"
+        )
+    }
+
+    @Test
     fun `lists unfinished files with the command that waits for analysis`() {
         val files = (1..6).map { Path.of("/work/app/F$it.kt") }
         val waits = "Before you finish, run this, which waits for it and then prints what the analyzers find: '/opt/my tools/bin/entangle' check"
 
-        assertThat(wording.unfinished(files.take(2), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+        assertThat(wording.unfinished(files.take(2), Path.of("/work"))).isEqualTo(
             "entangler: static analysis of app/F1.kt app/F2.kt is not finished, so what it finds is not known yet. " +
                 "$waits app/F1.kt app/F2.kt\n"
         )
-        assertThat(wording.unfinished(files, listOf(Path.of("/work")), null)).isEqualTo(
+        assertThat(wording.unfinished(files, null)).isEqualTo(
             "entangler: static analysis of /work/app/F1.kt /work/app/F2.kt /work/app/F3.kt /work/app/F4.kt /work/app/F5.kt and 1 more " +
-                "is not finished, so what it finds is not known yet. $waits /work\n"
+                "is not finished, so what it finds is not known yet. $waits /work/app/F1.kt /work/app/F2.kt /work/app/F3.kt /work/app/F4.kt /work/app/F5.kt /work/app/F6.kt\n"
         )
     }
 
@@ -357,19 +374,18 @@ class WordingTest {
                 told("app/A.kt", "Marked", 5),
                 Told("B.kt", files[1], Finding("lint", "NewApi", "too new", 1, 1))
             )
-        val work = listOf(Path.of("/work"), Path.of("/else"))
 
-        assertThat(wording.remaining(left.take(1), 0, files.take(1), work.take(1), Path.of("/work"))).isEqualTo(
+        assertThat(wording.remaining(left.take(1), 0, files.take(1), Path.of("/work"))).isEqualTo(
             "entangler: 1 file has static-analysis findings from this session. Fix them before you finish.\n" +
                 "app/A.kt\n  3:3 detekt Marked: says so\n"
         )
-        assertThat(wording.remaining(left, 2, files, work, Path.of("/work"))).isEqualTo(
+        assertThat(wording.remaining(left, 2, files, Path.of("/work"))).isEqualTo(
             "entangler: 2 files have static-analysis findings from this session. Fix them before you finish.\n" +
                 "app/A.kt\n  3:3 detekt Marked: says so\n  5:3 detekt Marked: says so\n/else/B.kt\n  1:1 lint NewApi: too new\n" +
                 "and 2 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
                 "app/A.kt /else/B.kt\n"
         )
-        assertThat(wording.remaining(left.take(1), 0, files.take(1), work.take(1), null)).contains("\n/work/app/A.kt\n  3:3 ")
+        assertThat(wording.remaining(left.take(1), 0, files.take(1), null)).contains("\n/work/app/A.kt\n  3:3 ")
     }
 
     @Test
@@ -384,22 +400,25 @@ class WordingTest {
     }
 
     @Test
-    fun `when too many files remain, Stop suggests checking their checkouts for omitted findings`() {
+    fun `the Stop hook lists up to 20 files in the command to check for omitted findings`() {
         val files = (1..7).map { Path.of("/work/app/F$it.kt") }
         val left = listOf(told("app/F1.kt", "Marked", 3), told("app/Two Words.kt", UNFORMATTED, 1))
 
-        assertThat(wording.remaining(left, 9, files, listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+        assertThat(wording.remaining(left, 9, files, Path.of("/work"))).isEqualTo(
             "entangler: 7 files have static-analysis findings from this session. Fix them before you finish.\n" +
                 "app/F1.kt\n  3:3 detekt Marked: says so\napp/Two Words.kt\n  1:3 detekt format: says so\n" +
-                "and 9 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check .\n" +
+                "and 9 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
+                "app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt app/F6.kt app/F7.kt\n" +
                 "A formatter changes more than the line shown. Run this command and do not format by hand.\n" +
                 "To format: '/opt/my tools/bin/entangle' format '/work/app/Two Words.kt'\n"
         )
-        assertThat(wording.remaining(left, 9, files, listOf(Path.of("/work")), Path.of("/work/app"))).contains(" check /work\n")
+        assertThat(wording.remaining(left, 9, (1..25).map { Path.of("/work/app/F$it.kt") }, Path.of("/work/app"))).contains(
+            " check ${(1..20).joinToString(" ") { "F$it.kt" }}\nThat names 20 of the 25 files. Name the other 5 to it the same way.\n"
+        )
     }
 
     @Test
-    fun `groups unattributed findings by file and suggests check on each checkout for long file lists`() {
+    fun `groups unattributed findings by file and lists each path in long check commands`() {
         val files = (1..7).map { Path.of("/work/app/F$it.kt") }
         val listed = listOf(told("app/F1.kt", "Ignored", 3))
         val said =
@@ -407,17 +426,17 @@ class WordingTest {
                 "them too or could not be analyzed, so each was there before or comes from a change this session made to another " +
                 "file. Check them against your changes before you finish.\n"
 
-        assertThat(wording.unplaced(listed, 0, files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+        assertThat(wording.unplaced(listed, 0, files.take(1), Path.of("/work"))).isEqualTo(
             "entangler: static analysis cannot tell whether these findings in 1 file $said" + "app/F1.kt\n  3:3 detekt Ignored: says so\n"
         )
-        assertThat(wording.unplaced(listed, 2, files.take(2), listOf(Path.of("/work")), null)).isEqualTo(
+        assertThat(wording.unplaced(listed, 2, files.take(2), null)).isEqualTo(
             "entangler: static analysis cannot tell whether these findings in 2 files $said" +
                 "/work/app/F1.kt\n  3:3 detekt Ignored: says so\n" +
                 "and 2 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
                 "/work/app/F1.kt /work/app/F2.kt\n"
         )
-        assertThat(wording.unplaced(listed, 4, files, listOf(Path.of("/work")), Path.of("/work"))).endsWith(
-            "and 4 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check .\n"
+        assertThat(wording.unplaced(listed, 4, files, Path.of("/work"))).endsWith(
+            "and 4 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt app/F6.kt app/F7.kt\n"
         )
     }
 
@@ -428,19 +447,19 @@ class WordingTest {
         val shares = "changed in a checkout this session shares with another session, and static analysis cannot tell which session changed"
         val counted = "These findings are in what changed and are counted as no session's. Check them against your changes before you finish.\n"
 
-        assertThat(wording.shared(listed, 0, files.take(1), listOf(Path.of("/work")), Path.of("/work"))).isEqualTo(
+        assertThat(wording.shared(listed, 0, files.take(1), Path.of("/work"))).isEqualTo(
             "entangler: 1 file $shares it: no session edited it with a tool, and the shell commands of more than one session ran " +
                 "there when it changed, or of none. $counted" + "app/F1.kt\n  3:3 detekt Ignored: says so\n"
         )
-        assertThat(wording.shared(listed, 2, files.take(2), listOf(Path.of("/work")), null)).isEqualTo(
+        assertThat(wording.shared(listed, 2, files.take(2), null)).isEqualTo(
             "entangler: 2 files $shares each: no session edited each with a tool, and the shell commands of more than one session " +
                 "ran there when each changed, or of none. $counted" +
                 "/work/app/F1.kt\n  3:3 detekt Ignored: says so\n" +
                 "and 2 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check " +
                 "/work/app/F1.kt /work/app/F2.kt\n"
         )
-        assertThat(wording.shared(listed, 4, files, listOf(Path.of("/work")), Path.of("/work"))).endsWith(
-            "and 4 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check .\n"
+        assertThat(wording.shared(listed, 4, files, Path.of("/work"))).endsWith(
+            "and 4 more, which this prints among every finding it has for what it checks: '/opt/my tools/bin/entangle' check app/F1.kt app/F2.kt app/F3.kt app/F4.kt app/F5.kt app/F6.kt app/F7.kt\n"
         )
     }
 

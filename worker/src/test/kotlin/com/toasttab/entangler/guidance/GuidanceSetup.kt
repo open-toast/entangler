@@ -725,9 +725,9 @@ internal abstract class GuidanceSetup {
     protected fun unread(vararg checkouts: Path): String {
         val (them, there) = if (checkouts.size == 1) "1 checkout" to "it" else "${checkouts.size} checkouts" to "them"
         return "entangler: $them could not be read within 1 s, so it is not known yet which source files this session's shell " +
-            "commands changed in $there, nor what the analyzers find in its changes there. That is read once git answers, and what " +
-            "is found reaches you with a later tool call. If you changed source files there, run this before you finish: " +
-            "${home.launcher} check ${checkouts.joinToString(" ")}\n"
+            "commands changed in $there, nor what the analyzers find in its changes there: ${checkouts.joinToString(" ")}\n" +
+            "That is read once git answers, and what is found reaches you with a later tool call. If you changed source files " +
+            "there, name each to this before you finish: ${home.launcher} check <file>...\n"
     }
 
     protected fun unanswered(): String =

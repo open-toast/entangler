@@ -59,9 +59,11 @@ internal class GuidanceLookTest : GuidanceSetup() {
             "entangler: 45 files have static-analysis findings from this session. Fix them before you finish.\napp/src/Many"
         )
         assertThat(lines(stopped!!)).hasSize(15)
-        assertThat(stopped).endsWith(
-            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check .\n"
+        assertThat(stopped).contains(
+            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check " +
+                "app/src/Many0.kt app/src/Many1.kt app/src/Many10.kt "
         )
+        assertThat(stopped).endsWith(" app/src/Many26.kt\nThat names 20 of the 45 files. Name the other 25 to it the same way.\n")
     }
 
     @Test
@@ -83,9 +85,11 @@ internal class GuidanceLookTest : GuidanceSetup() {
             "entangler: 45 files have static-analysis findings from this session. Fix them before you finish.\napp/src/Many"
         )
         assertThat(lines(stopped!!)).hasSize(15)
-        assertThat(stopped).endsWith(
-            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check .\n"
+        assertThat(stopped).contains(
+            "\nand 30 more, which this prints among every finding it has for what it checks: ${home.launcher} check " +
+                "app/src/Many0.kt app/src/Many1.kt app/src/Many10.kt "
         )
+        assertThat(stopped).endsWith(" app/src/Many26.kt\nThat names 20 of the 45 files. Name the other 25 to it the same way.\n")
     }
 
     @Test

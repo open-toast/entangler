@@ -61,7 +61,8 @@ internal class GradleAdvice(
         val findings: List<Told>?,
         val older: Int,
         val answered: List<String>,
-        val syncing: Wirings.Syncing? = null
+        val syncing: Wirings.Syncing? = null,
+        val sources: List<Path> = emptyList(),
     )
 
     fun advise(session: Session, event: Event): Advice? {
@@ -86,7 +87,7 @@ internal class GradleAdvice(
             TasksAsked(covered.keys.joinToString(" "), verdict, review.answered.joinToString(" "), review.files, findings?.size ?: 0)
         stats.record("gradle tasks|${verdict.substringBefore(',')}", 1)
         if (findings == null && review.syncing != null) {
-            return Advice(wording.syncing(covered.keys.toList(), review.syncing, worktree.root), emptyList(), record)
+            return Advice(wording.syncing(covered.keys.toList(), review.syncing, review.sources, event.cwd), emptyList(), record)
         }
         if (findings == null || (findings.isEmpty() && review.older > 0)) {
             return Advice(null, emptyList(), record)
@@ -146,7 +147,7 @@ internal class GradleAdvice(
         if (unsynced.isNotEmpty()) {
             unsynced.forEach { wirings.need(worktree, it) }
             unsynced.firstNotNullOfOrNull { wirings.syncing(worktree, it) }?.let { syncing ->
-                return Review(NOT_SYNCED, sources.size, null, 0, emptyList(), syncing)
+                return Review(NOT_SYNCED, sources.size, null, 0, emptyList(), syncing, sources.map(root::resolve))
             }
             return unchecked(NOT_SYNCED, sources.size)
         }
