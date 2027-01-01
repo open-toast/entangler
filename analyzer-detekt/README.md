@@ -124,7 +124,8 @@ The classpath stamp includes when each resource class jar was written, so a clas
 - For a request with `errorsOnly` enabled, check compilation without running rules.
 - For a request that asks, say of each name the compiler could not resolve whether a library on the classpath declares it where the file finds a name without a source file declaring it: in the file's package, in a package it imports whole, in a package every Kotlin file imports, or as what an import of that name names. This is read from the jars and class directories themselves and not through the compiler session, which reports every name of a library it lacks as unresolved.
   - A package's names are its class files, what its Kotlin built-ins file declares, and the functions, properties and type aliases of the classes a Kotlin module marker lists for the package, which is where the compiler finds them. The classes of the JDK the worker runs on count as well.
-  - An import of all that a library's class holds, and an import of a name inside one, count as declaring the name: what a class gives by such an import is not read. A member the file has through a supertype is not looked for.
+  - An import of all that a library's class holds, and an import of a name inside one, count as declaring the name: what a class gives by such an import is not read.
+  - A name that a class around it has through a class it extends, as a member or as a class inside it, counts as declared too, whether a library or a source file declares that class: a function of a supertype named where a type belongs is one. This is read from the compiler session, which has resolved the supertype.
   - A setup reads its classpath for this once, when a request first has such a name: 570 ms for 89 jars in a test run, and 27 µs for a package asked about again.
 
 ### Compiler plugins

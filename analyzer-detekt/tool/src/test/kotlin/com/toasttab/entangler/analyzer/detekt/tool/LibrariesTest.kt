@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.detekt.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
@@ -37,6 +38,25 @@ private val NAMING =
     import kotlin.time.measureTime
 
     fun made(first: listOf, second: measureTime, third: Gone, fourth: readText): Int = 1
+    """.trimIndent() + "\n"
+
+private val EXTENDING =
+    """
+    package app
+
+    open class Base {
+        fun held(): Int = 1
+    }
+
+    class Mine : ArrayList<Int>() {
+        val first: ensureCapacity? = null
+
+        class Nested : Base() {
+            val second: held? = null
+            val third: ensureCapacity? = null
+            val fourth: absent? = null
+        }
+    }
     """.trimIndent() + "\n"
 
 private fun naming(base: Path, content: String, sought: Boolean): ToolRequest<DetektSettings> =
@@ -127,5 +147,18 @@ class LibrariesTest {
         assertThat(named(true)).containsExactly("listOf", "measureTime", "readText", "Absent")
         assertThat(named(false)).containsExactly("Gone")
         assertThat(replies.last().errors.map { it.library }).containsExactly(false, false, false, false, false)
+    }
+
+    @Test
+    fun `an unresolved name inherited by an enclosing class counts as declared`() {
+        val replies = DetektTool().use { tool -> listOf(true, false).map { tool.analyze(naming(temporary, EXTENDING, it)) } }
+
+        val unresolved = Regex(UNRESOLVED_REFERENCE)
+        val named = { reply: ToolReply, library: Boolean ->
+            reply.errors.filter { it.library == library }.mapNotNull { unresolved.find(it.message)?.groupValues?.get(1) }
+        }
+        assertThat(named(replies.first(), true)).containsExactly("ensureCapacity", "held", "ensureCapacity")
+        assertThat(named(replies.first(), false)).containsExactly("absent")
+        assertThat(named(replies.last(), true)).isEmpty()
     }
 }

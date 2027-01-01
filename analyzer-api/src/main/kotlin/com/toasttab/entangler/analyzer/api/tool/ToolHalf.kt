@@ -163,10 +163,10 @@ data class ToolFinding(
 /**
  * A compilation error at [line] and [column].
  *
- * @property message the compiler's description of the error
- * @property kind the compiler's name for the error, or [SYNTAX] if the file fails to parse
- * @property library whether the compiler failed to resolve a name that a library on the compile classpath declares where
- *     the file expects it. False if the tool wasn't asked to check.
+ * @property message the compiler's error message
+ * @property kind the compiler's error name, or [SYNTAX] if the file fails to parse
+ * @property library whether an unresolved name is declared by a library on the file's classpath where the file would look
+ *     for it, or inherited by an enclosing class. False if the tool wasn't asked to check.
  */
 data class CompileError(
     val line: Int,

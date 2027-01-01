@@ -68,9 +68,13 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaLibraryModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
+import org.jetbrains.kotlin.analysis.api.symbols.markers.KaDeclarationContainerSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInPsiFile
+import org.jetbrains.kotlin.name.Name
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.Writer
 import java.net.URLClassLoader
@@ -298,12 +302,28 @@ class DetektTool internal constructor(
                             it.factoryName !in ONE_FILE_ERRORS &&
                             !setup.excuses(it.factoryName)
                     }
-                    .forEach { errors += error(it.psi, it.defaultMessage, it.factoryName, library(it.defaultMessage)) }
+                    .forEach {
+                        val declared =
+                            library(it.defaultMessage) || (settings.sought && inherits(contextOf<KaSession>(), it.psi, it.defaultMessage))
+                        errors += error(it.psi, it.defaultMessage, it.factoryName, declared)
+                    }
                 won += copies(contextOf<KaSession>(), target, setup.sources(target))
                 if (won.isEmpty() && errors.isEmpty() && !settings.errorsOnly) setup.run(target) else emptyList()
             }
         } finally {
             setup.forget()
+        }
+    }
+
+    private fun inherits(session: KaSession, element: PsiElement, message: String): Boolean {
+        val name = UNRESOLVED.find(message)?.groupValues?.get(1)?.takeIf(Name::isValidIdentifier)?.let(Name::identifier) ?: return false
+        return with(session) {
+            generateSequence(element) { it.parent }
+                .filterIsInstance<KtClassOrObject>()
+                .flatMap { it.classSymbol?.superTypes.orEmpty() }
+                .mapNotNull { (it as? KaClassType)?.symbol as? KaDeclarationContainerSymbol }
+                .flatMap { listOf(it.memberScope, it.staticMemberScope) }
+                .any { it.callables(name).any() || it.classifiers(name).any() }
         }
     }
 
