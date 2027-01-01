@@ -1654,6 +1654,37 @@ class WiringsTest {
     }
 
     @Test
+    fun `skips a late request based on a missing model if a sync has since stored one`() {
+        val synced = SyncedRepository()
+        val reading = CountDownLatch(1)
+        val read = CountDownLatch(1)
+        val held = AtomicBoolean()
+        synced.asked = { root, arguments ->
+            if (Thread.currentThread().name == "late" && "--cached" in arguments && held.compareAndSet(false, true)) {
+                reading.countDown()
+                read.await()
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings()
+        wirings.of(synced.worktree)
+
+        val late = Thread.ofPlatform().name("late").start { wirings.need(synced.worktree, SOURCE) }
+        val reached = reading.await(2, TimeUnit.MINUTES)
+        wirings.sync(synced.worktree)
+        read.countDown()
+        late.join()
+        val settled = wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        await { wirings.underWay() == 0 }
+
+        assertThat(reached).isTrue()
+        assertThat(settled).isFalse()
+        assertThat(synced.synced.map { it.outcome }).containsExactly("stored", "unneeded").inOrder()
+        assertThat(synced.models()).hasSize(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
+    }
+
+    @Test
     fun `skips the git build logic lookup when there is no cached model`() {
         val synced = SyncedRepository()
         synced.wirings().sync(synced.worktree)
