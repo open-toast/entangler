@@ -102,6 +102,7 @@ internal class DetektAnalyzer(
         val stands: String?,
         val unrun: Unchecked?,
         val java: List<Outpaced> = emptyList(),
+        val outrun: List<Path> = emptyList(),
     )
 
     private class Outpaced(
@@ -278,6 +279,7 @@ internal class DetektAnalyzer(
                 stood.note,
                 stood.unrun,
                 java.filter { it.held },
+                (lent + behind).distinct(),
             )
         val known = classpath?.takeIf { generating != null }?.let { settled(target, wiring, it) } ?: Others(emptyList(), null, null, "", null)
         val recent = known.checked.firstOrNull { (_, other) -> other.classes.unsettled != null }?.second
@@ -646,6 +648,44 @@ internal class DetektAnalyzer(
         )
     }
 
+    private fun outrun(inputs: Inputs, reply: ToolReply): Verdict? {
+        val root = inputs.target.checkout.root
+        val read = inputs.beside.mapTo(mutableSetOf()) { root.resolve(it.relPath) }
+        val files = inputs.outrun.filter { it in read }
+        if (reply.apart.isEmpty() || files.isEmpty()) {
+            return null
+        }
+        val made = inputs.classpath?.built.orEmpty() + listOfNotNull(inputs.classpath?.itself)
+        val placed =
+            files
+                .mapNotNull { file ->
+                    made.firstOrNull { built -> (built.inputs ?: built.set.sources).any(file::startsWith) }?.let { file to it }
+                }
+                .distinctBy { (_, built) -> built.set.named }
+                .map { (file, built) -> Triple(root.relativize(file).toString(), built.set, holding(Behind(built.set, file, ""), built)) }
+        val sets =
+            placed.joinToString(", ") { (relPath, set, entries) ->
+                val compiler = set.builder?.let { " ($it compiles them)" }.orEmpty()
+                "${set.named} are behind $relPath" + if (entries.isEmpty()) compiler else within(root, set, entries)
+            }
+        val first = root.relativize(files.first()).toString()
+        val behind = sets.ifEmpty { "the classes the file compiles against are behind $first" }
+        val error = reply.apart.minWith(compareBy({ it.line }, { it.column }))
+        val shown = "${error.line}:${error.column} ${error.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}"
+        val waiting =
+            placed.map { (relPath, set, entries) -> set.copy(task = entries.firstNotNullOfOrNull { it.writer } ?: set.task, behind = relPath) }
+        return Verdict(
+            Outcome.DEGRADED,
+            emptyList(),
+            "not analyzed yet: $behind. Read as source, ${placed.firstOrNull()?.first ?: first} gives the file " +
+                "${reply.apart.size} compiler errors that it does not have against those classes, first at $shown " +
+                "Check again once they are compiled.",
+            !reply.reused,
+            unbuilt = waiting,
+            against = inputs.classpath?.described(host.files::exists),
+        )
+    }
+
     private fun within(root: Path, set: Unbuilt, entries: List<Held>): String {
         if (entries.isEmpty()) {
             return " ($UNWRITTEN them)"
@@ -829,6 +869,7 @@ internal class DetektAnalyzer(
             return outpaced(inputs, findings, !reply.reused)
         }
         if (reply.errors.isEmpty()) {
+            outrun(inputs, reply)?.let { return it }
             val left = classpath?.takeIf { reply.unchecked.isNotEmpty() }?.let { Unchecked(it.module, reply.unchecked, null) }
             return Verdict(Outcome.OK, findings, reply.note, !reply.reused, unchecked = left)
         }

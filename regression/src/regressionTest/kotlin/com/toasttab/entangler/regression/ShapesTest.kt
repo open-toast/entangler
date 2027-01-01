@@ -48,6 +48,10 @@ private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt
 private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
 private const val FORMATTER = "app/src/main/kotlin/com/example/todo/TaskFormatter.kt"
 private const val CORE_TASK = "core/src/main/kotlin/com/example/todo/core/Task.kt"
+private const val SHOWN =
+    "package com.example.todo\n\nimport com.example.todo.core.Task\n\n/** Shows a task. */\nclass Shown {\n" +
+        "    /** The title of [task]. */\n    fun shown(task: Task): String = task.rawTitle()\n}\n"
+private const val MISMATCHED = "8:37 Return type mismatch: expected 'String', actual 'Int'."
 private const val UNBUILT_CORE = "not built here: the classes of core (:core:compileKotlin builds them)."
 private const val UNCHECKED_RELEASE =
     "not checked for release: the release classes of app are not built here (:app:compileReleaseKotlin builds them)"
@@ -533,6 +537,43 @@ class ShapesTest {
             assertThat(said.findings).isEmpty()
         } finally {
             Files.move(aside, model)
+        }
+    }
+
+    @Test
+    @Order(31)
+    fun `defers a JVM caller until the stale jar is rebuilt, then reports the compiler error`() {
+        val file = "app/src/main/kotlin/com/example/todo/Shown.kt"
+        val task = shapes.worktree.resolve(CORE_TASK)
+        val held = task.readText()
+        val build = listOf(":core:jar", "--offline")
+        shapes.gradle(build)
+        task.writeText(held.replace("fun rawTitle(): String = title", "fun rawTitle(): Int = title.length"))
+        try {
+            scratch(file, SHOWN) {
+                val jar = { shapes.assembled(file).entries.filter { it.endsWith("core/build/libs/core.jar") } }
+                val first = jar()
+                val behind = shapes.check(file).getValue(file).getValue(TYPED)
+                shapes.gradle(build)
+                val rebuilt = jar()
+                val built = shapes.check(file).getValue(file).getValue(TYPED)
+
+                assertThat(first + rebuilt).hasSize(2)
+                assertThat(listOf(behind.outcome, behind.note))
+                    .containsExactly(
+                        "DEGRADED",
+                        "not analyzed yet: the classes of core are behind $CORE_TASK, in core/build/libs/core.jar (:core:jar writes it). " +
+                            "Read as source, $CORE_TASK gives the file 1 compiler errors that it does not have against those classes, " +
+                            "first at $MISMATCHED Check again once they are compiled."
+                    )
+                    .inOrder()
+                assertThat(behind.findings).isEmpty()
+                assertThat(
+                    listOf(built.outcome, built.note.substringBefore(" A build"))
+                ).containsExactly("DEGRADED", "1 compiler errors, first at $MISMATCHED").inOrder()
+            }
+        } finally {
+            task.writeText(held)
         }
     }
 

@@ -171,6 +171,8 @@ private const val RERUN =
 private const val SET_FILES = 40
 private const val LARGE_SET = 300
 private const val ENDED = 4
+private const val CHANGED = "lib/src/main/kotlin/lib/Api.kt"
+private const val USING = "package app\n\nimport lib.Api\n\nfun two(): Int = Api.two()\n"
 private const val ORDERS = "app/src/testFixtures/kotlin/app/Orders.kt"
 private const val ORDERING =
     "package app\n\nclass OrderPage {\n    fun seeTotal() = Unit\n}\n\nfun order(checks: OrderPage.() -> Unit) = OrderPage().checks()\n"
@@ -190,6 +192,9 @@ private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected '
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
     of("release", entries, ClassListing.of(entries, LONG_AFTER)).copy(task = "compileReleaseKotlin", inputs = sources)
+
+private fun apart(findings: List<ToolFinding>): ToolReply =
+    ToolReply(ToolOutcome.TOLD, null, findings, emptyList(), null, true, emptyList(), null, listOf(UNRESOLVED.copy(line = 9), MISMATCH))
 
 private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
@@ -236,6 +241,11 @@ private class TypedDetekt(
 
     fun still() {
         engine.ahead = Duration.ofMinutes(5)
+    }
+
+    fun changed(): Unbuilt {
+        root.resolve(CHANGED).also { it.parent.createDirectories() }.writeText("package lib\n\nobject Api {\n    fun two(): Long = 2\n}\n")
+        return Unbuilt("lib", "classes", listOf(root.resolve("lib/src/main/kotlin")), ":lib:compileKotlin", "")
     }
 
     fun run(content: String = CONTENT): Verdict =
@@ -1062,6 +1072,75 @@ class DetektVerdictTest {
                     "and lib/build/classes/kotlin/main (:lib:compileKotlin in the build at tools writes it). $read"
             )
         assertThat(behind.unbuilt).containsExactly(lib.copy(task = ":lib:jar", behind = "lib/src/main/kotlin/lib/Api.kt, which declares three"))
+    }
+
+    @Test
+    fun `defers analysis and names the jar and rebuild task if the file compiles only against the stale jar`() {
+        val detekt = TypedDetekt()
+        val lib = detekt.changed()
+        val jar = Held(detekt.root.resolve("lib/build/libs/lib.jar"), COMPILED, ":lib:jar")
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, COMPILED, detekt.root, held = listOf(jar))))
+        val finding = ToolFinding("MagicNumber", "This is a magic number.", SOURCE, 3, 30, "Error")
+        detekt.tools.reply = { apart(listOf(finding)) }
+
+        val verdict = detekt.run(USING)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $CHANGED, in lib/build/libs/lib.jar (:lib:jar writes it). " +
+                    "Read as source, $CHANGED gives the file 2 compiler errors that it does not have against those classes, " +
+                    "first at 5:1 Return type mismatch: expected 'Int'. Check again once they are compiled."
+            )
+        assertThat(verdict.unbuilt).containsExactly(lib.copy(task = ":lib:jar", behind = CHANGED))
+        assertThat(verdict.findings + verdict.errors).isEmpty()
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(CHANGED)
+    }
+
+    @Test
+    fun `reports the compile task or just the newer source if only the compiled classes work`() {
+        val detekt = TypedDetekt()
+        val lib = detekt.changed()
+        val debug = detekt.root.resolve("app/src/debug/kotlin")
+        val beside = "app/src/debug/kotlin/app/Beside.kt"
+        detekt.root.resolve(beside).also { it.parent.createDirectories() }.writeText("package app\n\nfun beside(): Long = 2\n")
+        detekt.tools.reply = { apart(emptyList()) }
+        val read =
+            "gives the file 2 compiler errors that it does not have against those classes, first at 5:1 Return type mismatch: expected 'Int'."
+
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, COMPILED, detekt.root)))
+        val tasked = detekt.run(USING)
+        detekt.build.usual = detekt.compiled.copy(sources = detekt.compiled.sources + listOf(debug), compiled = COMPILED)
+        val own = detekt.run("package app\n\nfun two(): Int = beside()\n")
+
+        assertThat(tasked.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $CHANGED (:lib:compileKotlin compiles them). " +
+                    "Read as source, $CHANGED $read Check again once they are compiled."
+            )
+        assertThat(tasked.unbuilt).containsExactly(lib.copy(behind = CHANGED))
+        assertThat(own.note)
+            .isEqualTo(
+                "not analyzed yet: the classes the file compiles against are behind $beside. " +
+                    "Read as source, $beside $read Check again once they are compiled."
+            )
+        assertThat(own.unbuilt).isEmpty()
+    }
+
+    @Test
+    fun `accepts a file that compiles against newer classes even if the corresponding source causes errors`() {
+        val detekt = TypedDetekt()
+        val lib = detekt.changed()
+        detekt.build.usual = detekt.compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, Long.MAX_VALUE, detekt.root)))
+        detekt.build.differing = listOf(CHANGED)
+        val finding = ToolFinding("MagicNumber", "This is a magic number.", SOURCE, 3, 30, "Error")
+        detekt.tools.reply = { apart(listOf(finding)) }
+
+        val verdict = detekt.run(USING)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(CHANGED)
     }
 
     @Test
