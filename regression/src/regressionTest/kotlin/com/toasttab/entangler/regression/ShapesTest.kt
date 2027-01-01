@@ -511,7 +511,7 @@ class ShapesTest {
 
     @Test
     @Order(30)
-    fun `uses the test suite's compile classpath without a main lint model and lists checks that need it`() {
+    fun `skips test lint when the main lint model is missing and names the task that generates it`() {
         val file = "$SUITE/FirstNote.kt"
         val model = shapes.worktree.resolve(MAIN_MODEL)
         val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
@@ -519,11 +519,13 @@ class ShapesTest {
         try {
             val said = shapes.check(file).getValue(file).getValue(LINT)
 
-            assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
-            assertThat(
-                said.note
-            ).startsWith("lint here has no lint model of the build for what these sources compile against now, so it could not check ")
-            assertThat(said.note).endsWith(", whose checks ask for one; :notes:lintDebug checks them")
+            assertThat(listOf(said.outcome, said.note))
+                .containsExactly(
+                    SKIPPED,
+                    "no worktree has built a lint model that covers notes/src/main, which notes/src/journeyTest is analyzed with as no " +
+                        "lint model is written for it (:notes:generateDebugLintModel writes it)"
+                )
+                .inOrder()
             assertThat(said.findings).isEmpty()
         } finally {
             Files.move(aside, model)

@@ -1196,6 +1196,24 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `a missing lint model invalidates the cached classpath on the very next request`() {
+        val checkout = Checkout(""""libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
+        var now = Duration.ZERO
+        val later = mutableListOf<Runnable>()
+        val models = ModuleModels(Duration.ofSeconds(1), later::add, { now }, InstantSource.system(), { emptyList() }) { checkout.wiring }
+        assertThat(models.find(checkout.worktree, "app", "src/screenshotTestDebug")).isNotNull()
+        assertThat(models.find(checkout.worktree, "app", "src/main")).isNotNull()
+
+        checkout.root.resolve("app/build/model/debug").toFile().deleteRecursively()
+        val lately = models.find(checkout.worktree, "app", "src/screenshotTestDebug")
+        now += Duration.ofSeconds(2)
+        val longAgo = models.find(checkout.worktree, "app", "src/main")
+
+        assertThat(lately).isNull()
+        assertThat(longAgo).isNull()
+    }
+
+    @Test
     fun `finds sources as soon as a build writes their missing model`() {
         val checkout = Checkout()
         assertThat(checkout.find("src/test")).isNull()

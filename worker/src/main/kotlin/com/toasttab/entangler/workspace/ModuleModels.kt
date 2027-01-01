@@ -248,10 +248,13 @@ internal class ModuleModels(
         val known = resolved.get(sources)
         return when {
             known.wiring !== wired -> resolved.renewed(sources) { it.wiring !== wired }.takeIf { it.wiring === wired } ?: resolved.again(sources)
-            known.classpath == null -> resolved.again(sources)
+            known.classpath == null || unwritten(known) -> resolved.again(sources)
             else -> known
         }
     }
+
+    private fun unwritten(resolved: Resolved): Boolean =
+        resolved.model?.let { it.place.directory.resolve(MODEL_MARKER).toFile().lastModified() == 0L } == true
 
     fun synced(worktree: Worktree) {
         val sharing = asked.asMap().keys.mapTo(mutableSetOf()) { it.worktree }.filter { it.repo.main == worktree.repo.main }
