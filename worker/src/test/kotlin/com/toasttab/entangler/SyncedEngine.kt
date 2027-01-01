@@ -71,7 +71,7 @@ internal fun hostOver(
         )
     made(wirings)
     wirings.sync(worktree)
-    val models = ModuleModels(classpaths, refresher, ::monotonic, InstantSource.system(), wirings::preferred, wirings::of)
+    val models = ModuleModels(classpaths, refresher, ::monotonic, InstantSource { clock() }, wirings::preferred, wirings::of)
     wirings.renew = models::synced
     wirings.wired = models::wired
     return AnalyzerHost(

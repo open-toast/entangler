@@ -67,6 +67,13 @@ private const val MODEL =
 }"""
 
 private const val COMPILED = 1_700_000_000_000L
+private const val MAIN_VARIANT =
+    """<sourceProviders><sourceProvider javaDirectories="src/main/java:src/main/kotlin"/></sourceProviders>
+       <artifact classOutputs="build/classes" type="MAIN"/>"""
+
+private val LATER = Duration.ofMinutes(1)
+
+private val AT_REST = InstantSource { Instant.now().plus(LATER) }
 private const val FIXTURES = ":@@:app::debug::testFixtures"
 
 private class Checkout(
@@ -1093,7 +1100,7 @@ class ModuleModelsTest {
         var wiring = checkout.wiring
         var now = Duration.ZERO
         val later = mutableListOf<Runnable>()
-        val models = ModuleModels(Duration.ofHours(1), later::add, { now }, InstantSource.system(), { emptyList() }) { wiring }
+        val models = ModuleModels(Duration.ofHours(1), later::add, { now }, AT_REST, { emptyList() }) { wiring }
         models.find(checkout.worktree, "app", "src/main")
         now += Duration.ofMinutes(31)
         wiring = checkout.rewired()
@@ -1134,7 +1141,7 @@ class ModuleModelsTest {
     fun `refreshes requested classpaths only when the worktree's wiring changes`() {
         val checkout = Checkout()
         var wiring = checkout.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { wiring }
         models.find(checkout.worktree, "app", "src/main")
 
         val same = looked { models.wired(checkout.worktree, wiring) }
@@ -1232,6 +1239,44 @@ class ModuleModelsTest {
 
         assertThat(lately).isNull()
         assertThat(longAgo).isNull()
+    }
+
+    @Test
+    fun `the next request picks up a rebuilt lint model's classpath even after a recent lookup`() {
+        val answers =
+            REFRESHERS.map { refresher ->
+                val checkout = Checkout()
+                var now = Duration.ZERO
+                val settled = Instant.now().plus(LATER)
+                val models =
+                    ModuleModels(Duration.ofSeconds(1), refresher(mutableListOf()), { now }, { settled }, { emptyList() }) { checkout.wiring }
+                val uses = { models.find(checkout.worktree, "app", "src/main")!!.uses }
+                val first = uses()
+                checkout.model("debug", MAIN_VARIANT, roots = ":@@:lib::debug,external")
+                val lately = uses()
+                now += Duration.ofSeconds(2)
+                checkout.model("debug", MAIN_VARIANT, roots = "external")
+                listOf(first, lately, uses())
+            }
+
+        assertThat(answers.distinct()).containsExactly(listOf(listOf("lib", "plain"), listOf("lib"), emptyList<String>()))
+    }
+
+    @Test
+    fun `rechecks the classpath on request only while the lint model is too new to detect another write`() {
+        val checkout = Checkout()
+        var time = Instant.now()
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, { time }, { emptyList() }) { checkout.wiring }
+        val found = mutableListOf(models.find(checkout.worktree, "app", "src/main"))
+        val find = { found += models.find(checkout.worktree, "app", "src/main") }
+
+        val lately = looked(find)
+        time += LATER
+        val settling = looked(find)
+        val settled = looked(find)
+
+        assertThat(listOf(lately, settling, settled)).containsExactly(1, 1, 0).inOrder()
+        assertThat(found.map { it!!.stamp }.distinct()).hasSize(1)
     }
 
     @Test

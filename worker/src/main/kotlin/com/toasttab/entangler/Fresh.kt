@@ -293,9 +293,12 @@ internal class Refreshed<K : Any, V : Any>(
             )
     private val reads = Reads<K, V>()
 
-    fun get(key: K): V {
+    fun get(key: K): V =
+        answers.getIfPresent(key) ?: first(key, null)
+
+    private fun first(key: K, last: V?): V {
         val known = { answers.policy().getIfPresentQuietly(key)?.let { kept -> Reads.Read<V>().run { kept } } }
-        return answers.getIfPresent(key) ?: reads.of(key, known, { read(key, null) }) { keep(key, it) }.value
+        return reads.of(key, known, { read(key, last) }) { keep(key, it) }.value
     }
 
     private fun keep(key: K, first: Reads.Read<V>) {
@@ -318,6 +321,12 @@ internal class Refreshed<K : Any, V : Any>(
         reads.changed(key)
         answers.invalidate(key)
         return get(key)
+    }
+
+    fun again(key: K, last: V): V {
+        reads.changed(key)
+        answers.invalidate(key)
+        return first(key, last)
     }
 
     fun clear() {

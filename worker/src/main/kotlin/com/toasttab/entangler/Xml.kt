@@ -16,13 +16,21 @@
 package com.toasttab.entangler
 
 import org.w3c.dom.Element
+import java.io.ByteArrayInputStream
 import java.nio.file.Path
+import javax.xml.parsers.DocumentBuilder
 import javax.xml.parsers.DocumentBuilderFactory
 
-internal fun parseXml(file: Path): Element {
+internal fun parseXml(file: Path): Element =
+    parser().parse(file.toFile()).documentElement
+
+internal fun parseXml(bytes: ByteArray): Element =
+    parser().parse(ByteArrayInputStream(bytes)).documentElement
+
+private fun parser(): DocumentBuilder {
     val factory = DocumentBuilderFactory.newInstance()
     factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-    return factory.newDocumentBuilder().parse(file.toFile()).documentElement
+    return factory.newDocumentBuilder()
 }
 
 internal fun Element.children(name: String): List<Element> =

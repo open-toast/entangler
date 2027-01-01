@@ -37,6 +37,7 @@ import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.madeFrom
+import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
 import com.toasttab.entangler.parseXml
@@ -44,10 +45,13 @@ import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
@@ -120,6 +124,8 @@ internal class ModuleModels(
 
     private class Model(
         val place: Located,
+        val name: String,
+        val proof: String?,
         val android: Boolean,
         val library: Boolean,
         val boot: List<Path>,
@@ -173,9 +179,13 @@ internal class ModuleModels(
         val coverage: Coverage,
         val kind: SourceKind
     ) {
-        val stamp = "$directory:${coverage.stamp}"
         val test = kind.tests
     }
+
+    private class Facts(
+        val stamp: String,
+        val changed: Instant
+    )
 
     private class Beyond(
         val directory: String,
@@ -249,13 +259,28 @@ internal class ModuleModels(
         val known = resolved.get(sources)
         return when {
             known.wiring !== wired -> resolved.renewed(sources) { it.wiring !== wired }.takeIf { it.wiring === wired } ?: resolved.again(sources)
-            known.classpath == null || unwritten(known) -> resolved.again(sources)
+            known.classpath == null -> resolved.again(sources)
+            known.model?.let(::rewritten) == true -> resolved.again(sources, known)
             else -> known
         }
     }
 
-    private fun unwritten(resolved: Resolved): Boolean =
-        resolved.model?.let { it.place.directory.resolve(MODEL_MARKER).toFile().lastModified() == 0L } == true
+    private fun rewritten(model: Model): Boolean =
+        model.proof == null || facts(model.place.directory, model.place.coverage.variant)?.stamp != model.proof
+
+    private fun facts(directory: Path, variant: String): Facts? =
+        runCatching {
+            val read = modelFiles(variant).map { Files.readAttributes(directory.resolve(it), FACTS) }
+            val changed = read.map { it.getValue("ctime") as FileTime }
+            val stamp =
+                read.indices.joinToString("|") { at ->
+                    val modified = read[at].getValue("lastModifiedTime") as FileTime
+                    val times = listOf(modified, changed[at]).map { it.to(TimeUnit.NANOSECONDS) }
+                    (listOf(read[at]["dev"], read[at]["ino"], read[at]["size"]) + times).joinToString(":")
+                }
+            Facts(stamp, changed.max().toInstant())
+        }
+            .getOrNull()
 
     fun synced(worktree: Worktree) {
         val sharing = asked.asMap().keys.mapTo(mutableSetOf()) { it.worktree }.filter { it.repo.main == worktree.repo.main }
@@ -370,7 +395,10 @@ internal class ModuleModels(
         val covering = locate(sources, project, sources.directory)
         val beyond = if (covering == null) beyond(sources, project) else null
         val place = covering ?: beyond?.let { locate(sources.copy(variant = suited(sources, project)), project, MAIN_SOURCES) }
-        val model = place?.let { known?.model?.takeIf { last -> last.place.stamp == it.stamp } ?: parse(it, sources.module, project) }
+        val model =
+            place?.let {
+                known?.model?.takeIf { last -> last.place.directory == it.directory && !rewritten(last) } ?: parse(it, sources.module, project)
+            }
         return Resolved(model, model?.let { assemble(sources.worktree, project, sources.module, it, known?.classpath, beyond) }, wired)
     }
 
@@ -422,16 +450,16 @@ internal class ModuleModels(
         runCatching {
             val variant = place.coverage.variant
             val described = parseXml(place.directory.resolve("$variant-artifact-libraries.xml")).children("library")
-            val compiled = compileNames(place.directory, variant)
+            val compiled = compileNames(parseXml(place.directory.resolve("$variant-artifact-dependencies.xml")))
             described
                 .filter { it.getAttribute("name") in compiled && !it.getAttribute("name").startsWith(LOCAL) }
                 .all { library -> library.files("jars").all { Path.of(it).exists() } }
         }
             .getOrDefault(false)
 
-    private fun compileNames(directory: Path, variant: String): Set<String> {
+    private fun compileNames(dependencies: Element): Set<String> {
         val names = mutableSetOf<String>()
-        parseXml(directory.resolve("$variant-artifact-dependencies.xml")).children("compile").forEach { compile ->
+        dependencies.children("compile").forEach { compile ->
             names += compile.getAttribute("roots").split(',').filter { it.isNotEmpty() }
             compile.descendants("dependency").forEach { names += it.getAttribute("name") }
         }
@@ -479,13 +507,14 @@ internal class ModuleModels(
     private fun parse(place: Located, module: String, project: ProjectWiring?): Model {
         val directory = place.directory
         val variant = place.coverage.variant
-        val moduleElement = parseXml(directory.resolve(MODEL_MARKER))
-        val compileNames = compileNames(directory, variant)
+        val began = clock.instant()
+        val read = modelFiles(variant).map { Files.readAllBytes(directory.resolve(it)) }
+        val (moduleElement, variantElement, librariesElement, dependencies) = read.map(::parseXml)
+        val compileNames = compileNames(dependencies)
         val options = moduleElement.children("lintOptions").firstOrNull()
-        val variantElement = parseXml(directory.resolve("$variant.xml"))
         val type = moduleElement.getAttribute("type")
         val android = type != "JAVA_LIBRARY"
-        val described = parseXml(directory.resolve("$variant-artifact-libraries.xml")).children("library")
+        val described = librariesElement.children("library")
         val compiled = described.filter { it.getAttribute("name") in compileNames }
         val artifact = variantElement.children("artifact").firstOrNull()
         val desugars = variantElement.children("buildFeatures").any { it.getAttribute("coreLibraryDesugaring") == "true" }
@@ -493,6 +522,8 @@ internal class ModuleModels(
         val listed = if (ownList) artifact?.files("desugaredMethodsFiles").orEmpty() else emptyList()
         return Model(
             place = place,
+            name = sha256(read.joinToString("|", transform = ::sha256)),
+            proof = facts(directory, variant)?.takeIf { it.changed.plus(SETTLED).isBefore(began) }?.stamp,
             android = android,
             library = type in LIBRARIES,
             boot = moduleElement.files("bootClassPath").map(Path::of),
@@ -740,7 +771,8 @@ internal class ModuleModels(
         val generated = generated(worktree, entries)
         val stamp =
             listOf(
-                place.stamp,
+                place.directory,
+                model.name,
                 written,
                 borrowed,
                 newer.hashCode(),
@@ -1530,6 +1562,10 @@ internal class ModuleModels(
 }
 
 private const val COMPILE = "compile"
+private const val FACTS = "unix:dev,ino,size,lastModifiedTime,ctime"
+
+private fun modelFiles(variant: String): List<String> =
+    listOf(MODEL_MARKER, "$variant.xml", "$variant-artifact-libraries.xml", "$variant-artifact-dependencies.xml")
 private const val UNCOMPARED = "cannot tell whether"
 private const val HELD = "held"
 private const val UNTIMED = "untimed"
