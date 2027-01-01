@@ -93,6 +93,9 @@ private const val NAMED = "@file:JvmName(\"Steps\")\n\npackage app\n\nfun <R> na
 private const val PART_HEADER = "@file:JvmName(\"Steps\")\n@file:JvmMultifileClass\n\npackage app\n\n"
 private const val PART_COMPILED = PART_HEADER + "fun <R> named(steps: (Int) -> R): R = steps(1)\n"
 private const val PART = PART_HEADER + "fun <R> named(start: Int = 1, steps: (Int) -> R): R = steps(start)\n"
+private const val HOLDER_COMPILED = "package app\n\nclass Holder {\n    class Inner {\n        fun old(): Int = 1\n    }\n}\n"
+private const val HOLDER = "package app\n\nclass Holder {\n    fun fresh(): Int = 2\n}\n"
+private const val NESTING = "package app\n\nfun nesting(): Int = Holder.Inner().old()\n"
 private const val OTHER = "package app\n\nfun other(): Int = stepped { it + 1 }\n"
 private const val TITLED_COMPILED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): String = title\n}\n"
 private const val TITLED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): Int = title.length\n}\n"
@@ -153,6 +156,9 @@ private val partClasses: Path by lazy {
         "app/Stepped.kt" to STEPPED_COMPILED,
         "app/Named.kt" to PART_COMPILED
     )
+}
+private val holderClasses: Path by lazy {
+    compiled(directory.resolve("holder-src"), directory.resolve("holder"), stdlib, "app/Holder.kt" to HOLDER_COMPILED)
 }
 private val earlierJar: Path by lazy {
     val jar = directory.resolve("earlier.jar")
@@ -416,5 +422,18 @@ class SourceOriginTest {
             assertThat(told(after)).isEqualTo(told(before))
             assertThat(after.reused).isTrue()
         }
+    }
+
+    @Test
+    fun `a nested class removed from task source stays unresolved whether or not its compiled copy is hidden`() {
+        val task = listOf(DetektSource("src/main/kotlin/app/Holder.kt", HOLDER))
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+
+        val unhidden = blind.use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt", environment = "blind")) }
+        val hidden = DetektTool().use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt")) }
+
+        assertThat(told(unhidden)).containsExactly("error UNRESOLVED_REFERENCE Unresolved reference 'Inner'.")
+        assertThat(told(hidden)).containsExactly("error UNRESOLVED_REFERENCE Unresolved reference 'Inner'.")
+        assertThat(listOf(unhidden.outcome, hidden.outcome)).containsExactly(ToolOutcome.TOLD, ToolOutcome.TOLD)
     }
 }
