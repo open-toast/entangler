@@ -115,6 +115,14 @@ private val MARKED =
     annotation class Marked
     """.trimIndent() + "\n"
 
+private val PLAIN =
+    """
+    package app
+
+    fun plain(): Int =
+        $STALE.ProbedGiver().probedGive().hashCode()
+    """.trimIndent() + "\n"
+
 private val HOLDS =
     """
     package app
@@ -235,26 +243,41 @@ class CompiledCopyTest {
     }
 
     @Test
-    fun `lint hides a compiled copy that beat source and restores it for files analyzed without that source`() {
+    fun `lint hides the winning copy and reuses one rebuilt environment with or without its source`() {
         val copies = directory(root.resolve("classes"))
+        val plain = sources.resolve("Plain.kt")
+        System.clearProperty(COUNTING_BUILT)
 
-        val (beside, alone, back) =
-            lint { half ->
-                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN))
-                val beside = half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN))
-                val alone = half.lintMain(root, checks, uses, USES, classes = listOf(copies))
-                Triple(beside, alone, half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)))
+        val (first, beside, alone, back) =
+            lint(Counting::class.java.name) { half ->
+                listOf(
+                    half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)),
+                    half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)),
+                    half.lintMain(root, checks, plain, PLAIN, classes = listOf(copies)),
+                    half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)),
+                )
             }
 
-        assertThat(listOf(beside.reused, alone.reused, back.reused)).containsExactly(true, false, false).inOrder()
-        assertThat(told(alone, RULE))
-            .containsExactly(
-                "8 probedOwn is read from a class, marked true, with 0 parameters",
-                "8 probedBare is read from a class, marked false, with 0 parameters",
-                "8 probedSame is read from a class, marked true, with 0 parameters",
-            )
+        assertThat(Integer.getInteger(COUNTING_BUILT)).isEqualTo(2)
+        assertThat(listOf(first.reused, beside.reused, alone.reused, back.reused)).containsExactly(false, true, true, true).inOrder()
+        assertThat(told(alone, RULE)).containsExactly("4 probedGive is read from a class, marked false, with 0 parameters")
         assertThat(told(back, RULE)).containsExactlyElementsIn(told(beside, RULE))
         assertThat(told(back, RULE)).contains("8 probedOwn is read from source, marked false, with 1 parameters")
+    }
+
+    @Test
+    fun `lint reports nothing for a call when the compiled copy beat source and the caller lacks that source`() {
+        val copies = directory(root.resolve("classes"))
+
+        val alone =
+            lint { half ->
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN))
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies))
+            }
+
+        assertThat(alone.reused).isTrue()
+        assertThat(alone.outcome.toString()).isEqualTo("TOLD")
+        assertThat(told(alone, RULE)).isEmpty()
     }
 
     @Test

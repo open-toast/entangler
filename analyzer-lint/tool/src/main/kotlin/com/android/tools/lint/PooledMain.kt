@@ -281,7 +281,7 @@ class PooledMain internal constructor(
             }
             val projects = knownProjects.flatMap { listOf(it) + it.allLibraries }.distinct()
             val manual = projects.filterIsInstance<ManualProject>()
-            val copies = seat.learned.of((listOf(file.toPath()) + beside.keys).map { it.toString() })
+            val copies = seat.learned.all()
             if (kotlin && seat.superseded?.read(emptySet(), copies) == false) {
                 seat.dispose()
             }

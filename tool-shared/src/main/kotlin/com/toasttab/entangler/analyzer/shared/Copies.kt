@@ -46,6 +46,9 @@ internal class Learned {
         won.forEach { copies.getOrPut(it.source) { HashSet() } += it.held }
     }
 
+    fun all(): Set<String> =
+        copies.values.flatMapTo(HashSet()) { it }
+
     fun of(paths: List<String>): Set<String> =
         paths.flatMapTo(HashSet()) { copies[it].orEmpty() }
 }

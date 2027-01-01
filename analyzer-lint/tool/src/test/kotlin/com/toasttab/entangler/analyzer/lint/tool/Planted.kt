@@ -101,6 +101,20 @@ internal class Unhiding(
 
 internal const val UNHIDING_BUILT = "entangler.test.unhiding.built"
 
+internal class Counting(
+    private val tool: LintTool
+) : ToolHalf<LintSettings> by tool,
+    AutoCloseable by tool {
+    constructor() : this(
+        LintTool(Leftovers.KNOWN) { libraries, classpath ->
+            System.setProperty(COUNTING_BUILT, (Integer.getInteger(COUNTING_BUILT, 0) + 1).toString())
+            Superseded(libraries, classpath)
+        }
+    )
+}
+
+internal const val COUNTING_BUILT = "entangler.test.counting.built"
+
 internal fun <T> withLint(
     loading: (Array<URL>) -> URLClassLoader = { URLClassLoader(it, SharedParent()) },
     half: String? = null,
