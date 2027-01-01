@@ -34,7 +34,7 @@ import kotlin.io.path.writeText
 
 internal class GuidanceSubagentTest : GuidanceSetup() {
     @Test
-    fun `the main agent's next prompt reports analysis gaps from a subagent's second Stop`() {
+    fun `no other agent sees analysis gaps from a subagent's second Stop`() {
         sync()
         hook("SessionStart")
         synced.main.resolve(SOURCE).writeText("class A { unparsed }\n")
@@ -43,31 +43,25 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         val ended = hook("SubagentStop", BY_A + ENDING_AGAIN)
         val entry = events.file.readLines().last()
-        val prompted = said(hook("UserPromptSubmit"))
 
         assertThat(ended).isEqualTo(NOTHING)
-        assertThat(entry).contains(""""held":true,"carried":["unanalyzed"],"""")
-        assertThat(prompted).startsWith("entangler: static analysis could not be completed here for $SOURCE: could not parse it.")
+        assertThat(entry).contains(""""held":true,"""")
+        assertThat(entry).doesNotContain("carried")
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
         assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
 
     @Test
-    fun `sends findings to the subagent and tells the main agent only who owns them, once`() {
+    fun `reports findings to the subagent without notifying the main agent`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         val edited = hook("PostToolUse", EDIT + BY_A)
         settle()
 
-        val own = said(hook("PostToolUse", SEARCH))
-        val again = hook("PostToolUse", SEARCH)
+        val own = hook("PostToolUse", SEARCH)
         val subagent = edited + hook("PostToolUse", SEARCH + BY_A)
 
-        assertThat(own).isEqualTo(
-            "entangler: $SOURCE, which subagent a changed, has static-analysis findings from this session. That agent is still " +
-                "running: it is told of them at its own tool calls and held for them at its end, so they are not yours to fix. They " +
-                "are yours once it has stopped with them.\n"
-        )
-        assertThat(again).isEqualTo(NOTHING)
+        assertThat(own).isEqualTo(NOTHING)
         assertThat(subagent).contains("3:1 detekt Marked")
         assertThat(parseObject(events.file.readLines().last())!!.str("agent")).isEqualTo("a")
     }
@@ -381,7 +375,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `reports a stopped subagent's remaining findings once on the main agent's next tool call`() {
+    fun `the main agent sees no remaining findings from a stopped subagent`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         val edited = hook("PostToolUse", EDIT + BY_A)
@@ -390,22 +384,19 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         assertThat(holding(hook("SubagentStop", BY_A))).isNotNull()
         hook("SubagentStop", BY_A + ENDING_AGAIN)
 
-        val next = said(hook("PostToolUse", SEARCH))
-
-        assertThat(next).contains("$SOURCE\n  3:1 detekt Marked")
-        assertThat(hook("PostToolUse", SEARCH)).isEqualTo(NOTHING)
+        assertThat(listOf(hook("PostToolUse", SEARCH), hook("PostToolUse", SEARCH))).containsExactly(NOTHING, NOTHING)
     }
 
     @Test
-    fun `a stopped subagent's remaining findings block the main turn`() {
+    fun `a stopped subagent's remaining findings do not block the main turn`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
-        assertThat(hook("Stop")).isEqualTo(NOTHING)
+        val running = hook("Stop")
 
         hook("SubagentStop", BY_A + ENDING_AGAIN)
 
-        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(listOf(running, hook("Stop"))).containsExactly(NOTHING, NOTHING)
     }
 
     @Test
@@ -437,22 +428,24 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `a resumed subagent takes back its files so they no longer block the session's turn`() {
+    fun `a resumed subagent blocks again on its previous files`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
+        val first = holding(hook("SubagentStop", BY_A))
         hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val between = hook("Stop")
 
         hook("PostToolUse", SEARCH + BY_A)
         val turn = hook("Stop", ""","background_tasks":[{"id":"a","type":"subagent","status":"running"}]""")
-        val own = holding(hook("SubagentStop", BY_A))
+        val again = holding(hook("SubagentStop", BY_A))
 
-        assertThat(turn).isEqualTo(NOTHING)
-        assertThat(own).isEqualTo(naming(SOURCE, asserted(3)))
+        assertThat(listOf(between, turn)).containsExactly(NOTHING, NOTHING)
+        assertThat(listOf(first, again)).containsExactly(naming(SOURCE, asserted(3)), naming(SOURCE, asserted(3)))
     }
 
     @Test
-    fun `a subagent reported running again takes back its files except those the main agent edited since`() {
+    fun `editing a stopped subagent's file makes the main agent its owner`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
@@ -468,16 +461,36 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `treats a subagent as stopped when it leaves the running list`() {
+    fun `the main agent takes over a stopped subagent's file when its shell command rewrites it`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+        val left = hook("Stop")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText("$AFTER\n")
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(left).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    fun `a subagent's files stop blocking the turn when it leaves the running list`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
 
-        assertThat(holding(hook("Stop", ""","background_tasks":[]"""))).isEqualTo(naming(SOURCE, asserted(3)))
+        val turn = hook("Stop", ""","background_tasks":[]""")
+
+        assertThat(turn).isEqualTo(NOTHING)
+        assertThat(events.file.readLines().last()).contains(""""released":["a"]""")
     }
 
     @Test
-    fun `blocks each subagent for its own file and the main agent for both files after both stop`() {
+    fun `each file blocks its subagent but neither blocks the main turn after both stop`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT + BY_A)
@@ -486,17 +499,13 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         val first = holding(hook("SubagentStop", BY_A))
         hook("SubagentStop", BY_A + ENDING_AGAIN)
-        val between = holding(hook("Stop"))
+        val between = hook("Stop")
         val second = holding(hook("SubagentStop", BY_B))
         hook("SubagentStop", BY_B + ENDING_AGAIN)
 
         assertThat(first).isEqualTo(naming(SOURCE, asserted(3)))
-        assertThat(between).isEqualTo(naming(SOURCE, asserted(3)))
         assertThat(second).isEqualTo(naming(OTHER, asserted(2)))
-        assertThat(holding(hook("Stop"))).isEqualTo(
-            "entangler: 2 files have static-analysis findings from this session. Fix them before you finish.\n" +
-                "$SOURCE\n  ${asserted(3)}\n$OTHER\n  ${asserted(2)}\n"
-        )
+        assertThat(listOf(between, hook("Stop"))).containsExactly(NOTHING, NOTHING)
     }
 
     @Test
@@ -670,7 +679,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `main agent takes unassigned subagent changes once all subagents stop`() {
+    fun `edits outside commands during a subagent run stay with the subagent after it stops`() {
         sync()
         hook("SessionStart")
         hook("PostToolUse", SEARCH + BY_A)
@@ -679,14 +688,15 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val own = hook("Stop")
         settle()
         val ended = hook("SubagentStop", BY_A + ENDING_AGAIN)
-        val held = holding(hook("Stop"))
+        val after = hook("Stop")
+        hook("PostToolUse", SEARCH + BY_A)
 
-        assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
-        assertThat(held).isEqualTo(naming(OTHER, asserted(2)))
+        assertThat(listOf(own, ended, after)).containsExactly(NOTHING, NOTHING, NOTHING)
+        assertThat(holding(hook("SubagentStop", BY_A))).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test
-    fun `reports unchecked rules to each affected agent and again to the main agent after the subagent stops`() {
+    fun `reports unchecked rules once per affected agent even after the subagent stops`() {
         sync()
         synced.main.resolve(SOURCE).writeText(LISTING)
         val edited = hook("PostToolUse", EDIT + BY_A)

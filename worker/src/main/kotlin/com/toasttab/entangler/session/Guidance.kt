@@ -201,7 +201,7 @@ internal class Guidance(
                     event.running?.let { listed ->
                         record.released += session.running - listed
                         record.released.forEach { ownership.release(session, it) }
-                        listed.filter { agent -> session.files.values.any { it.left == agent } }.forEach { ownership.working(session, it) }
+                        listed.filter { agent -> session.files.values.any { it.owner == agent } }.forEach { ownership.working(session, it) }
                     }
                     if (heard) {
                         blocked = stop(session, event, record, fresh, before)
@@ -275,7 +275,6 @@ internal class Guidance(
                 unconfigured(session, actor, record)?.let { SAID_UNCONFIGURED to it },
                 if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
                 if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
-                if (during && actor == null) others(session, event, record)?.let { SAID_OTHERS to it } else null,
             )
         val moving = if (during) rebuilt(session, actor, event) else emptyList()
         val after =
@@ -322,21 +321,6 @@ internal class Guidance(
             state.before = null
             refreshLater(session, state)
         }
-    }
-
-    private fun others(session: Session, event: Event, record: Record): String? {
-        val theirs =
-            ownership
-                .others(session) { state ->
-                    session.scopes.holds(null, state.worktree.root) &&
-                        unresolved(state, alone(session, state)).values.any { it.isNotEmpty() }
-                }
-                .filterKeys { session.told.first(null, Once.OTHERS, it) }
-        record.once += theirs.keys.map { Once.OTHERS to it }
-        val told = { agent: String, states: List<FileState> ->
-            wording.others(agent.takeIf { it != SOME_SUBAGENT }, states.map { it.worktree.root.resolve(it.relPath) }, event.cwd)
-        }
-        return theirs.map { (agent, states) -> told(agent, states) }.joinToString("").takeIf { it.isNotEmpty() }
     }
 
     private fun unconfigured(session: Session, actor: String?, record: Record): String? {
@@ -788,6 +772,10 @@ internal class Guidance(
         stats.record("files planned again at stop", record.replanned.toLong())
         stats.record("files passed unfinished at stop", record.passed.toLong())
         if (event.held) {
+            if (actor != null) {
+                retract(record, fresh)
+                return null
+            }
             val kinds = listOfNotNull(SAID_FINDINGS.takeIf { holding.isNotEmpty() }, SAID_SYNC.takeIf { waiting.isNotEmpty() })
             carry(session, record, fresh, kinds, ending, unread, unanswered, unplaced.keys.toList())
             return null

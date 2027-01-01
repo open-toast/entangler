@@ -24,8 +24,6 @@ internal enum class Once {
 
     UNCHECKED,
 
-    OTHERS,
-
     REVIEWED,
 }
 
@@ -49,8 +47,4 @@ internal class Ledger {
 
     fun said(actor: String?, kind: Once, key: String): Boolean =
         told.contains(Triple(actor, kind, key))
-
-    fun forget(actor: String) {
-        told.removeIf { it.first == actor }
-    }
 }

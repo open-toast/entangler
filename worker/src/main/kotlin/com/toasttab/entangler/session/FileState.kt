@@ -136,8 +136,6 @@ internal class FileState(
 
     var owner: String? = null
 
-    var left: String? = null
-
     val delivered = mutableSetOf<String>()
 
     var retry: Retry? = null

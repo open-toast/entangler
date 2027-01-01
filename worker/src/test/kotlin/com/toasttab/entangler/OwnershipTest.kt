@@ -16,7 +16,6 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
-import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.session.Checkout
 import com.toasttab.entangler.session.Claim
 import com.toasttab.entangler.session.Claims
@@ -24,9 +23,7 @@ import com.toasttab.entangler.session.FileState
 import com.toasttab.entangler.session.Ownership
 import com.toasttab.entangler.session.SOME_SUBAGENT
 import com.toasttab.entangler.session.Session
-import com.toasttab.entangler.session.Snapshot
 import com.toasttab.entangler.workspace.Repo
-import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -78,39 +75,30 @@ class OwnershipTest {
     }
 
     @Test
-    fun `main agent gets files marked untold on subagent exit and unassigned files on the last exit`() {
+    fun `stopped subagents keep their files and notice history while unassigned files stay unassigned`() {
         val known = file("A.kt", changed = true, owner = "a")
         known.delivered += "told"
         val unknown = file("B.kt", changed = true, owner = SOME_SUBAGENT)
         session.running += listOf("a", "b")
 
         ownership.release(session, "a")
-        val between = unknown.owner
         ownership.release(session, "b")
 
-        assertThat(ownership.mine(session, null)).containsExactly(known, unknown)
-        assertThat(known.delivered).isEmpty()
-        assertThat(between).isEqualTo(SOME_SUBAGENT)
+        assertThat(ownership.mine(session, null)).isEmpty()
+        assertThat(ownership.mine(session, "a")).containsExactly(known)
+        assertThat(known.delivered).containsExactly("told")
+        assertThat(unknown.owner).isEqualTo(SOME_SUBAGENT)
         assertThat(session.running).isEmpty()
     }
 
     @Test
-    fun `stopping a subagent ends scan attribution to it and clears delivered and pending file notices`() {
-        val state = file("A.kt", changed = true, owner = "a")
-        val snapshot = Snapshot("", Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }, emptyMap(), builtIn)
-        snapshot.untold += Finding("detekt", "Marked", "says so", 1, 1) to "untold"
-        snapshot.folded += "detekt"
-        state.current = snapshot
-        state.unplaced += "unplaced"
+    fun `scans stop crediting a subagent when it stops`() {
         session.running += "a"
         ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
 
         ownership.release(session, "a")
 
         assertThat(checkout.commander).isNull()
-        assertThat(state.unplaced).isEmpty()
-        assertThat(snapshot.untold).isEmpty()
-        assertThat(snapshot.folded).isEmpty()
     }
 
     @Test

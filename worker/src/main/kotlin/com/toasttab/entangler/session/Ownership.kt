@@ -60,8 +60,7 @@ internal class Ownership(
         val wrote = session.running.filter(during)
         val unseen = commander?.takeIf { written == null && session.scopes.holds(it, root) }
         val claimed = unseen ?: commander?.takeIf { it in wrote } ?: wrote.singleOrNull()
-        state.left = null
-        if (!state.edited || claimed != null) {
+        if (!state.edited || claimed != null || during(null)) {
             val theirs = !during(null) && (wrote.isNotEmpty() || session.running.any { session.scopes.holds(it, root) })
             state.owner = claimed ?: SOME_SUBAGENT.takeIf { theirs }
         }
@@ -73,40 +72,15 @@ internal class Ownership(
 
     fun edits(state: FileState, actor: String?) {
         state.owner = actor
-        state.left = null
     }
 
     fun working(session: Session, agent: String) {
-        if (!session.running.add(agent)) {
-            return
-        }
-        for (state in session.files.values.filter { it.left == agent && it.owner == null }) {
-            state.owner = agent
-            state.left = null
-            forget(state)
-        }
-    }
-
-    private fun forget(state: FileState) {
-        state.delivered.clear()
-        state.unplaced.clear()
-        state.current?.folded?.clear()
-        state.current?.untold?.clear()
+        session.running += agent
     }
 
     fun release(session: Session, agent: String) {
         session.running -= agent
-        session.told.forget(agent)
-        session.awaiting -= agent
-        session.awaited -= agent
-        session.untoldUnchecked.keys.removeIf { it.first == agent }
         session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
-        val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
-        for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
-            state.left = agent.takeIf { state.owner == it }
-            state.owner = null
-            forget(state)
-        }
     }
 
     fun mine(session: Session, actor: String?): List<FileState> =
@@ -116,11 +90,6 @@ internal class Ownership(
                 owns(session, actor, it) &&
                 !claims.heldByAnother(session, it.worktree.root.resolve(it.relPath))
         }
-
-    fun others(session: Session, findings: (FileState) -> Boolean): Map<String, List<FileState>> =
-        session.files.values
-            .filter { it.edited && it.owner != null && findings(it) }
-            .groupBy { answering(session, it) ?: SOME_SUBAGENT }
 
     fun answering(session: Session, state: FileState): String? =
         if (state.owner == SOME_SUBAGENT) {

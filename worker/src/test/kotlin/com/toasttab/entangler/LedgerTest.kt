@@ -55,18 +55,17 @@ class LedgerTest {
     }
 
     @Test
-    fun `tracks reports per agent in a session and forgets a subagent's reports when it stops`() {
+    fun `tracks reports per agent in a session`() {
         val ledger = Ledger()
         ledger.first("a", Once.UNCONFIGURED, "not allowed")
         ledger.first("b", Once.UNCONFIGURED, "not allowed")
         val own = ledger.said(null, Once.UNCONFIGURED, "not allowed")
 
-        ledger.forget("a")
         ledger.forget("b", Once.UNCONFIGURED, "other")
 
         assertThat(own).isFalse()
         assertThat(ledger.first(null, Once.UNCONFIGURED, "not allowed")).isTrue()
-        assertThat(ledger.said("a", Once.UNCONFIGURED, "not allowed")).isFalse()
+        assertThat(ledger.said("a", Once.UNCONFIGURED, "not allowed")).isTrue()
         assertThat(ledger.said("b", Once.UNCONFIGURED, "not allowed")).isTrue()
     }
 
