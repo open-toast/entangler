@@ -418,7 +418,18 @@ internal class Guidance(
 
     private fun recheck(session: Session, concerned: List<Worktree>, states: () -> Collection<FileState>) {
         val checkouts = (concerned + states().map { it.worktree }).distinct()
-        rewire(session, states(), session.away { checkouts.associateWith(wirings::of) })
+        val wired =
+            session.away {
+                checkouts.mapNotNull { worktree ->
+                    try {
+                        worktree to wirings.of(worktree)
+                    } catch (failure: Exception) {
+                        failed("reading the wiring of ${worktree.root} as an event begins", failure)
+                        null
+                    }
+                }
+            }
+        rewire(session, states(), wired.toMap())
     }
 
     private fun rewire(session: Session, states: Collection<FileState>, wired: Map<Worktree, Wiring>) {
@@ -481,20 +492,37 @@ internal class Guidance(
             state.owner = event.agent
             stamped?.let { session.checkouts[state.worktree.root]?.seen?.put(state.relPath, it) }
             sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
-            if (state.current?.content != disk) {
-                state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
-            }
             try {
+                if (state.current?.content != disk) {
+                    state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
+                }
                 planHere(session, state, traced, stamped)
             } catch (failure: Exception) {
                 failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
-                state.needed = true
-                later(session, state)
+                again(session, state, traced, stamped)
             }
             edited += state
         }
         replan(session, edited)
         return edited.isNotEmpty()
+    }
+
+    private fun again(session: Session, state: FileState, traced: Boolean, stamped: FileTime?) {
+        apart {
+            session.turn.withLock {
+                try {
+                    val disk = readSource(state.worktree.root.resolve(state.relPath))
+                    if (disk != null && state.current?.content != disk) {
+                        state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
+                    }
+                    planHere(session, state, traced, stamped)
+                } catch (failure: Exception) {
+                    failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
+                    state.needed = true
+                    later(session, state)
+                }
+            }
+        }
     }
 
     /**

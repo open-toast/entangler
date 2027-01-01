@@ -500,6 +500,9 @@ internal abstract class GuidanceSetup {
     protected var tracing: CountDownLatch? = null
 
     protected val traced = Semaphore(0)
+
+    @Volatile
+    protected var committed: (Path, String, List<String>) -> Map<String, String>? = ::readCommitted
     protected val read =
         Looking(
             { root ->
@@ -515,7 +518,7 @@ internal abstract class GuidanceSetup {
                     traced.release()
                     it.await()
                 }
-                readCommitted(root, revision, paths)
+                committed(root, revision, paths)
             },
             { root, base -> deleting(root, base) },
             { root -> heading(root) },
