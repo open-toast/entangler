@@ -182,6 +182,18 @@ class DetektSessionsTest {
     }
 
     @Test
+    fun `each tool loads its own copy of the same rule jars`() {
+        DetektTool().use { first ->
+            DetektTool().use { second ->
+                first.analyze(planted("one"))
+                second.analyze(planted("one"))
+
+                assertThat(loads()).isEqualTo(2)
+            }
+        }
+    }
+
+    @Test
     fun `a configuration failure fails the request, caches no session and releases the rule jars`() {
         DetektTool().use { tool ->
             val failed = runCatching { tool.analyze(planted("one", misspelled)) }

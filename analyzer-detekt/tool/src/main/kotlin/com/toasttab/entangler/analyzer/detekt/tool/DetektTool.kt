@@ -119,13 +119,12 @@ class DetektTool internal constructor(
     constructor() : this(InstantSource.system(), Leftovers.KNOWN, {}, ::Superseded)
 
     private companion object {
-        val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
-
         init {
             EventThread.retire()
         }
     }
 
+    private val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
     private val lightSlots = Places(clock, ::dispose)
     private val fullSlots = Places(clock, ::dispose)
 
