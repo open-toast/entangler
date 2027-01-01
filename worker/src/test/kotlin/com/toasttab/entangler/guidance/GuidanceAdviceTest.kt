@@ -24,6 +24,7 @@ import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import kotlin.io.path.writeText
 
 internal class GuidanceAdviceTest : GuidanceSetup() {
@@ -97,6 +98,17 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         assertThat(first.totalMicros).isAtLeast(0)
         assertThat(again.cached).isTrue()
         assertThat(again.found).isEqualTo(first.found)
+    }
+
+    @Test
+    fun `a timed check rejects a relative path instead of resolving it from the worker directory`() {
+        sync()
+        val relative = Path.of("").toAbsolutePath().relativize(synced.main.resolve(OTHER))
+
+        val timings = CheckTimings.read(Check(Worktrees(Unwatched), wirings, scheduler).timings(relative.toString(), MARKED))!!
+
+        assertThat(timings.error).isEqualTo("$relative: not an absolute path, and the worker does not know the directory it was typed in")
+        assertThat(timings.analyses).isNull()
     }
 
     @Test

@@ -120,9 +120,11 @@ internal class Check(
     }
 
     fun timings(path: String, content: String): String {
-        val (worktree, relPath) =
-            worktrees.find(Path.of(path))
-                ?: return CheckTimings(error = outside(Path.of(path)).trim()).print()
+        val file = Path.of(path)
+        if (!file.isAbsolute) {
+            return CheckTimings(error = unplaced(file).trim()).print()
+        }
+        val (worktree, relPath) = worktrees.find(file) ?: return CheckTimings(error = outside(file).trim()).print()
         val start = monotonic()
         val analyses = scheduler.submit(Target(worktree, relPath, content))
         val finished = ConcurrentHashMap<String, Duration>()
