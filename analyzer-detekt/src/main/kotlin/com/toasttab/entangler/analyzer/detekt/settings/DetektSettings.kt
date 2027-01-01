@@ -36,6 +36,8 @@ package com.toasttab.entangler.analyzer.detekt.settings
  * @property baseline the baseline of findings to exclude, or null for no exclusions
  * @property sought whether to check each unresolved name for a declaration visible to the file in a library on
  *     [classpath]. Requires type resolution.
+ * @property withheld classes to exclude from resolution because their source files changed after compilation. Each path is
+ *     relative to the class directory or jar root, omits the extension and excludes nested classes too.
  */
 class DetektSettings(
     val full: Boolean,
@@ -52,7 +54,41 @@ class DetektSettings(
     val compiler: DetektCompiler,
     val baseline: String?,
     val sought: Boolean,
+    val withheld: List<String>,
 ) {
+    constructor(
+        full: Boolean,
+        errorsOnly: Boolean,
+        own: List<DetektSource>,
+        beside: List<DetektSource>,
+        configs: List<String>,
+        buildUponDefaultConfig: Boolean,
+        plugins: List<String>,
+        pluginsName: String,
+        classpath: List<String>,
+        friends: List<String>,
+        jvmTarget: String?,
+        compiler: DetektCompiler,
+        baseline: String?,
+        sought: Boolean,
+    ) : this(
+        full,
+        errorsOnly,
+        own,
+        beside,
+        configs,
+        buildUponDefaultConfig,
+        plugins,
+        pluginsName,
+        classpath,
+        friends,
+        jvmTarget,
+        compiler,
+        baseline,
+        sought,
+        emptyList(),
+    )
+
     constructor(
         full: Boolean,
         errorsOnly: Boolean,

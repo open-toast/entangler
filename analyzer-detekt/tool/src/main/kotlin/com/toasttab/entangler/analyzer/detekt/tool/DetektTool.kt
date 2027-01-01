@@ -193,7 +193,7 @@ class DetektTool internal constructor(
         val sources = settings.own + DetektSource(relPath, request.content)
         val setup = created()
         val read = (sources + settings.beside).map { setup.path(it.relPath) }
-        if (!setup.reads(sources, slot.copies(read))) {
+        if (!setup.reads(sources, slot.copies(read) + settings.withheld)) {
             dispose(slot)
             return null
         }
