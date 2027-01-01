@@ -910,6 +910,62 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `defers analysis until a stale Java dependency is rebuilt even if the file compiles`() {
+        val compiles = """"compiles": ["compileDebugKotlin", "compileDebugTestFixturesJavaWithJavac", "compileReleaseKotlin"]"""
+        val detekt = TypedDetekt(TYPED_APP.format(CLI).replace(""""compiles": ["compileDebugKotlin", "compileReleaseKotlin"]""", compiles))
+        val sources = detekt.root.resolve("app/src/testFixtures/java")
+        val file = "app/src/testFixtures/java/fixtures/Legacy.java"
+        val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
+        legacy.writeText("package fixtures;\n\npublic class Legacy {\n    public static int three() {\n        return 3;\n    }\n}\n")
+        val set = Unbuilt("app", "debug test fixtures", listOf(sources), FIXTURES_TASK, "")
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root)))
+        detekt.tools.reply = { told(listOf(ToolFinding("MagicNumber", "a number", SOURCE, 5, 1, "error"))) }
+        val target = detekt.engine.target(SOURCE, "package app\n\nimport fixtures.Legacy\n\nfun three(): Int = Legacy.three()\n")
+
+        val behind = detekt.analyzer.plan(target) as Plan.Run
+        val verdict = behind.body()
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(COMPILED - 1_000))
+        val compiled = detekt.analyzer.plan(target) as Plan.Run
+        val after = compiled.body()
+
+        val javac = ":app:compileDebugTestFixturesJavaWithJavac"
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy ($javac compiles them). " +
+                    "$file is Java, which is not read as source. Check again once they are compiled."
+            )
+        assertThat(verdict.unbuilt).containsExactly(set.copy(task = javac, behind = "$file, which declares Legacy"))
+        assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
+        assertThat(after.outcome).isEqualTo(Outcome.OK)
+        assertThat(after.note).isNull()
+        assertThat(compiled.fingerprint).isNotEqualTo(behind.fingerprint)
+    }
+
+    @Test
+    fun `stale Java blocks only files that use it and lists no task if sync found no Java compile task`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/java")
+        val file = "lib/src/main/java/lib/Legacy.java"
+        detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
+        val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "")
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root)))
+        detekt.tools.reply = { told() }
+
+        val using = detekt.run("package app\n\nimport lib.Legacy\n\nfun legacy(): Legacy = Legacy()\n")
+        val other = detekt.run("package app\n\nimport lib.Api\n\nfun two(): Int = Api.two()\n")
+
+        assertThat(using.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $file, which declares Legacy. " +
+                    "$file is Java, which is not read as source. Check again once they are compiled."
+            )
+        assertThat(using.unbuilt).containsExactly(lib.copy(task = null, behind = "$file, which declares Legacy"))
+        assertThat(other.outcome).isEqualTo(Outcome.OK)
+        assertThat(other.note).isNull()
+    }
+
+    @Test
     fun `looks up a member in source newer than its module's classes even if only the member is named`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/kotlin")

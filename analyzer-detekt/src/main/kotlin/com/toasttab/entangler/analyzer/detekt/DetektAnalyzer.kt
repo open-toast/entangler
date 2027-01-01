@@ -63,6 +63,7 @@ import java.time.Duration
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.nameWithoutExtension
 
 internal class DetektAnalyzer(
     private val full: Boolean,
@@ -87,6 +88,7 @@ internal class DetektAnalyzer(
         val setup: String,
         val stands: String?,
         val unrun: Unchecked?,
+        val java: List<Pair<Path, Built>> = emptyList(),
     )
 
     private class Stood(
@@ -227,6 +229,7 @@ internal class DetektAnalyzer(
                 .sortedBy { it.relPath }
                 .toList()
         val generating = classpath?.takeIf { behind.size <= MAX_SOURCES_BESIDE }?.let { generating(target, it) }
+        val java = classpath?.let { java(target, it) }.orEmpty()
         val inputs =
             Inputs(
                 target,
@@ -246,6 +249,7 @@ internal class DetektAnalyzer(
                 setup,
                 stood.note,
                 stood.unrun,
+                java.map { (file, built, _) -> file to built },
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
@@ -255,7 +259,13 @@ internal class DetektAnalyzer(
         val around = Own(beside) { read(it, tasked = false) }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${it.hash}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
-        val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
+        val times =
+            (
+                newer + edited +
+                    java.map { (file, _, written) ->
+                        file to FileTime.fromMillis(written)
+                    }
+                ).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
         val read =
             listOf(
                 toolStamp,
@@ -463,6 +473,51 @@ internal class DetektAnalyzer(
         }
     }
 
+    private fun java(target: Target, classpath: ModuleClasspath): List<Triple<Path, Built, Long>> {
+        val root = target.checkout.root
+        val wanted = wanted(target.content)
+        val named = { file: Path -> setOf(file.nameWithoutExtension) }
+        val sets =
+            classpath.built.map { Triple(it, it.inputs ?: it.set.sources, it.set.sources) } +
+                listOfNotNull(classpath.itself).map { Triple(it, classpath.sources, classpath.sources) }
+        val walked = walked(root, classpath.uses + classpath.module, sets.flatMap { (_, trees, _) -> trees }.distinct())
+        return sets.flatMap { (built, trees, roots) ->
+            trees
+                .flatMap(walked::getValue)
+                .filter { (file, written) -> file.toString().endsWith(JAVA) && written >= built.oldest }
+                .filter { (file, _) -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, named) } == true }
+                .filter { (file, _) -> built.root == root || lent(root, file, built) }
+                .map { (file, written) -> Triple(file, built, written) }
+        }
+    }
+
+    private fun outpaced(inputs: Inputs, findings: List<Finding>, cold: Boolean): Verdict {
+        val checkout = inputs.target.checkout
+        val wiring = host.build.wiring(checkout)
+        val behind =
+            inputs.java.distinctBy { (_, built) -> built.set.named }.map { (file, built) ->
+                val relPath = checkout.root.relativize(file).toString()
+                val compiles = wiring.owner(relPath)?.compiles.orEmpty()
+                val kotlin = built.set.task.orEmpty()
+                val name = kotlin.substringAfterLast(':').removeSuffix(KOTLIN_COMPILER)
+                val task = JAVA_COMPILERS.map { name + it }.firstOrNull(compiles::contains)?.let { "${kotlin.substringBeforeLast(':')}:$it" }
+                relPath to built.set.copy(task = task, behind = "$relPath, which declares ${file.nameWithoutExtension}")
+            }
+        val sets =
+            behind.joinToString(", ") { (_, set) ->
+                "${set.named} are behind ${set.behind}" +
+                    set.builder?.let { " ($it compiles them)" }.orEmpty()
+            }
+        return Verdict(
+            Outcome.DEGRADED,
+            findings,
+            "not analyzed yet: $sets. ${behind.first().first} is Java, which is not read as source. Check again once they are compiled.",
+            cold,
+            unbuilt = behind.map { (_, set) -> set },
+            against = inputs.classpath?.described(host.files::exists),
+        )
+    }
+
     private fun lent(root: Path, file: Path, built: Built): Boolean {
         val copy = built.root.resolve(root.relativize(file))
         val written = runCatching { Files.getLastModifiedTime(copy).toMillis() }.getOrDefault(Long.MAX_VALUE)
@@ -601,6 +656,9 @@ internal class DetektAnalyzer(
         val classpath = inputs.classpath
         classpath?.let { rewritten(target, it) }?.let { return rebuilding(it) }
         val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
+        if (inputs.java.isNotEmpty()) {
+            return outpaced(inputs, findings, !reply.reused)
+        }
         if (reply.errors.isEmpty()) {
             return Verdict(Outcome.OK, findings, cold = !reply.reused)
         }
@@ -806,6 +864,9 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
+private const val JAVA = ".java"
+private const val KOTLIN_COMPILER = "Kotlin"
+private val JAVA_COMPILERS = listOf("JavaWithJavac", "Java")
 private const val LATEST_KEPT = 2
 
 private const val SOURCES_DIRECTORY = "src"
