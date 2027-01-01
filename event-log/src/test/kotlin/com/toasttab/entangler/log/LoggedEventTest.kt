@@ -26,7 +26,8 @@ private const val STOP =
         """"analyses":[{"file":"A.kt","analyzer":"detekt",""" +
         """"outcome":"OK","micros":3,"cached":false,"findings":1,"note":null}],"told":[{"file":"A.kt","analyzer":"detekt","rule":"R","line":2}]}"""
 private const val SHELL =
-    """{"at":5,"session":"s","harness":"claude","event":"PreToolUse","agent":"a","tool":"Bash","micros":7,"pending":0,"withheld":0,""" +
+    """{"at":5,"session":"s","harness":"claude","event":"PreToolUse","agent":"a","tool":"Bash","worktrees":["/repo"],"micros":7,""" +
+        """"pending":0,"withheld":0,""" +
         """"later":0,"blocked":false,"tasks":{"asked":"detekt","verdict":"nothing found","about":"detekt","files":1,"findings":0},""" +
         """"heard":true,"unsent":true,"notices":["tasks"],"analyses":[],"told":[]}"""
 
@@ -67,6 +68,8 @@ class LoggedEventTest {
         assertThat(stop.told).containsExactly(ToldFinding("A.kt", "detekt", "R", 2))
         assertThat(shell.agent).isEqualTo("a")
         assertThat(shell.tool).isEqualTo("Bash")
+        assertThat(shell.worktrees).containsExactly("/repo")
+        assertThat(stop.worktrees).isNull()
         assertThat(shell.tasks).isEqualTo(TasksAsked("detekt", "nothing found", "detekt", 1, 0))
         assertThat(shell.notices).containsExactly("tasks")
         assertThat(listOf(shell.heard, shell.unsent, shell.held, shell.hold)).containsExactly(true, true, null, null).inOrder()

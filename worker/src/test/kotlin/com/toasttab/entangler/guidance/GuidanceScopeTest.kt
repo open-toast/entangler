@@ -19,12 +19,14 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.linkedTo
+import com.toasttab.entangler.log.LoggedEvent
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 internal class GuidanceScopeTest : GuidanceSetup() {
@@ -156,6 +158,22 @@ internal class GuidanceScopeTest : GuidanceSetup() {
         synced.main.resolve(OTHER).writeText(MARKED)
 
         assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    fun `event logs list checkouts the agent worked in and skip those its command merely mentioned`() {
+        sync()
+        hook("SessionStart")
+        val named = linkedTo(synced.main).root
+
+        hook("PostToolUse", shell("cd $there && git -C $named status") + BY_A)
+        val ran = LoggedEvent.read(events.file.readLines().last())!!
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+        val edited = LoggedEvent.read(events.file.readLines().last())!!
+
+        assertThat(ran.worktrees).containsExactly(synced.main.toString(), there.toString())
+        assertThat(edited.worktrees).containsExactly(synced.main.toString(), there.toString())
+        assertThat(ran.agent).isEqualTo("a")
     }
 
     @Test

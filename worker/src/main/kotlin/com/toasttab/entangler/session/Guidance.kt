@@ -129,7 +129,7 @@ internal class Guidance(
             val actor = event.agent
             val before = Before(actor)
             val concerned = enter(session, event)
-            val claimed = scope(session, event, concerned)
+            val claimed = scope(session, event, concerned, record)
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
             val roots = (concerned.map { it.worktree } + named).map { it.root }
             val near = { ownership.mine(session, actor).filter { it.worktree.root in roots } }
@@ -305,12 +305,13 @@ internal class Guidance(
         return said.joinToString("").takeIf { it.isNotEmpty() }
     }
 
-    private fun scope(session: Session, event: Event, concerned: List<Checkout>): List<Checkout> {
+    private fun scope(session: Session, event: Event, concerned: List<Checkout>, record: Record): List<Checkout> {
         val actor = event.agent
         val ran = event.command?.let { command -> event.cwd?.let { worktrees.ran(command, it) } }
         val edited = event.edited.mapNotNull { worktrees.find(it)?.first }
         val sent = listOfNotNull(event.cwd?.let(worktrees::at))
         (sent + ran.orEmpty() + edited).forEach { session.scopes.add(actor, it.root) }
+        record.worktrees += (sent + ran.orEmpty() + edited).map { it.root.toString() }
         if (event.command == null || ran != null) {
             return concerned
         }

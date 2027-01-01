@@ -72,6 +72,8 @@ internal class Record {
 
     var heard = true
 
+    val worktrees = sortedSetOf<String>()
+
     var unsent = false
 
     val delivered = mutableListOf<Triple<FileState, Finding, String>>()
@@ -112,6 +114,7 @@ internal class Record {
             event = event.moment.label,
             agent = event.agent,
             tool = event.tool,
+            worktrees = worktrees.toList().ifEmpty { null },
             micros = took.toMicros(),
             pending = pending,
             withheld = withheld,
