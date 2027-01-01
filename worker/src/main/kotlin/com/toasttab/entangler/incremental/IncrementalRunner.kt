@@ -38,7 +38,8 @@ import kotlin.io.path.writeText
 
 /**
  * Gradle 9.9.4 can reuse a stale model, so check it against the build script and the directories under `src`. Task syncs use a separate cache
- * entry, so the next Tooling API request must still bypass a suspect entry.
+ * entry, so the next Tooling API request must still bypass a suspect entry. Gradle configures projects in a different order for the Tooling API,
+ * so a failure there alone doesn't mean [task] will fail.
  */
 internal class IncrementalRunner(
     private val task: SyncRunner,
@@ -75,6 +76,8 @@ internal class IncrementalRunner(
         var audit: String? = null
         var differs: Map<String, List<String>>? = null
         var reordered: Map<String, List<String>>? = null
+
+        var held = false
 
         fun routed(how: String): Routed {
             val up = daemonStarted?.let { began.toEpochMilli() - it }
@@ -158,6 +161,13 @@ internal class IncrementalRunner(
                         task.run(command, directory, output, limit, stop).also {
                             noted.gradle = Duration.between(began, clock())
                             daemon(asked.out, noted)
+                            if (noted.held && it != 0 && it != TIMED_OUT && !stop.isDone) {
+                                route.acquitted(asked.build)
+                                log(
+                                    "sync of ${asked.build} failed by the task as well, so its failure through the Tooling API is held " +
+                                        "against that route only until a sync by the task goes through"
+                                )
+                            }
                         }
                     }
                 }
@@ -377,7 +387,7 @@ internal class IncrementalRunner(
                 Answer.FAILED
             }
 
-            else -> failed(asked, failure)
+            else -> failed(asked, failure).also { noted.held = true }
         }
     }
 

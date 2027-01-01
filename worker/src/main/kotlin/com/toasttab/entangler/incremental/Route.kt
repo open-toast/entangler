@@ -71,6 +71,8 @@ internal class Route(
         }
     }
     private val failures = ConcurrentHashMap<Path, String>()
+
+    private val shared = ConcurrentHashMap.newKeySet<Path>()
     private val slow = ConcurrentHashMap<Path, Instant>()
     private val once = ConcurrentHashMap.newKeySet<Path>()
     private val last = ConcurrentHashMap<Path, String>()
@@ -92,6 +94,8 @@ internal class Route(
             setting() == SyncRoute.OFF -> "the route is off"
 
             build in once -> "the last sync through the Tooling API left what it was asked for as it was, so the task runs once"
+
+            build in shared -> "${failures[build]} and the task sync after it failed as well, so the task runs until one goes through"
 
             failures[build] != null -> "${failures[build]}, so the task runs until the worker restarts"
 
@@ -139,6 +143,9 @@ internal class Route(
         if (byTask) {
             once.remove(build)
         }
+        if (byTask && shared.remove(build)) {
+            failures.remove(build)
+        }
         last[build] = "$route at ${clock()}"
     }
 
@@ -163,7 +170,12 @@ internal class Route(
     }
 
     fun failed(build: Path, cause: String) {
+        shared.remove(build)
         failures[build] = "a sync through the Tooling API failed at ${clock()} ($cause)"
+    }
+
+    fun acquitted(build: Path) {
+        shared.add(build)
     }
 
     fun slow(build: Path, period: Duration) {

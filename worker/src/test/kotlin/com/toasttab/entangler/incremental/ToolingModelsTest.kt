@@ -403,7 +403,7 @@ class ToolingModelsTest {
     }
 
     @Test
-    fun `a Gradle configuration error fails the fetch and falls back to the task`() {
+    fun `a Gradle configuration failure breaks both sync methods and forces task retries until one succeeds`() {
         val build = Build(isolated = true)
         build.synced(build.runner)
         build.root.file("lib/build.gradle.kts", "error(\"this build is broken\")\n")
@@ -412,7 +412,9 @@ class ToolingModelsTest {
 
         assertThat(exit).isNotEqualTo(0)
         assertThat(build.tasks).isEqualTo(2)
-        assertThat(build.logged.last()).contains("this build is broken")
-        assertThat(build.route.declined(build.root)).contains("so the task runs until the worker restarts")
+        assertThat(build.logged.single { ", so the task runs: " in it }).contains("this build is broken")
+        assertThat(
+            build.route.declined(build.root)
+        ).endsWith("and the task sync after it failed as well, so the task runs until one goes through")
     }
 }

@@ -182,6 +182,43 @@ class IncrementalRunnerTest {
     }
 
     @Test
+    fun `after the Tooling API and task both fail, resumes Tooling API syncs only once the task succeeds`() {
+        val route = places.eligible()
+        val runner = runner(route)
+        fetch = { throw IllegalStateException("A problem occurred configuring project ':app'.") }
+        exit = 1
+
+        val failed = run(runner)
+        val declined = route.declined(build)
+        exit = 0
+        val mended = run(runner)
+        val after = route.declined(build)
+        fetch = { mapOf("project :" to root("9.9.4", true)) + ANSWERED }
+        val again = run(runner)
+
+        val cause = "java.lang.IllegalStateException: A problem occurred configuring project ':app'."
+        assertThat(failed).isEqualTo(1)
+        assertThat(declined)
+            .isEqualTo(
+                "a sync through the Tooling API failed at $NOW ($cause) and the task sync after it failed as well, so the task runs " +
+                    "until one goes through"
+            )
+        assertThat(mended).isEqualTo(0)
+        assertThat(after).isNull()
+        assertThat(again).isEqualTo(0)
+        assertThat(ran).isEqualTo(2)
+        assertThat(asked).hasSize(2)
+        assertThat(logged.take(3))
+            .containsExactly(
+                shared,
+                "sync of $build through the Tooling API failed, so the task runs: $cause",
+                "sync of $build failed by the task as well, so its failure through the Tooling API is held against that route only " +
+                    "until a sync by the task goes through",
+            )
+            .inOrder()
+    }
+
+    @Test
     fun `a failed Tooling API sync falls back to the task for this and all later syncs`() {
         val route = places.eligible()
         val runner = runner(route)
@@ -525,7 +562,7 @@ class IncrementalRunnerTest {
     }
 
     @Test
-    fun `retries with just the task after both sync routes fail`() {
+    fun `retries only the task after both sync methods fail until the task succeeds`() {
         val route = places.eligible()
         val runner = runner(route)
         fetch = { error("no") }
@@ -541,7 +578,7 @@ class IncrementalRunnerTest {
         assertThat(measured)
             .containsExactly("sync µs|the task after the Tooling API", "sync µs|the task", "sync µs|the task")
             .inOrder()
-        assertThat(route.declined(build)).contains("so the task runs until the worker restarts")
+        assertThat(route.declined(build)).isNull()
     }
 
     @Test
