@@ -609,7 +609,7 @@ internal class DetektAnalyzer(
         return Verdict(
             Outcome.DEGRADED,
             findings,
-            "not analyzed yet: $sets. ${behind.first().first} is Java, which is not read as source. Check again once they are built.",
+            "not analyzed yet: $sets. ${behind.first().first} is Java, which is not read as source. Check again once they are built. $UP_TO_DATE",
             cold,
             unbuilt = behind.map { (_, set, _) -> set },
             against = inputs.classpath?.described(host.files::exists),
@@ -981,6 +981,9 @@ internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val JAVA = ".java"
 private const val UNWRITTEN = "no sync read which task writes"
+private const val UP_TO_DATE =
+    "A task Gradle finds up to date writes nothing: they were then compiled from what the file holds now, " +
+        "and running the task with --rerun, which Gradle 7.6 and later have, writes them again."
 private const val KOTLIN_COMPILER = "Kotlin"
 private val JAVA_COMPILERS = listOf("JavaWithJavac", "Java")
 private const val CLASS = ".class"

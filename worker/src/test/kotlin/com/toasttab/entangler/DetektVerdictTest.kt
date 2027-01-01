@@ -165,6 +165,9 @@ private const val BASELINE =
 """
 
 private const val COMPILED = 1_700_000_000_000L
+private const val RERUN =
+    "A task Gradle finds up to date writes nothing: they were then compiled from what the file holds now, " +
+        "and running the task with --rerun, which Gradle 7.6 and later have, writes them again."
 private const val SET_FILES = 40
 private const val LARGE_SET = 300
 private const val ENDED = 4
@@ -944,7 +947,7 @@ class DetektVerdictTest {
             .isEqualTo(
                 "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy, " +
                     "in app/build/fixtures/java ($javac writes it). " +
-                    "$file is Java, which is not read as source. Check again once they are built."
+                    "$file is Java, which is not read as source. Check again once they are built. $RERUN"
             )
         assertThat(verdict.unbuilt).containsExactly(set.copy(task = javac, behind = "$file, which declares Legacy"))
         assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
@@ -974,7 +977,7 @@ class DetektVerdictTest {
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind $file, which declares Legacy, in lib/build/libs/lib.jar (:lib:jar writes it) " +
                     "and /elsewhere/lib/generated.jar (no sync read which task writes it). " +
-                    "$file is Java, which is not read as source. Check again once they are built."
+                    "$file is Java, which is not read as source. Check again once they are built. $RERUN"
             )
         assertThat(verdict.unbuilt).containsExactly(lib.copy(task = ":lib:jar", behind = "$file, which declares Legacy"))
     }
@@ -1047,7 +1050,7 @@ class DetektVerdictTest {
         val waiting =
             "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy, " +
                 "in app/build/fixtures.jar (no sync read which task writes it). " +
-                "$file is Java, which is not read as source. Check again once they are built."
+                "$file is Java, which is not read as source. Check again once they are built. $RERUN"
         assertThat(listOf(uncompiled.body().note, lacking.note, differing.note, early.note)).containsExactly(waiting, waiting, waiting, waiting)
         assertThat(current.body().note).isNull()
         assertThat(current.body().outcome).isEqualTo(Outcome.OK)
@@ -1078,7 +1081,7 @@ class DetektVerdictTest {
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind $file, which declares Legacy, " +
                     "in lib/build/classes/java/main (:lib:compileJava writes it). " +
-                    "$file is Java, which is not read as source. Check again once they are built."
+                    "$file is Java, which is not read as source. Check again once they are built. $RERUN"
             )
         assertThat(current.outcome).isEqualTo(Outcome.OK)
         assertThat(current.note).isNull()
@@ -1110,7 +1113,7 @@ class DetektVerdictTest {
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind $file, which declares Legacy, " +
                     "in lib/build/classes/kotlin/main (:lib:compileKotlin writes it). " +
-                    "$file is Java, which is not read as source. Check again once they are built."
+                    "$file is Java, which is not read as source. Check again once they are built. $RERUN"
             )
         assertThat(current.outcome).isEqualTo(Outcome.OK)
         assertThat(current.note).isNull()
@@ -1132,7 +1135,7 @@ class DetektVerdictTest {
         assertThat(using.note)
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind $file, which declares Legacy (no sync read which task writes them). " +
-                    "$file is Java, which is not read as source. Check again once they are built."
+                    "$file is Java, which is not read as source. Check again once they are built. $RERUN"
             )
         assertThat(using.unbuilt).containsExactly(lib.copy(task = null, behind = "$file, which declares Legacy"))
         assertThat(other.outcome).isEqualTo(Outcome.OK)
