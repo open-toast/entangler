@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.lint.settings.LintSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import java.io.File
 import java.io.InputStream
@@ -104,6 +105,15 @@ internal fun <T> withLint(
     }
 }
 
+/**
+ * Run [block] on its own thread so any references the thread holds to the tool's class loader die with it.
+ */
+internal fun <T> apart(block: () -> T): T {
+    val results = mutableListOf<Result<T>>()
+    Thread.ofVirtual().start { results += runCatching(block) }.join()
+    return results.single().getOrThrow()
+}
+
 internal fun ToolHalf<LintSettings>.lintMain(
     root: Path,
     checks: Path,
@@ -118,6 +128,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
     environment: String = "app",
     model: Path? = null,
     synced: List<Path> = emptyList(),
+    beside: Map<Path, String> = emptyMap(),
 ): ToolReply {
     val report = root.resolve("report.xml")
     val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
@@ -144,7 +155,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
             args = own + arguments,
             report = report.toString(),
             empty = root.resolve("empty").createDirectories().toString(),
-            beside = emptyList(),
+            beside = beside.map { (path, text) -> LintSource(path.toString(), text) },
             checkTestSources = true,
             everyResource = false,
             manifestUnsure = manifestUnsure,

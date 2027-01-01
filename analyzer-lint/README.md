@@ -105,6 +105,8 @@ The tool half supplies each directory’s checkout path. For the directory conta
 
 `InMemoryClasses` is a class finder registered before the project’s own finder. Lint resolves supertypes and expression types by qualified name. Without this finder, lint sees the last compiled version of classes in the supplied files, or cannot find them if the file is new. A check that follows superclass relationships then stops at a base class declared in the same file.
 
+A supplied file that is one of several a class is made of (`@file:JvmMultifileClass`) is also listed where the project looks up the files of such a class, which is among the files of its source roots by package. Without that the project makes no class of the file's top level: lint is given none of its functions and properties, and a call of one from another file resolves to nothing. The list is reached by name and the files are taken off it when the run ends. If a version lacks it, the tool half reports that once in `worker.out`.
+
 When the tool half sets or clears the supplied files, it removes their class names from the facade’s cache of resolved classes. It accesses that cache by field name. If a version lacks the field, the tool half reports that once in `worker.out` and leaves the cache entries intact.
 
 Lint's project holds the file under analysis and nothing else of its module, so a check that lists the module's files concludes something else here than in a build. The tool half runs such a check and withholds its findings only when it went to those files:

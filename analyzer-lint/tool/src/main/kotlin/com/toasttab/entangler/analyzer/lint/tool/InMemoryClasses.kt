@@ -22,9 +22,13 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElementFinder
 import com.intellij.psi.PsiPackage
 import com.intellij.psi.search.GlobalSearchScope
+import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
+import org.jetbrains.kotlin.analysis.api.platform.declarations.KotlinDeclarationProviderFactory
 import org.jetbrains.kotlin.asJava.findFacadeClass
 import org.jetbrains.kotlin.asJava.toLightClass
+import org.jetbrains.kotlin.fileClasses.JvmFileClassUtil
 import org.jetbrains.kotlin.fileClasses.javaFileFacadeFqName
+import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
@@ -41,6 +45,7 @@ internal class InMemoryClasses private constructor(
     KotlinFinderMarker {
     private var declared: Map<String, KtClassOrObject> = emptyMap()
     private var facades: Map<String, KtFile> = emptyMap()
+    private var parts: List<KtFile> = emptyList()
 
     var files: List<KtFile> = emptyList()
         set(value) {
@@ -49,6 +54,7 @@ internal class InMemoryClasses private constructor(
             declared = classes(value)
             facades = value.associateBy { it.javaFileFacadeFqName.asString() }
             forget(before + declared.keys + facades.keys)
+            list(value.filter { JvmFileClassUtil.getFileClassInfoNoResolve(it).withJvmMultifileClass })
         }
 
     override fun findClass(qualifiedName: String, scope: GlobalSearchScope): PsiClass? =
@@ -105,8 +111,34 @@ internal class InMemoryClasses private constructor(
         }
     }
 
+    /**
+     * The package index covers only source roots. Unless each in-memory part of a multifile class is added to the index,
+     * lint can't resolve its top-level functions and properties.
+     */
+    @OptIn(KaPlatformInterface::class)
+    private fun list(listed: List<KtFile>) {
+        if (listed.isEmpty() && parts.isEmpty()) {
+            return
+        }
+        try {
+            val factory = KotlinDeclarationProviderFactory.getInstance(project)
+            val index = factory.javaClass.getDeclaredMethod(INDEX).apply { isAccessible = true }.invoke(factory)
+
+            @Suppress("UNCHECKED_CAST")
+            val byPackage = index.javaClass.getMethod(FACADE_FILES).invoke(index) as MutableMap<FqName, MutableSet<KtFile>>
+            parts.forEach { byPackage[it.packageFqName]?.remove(it) }
+            listed.forEach { byPackage.getOrPut(it.packageFqName) { mutableSetOf() } += it }
+            parts = listed
+        } catch (failure: Exception) {
+            if (unlisted.compareAndSet(false, true)) {
+                System.err.println("entangler: lint is given no top-level declaration of a file of a class several files make up: $failure")
+            }
+        }
+    }
+
     companion object {
         private val reported = AtomicBoolean()
+        private val unlisted = AtomicBoolean()
 
         fun of(project: Project): InMemoryClasses {
             val point = EP.getPoint(project)
@@ -117,3 +149,5 @@ internal class InMemoryClasses private constructor(
 }
 
 private const val FOUND_CLASSES = "myClassCache"
+private const val INDEX = "getIndex"
+private const val FACADE_FILES = "getFacadeFileMap"

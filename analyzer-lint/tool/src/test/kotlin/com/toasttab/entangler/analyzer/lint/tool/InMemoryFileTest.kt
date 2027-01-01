@@ -59,6 +59,23 @@ private val CLASSES =
     fun probedTop(): Int = 1
     """.trimIndent() + "\n"
 
+private val PART =
+    """
+    @file:JvmMultifileClass
+    @file:JvmName("Probes")
+
+    fun probedTop(): Int = 1
+
+    fun probedUse(): Int = probedTop()
+    """.trimIndent() + "\n"
+
+private val CALLER =
+    """
+    class ProbedCaller {
+        fun call(): Int = probedTop()
+    }
+    """.trimIndent() + "\n"
+
 private fun reported(report: Path, rule: String): List<String> {
     val issues = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(report.toFile()).getElementsByTagName("issue")
     return (0 until issues.length)
@@ -139,5 +156,41 @@ class InMemoryFileTest {
                 "11 ProbedLeaf > ProbedMiddle > ProbedBase > Object, runs true, defaults false, beside [ProbedBase, ProbedKt, ProbedMiddle, ProbedShape]",
             )
         assertThat(inMemory).containsExactlyElementsIn(onDisk)
+    }
+
+    @Test
+    fun `lint sees the same top-level method in a multifile part in memory and on disk`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), ResolvingChecks::class.java)
+        val file = root.resolve("app/src/main/kotlin/Part.kt")
+
+        val (inMemory, onDisk) =
+            apart {
+                withLint { half ->
+                    told(half.lintMain(root, checks, file, PART), "ResolvesNames") to onDisk(half, root, checks, file, PART, "ResolvesNames")
+                }
+            }
+
+        assertThat(inMemory).containsExactly("6 probedTop() is a method")
+        assertThat(inMemory).containsExactlyElementsIn(onDisk)
+    }
+
+    @Test
+    fun `a call to a function in another multifile part resolves to its Java method`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), ResolvingChecks::class.java)
+        val file = root.resolve("app/src/main/kotlin/Caller.kt")
+        val part = root.resolve("app/src/main/kotlin/Part.kt")
+
+        val (beside, again) =
+            apart {
+                withLint { half ->
+                    told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames") to
+                        told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames")
+                }
+            }
+
+        assertThat(beside).containsExactly("2 probedTop() is a method")
+        assertThat(again).containsExactlyElementsIn(beside)
     }
 }
