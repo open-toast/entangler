@@ -30,13 +30,19 @@ import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtClassLikeDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
+import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
 
 internal data class Copy(
     val source: String,
     val held: String
 )
 
+/**
+ * An import can resolve to both a compiled copy and a declaration in [sources]. Only a use in [target] shows which one
+ * won.
+ */
 internal fun copies(session: KaSession, target: KtFile, sources: List<KtFile>): Set<Copy> {
     val held = HashMap<String, String>()
     for (file in sources) {
@@ -52,9 +58,13 @@ internal fun copies(session: KaSession, target: KtFile, sources: List<KtFile>): 
             override fun visitKtElement(element: KtElement) {
                 for (reference in element.references) {
                     if (reference is KtReference) {
-                        with(session) { reference.resolveToSymbols() }.filter { it.origin == KaSymbolOrigin.LIBRARY }.forEach { symbol ->
-                            val read = part(symbol) ?: owner(symbol)?.outermostClassId?.asString()
-                            held[read]?.let { found += Copy(it, checkNotNull(read)) }
+                        val resolved = with(session) { reference.resolveToSymbols() }
+                        val (compiled, sourced) = resolved.partition { it.origin == KaSymbolOrigin.LIBRARY }
+                        if (sourced.isEmpty() || element.getParentOfType<KtImportDirective>(false) == null) {
+                            compiled.forEach { symbol ->
+                                val read = part(symbol) ?: owner(symbol)?.outermostClassId?.asString()
+                                held[read]?.let { found += Copy(it, checkNotNull(read)) }
+                            }
                         }
                     }
                 }

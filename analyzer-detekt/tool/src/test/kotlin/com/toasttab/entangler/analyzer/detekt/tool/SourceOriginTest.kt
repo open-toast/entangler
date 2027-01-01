@@ -99,6 +99,10 @@ private const val TITLING = "package app\n\nimport lib.Titled\n\nfun titling(tit
 private const val LABELLED_COMPILED = "package lib\n\nfun label(): String = \"a\"\n"
 private const val LABELLED = "package lib\n\nfun label(prefix: String): String = prefix\n"
 private const val LABELLING = "package app\n\nimport lib.label\n\nfun labelling(): String = label()\n"
+private const val SEVERAL = "package lib\n\nfun plain(): Int = 1\n\nval held: Int = 2\n\nfun String.extended(): Int = 3\n"
+private const val IMPORTING =
+    "package app\n\nimport lib.extended\nimport lib.held\nimport lib.plain\n\nfun importing(): Int = plain() + held + \"\".extended()\n"
+private const val QUALIFYING = "package app\n\nfun qualifying(): Int = lib.plain()\n"
 private const val SELF_STEPPING = "$STEPPED\nfun stepping(): Int = stepped { it + 1 }\n"
 
 private fun compiled(work: Path, classes: Path, classpath: String, vararg files: Pair<String, String>): Path {
@@ -172,6 +176,10 @@ private val titledClasses: Path by lazy {
 
 private val labelledClasses: Path by lazy {
     compiled(directory.resolve("labelled-src"), directory.resolve("labelled"), stdlib, "lib/Labelled.kt" to LABELLED_COMPILED)
+}
+
+private val severalClasses: Path by lazy {
+    compiled(directory.resolve("several-src"), directory.resolve("several"), stdlib, "lib/Several.kt" to SEVERAL)
 }
 
 private fun asked(
@@ -370,6 +378,31 @@ class SourceOriginTest {
             assertThat(again.apart.map { it.kind }).containsExactly("NO_VALUE_FOR_PARAMETER")
             assertThat(told(together)).containsExactly("5 label() is declared in LIBRARY")
         }
+    }
+
+    @Test
+    fun `reuses one setup with and without source when imported declarations match their compiled copies`() {
+        var built = 0
+        val counting = { libraries: List<Any>, classpath: List<String> ->
+            built++
+            Superseded(libraries, classpath)
+        }
+        val beside = listOf(DetektSource("lib/src/main/kotlin/lib/Several.kt", SEVERAL))
+        val replies =
+            DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, counting).use { tool ->
+                listOf(
+                    tool.analyze(asked(IMPORTING, emptyList(), beside, severalClasses, "Importing.kt", "several")),
+                    tool.analyze(asked(QUALIFYING, emptyList(), emptyList(), severalClasses, "Qualifying.kt", "several")),
+                    tool.analyze(asked(IMPORTING, emptyList(), beside, severalClasses, "Importing.kt", "several")),
+                )
+            }
+
+        assertThat(built).isEqualTo(1)
+        assertThat(replies.map { it.reused }).containsExactly(false, true, true).inOrder()
+        assertThat(replies.flatMap { it.errors + it.apart }).isEmpty()
+        assertThat(
+            replies.map(::told)
+        ).containsExactly(emptyList<String>(), listOf("3 plain() is declared in LIBRARY"), emptyList<String>()).inOrder()
     }
 
     @Test
