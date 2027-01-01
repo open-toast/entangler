@@ -20,6 +20,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
@@ -48,6 +49,8 @@ internal class Session(
             turn.lock()
         }
     }
+
+    val planning = Semaphore(PLANS_AT_ONCE)
 
     val handling = AtomicInteger()
 
@@ -99,3 +102,5 @@ internal class Session(
         }
     }
 }
+
+internal const val PLANS_AT_ONCE = 4

@@ -18,6 +18,8 @@ package com.toasttab.entangler.guidance
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
+import java.util.concurrent.CountDownLatch
 import kotlin.io.path.writeText
 
 @Timeout(120)
@@ -35,6 +37,58 @@ internal class GuidancePlanCountTest : GuidanceSetup() {
     @Test
     fun `editing 20 files once each takes 420 analyzer plans by the last edit and 460 by turn end`() {
         assertThat(edits(20)).isEqualTo(420 to 460)
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `turn end plans a file even when another session has all its planning slots blocked`() {
+        sync()
+        hook("SessionStart")
+        hook("SessionStart", session = "other")
+        hook("PreToolUse", SHELL)
+        (1..4).forEach { synced.main.resolve("app/src/F$it.kt").writeText(MARKED) }
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        try {
+            hook("PostToolUse", SHELL)
+            marked.held.acquire(4)
+            marked.planning = null
+            synced.main.resolve(OTHER).writeText(MARKED)
+            hook("PostToolUse", CALLER_EDIT, session = "other")
+
+            val ended = holding(hook("Stop", session = "other"))
+
+            assertThat(ended).isEqualTo(naming(OTHER, asserted(2)))
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `turn end names the unfinished file when another session blocks all slots on a single-session worker`() {
+        val narrow = brief(mapOf("ENTANGLER_AGENT_SESSIONS" to "1"))
+        sync()
+        hook("SessionStart", guidance = narrow)
+        hook("SessionStart", session = "other", guidance = narrow)
+        hook("PreToolUse", SHELL, guidance = narrow)
+        (1..4).forEach { synced.main.resolve("app/src/F$it.kt").writeText(MARKED) }
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        try {
+            hook("PostToolUse", SHELL, guidance = narrow)
+            marked.held.acquire(4)
+            marked.planning = null
+            hook("PreToolUse", SHELL, session = "other", guidance = narrow)
+            synced.main.resolve(OTHER).writeText(MARKED)
+            hook("PostToolUse", SHELL, session = "other", guidance = narrow)
+
+            val ended = holding(hook("Stop", session = "other", guidance = narrow))
+
+            assertThat(ended).startsWith("entangler: static analysis of $OTHER is not finished")
+        } finally {
+            gate.countDown()
+        }
     }
 
     private fun edits(count: Int): Pair<Int, Int> {

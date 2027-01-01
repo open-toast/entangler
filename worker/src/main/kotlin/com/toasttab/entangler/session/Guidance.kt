@@ -86,7 +86,7 @@ internal class Guidance(
     private val ownership = Ownership(sessions.claims)
     private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording, read)
     private val background = Executors.newVirtualThreadPerTaskExecutor()
-    private val planning = Semaphore(PLANS_AT_ONCE)
+    private val planning = Semaphore(PLANS_AT_ONCE * settings.agentLimit)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()
     private val batches = ConcurrentHashMap<Session, Batch>()
 
@@ -1358,16 +1358,21 @@ internal class Guidance(
         if (needed) {
             wirings.need(state.worktree, state.relPath)
         }
-        planning.acquire()
+        session.planning.acquire()
         try {
-            Span.current()?.count(PLANNED)
-            for (snapshot in snapshots) {
-                val wiring = wirings.of(state.worktree)
-                val started = started(state, snapshot.content)
-                session.turn.withLock { take(state, snapshot, Snapshot(snapshot.content, wiring, started, roster)) }
+            planning.acquire()
+            try {
+                Span.current()?.count(PLANNED)
+                for (snapshot in snapshots) {
+                    val wiring = wirings.of(state.worktree)
+                    val started = started(state, snapshot.content)
+                    session.turn.withLock { take(state, snapshot, Snapshot(snapshot.content, wiring, started, roster)) }
+                }
+            } finally {
+                planning.release()
             }
         } finally {
-            planning.release()
+            session.planning.release()
         }
     }
 
@@ -1427,8 +1432,6 @@ internal val SETTLE: Duration = Duration.ofSeconds(2)
 internal const val RETRIES = 3
 
 internal val RETRY_LIMIT: Duration = Duration.ofMinutes(5)
-
-private const val PLANS_AT_ONCE = 4
 
 private const val AFTER_COMMAND = "tree state after a shell command µs"
 

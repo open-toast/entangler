@@ -580,7 +580,7 @@ internal abstract class GuidanceSetup {
         looked()
     }
 
-    protected fun brief(): Guidance =
+    protected fun brief(more: Map<String, String> = emptyMap()): Guidance =
         Guidance(
             Worktrees(Unwatched),
             wirings,
@@ -588,7 +588,7 @@ internal abstract class GuidanceSetup {
             builtIn,
             sessions,
             events,
-            Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "1000")),
+            Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "1000") + more),
             stats,
             home.launcher,
             Duration.ofHours(1),
