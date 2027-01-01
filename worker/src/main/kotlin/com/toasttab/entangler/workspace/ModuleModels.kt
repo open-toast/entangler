@@ -151,6 +151,7 @@ internal class ModuleModels(
         val manifests: List<String>,
         val resources: List<String>,
         val generated: List<String>,
+        val proof: String?,
     ) {
         fun kind(sources: String): SourceKind? =
             when {
@@ -267,6 +268,9 @@ internal class ModuleModels(
 
     private fun rewritten(model: Model): Boolean =
         model.proof == null || facts(model.place.directory, model.place.coverage.variant)?.stamp != model.proof
+
+    private fun proof(directory: Path, variant: String, began: Instant): String? =
+        facts(directory, variant)?.takeIf { it.changed.plus(SETTLED).isBefore(began) }?.stamp
 
     private fun facts(directory: Path, variant: String): Facts? =
         runCatching {
@@ -471,7 +475,8 @@ internal class ModuleModels(
         if (stamp == 0L) {
             return null
         }
-        coverages.getIfPresent(directory)?.takeIf { it.stamp == stamp }?.let { return it }
+        coverages.getIfPresent(directory)?.takeIf { it.proof != null && facts(directory, it.variant)?.stamp == it.proof }?.let { return it }
+        val began = clock.instant()
         val libraries = runCatching { directory.listDirectoryEntries("*-artifact-libraries.xml") }.getOrNull()?.firstOrNull() ?: return null
         val variant = libraries.fileName.toString().removeSuffix("-artifact-libraries.xml")
         val element = runCatching { parseXml(directory.resolve("$variant.xml")) }.getOrNull() ?: return null
@@ -488,6 +493,7 @@ internal class ModuleModels(
                 manifests = element.listed("sourceProviders", "manifests"),
                 resources = element.children("sourceProviders").flatMap { it.children("sourceProvider") }.flatMap { it.files("resDirectories") },
                 generated = element.children("artifact").flatMap { it.files("generatedResourceFolders") },
+                proof = proof(directory, variant, began),
             )
         coverages.put(directory, covered)
         return covered
@@ -523,7 +529,7 @@ internal class ModuleModels(
         return Model(
             place = place,
             name = sha256(read.joinToString("|", transform = ::sha256)),
-            proof = facts(directory, variant)?.takeIf { it.changed.plus(SETTLED).isBefore(began) }?.stamp,
+            proof = proof(directory, variant, began),
             android = android,
             library = type in LIBRARIES,
             boot = moduleElement.files("bootClassPath").map(Path::of),

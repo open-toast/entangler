@@ -1280,6 +1280,22 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `uses the rewritten lint model's source directories even if the marker timestamp stays the same`() {
+        val checkout = Checkout()
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { checkout.wiring }
+        val marker = checkout.root.resolve("app/build/model/debug/module.xml")
+        val written = Files.getLastModifiedTime(marker)
+        val before = listOf("src/main", "src/moved").map { models.find(checkout.worktree, "app", it) != null }
+
+        checkout.model("debug", MAIN_VARIANT.replace("src/main/java:src/main/kotlin", "src/moved/kotlin"))
+        Files.setLastModifiedTime(marker, written)
+        val after = listOf("src/main", "src/moved").map { models.find(checkout.worktree, "app", it) != null }
+
+        assertThat(before).containsExactly(true, false).inOrder()
+        assertThat(after).containsExactly(false, true).inOrder()
+    }
+
+    @Test
     fun `finds sources as soon as a build writes their missing model`() {
         val checkout = Checkout()
         assertThat(checkout.find("src/test")).isNull()
