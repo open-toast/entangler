@@ -19,13 +19,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
-import java.time.Duration
 import java.time.Instant
 import java.util.HexFormat
-import java.util.concurrent.TimeUnit
 
 /**
  * A snapshot of the jars, class directories and all files under those directories on the classpath. A compiler session reads
@@ -110,24 +106,17 @@ data class ListedEntry(
         fun of(root: Path, now: Instant): ListedEntry {
             val listing = Listing(root)
             val contents = listing.read()
-            val settled = now.minus(SETTLED).let { TimeUnit.SECONDS.toNanos(it.epochSecond) + it.nano }
-            val unsettled = listing.untimed || listing.latest >= settled
-            val settles = Instant.ofEpochSecond(0, listing.latest).plus(SETTLED).takeIf { unsettled && !listing.untimed }
-            return ListedEntry(root, contents, unsettled, settles)
+            val settles = listing.latest?.plus(SETTLED)
+            val unsettled = listing.untimed || (settles != null && settles > now)
+            return ListedEntry(root, contents, unsettled, settles.takeIf { unsettled && !listing.untimed })
         }
     }
 }
 
-private class Seen(
-    val directory: Boolean,
-    val named: String,
-    val changed: Long?
-)
-
 private class Listing(
     val root: Path
 ) {
-    var latest = MISSING
+    var latest: Instant? = null
         private set
 
     var untimed = false
@@ -136,7 +125,7 @@ private class Listing(
     private val digest = MessageDigest.getInstance("SHA-256")
 
     fun read(): String {
-        val facts = seen(root, true)
+        val facts = seen(root)
         if (facts != null) {
             note(facts)
             digest.update("$root\u0000${facts.named}\n".toByteArray())
@@ -157,7 +146,7 @@ private class Listing(
             }
         for (name in names) {
             val file = directory.resolve(name)
-            val facts = seen(file, false)
+            val facts = seen(file, LinkOption.NOFOLLOW_LINKS)
             if (facts == null) {
                 digest.update("$name\n".toByteArray())
                 continue
@@ -172,42 +161,14 @@ private class Listing(
     }
 
     private fun note(facts: Seen) {
-        if (facts.changed == null) {
+        val changed = facts.changed
+        if (changed == null) {
             untimed = true
-        } else {
-            latest = maxOf(latest, facts.changed)
+        } else if (latest?.let { it >= changed } != true) {
+            latest = changed
         }
     }
 }
 
-private fun seen(file: Path, root: Boolean): Seen? {
-    val options = if (root) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
-    try {
-        val facts =
-            try {
-                Files.readAttributes(file, SEEN, *options)
-            } catch (_: UnsupportedOperationException) {
-                return untimed(file, options)
-            }
-        val modified = (facts.getValue("lastModifiedTime") as FileTime).to(TimeUnit.NANOSECONDS)
-        val changed = (facts.getValue("ctime") as FileTime).to(TimeUnit.NANOSECONDS)
-        val directory = facts.getValue("isDirectory") as Boolean
-        val size = if (directory) 0 else facts.getValue("size")
-        return Seen(directory, listOf(facts["dev"], facts["ino"], size, modified, changed).joinToString(":"), changed)
-    } catch (_: IOException) {
-        return null
-    }
-}
-
-private fun untimed(file: Path, options: Array<LinkOption>): Seen {
-    val facts = Files.readAttributes(file, BasicFileAttributes::class.java, *options)
-    val size = if (facts.isDirectory) 0 else facts.size()
-    return Seen(facts.isDirectory, "$size:${facts.lastModifiedTime().to(TimeUnit.NANOSECONDS)}", null)
-}
-
-private val SETTLED = Duration.ofSeconds(2)
-
-private const val MISSING = -1L
-private const val SEEN = "unix:dev,ino,size,lastModifiedTime,ctime,isDirectory"
 private val UNREAD = "?\n".toByteArray()
 private val END = "\u0000\n".toByteArray()

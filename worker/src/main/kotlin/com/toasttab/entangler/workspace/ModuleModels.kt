@@ -32,11 +32,13 @@ import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.ResourceClass
+import com.toasttab.entangler.analyzer.api.SETTLED
 import com.toasttab.entangler.analyzer.api.SourceFacts
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.madeFrom
+import com.toasttab.entangler.analyzer.api.seen
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
@@ -45,13 +47,11 @@ import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
@@ -272,19 +272,11 @@ internal class ModuleModels(
     private fun proof(directory: Path, variant: String, began: Instant): String? =
         facts(directory, variant)?.takeIf { it.changed.plus(SETTLED).isBefore(began) }?.stamp
 
-    private fun facts(directory: Path, variant: String): Facts? =
-        runCatching {
-            val read = modelFiles(variant).map { Files.readAttributes(directory.resolve(it), FACTS) }
-            val changed = read.map { it.getValue("ctime") as FileTime }
-            val stamp =
-                read.indices.joinToString("|") { at ->
-                    val modified = read[at].getValue("lastModifiedTime") as FileTime
-                    val times = listOf(modified, changed[at]).map { it.to(TimeUnit.NANOSECONDS) }
-                    (listOf(read[at]["dev"], read[at]["ino"], read[at]["size"]) + times).joinToString(":")
-                }
-            Facts(stamp, changed.max().toInstant())
-        }
-            .getOrNull()
+    private fun facts(directory: Path, variant: String): Facts? {
+        val read = modelFiles(variant).map { seen(directory.resolve(it)) }
+        val changed = read.map { it?.changed ?: return null }
+        return Facts(read.joinToString("|") { checkNotNull(it).named }, changed.max())
+    }
 
     fun synced(worktree: Worktree) {
         val sharing = asked.asMap().keys.mapTo(mutableSetOf()) { it.worktree }.filter { it.repo.main == worktree.repo.main }
@@ -1572,7 +1564,6 @@ internal class ModuleModels(
 }
 
 private const val COMPILE = "compile"
-private const val FACTS = "unix:dev,ino,size,lastModifiedTime,ctime"
 
 private fun modelFiles(variant: String): List<String> =
     listOf(MODEL_MARKER, "$variant.xml", "$variant-artifact-libraries.xml", "$variant-artifact-dependencies.xml")
@@ -1639,8 +1630,6 @@ private const val JVM_MAIN = "main"
 private const val JVM_TEST = "test"
 private val MODELED = setOf("main", "test")
 private const val TEST_KIND = "test"
-
-private val SETTLED = Duration.ofSeconds(2)
 
 private val KINDS = mapOf(MAIN_SOURCES to "main", "src/test" to TEST_KIND)
 
