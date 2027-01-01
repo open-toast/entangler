@@ -88,29 +88,34 @@ import kotlin.concurrent.withLock
 
 /**
  * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
- * requests concurrently without type resolution and one at a time with type resolution.
+ * requests concurrently without type resolution and serially with it.
  *
- * Compiling files from another source set alongside the target can give different results from that source set's own compile
- * task. If the target fails to compile, the analyzer retries against the classes left by the build with only the sources from
- * the target's detekt task and uses the retry result if the target compiles. The reply keeps the original errors separate so
- * callers can check whether the retry used stale classes.
- *
- * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their
- * top-level declarations.
+ * Source files from another source set can compile differently here than in their own compile task. If a file fails to compile
+ * alongside all supplied sources, the analyzer retries with only its detekt task's sources and the classes from the last build.
+ * If that succeeds, the reply uses the retry result and includes the original errors separately so the caller can account for
+ * stale classes. Both attempts read the task's own files as source and exclude compiled copies of their top-level declarations.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
- * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
+ * @param leftovers cleans up after requests with type resolution. The setup closes if cleanup fails.
  * @param parsed receives the path of each file parsed alongside the requested file
- * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in
- *     those libraries
+ * @param hiding creates a filter that hides compiled copies given the setup's libraries and classpath
+ * @param unused IDs of compile task plugins that the analyzer never loads
  */
 class DetektTool internal constructor(
     clock: InstantSource,
     private val leftovers: Leftovers,
     private val parsed: (Path) -> Unit,
     private val hiding: (List<Any>, List<String>) -> Superseded,
+    private val unused: Set<String>,
 ) : ToolHalf<DetektSettings>,
     AutoCloseable {
+    internal constructor(
+        clock: InstantSource,
+        leftovers: Leftovers,
+        parsed: (Path) -> Unit,
+        hiding: (List<Any>, List<String>) -> Superseded,
+    ) : this(clock, leftovers, parsed, hiding, UNUSED)
+
     constructor() : this(InstantSource.system(), Leftovers.KNOWN, {}, ::Superseded)
 
     private companion object {
@@ -341,7 +346,7 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, unplugged: String?): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, parsed, hiding)
+            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, parsed, hiding, unused)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -448,6 +453,7 @@ private class Setup(
     private val leftovers: Leftovers,
     parsed: (Path) -> Unit,
     hiding: (List<Any>, List<String>) -> Superseded,
+    unused: Set<String>,
 ) : AutoCloseable {
     var released = true
         private set
@@ -507,6 +513,13 @@ private class Setup(
             rules = getRules(mode, settings.createRuleProviders(), settings.config, settings::debug).filter { it.ruleInstance.active }
             val environment = ENVIRONMENT.get(settings)
             module = environment.javaClass.getDeclaredField("sourceModule").apply { isAccessible = true }.get(environment) as KaSourceModule
+            val libraries = module.directRegularDependencies.filterIsInstance<KaLibraryModule>()
+            superseded = if (request.full) hiding(libraries, request.classpath) else null
+            unread(request.classpath, libraries.map { it.contentScope })?.let {
+                RebuiltJars.reread()
+                error(it)
+            }
+            unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !TELLING) }
             compilerPlugins =
                 if (request.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
                     val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)
@@ -516,18 +529,13 @@ private class Setup(
                         configuration as CompilerConfiguration,
                         unplugged,
                         compiler.pluginsWhole,
+                        unused,
+                        unhidden == null,
                     )
                 } else {
                     null
                 }
             absent = compilerPlugins?.absent.orEmpty()
-            val libraries = module.directRegularDependencies.filterIsInstance<KaLibraryModule>()
-            superseded = if (request.full) hiding(libraries, request.classpath) else null
-            unread(request.classpath, libraries.map { it.contentScope })?.let {
-                RebuiltJars.reread()
-                error(it)
-            }
-            unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !TELLING) }
             compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
             settings.close()

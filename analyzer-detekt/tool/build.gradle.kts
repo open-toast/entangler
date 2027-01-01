@@ -19,10 +19,19 @@ plugins {
 
 val detektRuntime = toolClasspath("detektRuntime")
 val compilerPlugin = toolClasspath("compilerPlugin")
+val composePlugin = toolClasspath("composePlugin")
+val composeRuntime = toolClasspath("composeRuntime")
 
 dependencies {
     detektRuntime(libs.detekt.cli)
     compilerPlugin(libs.kotlin.allopen.compilerPlugin) {
+        isTransitive = false
+    }
+
+    composePlugin(libs.kotlin.compose.compilerPlugin) {
+        isTransitive = false
+    }
+    composeRuntime(libs.androidx.compose.runtime) {
         isTransitive = false
     }
 
@@ -35,9 +44,10 @@ sharedSources("tool-shared")
 friendOf(detektRuntime, "detekt-core-")
 
 fun Task.fixtures(arguments: MutableList<CommandLineArgumentProvider>) {
-    val pluginJar: FileCollection = compilerPlugin
-    inputs.files(pluginJar).withPropertyName("compilerPlugin").withNormalizer(ClasspathNormalizer::class)
-    arguments.add(CommandLineArgumentProvider { listOf("-Dentangler.compilerPlugin=${pluginJar.singleFile}") })
+    val jars: Map<String, FileCollection> =
+        mapOf("compilerPlugin" to compilerPlugin, "composePlugin" to composePlugin, "composeRuntime" to composeRuntime)
+    jars.forEach { (name, jar) -> inputs.files(jar).withPropertyName(name).withNormalizer(ClasspathNormalizer::class) }
+    arguments.add(CommandLineArgumentProvider { jars.map { (name, jar) -> "-Dentangler.$name=${jar.singleFile}" } })
 }
 
 tasks.test {

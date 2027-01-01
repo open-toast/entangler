@@ -37,6 +37,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import kotlin.io.path.isRegularFile
 
+/**
+ * When [hides] is false, a source function and its compiled copy can both match a call. Loading Compose makes that call
+ * ambiguous.
+ */
 @OptIn(ExperimentalCompilerApi::class, KaPlatformInterface::class)
 internal class CompilerPlugins(
     jars: List<String>,
@@ -44,6 +48,8 @@ internal class CompilerPlugins(
     configuration: CompilerConfiguration,
     unloaded: String?,
     whole: Boolean,
+    private val unused: Set<String>,
+    private val hides: Boolean,
 ) : KotlinCompilerPluginsProvider,
     AutoCloseable {
     private val loader =
@@ -100,12 +106,13 @@ internal class CompilerPlugins(
         val id =
             registrars.firstNotNullOfOrNull { made -> made.mapCatching { it.pluginId }.getOrNull() }
                 ?: processors.firstNotNullOfOrNull { made -> made.mapCatching { it.pluginId }.getOrNull() }
-        if (id in UNUSED) {
+        if (id in unused) {
             return
         }
         val named = id?.let { "the compiler plugin $it" } ?: "the compiler plugin of ${jar.fileName}"
         val why =
             unable
+                ?: UNHIDING.takeIf { id == COMPOSE && !hides }
                 ?: UNCALLED.takeIf { registrars.isEmpty() }
                 ?: registered(id, registrars, processors, options, settings)?.let(::said)
                 ?: return
@@ -200,6 +207,8 @@ private class CompilerPluginLoader(
 private const val BUNDLED = "org/jetbrains/kotlin/"
 private const val OPTION = "plugin:"
 private const val SAID_LENGTH = 160
+private const val COMPOSE = "androidx.compose.compiler.plugins.kotlin"
+private const val UNHIDING = "the setup cannot keep the compiled copies of source files from its classpath"
 private const val GONE = "it is not there"
 private const val PARTIAL = "not every jar of the compile task's compiler plugins is there"
 
@@ -210,9 +219,10 @@ private val UNCALLED = "its jar lists no registrar that the Kotlin compiler ${Ko
  * Loading Compose makes the compiler treat a composable function in source and its compiled copy on the classpath as separate
  * candidates, making calls ambiguous.
  */
-private val UNUSED = setOf("kotlin.scripting", "androidx.compose.compiler.plugins.kotlin")
+internal val UNUSED = setOf("kotlin.scripting", COMPOSE)
 
 private val NEEDED_AGAINST: Map<String?, Set<String>> =
     mapOf(
-        "org.jetbrains.kotlin.parcelize" to setOf("ABSTRACT_MEMBER_NOT_IMPLEMENTED", "ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED")
+        "org.jetbrains.kotlin.parcelize" to setOf("ABSTRACT_MEMBER_NOT_IMPLEMENTED", "ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED"),
+        COMPOSE to emptySet(),
     )

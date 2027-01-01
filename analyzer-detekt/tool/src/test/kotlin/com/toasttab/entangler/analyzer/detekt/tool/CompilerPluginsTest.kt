@@ -46,11 +46,11 @@ private const val REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.CompilerPlug
 private const val FORMER_REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar"
 private const val PROCESSOR = "org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor"
 private const val PARCELIZE = "org.jetbrains.kotlin.parcelize"
-private const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
+internal const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
 private const val NO_ID = "throw new AbstractMethodError(\"getPluginId\");"
 private const val UNKNOWN = "and the compiler errors it would add or remove are not known"
 
-private fun plugin(
+internal fun plugin(
     name: String,
     id: String,
     registers: String,
@@ -120,7 +120,7 @@ private fun plugin(
     return made.toString()
 }
 
-private const val FAILS_LATER =
+internal const val FAILS_LATER =
     """
     public static class Later extends FirExtensionRegistrar {
         protected void configurePlugin(FirExtensionRegistrar.ExtensionRegistrarContext context) {
