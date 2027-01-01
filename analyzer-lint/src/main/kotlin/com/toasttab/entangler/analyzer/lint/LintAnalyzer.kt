@@ -52,6 +52,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.api.unlisted
+import com.toasttab.entangler.analyzer.api.unsettled
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
@@ -157,12 +158,15 @@ internal class LintAnalyzer(
                 }
             }
         val groovy = lint.groovy.map(Path::of).filter(disk::exists)
-        val classpaths =
-            if (kind == Kind.KOTLIN) {
-                host.classpaths(target) { return it }.filter(::checked).ifEmpty { return Plan.NotApplicable }
-            } else {
-                listOf(uncompiled(target, owner.dir, groovy) { return it })
-            }
+        val found = classpaths(target, kind, owner.dir, groovy) { return it }
+        val recent = found.filter { kind != Kind.SCRIPT && it.classes.unsettled != null }
+        recent.forEach { host.reread(target, it) }
+        val classpaths = if (recent.isEmpty()) found else classpaths(target, kind, owner.dir, groovy) { return it }
+        if (kind != Kind.SCRIPT) {
+            classpaths.firstOrNull {
+                it.classes.unsettled != null
+            }?.let { return unsettled(checkNotNull(it.classes.unsettled), it.classes.settles) }
+        }
         val baseline = lint.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
         val config = lint.config?.let { checkout.root.resolve(it) }
         val half = host.tools.directory.resolve(TOOL_HALF)
@@ -313,6 +317,19 @@ internal class LintAnalyzer(
         val next = writer?.let { "$it writes it" } ?: "the sync named no task that writes one"
         return Plan.Skip("classpath", "no worktree has built a lint model for $module ($next)", listOfNotNull(writer))
     }
+
+    private inline fun classpaths(
+        target: Target,
+        kind: Kind,
+        module: String,
+        groovy: List<Path>,
+        otherwise: (Plan) -> Nothing,
+    ): List<ModuleClasspath> =
+        if (kind == Kind.KOTLIN) {
+            host.classpaths(target) { otherwise(it) }.filter(::checked).ifEmpty { otherwise(Plan.NotApplicable) }
+        } else {
+            listOf(uncompiled(target, module, groovy) { otherwise(it) })
+        }
 
     private inline fun uncompiled(target: Target, module: String, groovy: List<Path>, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
         if (module.isEmpty()) {

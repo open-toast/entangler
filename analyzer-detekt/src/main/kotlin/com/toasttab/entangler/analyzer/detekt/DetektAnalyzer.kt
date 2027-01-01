@@ -58,6 +58,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
 import com.toasttab.entangler.analyzer.api.unlisted
+import com.toasttab.entangler.analyzer.api.unsettled
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
@@ -69,7 +70,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
-import java.time.Instant
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -330,15 +330,6 @@ internal class DetektAnalyzer(
         recent.forEach { host.reread(target, it) }
         return others(target, wiring, usual)
     }
-
-    /**
-     * A session can read a newer version of [entry] than the listing shows and cache its result under the older version's
-     * key.
-     */
-    private fun unsettled(entry: Path, settles: Instant?): Plan =
-        Plan.Run("unsettled|$entry", null) {
-            rebuilding(Rewritten("$entry was changed less than two seconds before it was listed", entry, settles = settles))
-        }
 
     override fun reads(target: Target, changed: String): Boolean {
         val checkout = target.checkout

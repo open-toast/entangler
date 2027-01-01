@@ -262,6 +262,15 @@ class Rewritten(
 }
 
 /**
+ * A session can read a newer version of [entry] than the listing shows and cache its result under the older version's
+ * key.
+ */
+fun unsettled(entry: Path, settles: Instant?): Plan =
+    Plan.Run("unsettled|$entry", null) {
+        rebuilding(Rewritten("$entry was changed less than two seconds before it was listed", entry, settles = settles))
+    }
+
+/**
  * Returns a verdict with no findings when a build changes the classpath during analysis. Check the file again after the
  * build. The agent gets the same message regardless of what was [seen].
  *

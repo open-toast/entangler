@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.LintOptions
 import com.toasttab.entangler.analyzer.api.ManifestFacts
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.assertThrows
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.name
@@ -101,6 +103,45 @@ private fun finding(rule: String, line: Int, severity: String, file: String = SO
     ToolFinding(rule, "$rule at $line", file, line, 1, severity)
 
 class LintVerdictTest {
+    @Test
+    fun `skips lint and reports a rebuild if classes changed less than 2 s before listing`() {
+        val lint = Linted()
+        val classes = lint.root.resolve("app/build/classes").createDirectories()
+        compiledPackage(classes)
+        val listed = Instant.now()
+        val compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
+        lint.build.usual = compiled.copy(classes = ClassListing.of(listOf(classes), listed))
+
+        val plan = lint.plan(SOURCE) as Plan.Run
+        val verdict = plan.body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.unsettled).isTrue()
+        assertThat(verdict.watch).isEqualTo(classes)
+        assertThat(verdict.against).isEqualTo("$classes was changed less than two seconds before it was listed")
+        assertThat(verdict.settles).isAtMost(listed.plusSeconds(2))
+        assertThat(plan.session).isNull()
+        assertThat(lint.tools.requests).isEmpty()
+        assertThat(lint.build.rereads).hasSize(1)
+    }
+
+    @Test
+    fun `refreshes a listing taken too soon after a class change and runs lint once classes settle`() {
+        val lint = Linted()
+        val classes = lint.root.resolve("app/build/classes").createDirectories()
+        compiledPackage(classes)
+        val compiled = compiledAgainst(lint.root, "app", listOf(classes), "first")
+        lint.build.usual = compiled.copy(classes = ClassListing.of(listOf(classes), Instant.now()))
+        lint.build.reread = { lint.build.usual = compiled.copy(classes = ClassListing.of(listOf(classes), LONG_AFTER)) }
+        lint.tools.reply = { told() }
+
+        val verdict = (lint.plan(SOURCE) as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(lint.tools.requests).hasSize(1)
+        assertThat(lint.build.rereads).hasSize(1)
+    }
+
     @Test
     fun `lint covers only Kotlin files, project scripts and resources in projects that run lint`() {
         val lint = Linted()
