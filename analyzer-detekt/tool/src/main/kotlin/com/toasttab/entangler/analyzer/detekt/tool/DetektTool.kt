@@ -77,6 +77,7 @@ import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInP
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFile
+import java.io.File
 import java.io.Writer
 import java.net.URLClassLoader
 import java.nio.file.Path
@@ -134,6 +135,7 @@ class DetektTool internal constructor(
     }
 
     private val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
+    private val compilerLoaders = ConcurrentHashMap<String, PluginLoader>()
     private val lightSlots = Places(clock, ::dispose)
     private val fullSlots = Places(clock, ::dispose)
 
@@ -352,53 +354,55 @@ class DetektTool internal constructor(
     }
 
     private fun create(request: ToolRequest<DetektSettings>, unplugged: String?): Setup {
-        val plugins = plugins(request.settings)
+        val settings = request.settings
+        val compiler = settings.compiler
+        val plugins =
+            if (settings.plugins.isEmpty()) {
+                null
+            } else {
+                shared(pluginLoaders, settings.pluginsName) {
+                    URLClassLoader(settings.plugins.map { Path.of(it).toUri().toURL() }.toTypedArray(), javaClass.classLoader)
+                }
+            }
+        val compiling =
+            if (settings.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
+                shared(compilerLoaders, compiler.plugins.joinToString("|", transform = ::written)) { CompilerPluginLoader(compiler.plugins) }
+            } else {
+                null
+            }
         try {
-            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, telling, parsed, hiding, unused)
+            return Setup(settings, request.checkout, plugins, compiling, unplugged, leftovers, telling, parsed, hiding, unused)
         } catch (failure: Throwable) {
-            forget(plugins)
+            forget(pluginLoaders, plugins)
+            forget(compilerLoaders, compiling)
             throw failure
         }
     }
 
-    private fun plugins(settings: DetektSettings): PluginLoader? {
-        val jars = settings.plugins
-        if (jars.isEmpty()) {
-            return null
-        }
-        return pluginLoaders.compute(settings.pluginsName) { name, loader ->
-            (
-                loader ?: PluginLoader(
-                    name,
-                    URLClassLoader(
-                        jars
-                            .map {
-                                Path.of(it).toUri().toURL()
-                            }
-                            .toTypedArray(),
-                        javaClass.classLoader
-                    )
-                )
-                )
-                .also { it.users.incrementAndGet() }
-        }
+    private fun written(jar: String): String {
+        val file = File(jar)
+        return "$jar:${file.length()}:${file.lastModified()}"
     }
+
+    private fun shared(loaders: ConcurrentHashMap<String, PluginLoader>, name: String, load: () -> URLClassLoader): PluginLoader? =
+        loaders.compute(name) { _, loader -> (loader ?: PluginLoader(name, load())).also { it.users.incrementAndGet() } }
 
     private fun dispose(slot: Slot) {
         val setup = slot.take() ?: return
         try {
             setup.close()
         } finally {
-            forget(setup.plugins)
+            forget(pluginLoaders, setup.plugins)
+            forget(compilerLoaders, setup.compiling)
         }
     }
 
-    private fun forget(plugins: PluginLoader?) {
+    private fun forget(loaders: ConcurrentHashMap<String, PluginLoader>, plugins: PluginLoader?) {
         if (plugins == null) {
             return
         }
         var unused = false
-        pluginLoaders.computeIfPresent(plugins.name) { _, loader ->
+        loaders.computeIfPresent(plugins.name) { _, loader ->
             unused = loader.users.decrementAndGet() == 0
             loader.takeUnless { unused }
         }
@@ -457,6 +461,7 @@ private class Setup(
     request: DetektSettings,
     checkout: String,
     val plugins: PluginLoader?,
+    val compiling: PluginLoader?,
     unplugged: String?,
     private val leftovers: Leftovers,
     telling: Boolean,
@@ -530,10 +535,11 @@ private class Setup(
             }
             unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !telling) }
             compilerPlugins =
-                if (request.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
+                if (compiling != null) {
                     val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)
                     CompilerPlugins(
                         compiler.plugins,
+                        compiling.loader,
                         compiler.pluginOptions,
                         configuration as CompilerConfiguration,
                         unplugged,

@@ -30,7 +30,6 @@ import org.jetbrains.org.objectweb.asm.ClassReader
 import org.jetbrains.org.objectweb.asm.ClassWriter
 import org.jetbrains.org.objectweb.asm.commons.ClassRemapper
 import org.jetbrains.org.objectweb.asm.commons.Remapper
-import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -44,6 +43,7 @@ import kotlin.io.path.isRegularFile
 @OptIn(ExperimentalCompilerApi::class, KaPlatformInterface::class)
 internal class CompilerPlugins(
     jars: List<String>,
+    private val loader: ClassLoader,
     options: List<String>,
     configuration: CompilerConfiguration,
     unloaded: String?,
@@ -52,8 +52,6 @@ internal class CompilerPlugins(
     private val hides: Boolean,
 ) : KotlinCompilerPluginsProvider,
     AutoCloseable {
-    private val loader =
-        CompilerPluginLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), CompilerPluginRegistrar::class.java.classLoader)
     private val extensions = mutableListOf<FirExtensionRegistrarAdapter>()
     private val disposables = mutableListOf<CompilerPluginRegistrar.PluginDisposable>()
     private val left = mutableListOf<Absent>()
@@ -85,15 +83,11 @@ internal class CompilerPlugins(
         false
 
     override fun close() {
-        try {
-            for (disposable in disposables) {
-                try {
-                    disposable.dispose()
-                } catch (_: Throwable) {
-                }
+        for (disposable in disposables) {
+            try {
+                disposable.dispose()
+            } catch (_: Throwable) {
             }
-        } finally {
-            loader.close()
         }
     }
 
@@ -178,10 +172,10 @@ private fun listed(jar: Path, service: String): List<String> =
 internal fun said(failure: Throwable): String =
     failure.toString().lineSequence().first().take(SAID_LENGTH)
 
-private class CompilerPluginLoader(
-    jars: Array<URL>,
-    parent: ClassLoader
-) : URLClassLoader(jars, parent) {
+@OptIn(ExperimentalCompilerApi::class)
+internal class CompilerPluginLoader(
+    jars: List<String>
+) : URLClassLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), CompilerPluginRegistrar::class.java.classLoader) {
     private val renamed = ConcurrentHashMap<String, String>()
     private val names =
         object : Remapper() {

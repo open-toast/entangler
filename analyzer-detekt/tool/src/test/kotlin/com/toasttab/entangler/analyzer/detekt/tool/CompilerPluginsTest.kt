@@ -19,6 +19,9 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
@@ -48,6 +51,7 @@ private const val PROCESSOR = "org.jetbrains.kotlin.compiler.plugin.CommandLineP
 private const val PARCELIZE = "org.jetbrains.kotlin.parcelize"
 internal const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
 internal const val NO_ID = "throw new AbstractMethodError(\"getPluginId\");"
+private const val PLUGIN_LOADS = "entangler.test.plugin.loads"
 private const val UNKNOWN = "and the compiler errors it would add or remove are not known"
 
 internal fun plugin(
@@ -342,6 +346,27 @@ class CompilerPluginsTest {
             val reply = tool.analyze(request("bundling", UNRESOLVED, compiler(listOf(bundling))))
 
             assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+        }
+    }
+
+    @Test
+    fun `setups share a compiler plugin's classes until all are released or its jar is rebuilt`() {
+        System.clearProperty(PLUGIN_LOADS)
+        val counting = "static { System.setProperty(\"$PLUGIN_LOADS\", String.valueOf(Integer.getInteger(\"$PLUGIN_LOADS\", 0) + 1)); }"
+        val counted = Path.of(plugin("counted", "app.counted", "", extra = counting))
+        val loads = { Integer.getInteger(PLUGIN_LOADS, 0) }
+        DetektTool().use { tool ->
+            listOf("one", "two").forEach { tool.analyze(request(it, CLEAN, compiler(listOf(counted.toString())))) }
+            val shared = loads()
+            Files.setLastModifiedTime(counted, FileTime.from(Files.getLastModifiedTime(counted).toInstant() + Duration.ofSeconds(2)))
+            tool.analyze(request("three", CLEAN, compiler(listOf(counted.toString()))))
+            val rebuilt = loads()
+            tool.release(listOf("one", "two", "three"))
+            tool.analyze(request("one", CLEAN, compiler(listOf(counted.toString()))))
+
+            assertThat(shared).isEqualTo(1)
+            assertThat(rebuilt).isEqualTo(2)
+            assertThat(loads()).isEqualTo(3)
         }
     }
 
