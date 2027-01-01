@@ -1022,6 +1022,29 @@ class WiringsTest {
     }
 
     @Test
+    fun `a failed manual sync reports and retries immediately only on a file change or check`() {
+        val synced = SyncedRepository()
+        val later = Later()
+        val wirings = synced.wirings(GradleProcess, { Instant.parse("2030-01-01T00:00:00Z") }, later) {}
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+
+        wirings.sync(synced.worktree)
+        val failed = wirings.failed().single()
+        val described = wirings.describe(synced.worktree).single { it.startsWith(".:") }
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(failed.told)
+            .isEqualTo(
+                "failed at 2030-01-01T00:00:00Z (A problem occurred configuring project ':app'.) and is tried again only for a file " +
+                    "of the build changed or checked"
+            )
+        assertThat(described).contains(", last sync ${failed.told}, see ")
+        assertThat(later.delays).containsExactly(Duration.ofMinutes(1))
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
     fun `clears sync failures on success, a build script change or a retry that no longer needs a sync`() {
         val synced = SyncedRepository()
         val later = Later()

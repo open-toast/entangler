@@ -100,6 +100,7 @@ internal class Wirings(
         val failures: Int,
         val ended: Instant,
         val seen: Map<String, String> = emptyMap(),
+        val retried: Boolean = false,
     ) {
         fun saidFor(asked: Asked): String? =
             said.takeIf { this.asked == asked }
@@ -111,7 +112,10 @@ internal class Wirings(
             Attempt(at, running = false, failed = true, asked, said, failures + 1, at, seen)
 
         fun under(): Attempt =
-            Attempt(at, running = true, failed, asked, said, failures, ended, seen)
+            Attempt(at, running = true, failed, asked, said, failures, ended, seen, retried)
+
+        fun retried(): Attempt =
+            Attempt(at, running, failed, asked, said, failures, ended, seen, retried = true)
 
         fun running(at: Instant, asked: Asked): Attempt =
             Attempt(
@@ -130,7 +134,9 @@ internal class Wirings(
         fun rest(): Duration =
             if (failures == 1 && said?.contains(LOCK_TIMEOUT) == true) LOCKED_REST else FAILED_RESTS[minOf(failures, FAILED_RESTS.size) - 1]
 
-        val retried: Boolean = failed && failures < FAILED_RESTS.size
+        val due: Boolean = failed && failures < FAILED_RESTS.size
+
+        val forFile: Boolean = asked.own.isNotEmpty()
     }
 
     class Failed(
@@ -139,12 +145,16 @@ internal class Wirings(
         val at: Instant,
         val why: String?,
         val next: Instant,
-        val retried: Boolean
+        val retried: Boolean,
+        val rests: Boolean,
     ) {
         val told: String =
             "failed at ${at.truncatedTo(ChronoUnit.SECONDS)}${why?.let { " ($it)" }.orEmpty()} and is tried again " +
-                (if (retried) "at" else "for a file of the build changed or checked after") +
-                " ${next.truncatedTo(ChronoUnit.SECONDS)}, or sooner when a build script changes"
+                when {
+                    retried -> "at ${next.truncatedTo(ChronoUnit.SECONDS)}$SOONER"
+                    rests -> "for a file of the build changed or checked after ${next.truncatedTo(ChronoUnit.SECONDS)}$SOONER"
+                    else -> "only for a file of the build changed or checked"
+                }
     }
 
     private data class Asked(
@@ -477,7 +487,8 @@ internal class Wirings(
         val build = of(worktree).owner(relPath)?.build.orEmpty()
         val attempt = attempts[key(worktree, build)]?.takeIf { it.failed && !it.running } ?: return null
         val asked = asked(worktree, find(worktree, build), build, worktree.moduleOf(relPath))
-        return if (covers(attempt, asked, worktree.root, build, worktree.moduleOf(relPath))) failed(worktree.root, build, attempt) else null
+        val covered = covers(attempt, asked, worktree.root, build, worktree.moduleOf(relPath))
+        return if (covered) failed(worktree.root, build, attempt, rests = true) else null
     }
 
     private fun covers(attempt: Attempt, asked: Asked, root: Path, build: String, module: String?): Boolean =
@@ -498,11 +509,19 @@ internal class Wirings(
     fun failed(): List<Failed> =
         attempts.entries
             .filter { (_, attempt) -> attempt.failed && !attempt.running }
-            .map { (key, attempt) -> failed(Path.of(key.substringBeforeLast('|')), key.substringAfterLast('|'), attempt) }
+            .map { (key, attempt) -> failed(Path.of(key.substringBeforeLast('|')), key.substringAfterLast('|'), attempt, attempt.forFile) }
             .sortedBy { "${it.root} ${it.build}" }
 
-    private fun failed(root: Path, build: String, attempt: Attempt): Failed =
-        Failed(root, shown(build), attempt.ended, attempt.said?.lineSequence()?.first(), attempt.ended.plus(attempt.rest()), attempt.retried)
+    private fun failed(root: Path, build: String, attempt: Attempt, rests: Boolean): Failed =
+        Failed(
+            root,
+            shown(build),
+            attempt.ended,
+            attempt.said?.lineSequence()?.first(),
+            attempt.ended.plus(attempt.rest()),
+            attempt.retried,
+            rests,
+        )
 
     private fun key(worktree: Worktree, build: String): String =
         "${worktree.root}|$build"
@@ -644,7 +663,7 @@ internal class Wirings(
                     attempt?.running == true -> ", sync under way"
 
                     attempt?.failed == true ->
-                        ", last sync ${failed(worktree.root, build, attempt).told}, see ${home.logs.resolve(SYNC_LOG)}"
+                        ", last sync ${failed(worktree.root, build, attempt, attempt.forFile).told}, see ${home.logs.resolve(SYNC_LOG)}"
 
                     else -> ""
                 }
@@ -1107,13 +1126,8 @@ internal class Wirings(
                     running?.seen.orEmpty()
                 )
             }
-        quietly { followed(worktree, build, line, attempt, attempt) }
-        if (relPath != null && attempt.retried) {
-            quietly {
-                val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
-                retries.put(key, retry)?.cancel(false)
-            }
-        }
+        val settled = runCatching { retrying(worktree, build, relPath, attempt) }.getOrDefault(attempt)
+        quietly { followed(worktree, build, line, settled, settled) }
         quietly { views.changed() }
         lost(worktree, build, relPath, progress, failure, now)
         val summary = "${shown(build)}: broke off: $failure"
@@ -1283,16 +1297,13 @@ internal class Wirings(
         )
         progress.logged = true
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
-        val attempt =
+        val ending =
             if (followUp && failed && prior != null) {
-                Attempt(prior.at, running = false, prior.failed, prior.asked, prior.said, prior.failures, prior.ended, prior.seen)
+                Attempt(prior.at, running = false, prior.failed, prior.asked, prior.said, prior.failures, prior.ended, prior.seen, prior.retried)
             } else {
                 Attempt(started, running = false, failed = failed, asked, said, failures, ended, running.seen.takeIf { failed }.orEmpty())
             }
-        if (relPath != null && result != null && attempt.retried) {
-            val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
-            retries.put(key, retry)?.cancel(false)
-        }
+        val attempt = if (result != null) retrying(worktree, build, relPath, ending) else ending
         if (again) {
             val why = if (behind) BEHIND_ANSWER else "the model it stored still gives $relPath a reason to sync$ANOTHER_WAY"
             log("sync of $root ${shown(build)} is run again at once, this once: $why")
@@ -1371,6 +1382,15 @@ internal class Wirings(
         )
         progress.logged = true
         return "$summary\n"
+    }
+
+    private fun retrying(worktree: Worktree, build: String, relPath: String?, attempt: Attempt): Attempt {
+        if (relPath == null || !attempt.due) {
+            return attempt
+        }
+        val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
+        retries.put(key(worktree, build), retry)?.cancel(false)
+        return attempt.retried()
     }
 
     private fun again(worktree: Worktree, build: String, relPath: String) {
@@ -1664,6 +1684,7 @@ internal const val WRAPPER = "gradlew"
 private const val COMMANDED = "the sync command asked for it"
 
 private const val FOLLOW_UP = "a sync with the network left compile classpaths unread"
+private const val SOONER = ", or sooner when a build script changes"
 private const val BEHIND_ANSWER = "Gradle answered from before a build script changed"
 private const val ANOTHER_WAY = ", and it is synced another way next"
 private const val STORED = "stored"

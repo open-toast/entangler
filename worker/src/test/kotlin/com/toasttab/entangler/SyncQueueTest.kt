@@ -689,6 +689,11 @@ class SyncQueueTest {
 
         assertThat(waited).isFalse()
         assertThat(failed.single().why).isEqualTo("java.lang.LinkageError: no such class")
+        assertThat(failed.single().told)
+            .isEqualTo(
+                "failed at 2100-01-01T00:00:00Z (java.lang.LinkageError: no such class) and is tried again for a file of the build " +
+                    "changed or checked after 2100-01-01T00:01:00Z, or sooner when a build script changes"
+            )
         assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.LinkageError: no such class")
         assertThat(fragile.gradle.runs.get()).isEqualTo(4)
         assertThat(fragile.wirings.failed()).isEmpty()
