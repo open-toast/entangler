@@ -96,7 +96,7 @@ A stop the harness says was already held once (`stop_hook_active`) cannot be hel
 
 The entry of such a stop lists under `carried` the kinds of line it would have been held with. If the session sends no further event, the agent is not told.
 
-Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished.
+Once a file that held findings is planned again and still holds one, the stop is held at once: it does not wait for other planning, syncs or analyses, and lists the files that are not finished. If such a file was written meanwhile and no file holds a finding once the files are read again, the stop waits for the planning, syncs and analyses it skipped, as a stop that was not held at once does.
 
 With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this way, and one with a file to plan is held once for that file's planning and once more for the analyses it started, for the content the file has. It is never held a third time while the file holds the same and its analyses are the same ones, however many times its stops plan it again.
 

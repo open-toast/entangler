@@ -931,4 +931,31 @@ internal class GuidanceStopTest : GuidanceSetup() {
                 "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $OTHER\n"
         )
     }
+
+    @Test
+    @Timeout(60)
+    fun `clearing blocking findings makes turn end wait for the session's other files`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.gate = gate
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", CALLER_EDIT)
+        marked.waiting.acquire()
+        guidance.settle()
+        val planning = CountDownLatch(1)
+        marked.planning = planning
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.held.acquire()
+        synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
+        marked.planning = null
+        planning.countDown()
+        marked.waiting.acquire()
+        marked.gate = null
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(NOTHING)
+    }
 }

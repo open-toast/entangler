@@ -627,31 +627,47 @@ internal class Guidance(
         val plannable = { states: List<FileState> -> states.filter { !it.unplanned() } }
         val awaited = { states: List<FileState> -> states.filter { it.at(Mark.UNFINISHED) == null || !it.passable() } }
         finish(session, deadline, analyses = false) { plannable(suspects) }
-        val held = suspects.any { it.edited && it.upkeep.isDone && holds(it) }
-        if (!held) {
-            finish(session, deadline, analyses = false) { plannable(mine()) }
-        }
-        val planned = steady()
-        stats.record("planning at stop µs", planned - rewired)
-        val waited = if (held) emptyList() else settle(session, actor, mine(), deadline, before)
-        val synced = steady()
-        stats.record("sync wait at stop µs", synced - planned)
-        val second = wired(session, mine().map { it.worktree }, deadline)
-        rewire(session, mine(), second)
+        var held = suspects.any { it.edited && it.upkeep.isDone && holds(it) }
+        var began = rewired
+        var planning = Duration.ZERO
+        var syncing = Duration.ZERO
+        var gathering = Duration.ZERO
+        var second = emptyMap<Worktree, Wiring>()
         val known = { mine().filter { it.worktree in second } }
-        fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
-        val rewritten = reread(session, deadline, record, fresh, known)
+        var rewritten: List<FileState>
+        do {
+            if (!held) {
+                finish(session, deadline, analyses = false) { plannable(mine()) }
+            }
+            val planned = steady()
+            planning += planned - began
+            val waited = if (held) emptyList() else settle(session, actor, mine(), deadline, before)
+            val synced = steady()
+            syncing += synced - planned
+            second = wired(session, mine().map { it.worktree }, deadline)
+            rewire(session, mine(), second)
+            fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
+            rewritten = reread(session, deadline, record, fresh, known)
+            began = steady()
+            gathering += began - synced
+            val unheld = held && known().none(holds)
+            if (unheld) {
+                held = false
+                record.waitAgain()
+            }
+        } while (unheld)
         before.take(session)
-        val gathered = steady()
-        stats.record("gather at stop µs", gathered - synced)
+        stats.record("planning at stop µs", planning)
+        stats.record("sync wait at stop µs", syncing)
+        stats.record("gather at stop µs", gathering)
         val edited = known()
         record.steps =
             StopSteps(
                 scans = (looked - asked).toMicros(),
                 wiring = (rewired - looked).toMicros(),
-                planning = (planned - rewired).toMicros(),
-                sync = (synced - planned).toMicros(),
-                gather = (gathered - synced).toMicros(),
+                planning = planning.toMicros(),
+                sync = syncing.toMicros(),
+                gather = gathering.toMicros(),
                 files = edited.size,
             )
         val replanning = edited.filter { !it.upkeep.isDone }

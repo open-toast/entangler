@@ -55,6 +55,13 @@ internal class Record {
 
     val rewritten = mutableSetOf<FileState>()
 
+    fun waitAgain() {
+        pending = 0
+        later = 0
+        late.clear()
+        unfinished.clear()
+    }
+
     var steps: StopSteps? = null
 
     val released = mutableListOf<String>()
