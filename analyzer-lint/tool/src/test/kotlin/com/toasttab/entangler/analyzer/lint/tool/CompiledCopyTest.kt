@@ -123,6 +123,16 @@ private val PLAIN =
         $STALE.ProbedGiver().probedGive().hashCode()
     """.trimIndent() + "\n"
 
+private val IMPORTS =
+    """
+    package app
+
+    import $STALE.probedSame
+
+    fun same(): Int =
+        probedSame()
+    """.trimIndent() + "\n"
+
 private val HOLDS =
     """
     package app
@@ -263,6 +273,28 @@ class CompiledCopyTest {
         assertThat(told(alone, RULE)).containsExactly("4 probedGive is read from a class, marked false, with 0 parameters")
         assertThat(told(back, RULE)).containsExactlyElementsIn(told(beside, RULE))
         assertThat(told(back, RULE)).contains("8 probedOwn is read from source, marked false, with 1 parameters")
+    }
+
+    @Test
+    fun `lint shares one environment for files importing a declaration present in both source and bytecode`() {
+        val copies = directory(root.resolve("classes"))
+        val imports = sources.resolve("Imports.kt")
+        val plain = sources.resolve("Plain.kt")
+        System.clearProperty(COUNTING_BUILT)
+
+        val (beside, alone, back) =
+            lint(Counting::class.java.name) { half ->
+                Triple(
+                    half.lintMain(root, checks, imports, IMPORTS, classes = listOf(copies), beside = mapOf(own to OWN)),
+                    half.lintMain(root, checks, plain, PLAIN, classes = listOf(copies)),
+                    half.lintMain(root, checks, imports, IMPORTS, classes = listOf(copies), beside = mapOf(own to OWN)),
+                )
+            }
+
+        assertThat(Integer.getInteger(COUNTING_BUILT)).isEqualTo(1)
+        assertThat(listOf(beside.reused, alone.reused, back.reused)).containsExactly(false, true, true).inOrder()
+        assertThat(told(beside, RULE)).containsExactly("6 probedSame is read from source, marked false, with 0 parameters")
+        assertThat(told(back, RULE)).containsExactlyElementsIn(told(beside, RULE))
     }
 
     @Test
