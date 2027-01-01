@@ -22,6 +22,7 @@ import com.toasttab.entangler.Span
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
+import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
 import com.toasttab.entangler.analyzer.api.ListedDirectory
@@ -955,6 +956,7 @@ internal class ModuleModels(
                     found?.copy(
                         inputs = owners[set]?.let { inputs(root, it, files) },
                         oldest = jars.minOfOrNull { it.toFile().lastModified() } ?: oldest,
+                        held = held(root, owners[set], files),
                     )
                 }
         val built = timed.values.filterNotNull() + standing.values.mapNotNull { it.built }
@@ -1030,7 +1032,7 @@ internal class ModuleModels(
             assumed = null,
             task = task,
             inputs = inputs,
-            itself = Built(itself, compiled, root, inputs).takeIf { own.isNotEmpty() },
+            itself = Built(itself, compiled, root, inputs, held = held(root, project, own)).takeIf { own.isNotEmpty() },
             absent = absent,
             vanished = vanished,
             unsure = unsure,
@@ -1169,20 +1171,31 @@ internal class ModuleModels(
         if (compiled > 0) Built(set(worktree, module, variant, classes, sources) { false }, compiled, root) else null
 
     private fun depended(worktree: Worktree, root: Path, module: String, usual: String, offer: Offered): Built? {
-        val sources = mainCoverage(root, wiring(worktree).at(module))?.main ?: MAIN_DIRECTORIES
+        val project = wiring(worktree).at(module)
+        val sources = mainCoverage(root, project)?.main ?: MAIN_DIRECTORIES
         return built(worktree, root, module, usual.takeIf { varies(worktree, module) }.orEmpty(), Classes.MAIN, sources, offer.compiled)
-            ?.copy(oldest = offer.oldest)
+            ?.copy(oldest = offer.oldest, held = held(root, project, offer.entries))
     }
+
+    private fun held(root: Path, project: ProjectWiring?, files: List<Path>): List<Held> =
+        files.map { file ->
+            val path = root.relativize(file).toString()
+            val written = if (path.endsWith(JAR)) file.toFile().lastModified() else timed("$root|$path", listOf(file)).first
+            val compiler = project?.outputs?.entries?.firstOrNull { it.value == path }?.let { "${project.path.trimEnd(':')}:${it.key}" }
+            Held(file, written, project?.builders?.get(path) ?: compiler)
+        }
 
     private fun named(worktree: Worktree, root: Path, local: Local, usual: String, paths: List<Path>): Built? {
         val variant = local.variant ?: usual.takeIf { varies(worktree, local.module) }.orEmpty()
         val written = paths.fold(0L) { latest, jar -> maxOf(latest, jar.toFile().lastModified()) }
+        val project = wiring(worktree).at(local.module)
+        val held = held(root, project, paths)
         if (!local.fixtures) {
-            val sources = mainCoverage(root, wiring(worktree).at(local.module))?.main ?: MAIN_DIRECTORIES
-            return built(worktree, root, local.module, variant, Classes.MAIN, sources, written)
+            val sources = mainCoverage(root, project)?.main ?: MAIN_DIRECTORIES
+            return built(worktree, root, local.module, variant, Classes.MAIN, sources, written)?.copy(held = held)
         }
         val sources = fixtureModels(worktree, local.module).flatMap { it.fixtures }.ifEmpty { FIXTURE_DIRECTORIES }
-        return built(worktree, root, local.module, variant, Classes.FIXTURES, sources, written)
+        return built(worktree, root, local.module, variant, Classes.FIXTURES, sources, written)?.copy(held = held)
     }
 
     private fun stand(worktree: Worktree, root: Path, local: Local, usual: String): Stood {

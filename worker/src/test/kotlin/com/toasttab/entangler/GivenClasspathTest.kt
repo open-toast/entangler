@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
@@ -126,6 +127,31 @@ class GivenClasspathTest {
         val plain = given.built.filter { it.set.module == "plain" }
         assertThat(plain.map { listOf(it.compiled, it.oldest) }).containsExactly(listOf(WRITTEN + 5_000, WRITTEN - 3_000))
         assertThat(given.uses).contains("plain")
+    }
+
+    @Test
+    fun `maps each source set classpath entry to its synced jar or compiler task if known`() {
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        val library = file("lib/build/libs/lib.jar", WRITTEN + 1_000)
+        val kotlin = file("plain/build/classes/kotlin/main/plain/Kept.class", WRITTEN + 2_000).parent.parent
+        val java = file("plain/build/classes/java/main/plain/Old.class", WRITTEN - 3_000).parent.parent
+        val jar = file("plain/build/libs/plain.jar", WRITTEN + 4_000)
+        val fixtures = file("plain/build/libs/plain-test-fixtures.jar", WRITTEN + 5_000)
+
+        val tests = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+        val suite = checkNotNull(models.compiled(worktree, "plain", "compileIntegrationTestKotlin"))
+
+        assertThat(tests.built.filter { it.set.module != "app" }.flatMap { it.held })
+            .containsExactly(
+                Held(library, WRITTEN + 1_000, null),
+                Held(kotlin, WRITTEN + 2_000, ":plain:compileKotlin"),
+                Held(java, WRITTEN - 3_000, ":plain:compileJava"),
+            )
+            .inOrder()
+        assertThat(suite.built.flatMap { it.held })
+            .containsExactly(Held(jar, WRITTEN + 4_000, ":plain:jar"), Held(fixtures, WRITTEN + 5_000, ":plain:testFixturesJar"))
+            .inOrder()
+        assertThat(tests.itself?.held).containsExactly(Held(root.resolve("app/build/out/debugUnitTest"), WRITTEN, ":app:$UNIT_TESTS"))
     }
 
     @Test

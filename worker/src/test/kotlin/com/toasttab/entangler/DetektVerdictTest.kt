@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
+import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -911,14 +912,15 @@ class DetektVerdictTest {
 
     @Test
     fun `defers analysis until a stale Java dependency is rebuilt even if the file compiles`() {
-        val compiles = """"compiles": ["compileDebugKotlin", "compileDebugTestFixturesJavaWithJavac", "compileReleaseKotlin"]"""
-        val detekt = TypedDetekt(TYPED_APP.format(CLI).replace(""""compiles": ["compileDebugKotlin", "compileReleaseKotlin"]""", compiles))
+        val detekt = TypedDetekt()
         val sources = detekt.root.resolve("app/src/testFixtures/java")
         val file = "app/src/testFixtures/java/fixtures/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
         legacy.writeText("package fixtures;\n\npublic class Legacy {\n    public static int three() {\n        return 3;\n    }\n}\n")
         val set = Unbuilt("app", "debug test fixtures", listOf(sources), FIXTURES_TASK, "")
-        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root)))
+        val javac = ":app:compileDebugTestFixturesJavaWithJavac"
+        val held = listOf(Held(detekt.root.resolve("app/build/fixtures/java"), COMPILED, javac))
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root, held = held)))
         detekt.tools.reply = { told(listOf(ToolFinding("MagicNumber", "a number", SOURCE, 5, 1, "error"))) }
         val target = detekt.engine.target(SOURCE, "package app\n\nimport fixtures.Legacy\n\nfun three(): Int = Legacy.three()\n")
 
@@ -928,12 +930,12 @@ class DetektVerdictTest {
         val compiled = detekt.analyzer.plan(target) as Plan.Run
         val after = compiled.body()
 
-        val javac = ":app:compileDebugTestFixturesJavaWithJavac"
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note)
             .isEqualTo(
-                "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy ($javac compiles them). " +
-                    "$file is Java, which is not read as source. Check again once they are compiled."
+                "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy, " +
+                    "in app/build/fixtures/java ($javac writes it). " +
+                    "$file is Java, which is not read as source. Check again once they are built."
             )
         assertThat(verdict.unbuilt).containsExactly(set.copy(task = javac, behind = "$file, which declares Legacy"))
         assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
@@ -943,7 +945,33 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `stale Java blocks only files that use it and lists no task if sync found no Java compile task`() {
+    fun `reports the stale jar and its task instead of the compiler task for a newer Java class`() {
+        val detekt = TypedDetekt()
+        val file = "lib/src/main/java/lib/Legacy.java"
+        detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
+        val held =
+            listOf(
+                Held(detekt.root.resolve("lib/build/libs/lib.jar"), COMPILED, ":lib:jar"),
+                Held(Path.of("/elsewhere/lib/generated.jar"), COMPILED - 1, null),
+                Held(detekt.root.resolve("lib/build/classes/java/main"), Long.MAX_VALUE, ":lib:compileJava"),
+            )
+        val lib = detekt.lib.copy(sources = listOf(detekt.root.resolve("lib/src/main/java")))
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED - 1, detekt.root, held = held)))
+        detekt.tools.reply = { told() }
+
+        val verdict = detekt.run("package app\n\nimport lib.Legacy\n\nfun legacy(): Legacy = Legacy()\n")
+
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $file, which declares Legacy, in lib/build/libs/lib.jar (:lib:jar writes it) " +
+                    "and /elsewhere/lib/generated.jar (no sync read which task writes it). " +
+                    "$file is Java, which is not read as source. Check again once they are built."
+            )
+        assertThat(verdict.unbuilt).containsExactly(lib.copy(task = ":lib:jar", behind = "$file, which declares Legacy"))
+    }
+
+    @Test
+    fun `a stale Java class blocks only files that use it and reports when the producing task is unknown`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/java")
         val file = "lib/src/main/java/lib/Legacy.java"
@@ -957,8 +985,8 @@ class DetektVerdictTest {
 
         assertThat(using.note)
             .isEqualTo(
-                "not analyzed yet: the classes of lib are behind $file, which declares Legacy. " +
-                    "$file is Java, which is not read as source. Check again once they are compiled."
+                "not analyzed yet: the classes of lib are behind $file, which declares Legacy (no sync read which task writes them). " +
+                    "$file is Java, which is not read as source. Check again once they are built."
             )
         assertThat(using.unbuilt).containsExactly(lib.copy(task = null, behind = "$file, which declares Legacy"))
         assertThat(other.outcome).isEqualTo(Outcome.OK)

@@ -168,6 +168,7 @@ data class Unbuilt(
  *     compile task whose sources sync read, or null otherwise
  * @property oldest the modification time of the oldest classpath file for this source set, in epoch milliseconds. The classes
  *     exclude any changes made after that time.
+ * @property held the classpath files for this source set, or an empty collection if the files are unknown
  */
 data class Built(
     val set: Unbuilt,
@@ -175,6 +176,21 @@ data class Built(
     val root: Path,
     val inputs: List<Path>? = null,
     val oldest: Long = compiled,
+    val held: List<Held> = emptyList(),
+)
+
+/**
+ * A jar or class directory on the classpath containing a source set's compiled classes.
+ *
+ * @property path the path to the jar or class directory
+ * @property written the cutoff time in epoch milliseconds. The classes exclude source changes made after this time. For a
+ *     jar, this is its write time. For a directory, it's the last compiler run or the write time of the oldest class file.
+ * @property writer the Gradle task path recorded by sync, or null if no sync identified the task that writes this entry
+ */
+data class Held(
+    val path: Path,
+    val written: Long,
+    val writer: String?,
 )
 
 /**

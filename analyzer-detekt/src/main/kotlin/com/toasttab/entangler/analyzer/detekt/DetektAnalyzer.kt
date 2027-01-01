@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
+import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.MAX_SOURCES_BESIDE
@@ -92,7 +93,14 @@ internal class DetektAnalyzer(
         val setup: String,
         val stands: String?,
         val unrun: Unchecked?,
-        val java: List<Pair<Path, Built>> = emptyList(),
+        val java: List<Outpaced> = emptyList(),
+    )
+
+    private class Outpaced(
+        val file: Path,
+        val built: Built,
+        val written: Long,
+        val entries: List<Held>,
     )
 
     private class Stood(
@@ -254,7 +262,7 @@ internal class DetektAnalyzer(
                 setup,
                 stood.note,
                 stood.unrun,
-                java.map { (file, built, _) -> file to built },
+                java,
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
@@ -267,9 +275,7 @@ internal class DetektAnalyzer(
         val times =
             (
                 newer + edited +
-                    java.map { (file, _, written) ->
-                        file to FileTime.fromMillis(written)
-                    }
+                    java.map { it.file to FileTime.fromMillis(it.written) }
                 ).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
         val read =
             listOf(
@@ -510,7 +516,7 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun java(target: Target, classpath: ModuleClasspath): List<Triple<Path, Built, Long>> {
+    private fun java(target: Target, classpath: ModuleClasspath): List<Outpaced> {
         val root = target.checkout.root
         val wanted = wanted(target.content)
         val named = { file: Path -> setOf(file.nameWithoutExtension) }
@@ -524,35 +530,39 @@ internal class DetektAnalyzer(
                 .filter { (file, written) -> file.toString().endsWith(JAVA) && written >= built.oldest }
                 .filter { (file, _) -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, named) } == true }
                 .filter { (file, _) -> built.root == root || lent(root, file, built) }
-                .map { (file, written) -> Triple(file, built, written) }
+                .map { (file, written) -> Outpaced(file, built, written, built.held.filter { written >= it.written }) }
         }
     }
 
     private fun outpaced(inputs: Inputs, findings: List<Finding>, cold: Boolean): Verdict {
-        val checkout = inputs.target.checkout
-        val wiring = host.build.wiring(checkout)
+        val root = inputs.target.checkout.root
         val behind =
-            inputs.java.distinctBy { (_, built) -> built.set.named }.map { (file, built) ->
-                val relPath = checkout.root.relativize(file).toString()
-                val compiles = wiring.owner(relPath)?.compiles.orEmpty()
-                val kotlin = built.set.task.orEmpty()
-                val name = kotlin.substringAfterLast(':').removeSuffix(KOTLIN_COMPILER)
-                val task = JAVA_COMPILERS.map { name + it }.firstOrNull(compiles::contains)?.let { "${kotlin.substringBeforeLast(':')}:$it" }
-                relPath to built.set.copy(task = task, behind = "$relPath, which declares ${file.nameWithoutExtension}")
+            inputs.java.distinctBy { it.built.set.named }.map { found ->
+                val relPath = root.relativize(found.file).toString()
+                val task = found.entries.firstNotNullOfOrNull { it.writer }
+                val set = found.built.set.copy(task = task, behind = "$relPath, which declares ${found.file.nameWithoutExtension}")
+                Triple(relPath, set, found.entries)
             }
-        val sets =
-            behind.joinToString(", ") { (_, set) ->
-                "${set.named} are behind ${set.behind}" +
-                    set.builder?.let { " ($it compiles them)" }.orEmpty()
-            }
+        val sets = behind.joinToString(", ") { (_, set, entries) -> "${set.named} are behind ${set.behind}${within(root, set, entries)}" }
         return Verdict(
             Outcome.DEGRADED,
             findings,
-            "not analyzed yet: $sets. ${behind.first().first} is Java, which is not read as source. Check again once they are compiled.",
+            "not analyzed yet: $sets. ${behind.first().first} is Java, which is not read as source. Check again once they are built.",
             cold,
-            unbuilt = behind.map { (_, set) -> set },
+            unbuilt = behind.map { (_, set, _) -> set },
             against = inputs.classpath?.described(host.files::exists),
         )
+    }
+
+    private fun within(root: Path, set: Unbuilt, entries: List<Held>): String {
+        if (entries.isEmpty()) {
+            return " ($UNWRITTEN them)"
+        }
+        return entries.joinToString(" and", ", in") { entry ->
+            val shown = if (entry.path.startsWith(root)) root.relativize(entry.path) else entry.path
+            val writer = entry.writer?.let { "${set.copy(task = it).builder} writes it" } ?: "$UNWRITTEN it"
+            " $shown ($writer)"
+        }
     }
 
     private fun lent(root: Path, file: Path, built: Built): Boolean {
@@ -908,8 +918,7 @@ private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val JAVA = ".java"
-private const val KOTLIN_COMPILER = "Kotlin"
-private val JAVA_COMPILERS = listOf("JavaWithJavac", "Java")
+private const val UNWRITTEN = "no sync read which task writes"
 private const val LATEST_KEPT = 2
 
 private const val SOURCES_DIRECTORY = "src"

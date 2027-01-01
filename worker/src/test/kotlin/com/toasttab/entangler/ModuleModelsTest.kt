@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Built
+import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
 import com.toasttab.entangler.analyzer.api.Outcome
@@ -757,7 +758,15 @@ class ModuleModelsTest {
         val classes = checkout.find().built
 
         val lib = Unbuilt("lib", "debug classes", listOf(sources), ":lib:compileDebugKotlin", "")
-        assertThat(jars)
+        assertThat(jars.flatMap { it.held })
+            .containsExactly(
+                Held(checkout.root.resolve("lib/build/jar/debug/classes.jar"), COMPILED + 1_000, null),
+                Held(checkout.root.resolve("lib/build/jar/debug/R.jar"), COMPILED + 1_000, null),
+                Held(checkout.root.resolve("plain/build/libs/plain.jar"), COMPILED + 1_000, null),
+            )
+            .inOrder()
+        assertThat(classes.flatMap { it.held }).containsExactly(Held(checkout.root.resolve("lib/build/classes"), COMPILED + 5_000, null))
+        assertThat(jars.map { it.copy(held = emptyList()) })
             .containsExactly(
                 Built(lib, COMPILED + 1_000, checkout.root),
                 Built(
@@ -767,7 +776,7 @@ class ModuleModelsTest {
                 )
             )
             .inOrder()
-        assertThat(classes).containsExactly(Built(lib, COMPILED + 5_000, checkout.root))
+        assertThat(classes.map { it.copy(held = emptyList()) }).containsExactly(Built(lib, COMPILED + 5_000, checkout.root))
     }
 
     @Test
@@ -793,7 +802,9 @@ class ModuleModelsTest {
 
         val built = checkout.find("src/test")!!.built
 
-        assertThat(built)
+        assertThat(built.flatMap { it.held }.map { it.path })
+            .containsExactly(checkout.root.resolve("extra/build/libs/extra.jar"))
+        assertThat(built.map { it.copy(held = emptyList()) })
             .containsExactly(
                 Built(Unbuilt("app", "debug classes", listOf(main), ":app:compileDebugKotlin", ""), COMPILED, checkout.root),
                 Built(
@@ -900,8 +911,18 @@ class ModuleModelsTest {
 
         assertThat(checkout.find().built)
             .containsExactly(
-                Built(Unbuilt("lib", "debug test fixtures", listOf(sources), null, ""), COMPILED + 3_000, checkout.root),
-                Built(Unbuilt("extra", "classes", emptyList(), null, ""), COMPILED + 4_000, checkout.root),
+                Built(
+                    Unbuilt("lib", "debug test fixtures", listOf(sources), null, ""),
+                    COMPILED + 3_000,
+                    checkout.root,
+                    held = listOf(Held(fixtures, COMPILED + 3_000, null)),
+                ),
+                Built(
+                    Unbuilt("extra", "classes", emptyList(), null, ""),
+                    COMPILED + 4_000,
+                    checkout.root,
+                    held = listOf(Held(whole, COMPILED + 4_000, null), Held(checkout.external, COMPILED, null)),
+                ),
             )
             .inOrder()
     }
