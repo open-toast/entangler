@@ -1002,7 +1002,7 @@ class DetektVerdictTest {
     }
 
     @Test
-    fun `an older jar is current if it matches freshly compiled Java bytecode or lacks the class`() {
+    fun `an older jar is current if it matches freshly compiled Java bytecode or is a resource class jar`() {
         val detekt = TypedDetekt(JAVA_APP.format(CLI))
         val file = "app/src/testFixtures/java/fixtures/Legacy.java"
         val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
@@ -1021,8 +1021,10 @@ class DetektVerdictTest {
             }
         }
         val set = Unbuilt("app", "debug test fixtures", listOf(detekt.root.resolve("app/src/testFixtures/java")), FIXTURES_TASK, "")
-        val held = listOf(Held(jar, COMPILED, null), Held(detekt.root.resolve("app/build/generated.jar"), COMPILED, null))
-        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root, held = held)))
+        val generated = detekt.root.resolve("app/build/R.jar")
+        val held = listOf(Held(jar, COMPILED, null), Held(generated, COMPILED, null))
+        val resources = listOf(ResourceClass(Unbuilt("app", "debug resource class", emptyList(), null, ""), generated))
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root, held = held)), resources = resources)
         detekt.tools.reply = { told() }
         val target = detekt.engine.target(SOURCE, "package app\n\nimport fixtures.Legacy\n\nfun legacy(): Legacy = Legacy()\n")
         val compiled = detekt.root.resolve("app/build/fixtures/java/fixtures").createDirectories()
@@ -1076,6 +1078,38 @@ class DetektVerdictTest {
             .isEqualTo(
                 "not analyzed yet: the classes of lib are behind $file, which declares Legacy, " +
                     "in lib/build/classes/java/main (:lib:compileJava writes it). " +
+                    "$file is Java, which is not read as source. Check again once they are built."
+            )
+        assertThat(current.outcome).isEqualTo(Outcome.OK)
+        assertThat(current.note).isNull()
+    }
+
+    @Test
+    fun `a nonempty directory missing a Java type stays stale even if another has a fresh copy`() {
+        val detekt = TypedDetekt()
+        val file = "lib/src/main/java/lib/Legacy.java"
+        val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
+        legacy.writeText("package lib;\n\npublic class Legacy {\n}\n")
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(COMPILED + 10_000))
+        val lib = detekt.lib.copy(sources = listOf(detekt.root.resolve("lib/src/main/java")))
+        val java = detekt.root.resolve("lib/build/classes/java/main")
+        val compiled = java.resolve("lib").createDirectories().resolve("Legacy.class").also { it.writeText("") }
+        Files.setLastModifiedTime(compiled, FileTime.fromMillis(COMPILED + 11_000))
+        val kotlin = Held(detekt.root.resolve("lib/build/classes/kotlin/main"), COMPILED, ":lib:compileKotlin")
+        val empty = Held(detekt.root.resolve("lib/build/classes/groovy/main"), 0, ":lib:compileGroovy")
+        val held = { others: List<Held> -> Built(lib, COMPILED, detekt.root, held = others + Held(java, COMPILED, ":lib:compileJava")) }
+        detekt.tools.reply = { told() }
+        val content = "package app\n\nimport lib.Legacy\n\nfun legacy(): Legacy = Legacy()\n"
+
+        detekt.build.usual = detekt.compiled.copy(built = listOf(held(listOf(kotlin, empty))))
+        val behind = detekt.run(content)
+        detekt.build.usual = detekt.compiled.copy(built = listOf(held(listOf(empty))))
+        val current = detekt.run(content)
+
+        assertThat(behind.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $file, which declares Legacy, " +
+                    "in lib/build/classes/kotlin/main (:lib:compileKotlin writes it). " +
                     "$file is Java, which is not read as source. Check again once they are built."
             )
         assertThat(current.outcome).isEqualTo(Outcome.OK)

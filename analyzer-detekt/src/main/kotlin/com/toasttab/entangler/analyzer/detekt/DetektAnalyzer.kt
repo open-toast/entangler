@@ -521,6 +521,7 @@ internal class DetektAnalyzer(
 
     private fun java(target: Target, classpath: ModuleClasspath): List<Outpaced> {
         val root = target.checkout.root
+        val generated = classpath.resources.map { it.jar }
         val wanted = wanted(target.content)
         val named = { file: Path -> setOf(file.nameWithoutExtension) }
         val sets =
@@ -537,8 +538,9 @@ internal class DetektAnalyzer(
                     val packaged = roots.first(file::startsWith).relativize(file.parent).joinToString("/")
                     val compiled = compiled(target.checkout, built.root, file)
                     val name = file.nameWithoutExtension
-                    val old = built.held.filter { written >= it.written && !current(it.path, packaged, name, written, compiled) }
-                    val behind = if (built.held.any { holds(it.path, packaged, name) }) old.filter { holds(it.path, packaged, name) } else old
+                    val old = built.held.filter { it.written in 1..written && !current(it.path, packaged, name, written, compiled) }
+                    val typed = built.held.any { holds(it.path, packaged, name) }
+                    val behind = old.filter { !typed || it.path !in generated || holds(it.path, packaged, name) }
                     Outpaced(file, built, written, behind, built.held.isEmpty() || behind.isNotEmpty())
                 }
         }
