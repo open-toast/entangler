@@ -37,6 +37,9 @@ internal class Format(
     }
 
     private fun rewrite(path: Path, tally: Formatted): String {
+        if (!path.isAbsolute) {
+            return tally.unreached(unplaced(path))
+        }
         if (!path.isDirectory()) {
             return format(path, tally, named = true).orEmpty()
         }

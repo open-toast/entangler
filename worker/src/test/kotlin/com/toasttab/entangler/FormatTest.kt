@@ -25,6 +25,7 @@ import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -175,6 +176,19 @@ class FormatTest {
         assertThat(format(::tidying).rewrite(listOf(file))).isEqualTo(
             "$file: unreadable\nentangler: format failed: 0 files, 0 rewritten, 0 with problems left, 0 not formatted, 1 path not reached\n"
         )
+    }
+
+    @Test
+    fun `rejects relative format paths without resolving them against the worker's working directory`() {
+        file.writeText(UNTIDY)
+        val relative = Path.of("").toAbsolutePath().relativize(file)
+
+        assertThat(format(::tidying).rewrite(listOf(relative)))
+            .isEqualTo(
+                "$relative: not an absolute path, and the worker does not know the directory it was typed in\n" +
+                    "entangler: format failed: 0 files, 0 rewritten, 0 with problems left, 0 not formatted, 1 path not reached\n"
+            )
+        assertThat(file.readText()).isEqualTo(UNTIDY)
     }
 
     @Test
