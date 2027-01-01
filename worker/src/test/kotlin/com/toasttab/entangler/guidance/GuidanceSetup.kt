@@ -23,6 +23,7 @@ import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.GRADLE_STAND_IN
 import com.toasttab.entangler.Journal
 import com.toasttab.entangler.Never
+import com.toasttab.entangler.SPANS
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Span
 import com.toasttab.entangler.Stats
@@ -206,7 +207,7 @@ internal class Marked(
 
     val held = Semaphore(0)
 
-    val shared = Fresh<String, Int>(Duration.ZERO)
+    val shared = Fresh<String, Int>(SPANS, Duration.ZERO)
     val reads = AtomicInteger()
 
     @Volatile
@@ -234,7 +235,7 @@ internal class Marked(
             it.await()
         }
         crash?.let { throw it }
-        spans += Span.current()
+        spans += SPANS.current()
         shared.get("rules") { reads.incrementAndGet() }
         val wiring = wirings.of(target.checkout as Worktree)
         synchronized(setups) {
@@ -552,7 +553,8 @@ internal abstract class GuidanceSetup {
     protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =
         Guidance(
-            Worktrees(Unwatched, USER_HOME),
+            SPANS,
+            Worktrees(SPANS, Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,
@@ -667,7 +669,8 @@ internal abstract class GuidanceSetup {
 
     protected fun brief(more: Map<String, String> = emptyMap()): Guidance =
         Guidance(
-            Worktrees(Unwatched, USER_HOME),
+            SPANS,
+            Worktrees(SPANS, Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,
@@ -688,7 +691,8 @@ internal abstract class GuidanceSetup {
     protected fun late(long: Duration, settings: Settings = this.settings): Guidance {
         val readings = AtomicInteger()
         return Guidance(
-            Worktrees(Unwatched, USER_HOME),
+            SPANS,
+            Worktrees(SPANS, Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,

@@ -18,6 +18,7 @@ package com.toasttab.entangler.workspace
 import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Roster
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.ResolvedTool
@@ -49,6 +50,7 @@ internal class BuildModel(
 }
 
 internal class Wiring(
+    spans: Spans,
     val models: List<BuildModel>,
     val unsynced: List<String>,
     private val roster: Roster,
@@ -57,14 +59,15 @@ internal class Wiring(
     private val modified: (String) -> Instant,
 ) : Synced {
     constructor(
+        spans: Spans,
         models: List<BuildModel>,
         unsynced: List<String>,
         roster: Roster,
         scriptHash: (String) -> String,
         modified: (String) -> Instant,
-    ) : this(models, unsynced, roster, false, scriptHash, modified)
+    ) : this(spans, models, unsynced, roster, false, scriptHash, modified)
 
-    private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
+    private val holders = Fresh<String, List<ProjectWiring>>(spans, FRESH)
 
     private val projects by lazy { models.flatMap { it.latest() } }
 

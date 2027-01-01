@@ -36,7 +36,7 @@ class ShadowsTest {
     private var now = Duration.ZERO
 
     private fun shadows(idle: Duration): Shadows =
-        Shadows(base, Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now), idle) { now }
+        Shadows(base, Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), idle) { now }
 
     @Test
     fun `serializes access to a reused tree so each caller sees its own content`() {

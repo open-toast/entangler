@@ -38,7 +38,7 @@ import java.util.concurrent.CompletableFuture
 private const val TEXT = "fun a() = 1\nfun b() = 2\n"
 private val plain = Finding("detekt", "MagicNumber", "magic", 2, 11)
 private val typed = Finding("detekt-tr", "Ignored", "ignores what the call returns", 1, 1)
-private val nowhere = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
+private val nowhere = Wiring(SPANS, emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val resolving = { analyzer: String -> analyzer == "detekt-tr" }
 
 private fun ended(

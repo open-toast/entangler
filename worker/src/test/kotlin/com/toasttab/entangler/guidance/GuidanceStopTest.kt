@@ -17,6 +17,7 @@ package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.SPANS
 import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.analyzer.api.int
@@ -834,7 +835,8 @@ internal class GuidanceStopTest : GuidanceSetup() {
         sync()
         val late =
             Guidance(
-                Worktrees(Unwatched, USER_HOME),
+                SPANS,
+                Worktrees(SPANS, Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,

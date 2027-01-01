@@ -16,6 +16,7 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.Fresh
+import com.toasttab.entangler.Spans
 import org.tomlj.Toml
 import org.tomlj.TomlTable
 import java.nio.file.Files
@@ -26,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 
 internal class Toolchain(
+    spans: Spans,
     fresh: Duration
 ) {
     private class Versions(
@@ -34,8 +36,8 @@ internal class Toolchain(
     )
 
     private val versions = ConcurrentHashMap<Path, Versions>()
-    private val catalogs = Fresh<Path, Versions?>(fresh)
-    private val artifacts = Fresh<Pair<Path, String>, Path?>(fresh)
+    private val catalogs = Fresh<Path, Versions?>(spans, fresh)
+    private val artifacts = Fresh<Pair<Path, String>, Path?>(spans, fresh)
 
     fun versions(catalog: Path): Map<String, String> =
         catalogs.get(catalog, ::read)?.values.orEmpty()

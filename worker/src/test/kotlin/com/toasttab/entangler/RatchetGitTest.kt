@@ -254,7 +254,7 @@ class RatchetGitTest {
         ratcheting.git("add", "src/Staged.kt")
         val files = listOf(HELD, HELD, CHANGED_BY_GIT, CHANGED_BY_GIT, "src/Staged.kt") + added + added
 
-        val read = Span().use { span -> span.during { files.map { read(ratcheting.plan(it)) } } }
+        val read = SPANS.open().use { span -> span.during { files.map { read(ratcheting.plan(it)) } } }
 
         assertThat(read)
             .containsExactly(
@@ -301,7 +301,7 @@ class RatchetGitTest {
         ratcheting.write(".git/info/exclude", "src/Late*.kt\n")
 
         val read =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during { listOf("src/Added.kt", "src/Later.kt", "src/Later.kt", "src/Last.kt").map { read(ratcheting.plan(it)) } }
             }
 

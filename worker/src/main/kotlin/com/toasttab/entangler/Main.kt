@@ -112,11 +112,12 @@ internal class Worker(
 ) {
     private val watching = FileSystems.getDefault().newWatchService()
     private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
+    private val spans = Spans()
     private val userHome = Path.of(System.getProperty("user.home"))
-    private val worktrees = Worktrees(watcher, userHome)
+    private val worktrees = Worktrees(spans, watcher, userHome)
     private val settings = Settings(home, environment)
-    private val toolchain = Toolchain(FRESH)
-    private val disk = Disk(FRESH, UNUSED, now, InstantSource.system()::instant)
+    private val toolchain = Toolchain(spans, FRESH)
+    private val disk = Disk(spans, FRESH, UNUSED, now, InstantSource.system()::instant)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, now)
     private val extensions = home.extensionJars.map { it.name }
@@ -139,6 +140,7 @@ internal class Worker(
     private val syncs = SyncLog(Journal(home.logs, "syncs"), InstantSource.system())
     private val wirings =
         Wirings(
+            spans,
             home,
             disk,
             toolchain,
@@ -172,13 +174,21 @@ internal class Worker(
             syncs::line,
         ) { root, arguments -> git(root, arguments) }
     private val models =
-        ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, now, InstantSource.system(), wirings::preferred, wirings::of)
+        ModuleModels(
+            spans,
+            FRESH,
+            { Thread.ofVirtual().name("classpaths").start(it) },
+            now,
+            InstantSource.system(),
+            wirings::preferred,
+            wirings::of,
+        )
             .also {
                 wirings.tally = it::counted
                 wirings.renew = it::synced
                 wirings.wired = it::wired
             }
-    private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
+    private val host = AnalyzerHost(spans, home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
@@ -217,6 +227,7 @@ internal class Worker(
     private val sessions = Sessions(SESSION_KEPT, settings.agentIdle, now, InstantSource.system(), deadlines, scheduler::released)
     private val guidance =
         Guidance(
+            spans,
             worktrees,
             wirings,
             scheduler,

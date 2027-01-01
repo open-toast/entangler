@@ -28,8 +28,8 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Instant
 
-private val bare = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
-private val place = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
+private val bare = Wiring(SPANS, emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
+private val place = Worktree(SPANS, Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
 
 private fun holding(content: String?): FileState =
     FileState(place, "app/src/A.kt", "s").also { state -> state.current = content?.let { Snapshot(it, bare, emptyMap(), builtIn) } }

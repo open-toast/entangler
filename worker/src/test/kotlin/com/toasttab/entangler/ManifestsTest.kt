@@ -52,7 +52,7 @@ private class Manifests(
     val root: Path,
     val built: Path = root
 ) {
-    val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
+    val disk = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now)
     val seen = mutableMapOf<Path, String>()
 
     fun write(relPath: String, holds: String, at: Long, under: Path = root) {

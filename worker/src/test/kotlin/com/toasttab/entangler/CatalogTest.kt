@@ -114,7 +114,7 @@ class CatalogTest {
 
     @Test
     fun `returns no pins without a catalog and rereads pins when notified of a catalog change`() {
-        val toolchain = Toolchain(Duration.ofHours(1))
+        val toolchain = Toolchain(SPANS, Duration.ofHours(1))
         val written = catalog("[versions]\ndetekt = \"2.0.0\"\n")
         val absent = written.resolveSibling("absent.versions.toml")
         val first = toolchain.versions(written)

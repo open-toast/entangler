@@ -98,7 +98,7 @@ private class Breaking(
 
 class SchedulerTest {
     private val directory = Files.createTempDirectory("scheduler")
-    private val worktree = Worktree(directory, Repo(directory, Unwatched))
+    private val worktree = Worktree(SPANS, directory, Repo(directory, Unwatched))
     private val stats = Stats(Journal(directory, "stats"), InstantSource.system()) { _, _ -> }
     private val clock = AtomicReference(Duration.ZERO)
     private val counting = Counting().also { it.during = ::pass }

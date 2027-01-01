@@ -210,7 +210,7 @@ internal class FormattedRepository(
     tagged: String? = null,
     vararg ignored: String
 ) {
-    val worktree = Worktree(build.root, Repo(build.root, Unwatched))
+    val worktree = Worktree(SPANS, build.root, Repo(build.root, Unwatched))
     val host: AnalyzerHost
 
     init {

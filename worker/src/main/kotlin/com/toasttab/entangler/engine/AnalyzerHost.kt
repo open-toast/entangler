@@ -20,7 +20,7 @@ import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Settings
-import com.toasttab.entangler.Span
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.analyzer.api.Baselines
 import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Checkout
@@ -41,6 +41,8 @@ import com.toasttab.entangler.analyzer.api.ToolHalves
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.WholeJars
 import com.toasttab.entangler.analyzer.api.gitReads
+import com.toasttab.entangler.workspace.GIT_COMMAND
+import com.toasttab.entangler.workspace.GIT_STARTED
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.WRAPPER
@@ -48,6 +50,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.building
 import com.toasttab.entangler.workspace.execute
+import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,6 +67,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 
 internal class AnalyzerHost(
+    private val spans: Spans,
     private val home: Home,
     settings: Settings,
     private val toolchain: Toolchain,
@@ -77,12 +81,12 @@ internal class AnalyzerHost(
     ToolHalves,
     Scratch,
     Processes {
-    private val differing = Fresh<Path, List<String>>(FRESH)
-    private val written = Fresh<Path, Long>(FRESH)
-    private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
-    private val walked = Fresh<Path, Walk>(Duration.ZERO)
-    private val reread = Fresh<List<Any?>, Unit>(Duration.ZERO)
-    private val asked = Fresh<Pair<Path, String?>, Unit>(Duration.ZERO)
+    private val differing = Fresh<Path, List<String>>(spans, FRESH)
+    private val written = Fresh<Path, Long>(spans, FRESH)
+    private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(spans, FRESH)
+    private val walked = Fresh<Path, Walk>(spans, Duration.ZERO)
+    private val reread = Fresh<List<Any?>, Unit>(spans, Duration.ZERO)
+    private val asked = Fresh<Pair<Path, String?>, Unit>(spans, Duration.ZERO)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
     private val pools = CopyOnWriteArrayList<Loaders<*>>()
     private val walkers =
@@ -112,14 +116,14 @@ internal class AnalyzerHost(
     override val empty: Path by lazy { home.scratch.resolve("empty").createDirectories() }
 
     override fun <K : Any, V> fresh(): Memo<K, V> =
-        Fresh(FRESH)
+        Fresh(spans, FRESH)
 
     override fun <K : Any, V> spanned(what: String): Memo<K, V> {
-        val kept = Fresh<K, V>(Duration.ZERO)
+        val kept = Fresh<K, V>(spans, Duration.ZERO)
         return object : Memo<K, V> {
             override fun get(key: K, read: (K) -> V): V =
                 kept.get(key) {
-                    Span.current()?.count(what)
+                    spans.current()?.count(what)
                     read(it)
                 }
         }
@@ -142,7 +146,7 @@ internal class AnalyzerHost(
         val outdated = wirings.outdated(worktree, target.relPath).isNotEmpty()
         if (outdated && !target.read) {
             asked.get(worktree.root to worktree.moduleOf(target.relPath)) {
-                Span.current()?.count(SYNC_ASKED)
+                spans.current()?.count(SYNC_ASKED)
                 wirings.ask(worktree, target.relPath)
             }
         }
@@ -190,7 +194,7 @@ internal class AnalyzerHost(
 
     override fun reread(checkout: Checkout, module: String, sources: String, task: String?) =
         reread.get(listOf(checkout.root, module, sources, task)) {
-            Span.current()?.count(REREAD)
+            spans.current()?.count(REREAD)
             models.reread(worktree(checkout), module, sources, task)
         }
 
@@ -216,14 +220,14 @@ internal class AnalyzerHost(
         }
 
     override fun differing(checkout: Checkout): List<String> =
-        differing.get(checkout.root) { readTreeState(it)?.present.orEmpty() }
+        differing.get(checkout.root) { readTreeState(it, ::counted)?.present.orEmpty() }
 
     override fun written(path: Path): List<Pair<Path, Long>> =
         walk(path).files
 
     private fun walk(path: Path): Walk =
         walked.get(path) { under ->
-            Span.current()?.count(WALKED)
+            spans.current()?.count(WALKED)
             val found = mutableListOf<Pair<Path, Long>>()
             var generating = 0L
             val keep = { file: Path, facts: BasicFileAttributes ->
@@ -243,7 +247,7 @@ internal class AnalyzerHost(
         }
 
     override fun written(paths: List<Path>): List<List<Pair<Path, Long>>> {
-        val span = Span.current()
+        val span = spans.current()
         val reads =
             paths.distinct().associateWith { path ->
                 CompletableFuture.supplyAsync({ if (span == null) written(path) else span.during { written(path) } }, walkers)
@@ -275,8 +279,17 @@ internal class AnalyzerHost(
         shadows.trim()
     }
 
-    override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed =
-        execute(command, directory, emptyMap(), input, limit, errors = true)
+    override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed {
+        if (command.firstOrNull() == GIT_COMMAND) {
+            spans.current()?.count(GIT_STARTED)
+        }
+        return execute(command, directory, emptyMap(), input, limit, errors = true)
+    }
+
+    private fun counted(root: Path, arguments: List<String>): String? {
+        spans.current()?.count(GIT_STARTED)
+        return git(root, arguments)
+    }
 
     private fun worktree(checkout: Checkout): Worktree =
         checkout as Worktree

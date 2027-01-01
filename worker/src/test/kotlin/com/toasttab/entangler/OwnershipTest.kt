@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 private val BEGAN = Instant.parse("2026-01-01T00:00:00Z")
-private val tree = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
+private val tree = Worktree(SPANS, Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
 
 class OwnershipTest {
     private val session = Session("s")
@@ -125,8 +125,8 @@ class OwnershipTest {
 
     @Test
     fun `a subagent's command claims only the checkouts it may change`() {
-        val free = Checkout(Worktree(Path.of("/free"), Repo(Path.of("/free"), Unwatched)), BEGAN)
-        val taken = Checkout(Worktree(Path.of("/taken"), Repo(Path.of("/taken"), Unwatched)), BEGAN)
+        val free = Checkout(Worktree(SPANS, Path.of("/free"), Repo(Path.of("/free"), Unwatched)), BEGAN)
+        val taken = Checkout(Worktree(SPANS, Path.of("/taken"), Repo(Path.of("/taken"), Unwatched)), BEGAN)
         listOf(free, taken).forEach { session.checkouts[it.worktree.root] = it }
         taken.commander = "b"
 

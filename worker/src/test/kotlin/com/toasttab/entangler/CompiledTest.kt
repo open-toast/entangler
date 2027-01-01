@@ -43,7 +43,7 @@ class CompiledTest {
     private val engine = SyncedEngine(ROOT, APP)
     private val module: Path = engine.synced.worktree.root.resolve("app")
     private val file: Path = module.resolve("src/main/kotlin").createDirectories().resolve("A.kt")
-    private val compiled = Compiled(Worktrees(Unwatched, USER_HOME), engine.wirings, engine.host, emptyList())
+    private val compiled = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), engine.wirings, engine.host, emptyList())
 
     private fun model(): Path {
         val model = module.resolve("build/model/debug").createDirectories()
@@ -106,7 +106,7 @@ class CompiledTest {
         val tasked = SyncedEngine(ROOT, tasked(jar))
         val root = tasked.synced.worktree.root
         val source = root.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
-        val read = Compiled(Worktrees(Unwatched, USER_HOME), tasked.wirings, tasked.host, emptyList())
+        val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), tasked.wirings, tasked.host, emptyList())
 
         val said = read.print(source, lint = false)
         val linted = read.print(source, lint = true)
@@ -124,7 +124,7 @@ class CompiledTest {
         val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
         val main = scripted.synced.main
         val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
-        val read = Compiled(Worktrees(Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
+        val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
         main.resolve("app/build.gradle").writeText("// changed\n")
 
         val said = read.print(source, lint = false)
@@ -141,7 +141,7 @@ class CompiledTest {
         val scripted = SyncedEngine(SCRIPTED_ROOT, SCRIPTED_APP)
         val main = scripted.synced.main
         val source = main.resolve("app/src/main/kotlin").createDirectories().resolve("A.kt")
-        val read = Compiled(Worktrees(Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
+        val read = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), scripted.wirings, scripted.host, emptyList())
         main.resolve("app/build.gradle").writeText("// changed\n")
         scripted.wirings.need(scripted.synced.worktree, "app/src/main/kotlin/A.kt")
 

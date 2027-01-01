@@ -57,7 +57,7 @@ private fun ended(
     more: String = "",
     counted: List<String> = COUNTED,
 ): Planned =
-    Span().use { span ->
+    SPANS.open().use { span ->
         val plans =
             span.during {
                 build.sources.flatMapIndexed { index, source ->
@@ -69,7 +69,7 @@ private fun ended(
     }
 
 private fun keptUp(build: WideBuild, analyzers: List<Analyzer>): List<Int> =
-    Span().use { span ->
+    SPANS.open().use { span ->
         val looked = build.looks.get()
         span.during {
             build.sources.forEachIndexed { index, source ->
@@ -162,7 +162,7 @@ class PlanCostTest {
 
     @Test
     fun `first turn end reuses classpaths and class directory scans from sync across both analyzers`() {
-        val resolving = Span()
+        val resolving = SPANS.open()
         val build = wide { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val before = ended(build, analyzers)
@@ -177,7 +177,7 @@ class PlanCostTest {
 
     @Test
     fun `turn end reuses classpaths refreshed by a sync in another worktree sharing the stored model`() {
-        val resolving = Span()
+        val resolving = SPANS.open()
         val build = wide { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val linked = linkedTo(build.root)
@@ -195,7 +195,7 @@ class PlanCostTest {
 
     @Test
     fun `turn end reuses classpaths refreshed on the next worktree scan after restoring synced build logic`() {
-        val resolving = Span()
+        val resolving = SPANS.open()
         val build = wide { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val worktree = build.synced.worktree

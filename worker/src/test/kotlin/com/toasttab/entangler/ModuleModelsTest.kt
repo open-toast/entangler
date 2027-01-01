@@ -86,7 +86,7 @@ private class Checkout(
     plain: String = ""
 ) {
     val root: Path = Files.createTempDirectory("module-models").toRealPath()
-    val worktree = Worktree(root, Repo(root, Unwatched))
+    val worktree = Worktree(SPANS, root, Repo(root, Unwatched))
     val added: Path = file("external/added.jar", COMPILED)
     val shipped: Path = file("external/later/lint.jar", COMPILED)
     val model =
@@ -98,12 +98,18 @@ private class Checkout(
             .replace("ADDED", added.toString())
             .replace("SHIPPED", shipped.toString())
     val wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+        Wiring(
+            SPANS,
+            listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)),
+            emptyList(),
+            builtIn,
+            { NO_SCRIPT },
+        ) { Instant.EPOCH }
     val external: Path = file("external/external.jar", COMPILED)
     val packaged: Path = file("external/packaged/R.jar", COMPILED)
     var preferred = emptyList<String>()
     var time: Instant = Instant.ofEpochMilli(COMPILED)
-    val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, { time }, { preferred }) { wiring }
+    val models = ModuleModels(SPANS, Duration.ZERO, Runnable::run, ::monotonic, { time }, { preferred }) { wiring }
 
     init {
         model(
@@ -181,7 +187,13 @@ private class Checkout(
     }
 
     fun rewired(model: String = this.model): Wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+        Wiring(
+            SPANS,
+            listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)),
+            emptyList(),
+            builtIn,
+            { NO_SCRIPT },
+        ) { Instant.EPOCH }
 
     fun find(sources: String): ModuleClasspath? =
         models.find(worktree, "app", sources)
@@ -196,7 +208,7 @@ private class Checkout(
 private class Resolving(
     @Volatile var wiring: Wiring
 ) {
-    val span = Span()
+    val span = SPANS.open()
     val begun = CountDownLatch(1)
     val asked = CountDownLatch(1)
     val held = CountDownLatch(1)
@@ -204,7 +216,7 @@ private class Resolving(
     private val asker = ThreadLocal<Boolean>()
 
     fun models(): ModuleModels =
-        ModuleModels(Duration.ofHours(1), ::resolve, ::monotonic, InstantSource.system(), { emptyList() }) {
+        ModuleModels(SPANS, Duration.ofHours(1), ::resolve, ::monotonic, InstantSource.system(), { emptyList() }) {
             val current = wiring
             if (asker.get() == true) {
                 asked.countDown()
@@ -234,7 +246,7 @@ private class Resolving(
 private const val HELD_CALL = 2
 
 private fun looked(block: () -> Unit): Int =
-    Span().use { span ->
+    SPANS.open().use { span ->
         span.during(block)
         span.counted(LOOKED)
     }
@@ -1036,10 +1048,11 @@ class ModuleModelsTest {
         val before = Checkout()
         val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
         var wiring = before.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
         wiring =
             Wiring(
+                SPANS,
                 listOf(
                     WiringReader(builtIn.parsers)
                         .build("", StoredModel.read(after.model.replace(after.added.toString(), before.added.toString()))!!)
@@ -1100,7 +1113,7 @@ class ModuleModelsTest {
         var wiring = checkout.wiring
         var now = Duration.ZERO
         val later = mutableListOf<Runnable>()
-        val models = ModuleModels(Duration.ofHours(1), later::add, { now }, AT_REST, { emptyList() }) { wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), later::add, { now }, AT_REST, { emptyList() }) { wiring }
         models.find(checkout.worktree, "app", "src/main")
         now += Duration.ofMinutes(31)
         wiring = checkout.rewired()
@@ -1121,11 +1134,11 @@ class ModuleModelsTest {
     fun `sync revisits only worktrees in the same repository with prior classpath requests`() {
         val checkout = Checkout()
         val other = Checkout()
-        val linked = Worktree(checkout.root, Repo(checkout.root, Unwatched))
+        val linked = Worktree(SPANS, checkout.root, Repo(checkout.root, Unwatched))
         val wirings = mapOf(checkout.worktree to checkout.wiring, linked to checkout.wiring, other.worktree to other.wiring)
         val looked = mutableListOf<Worktree>()
         val models =
-            ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) {
+            ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) {
                 looked += it
                 wirings.getValue(it)
             }
@@ -1141,7 +1154,7 @@ class ModuleModelsTest {
     fun `refreshes requested classpaths only when the worktree's wiring changes`() {
         val checkout = Checkout()
         var wiring = checkout.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { wiring }
         models.find(checkout.worktree, "app", "src/main")
 
         val same = looked { models.wired(checkout.worktree, wiring) }
@@ -1157,7 +1170,7 @@ class ModuleModelsTest {
     fun `the next classpath read includes classes written after the sync refresh`() {
         val checkout = Checkout()
         var wiring = checkout.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         val before = models.find(checkout.worktree, "app", "src/main")!!
         wiring = checkout.rewired()
         models.synced(checkout.worktree)
@@ -1228,7 +1241,7 @@ class ModuleModelsTest {
         val checkout = Checkout(""""libraries": {"screenshotTest": ["project::extra", "ADDED"]}, """)
         var now = Duration.ZERO
         val later = mutableListOf<Runnable>()
-        val models = ModuleModels(Duration.ofSeconds(1), later::add, { now }, InstantSource.system(), { emptyList() }) { checkout.wiring }
+        val models = ModuleModels(SPANS, Duration.ofSeconds(1), later::add, { now }, InstantSource.system(), { emptyList() }) { checkout.wiring }
         assertThat(models.find(checkout.worktree, "app", "src/screenshotTestDebug")).isNotNull()
         assertThat(models.find(checkout.worktree, "app", "src/main")).isNotNull()
 
@@ -1249,7 +1262,14 @@ class ModuleModelsTest {
                 var now = Duration.ZERO
                 val settled = Instant.now().plus(LATER)
                 val models =
-                    ModuleModels(Duration.ofSeconds(1), refresher(mutableListOf()), { now }, { settled }, { emptyList() }) { checkout.wiring }
+                    ModuleModels(
+                        SPANS,
+                        Duration.ofSeconds(1),
+                        refresher(mutableListOf()),
+                        { now },
+                        { settled },
+                        { emptyList() },
+                    ) { checkout.wiring }
                 val uses = { models.find(checkout.worktree, "app", "src/main")!!.uses }
                 val first = uses()
                 checkout.model("debug", MAIN_VARIANT, roots = ":@@:lib::debug,external")
@@ -1266,7 +1286,7 @@ class ModuleModelsTest {
     fun `rechecks the classpath on request only while the lint model is too new to detect another write`() {
         val checkout = Checkout()
         var time = Instant.now()
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, { time }, { emptyList() }) { checkout.wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, { time }, { emptyList() }) { checkout.wiring }
         val found = mutableListOf(models.find(checkout.worktree, "app", "src/main"))
         val find = { found += models.find(checkout.worktree, "app", "src/main") }
 
@@ -1282,7 +1302,7 @@ class ModuleModelsTest {
     @Test
     fun `uses the rewritten lint model's source directories even if the marker timestamp stays the same`() {
         val checkout = Checkout()
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { checkout.wiring }
+        val models = ModuleModels(SPANS, Duration.ofHours(1), Runnable::run, ::monotonic, AT_REST, { emptyList() }) { checkout.wiring }
         val marker = checkout.root.resolve("app/build/model/debug/module.xml")
         val written = Files.getLastModifiedTime(marker)
         val before = listOf("src/main", "src/moved").map { models.find(checkout.worktree, "app", it) != null }
@@ -1826,7 +1846,14 @@ private class TypedModule(
     val built = Checkout()
     val tools = ScriptedTools<DetektSettings>(kept = 0)
     private val models =
-        ModuleModels(Duration.ZERO, refresher(mutableListOf()), ::monotonic, InstantSource.fixed(LONG_AFTER), { emptyList() }) { built.wiring }
+        ModuleModels(
+            SPANS,
+            Duration.ZERO,
+            refresher(mutableListOf()),
+            ::monotonic,
+            InstantSource.fixed(LONG_AFTER),
+            { emptyList() },
+        ) { built.wiring }
     private val cli = Files.createTempFile("detekt-cli", ".jar")
     private val app =
         """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},

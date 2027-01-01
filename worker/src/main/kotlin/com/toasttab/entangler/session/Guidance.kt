@@ -21,6 +21,7 @@ import com.toasttab.entangler.Mode
 import com.toasttab.entangler.Roster
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Span
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.analyzer.api.COMPILER
 import com.toasttab.entangler.analyzer.api.ClassListing
@@ -68,6 +69,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.notExists
 
 internal class Guidance(
+    private val spans: Spans,
     private val worktrees: Worktrees,
     private val wirings: Wirings,
     private val scheduler: Scheduler,
@@ -479,7 +481,7 @@ internal class Guidance(
     }
 
     private fun wired(session: Session, worktrees: List<Worktree>, deadline: Duration): Map<Worktree, Wiring> {
-        val span = Span.current()
+        val span = spans.current()
         val known = worktrees.distinct().associateWith(wirings::known)
         val reads = known.filterValues { it == null }.mapValues { (worktree, _) -> reading(worktree, span) }
         val read = session.away { reads.mapValues { (_, wiring) -> await(wiring, deadline, steady) } }
@@ -623,7 +625,7 @@ internal class Guidance(
     }
 
     private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>, before: Before): String? =
-        Span().use { span -> span.during { ended(session, event, record, fresh, span, before) } }
+        spans.open().use { span -> span.during { ended(session, event, record, fresh, span, before) } }
 
     private fun ended(session: Session, event: Event, record: Record, fresh: MutableList<Told>, span: Span, before: Before): String? {
         val asked = steady()
@@ -1384,7 +1386,7 @@ internal class Guidance(
     private fun look(session: Session, checkout: Checkout, series: String?): CompletableFuture<Unit> {
         val asked = steady()
         val answered = answered(session)
-        val span = Span.current()
+        val span = spans.current()
         val look = survey(checkout)
         checkout.survey = look
         val taken =
@@ -1539,8 +1541,8 @@ internal class Guidance(
         }
         state.queued = true
         state.written = written?.toSet()
-        val batch = if (Span.current() == null) batches.computeIfAbsent(session) { Batch() } else null
-        val span = batch?.span ?: Span.current()
+        val batch = if (spans.current() == null) batches.computeIfAbsent(session) { Batch(spans.open()) } else null
+        val span = batch?.span ?: spans.current()
         batch?.left?.incrementAndGet()
         val upkeep = state.upkeep.handleAsync({ _, _ -> kept(session, state, span, batch) }, background)
         state.upkeep = upkeep
@@ -1595,7 +1597,7 @@ internal class Guidance(
                         continue
                     }
                     if (!counted) {
-                        Span.current()?.count(PLANNED)
+                        spans.current()?.count(PLANNED)
                         counted = true
                     }
                     val started =
@@ -1680,8 +1682,9 @@ internal val RETRY_LIMIT: Duration = Duration.ofMinutes(5)
 
 private const val AFTER_COMMAND = "tree state after a shell command µs"
 
-private class Batch {
-    val span = Span()
+private class Batch(
+    val span: Span
+) {
     val left = AtomicInteger()
 }
 

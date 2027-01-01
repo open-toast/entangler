@@ -119,14 +119,14 @@ internal fun commitSynced(root: Path, vararg ignored: String) {
 internal fun linkedTo(main: Path): Worktree {
     val linked = Files.createTempDirectory("linked").toRealPath().resolve("checkout")
     git(main, listOf("worktree", "add", "--quiet", "--detach", linked.toString()))
-    return Worktree(linked, Repo(main, Unwatched))
+    return Worktree(SPANS, linked, Repo(main, Unwatched))
 }
 
 internal class SyncedRepository {
     val base: Path = Files.createTempDirectory("wirings").toRealPath()
     val main: Path = base.resolve("repo").createDirectories()
     val home = homeAt(base.resolve("tool"))
-    val worktree = Worktree(main, Repo(main, Unwatched))
+    val worktree = Worktree(SPANS, main, Repo(main, Unwatched))
 
     init {
         listOf(home.logs, home.scratch).forEach { it.createDirectories() }
@@ -183,9 +183,10 @@ internal class SyncedRepository {
 
     fun wirings(runner: SyncRunner, clock: () -> Instant, scheduler: CacheScheduler, log: (String) -> Unit): Wirings =
         Wirings(
+            SPANS,
             home,
-            Disk(fresh, UNUSED, ::monotonic, stamped),
-            Toolchain(Duration.ZERO),
+            Disk(SPANS, fresh, UNUSED, ::monotonic, stamped),
+            Toolchain(SPANS, Duration.ZERO),
             Runnable::run,
             watching,
             scheduler,

@@ -30,8 +30,8 @@ import kotlin.io.path.writeText
 
 class DiskTest {
     private val directory = Files.createTempDirectory("disk")
-    private val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
-    private val later = Disk(Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + Duration.ofMinutes(1) }
+    private val disk = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now)
+    private val later = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + Duration.ofMinutes(1) }
 
     @Test
     fun `returns the missing file stamp for an absent file`() {
@@ -76,7 +76,7 @@ class DiskTest {
     @Test
     fun `evicts cached file contents after the idle timeout`() {
         var now = Duration.ZERO
-        val brief = Disk(Duration.ZERO, Duration.ofMillis(50), { now }, Instant::now)
+        val brief = Disk(SPANS, Duration.ZERO, Duration.ofMillis(50), { now }, Instant::now)
         val file = directory.resolve("rules.yml").also { it.writeText("one") }
         val written = Files.getLastModifiedTime(file)
         assertThat(brief.text(file)).isEqualTo("one")
@@ -167,7 +167,7 @@ class DiskTest {
     @Test
     fun `rereads a recently edited source file until a read falls outside the edit window`() {
         var ahead = Duration.ZERO
-        val moving = Disk(Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + ahead }
+        val moving = Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic) { Instant.now() + ahead }
         val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
 
         val (_, soon) = reading { List(2) { moving.sourceName(source) } }
@@ -212,7 +212,7 @@ class DiskTest {
 }
 
 private fun <T> reading(block: () -> T): Pair<T, Int> =
-    Span().use { span -> span.during(block) to span.counted(SOURCES) }
+    SPANS.open().use { span -> span.during(block) to span.counted(SOURCES) }
 
 private fun changed(file: Path): FileTime =
     Files.getAttribute(file, "unix:ctime") as FileTime

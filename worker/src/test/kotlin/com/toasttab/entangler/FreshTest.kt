@@ -23,9 +23,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+internal val SPANS = Spans()
+
 class FreshTest {
     private val reads = mutableListOf<String>()
-    private val fresh = Fresh<String, Int>(Duration.ZERO)
+    private val fresh = Fresh<String, Int>(SPANS, Duration.ZERO)
 
     private fun read(key: String): Int =
         fresh.get(key) {
@@ -34,8 +36,21 @@ class FreshTest {
         }
 
     @Test
+    fun `a span is current only for the owner that opened it`() {
+        val other = Spans()
+        val elsewhere = Fresh<String, Int>(other, Duration.ZERO)
+        var reads = 0
+        val span = SPANS.open()
+
+        val seen = span.during { listOf(elsewhere.get("a") { ++reads }, elsewhere.get("a") { ++reads }) to other.current() }
+
+        assertThat(seen.first).containsExactly(1, 2).inOrder()
+        assertThat(seen.second).isNull()
+    }
+
+    @Test
     fun `a thread reuses the same answer while bound to a span`() {
-        val span = Span()
+        val span = SPANS.open()
 
         val within = span.during { listOf(read("a"), read("a"), read("b")) }
         val outside = read("a")
@@ -48,7 +63,7 @@ class FreshTest {
 
     @Test
     fun `reads in a closed span return fresh results without caching`() {
-        val span = Span()
+        val span = SPANS.open()
         span.close()
 
         val answers =
@@ -64,7 +79,7 @@ class FreshTest {
 
     @Test
     fun `rereads a fact within the span after a change notification`() {
-        val span = Span()
+        val span = SPANS.open()
 
         val answers =
             span.during {
@@ -80,7 +95,7 @@ class FreshTest {
 
     @Test
     fun `a closed span cannot bind or cache answers`() {
-        val span = Span()
+        val span = SPANS.open()
         val released = mutableListOf<String>()
         span.onClose { released += "before" }
         span.during { read("a") }
@@ -90,26 +105,26 @@ class FreshTest {
         val later = span.during { listOf(read("a"), read("a")) }
 
         assertThat(span.open).isFalse()
-        assertThat(span.during { Span.current() }).isNull()
+        assertThat(span.during { SPANS.current() }).isNull()
         assertThat(later).containsExactly(2, 3).inOrder()
         assertThat(released).containsExactly("before", "after").inOrder()
     }
 
     @Test
     fun `a nested span counts separately and restores the outer span on exit`() {
-        val outer = Span()
-        val inner = Span()
+        val outer = SPANS.open()
+        val inner = SPANS.open()
 
         val bound =
             outer.during {
-                val within = inner.during { Span.current() }
+                val within = inner.during { SPANS.current() }
                 inner.count("plans")
                 inner.count("plans")
-                listOf(within, Span.current())
+                listOf(within, SPANS.current())
             }
 
         assertThat(bound).containsExactly(inner, outer).inOrder()
-        assertThat(Span.current()).isNull()
+        assertThat(SPANS.current()).isNull()
         assertThat(inner.counted("plans")).isEqualTo(2)
         assertThat(outer.counted("plans")).isEqualTo(0)
     }
@@ -124,7 +139,7 @@ class FreshTest {
             held.await()
             0
         }
-        val span = Span()
+        val span = SPANS.open()
         val keys = (1..KEYS).map { "key $it" }
         val outside = CompletableFuture.supplyAsync { fresh.get("slow", slow) }
         val inside = CompletableFuture.supplyAsync { span.during { fresh.get("slow within", slow) } }
@@ -143,7 +158,7 @@ class FreshTest {
     fun `concurrent requests for the same key share one read`() {
         val held = CountDownLatch(1)
         val begun = CountDownLatch(1)
-        val kept = Fresh<String, Int>(Duration.ofHours(1))
+        val kept = Fresh<String, Int>(SPANS, Duration.ofHours(1))
         val first =
             CompletableFuture.supplyAsync {
                 kept.get("a") {
@@ -154,7 +169,7 @@ class FreshTest {
             }
         begun.await()
 
-        val second = CompletableFuture.supplyAsync { Span().during { kept.get("a") { 2 } } }
+        val second = CompletableFuture.supplyAsync { SPANS.open().during { kept.get("a") { 2 } } }
         held.countDown()
 
         assertThat(listOf(first.join(), second.join())).containsExactly(1, 1)
@@ -165,8 +180,8 @@ class FreshTest {
     fun `a change during a read forces the next request to reread the key inside or outside the span`() {
         val held = CountDownLatch(1)
         val begun = CountDownLatch(1)
-        val span = Span()
-        val kept = Fresh<String, Int>(Duration.ofHours(1))
+        val span = SPANS.open()
+        val kept = Fresh<String, Int>(SPANS, Duration.ofHours(1))
         val first =
             CompletableFuture.supplyAsync {
                 span.during {
@@ -192,8 +207,8 @@ class FreshTest {
     @Test
     @Timeout(60)
     fun `a second request in the span reuses the read even if the first request pauses anywhere after it`() {
-        val span = Span()
-        val spanned = Fresh<Stalling, Int>(Duration.ZERO)
+        val span = SPANS.open()
+        val spanned = Fresh<Stalling, Int>(SPANS, Duration.ZERO)
 
         val seen = stalled(read = true) { key, read -> spanned.within(span, key) { read() } }
 
@@ -203,9 +218,9 @@ class FreshTest {
     @Test
     @Timeout(60)
     fun `a request paused anywhere before reading reuses a concurrent read of the same key`() {
-        val span = Span()
-        val spanned = Fresh<Stalling, Int>(Duration.ZERO)
-        val kept = Fresh<Stalling, Int>(Duration.ofHours(1))
+        val span = SPANS.open()
+        val spanned = Fresh<Stalling, Int>(SPANS, Duration.ZERO)
+        val kept = Fresh<Stalling, Int>(SPANS, Duration.ofHours(1))
 
         val within = stalled(read = false) { key, read -> spanned.within(span, key) { read() } }
         val outside = stalled(read = false) { key, read -> kept.get(key) { read() } }
@@ -219,7 +234,7 @@ class FreshTest {
     fun `a failed read fails all waiters in the span and the next request retries`() {
         val held = CountDownLatch(1)
         val begun = CountDownLatch(1)
-        val span = Span()
+        val span = SPANS.open()
         val first =
             CompletableFuture.supplyAsync {
                 runCatching {
@@ -247,7 +262,7 @@ class FreshTest {
 
     @Test
     fun `a failed read fails the request and the next request retries`() {
-        val kept = Fresh<String, Int>(Duration.ofHours(1))
+        val kept = Fresh<String, Int>(SPANS, Duration.ofHours(1))
 
         val failed = runCatching { kept.get("a") { error("unreadable") } }
 

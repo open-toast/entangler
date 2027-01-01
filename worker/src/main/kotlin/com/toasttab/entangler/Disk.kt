@@ -38,6 +38,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 
 internal class Disk(
+    private val spans: Spans,
     fresh: Duration,
     unused: Duration,
     now: () -> Duration,
@@ -48,7 +49,7 @@ internal class Disk(
         val value: V
     )
 
-    private val stamps = Fresh<Path, String>(fresh)
+    private val stamps = Fresh<Path, String>(spans, fresh)
     private val listings = kept<List<Path>>(unused, now)
     private val hashes = kept<String>(unused, now)
     private val texts = kept<String>(unused, now)
@@ -89,7 +90,7 @@ internal class Disk(
     }
 
     override fun source(file: Path): String? {
-        Span.current()?.count(SOURCES)
+        spans.current()?.count(SOURCES)
         return readSource(file)
     }
 

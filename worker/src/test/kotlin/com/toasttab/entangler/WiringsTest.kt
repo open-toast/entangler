@@ -345,7 +345,7 @@ class WiringsTest {
         val linked = synced.base.resolve("linked")
         synced.git("worktree", "add", "--quiet", "--detach", linked.toString())
 
-        assertThat(synced.agp(synced.wirings(), Worktree(linked, Repo(synced.main, Unwatched)))).isEqualTo("9.5.1")
+        assertThat(synced.agp(synced.wirings(), Worktree(SPANS, linked, Repo(synced.main, Unwatched)))).isEqualTo("9.5.1")
         assertThat(synced.runs(linked)).isEqualTo(0)
     }
 
@@ -401,7 +401,7 @@ class WiringsTest {
         wirings.of(synced.worktree)
         val before = looks.get()
 
-        Span().use { span ->
+        SPANS.open().use { span ->
             span.during {
                 listOf(SOURCE, "app/src/main/kotlin/B.kt", "gradle.properties", "gradle.properties", "build.gradle", SOURCE).forEach {
                     wirings.need(synced.worktree, it)
@@ -426,7 +426,7 @@ class WiringsTest {
         wirings.sync(synced.worktree)
         val before = looks.get()
 
-        Span().use { span -> span.during { listOf(SOURCE, "app/src/main/kotlin/B.kt").forEach { wirings.need(synced.worktree, it) } } }
+        SPANS.open().use { span -> span.during { listOf(SOURCE, "app/src/main/kotlin/B.kt").forEach { wirings.need(synced.worktree, it) } } }
         val within = looks.get() - before
         wirings.sync(synced.worktree)
         val between = looks.get()
@@ -476,7 +476,7 @@ class WiringsTest {
         val files = (1..LOGIC_ASKERS).map { "app/src/main/kotlin/File$it.kt" }
 
         try {
-            Span().use { span -> span.during { files.forEach { wirings.need(synced.worktree, it) } } }
+            SPANS.open().use { span -> span.during { files.forEach { wirings.need(synced.worktree, it) } } }
             begun.await()
             val asked = asking.partition { it === Thread.currentThread() }
 
@@ -494,7 +494,7 @@ class WiringsTest {
         val wirings = synced.wirings()
         wirings.sync(synced.worktree)
 
-        Span().use { span ->
+        SPANS.open().use { span ->
             span.during {
                 wirings.need(synced.worktree, SOURCE)
                 synced.main.resolve("gradle.properties").writeText("changed=true\n")
@@ -794,7 +794,7 @@ class WiringsTest {
         synced.main.resolve("app/build.gradle").writeText("// changed\n")
 
         val outdated =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during {
                     wirings.need(synced.worktree, SOURCE)
                     wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)

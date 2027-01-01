@@ -174,7 +174,7 @@ class HostTest {
 
         val before = build.written(sources)
         val during =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during {
                     val seen = build.written(sources)
                     second.writeText("class B\n")
@@ -200,7 +200,7 @@ class HostTest {
         val build = engine.host.build
 
         val (walked, counted) =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during {
                     build.written(trees + trees.take(1))
                     build.written(trees.reversed())
@@ -226,7 +226,7 @@ class HostTest {
         val build = engine.host.build
 
         val (during, counted) =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during {
                     build.written(root.resolve("lib/src"))
                     Files.setLastModifiedTime(resources.resolve("added.xml").also { it.writeText("<a/>") }, later)
@@ -251,7 +251,7 @@ class HostTest {
 
         val before = listOf(kept.get("one", read), kept.get("one", read))
         val (during, counted) =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during { listOf(kept.get("one", read), kept.get("one", read), kept.get("three", read)) } to span.counted("readings")
             }
         val after = kept.get("one", read)
@@ -507,12 +507,12 @@ class HostTest {
         val files = listOf("app/src/main/kotlin/A.kt", "app/src/main/kotlin/B.kt", "app/src/test/kotlin/C.kt")
 
         val counted =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during { repeat(2) { files.forEach { file -> host.outdated(Target(synced.worktree, file, "")) } } }
                 span.counted(SYNC_ASKED)
             }
         val next =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during { host.outdated(Target(synced.worktree, files.first(), "")) }
                 span.counted(SYNC_ASKED)
             }

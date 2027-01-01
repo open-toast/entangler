@@ -29,7 +29,7 @@ private val MINUTE = Duration.ofMinutes(1)
 
 @State(Scope.Benchmark)
 class FreshBenchmark {
-    private val fresh = Fresh<String, String>(MINUTE)
+    private val fresh = Fresh<String, String>(Spans(), MINUTE)
     private val keys = List(KEYS) { "module-$it/src/main/kotlin" }
     private var next = 0
 

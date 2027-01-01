@@ -63,7 +63,7 @@ private fun held(jar: Path): List<Pair<Long, List<Byte>>>? =
 class WholeJarsTest {
     private val directory = Files.createTempDirectory("whole")
     private val copies = directory.resolve("copies")
-    private val whole = WholeJars(Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies)
+    private val whole = WholeJars(Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies)
 
     @Test
     fun `copies a jar by content hash and reuses the copy while the jar is unchanged`() {

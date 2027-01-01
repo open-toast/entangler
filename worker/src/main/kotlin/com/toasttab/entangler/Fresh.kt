@@ -34,7 +34,19 @@ internal val UNUSED: Duration = Duration.ofMinutes(30)
 
 internal const val SOURCES = "sources"
 
-internal class Span : AutoCloseable {
+internal class Spans {
+    private val bound = ThreadLocal<Span?>()
+
+    fun open(): Span =
+        Span(bound)
+
+    fun current(): Span? =
+        bound.get()?.takeIf { it.open }
+}
+
+internal class Span(
+    private val bound: ThreadLocal<Span?>
+) : AutoCloseable {
     private val releases = ConcurrentLinkedQueue<() -> Unit>()
     private val counts = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -57,12 +69,12 @@ internal class Span : AutoCloseable {
         counts[what]?.get() ?: 0
 
     fun <T> during(block: () -> T): T {
-        val before = BOUND.get()
-        BOUND.set(this)
+        val before = bound.get()
+        bound.set(this)
         try {
             return block()
         } finally {
-            BOUND.set(before)
+            bound.set(before)
         }
     }
 
@@ -72,13 +84,6 @@ internal class Span : AutoCloseable {
             val release = releases.poll() ?: return
             release()
         }
-    }
-
-    companion object {
-        private val BOUND = ThreadLocal<Span?>()
-
-        fun current(): Span? =
-            BOUND.get()?.takeIf { it.open }
     }
 }
 
@@ -136,14 +141,15 @@ private class Reads<K : Any, V> {
 }
 
 internal class Fresh<K : Any, V>(
-    interval: Duration
+    private val spans: Spans,
+    interval: Duration,
 ) : Memo<K, V> {
     private val answers = Caffeine.newBuilder().expireAfterWrite(interval).executor(Runnable::run).build<K, Reads.Read<V>>()
     private val held = ConcurrentHashMap<Span, ConcurrentHashMap<K, Reads.Read<V>>>()
     private val reads = Reads<K, V>()
 
     override fun get(key: K, read: (K) -> V): V {
-        val span = Span.current() ?: return answer(key, read).value
+        val span = spans.current() ?: return answer(key, read).value
         return within(span, key, read)
     }
 

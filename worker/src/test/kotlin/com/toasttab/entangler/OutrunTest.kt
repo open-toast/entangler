@@ -92,7 +92,7 @@ private class Beside : Analyzer {
 
 class OutrunTest {
     private val directory = Files.createTempDirectory("outrun")
-    private val worktree = Worktree(directory, Repo(directory, Unwatched))
+    private val worktree = Worktree(SPANS, directory, Repo(directory, Unwatched))
     private val stats = Stats(Journal(directory, "stats"), InstantSource.system()) { _, failure -> throw failure }
     private val beside = Beside()
     private val scheduler =

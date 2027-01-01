@@ -23,6 +23,7 @@ import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Kept
 import com.toasttab.entangler.Roster
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.Watch
 import com.toasttab.entangler.Watching
@@ -68,6 +69,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 internal class Wirings(
+    private val spans: Spans,
     private val home: Home,
     private val disk: Disk,
     private val toolchain: Toolchain,
@@ -272,9 +274,9 @@ internal class Wirings(
 
     private val watched = ConcurrentHashMap<Worktree, Watched>()
 
-    private val relooked = Fresh<Pair<Worktree, Path?>, Unit>(Duration.ZERO)
+    private val relooked = Fresh<Pair<Worktree, Path?>, Unit>(spans, Duration.ZERO)
 
-    private val listings = Fresh<Listing, List<String>?>(Duration.ZERO)
+    private val listings = Fresh<Listing, List<String>?>(spans, Duration.ZERO)
 
     private val unanswered = ConcurrentHashMap.newKeySet<Worktree>()
     private val views =
@@ -309,6 +311,11 @@ internal class Wirings(
 
     private val marked = ConcurrentHashMap<Path, Instant>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
+
+    private fun counted(root: Path, arguments: List<String>): String? {
+        spans.current()?.count(GIT_STARTED)
+        return git(root, arguments)
+    }
 
     fun of(worktree: Worktree): Wiring {
         val wiring = views.get(worktree)
@@ -524,7 +531,7 @@ internal class Wirings(
     }
 
     private fun note(root: Path, build: String, running: Running) {
-        val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }).orEmpty()
+        val listed = counted(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }).orEmpty()
         val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") } + running.own.keys
         val scripts = modules.distinct().flatMap { own(build, it.ifEmpty { null }) } + own(build, null) + running.before + catalogs(build)
         val seen = mutableMapOf<String, String>()
@@ -757,7 +764,7 @@ internal class Wirings(
         val builds = builds(worktree.root)
         if (builds == null) {
             unanswered += worktree
-            return last ?: Wiring(emptyList(), emptyList(), roster, unlisted = true, { NO_SCRIPT }) { Instant.EPOCH }
+            return last ?: Wiring(spans, emptyList(), emptyList(), roster, unlisted = true, { NO_SCRIPT }) { Instant.EPOCH }
         }
         watch(worktree, builds, last?.models.orEmpty())
         watched[worktree]?.looks?.incrementAndGet()
@@ -770,6 +777,7 @@ internal class Wirings(
         }
         val root = worktree.root
         return Wiring(
+            spans,
             models,
             unsynced,
             roster,
@@ -847,7 +855,7 @@ internal class Wirings(
         if (!root.resolve(WRAPPER).exists()) {
             return emptyList()
         }
-        val settings = git(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }) ?: return null
+        val settings = counted(root, listOf("ls-files", "--") + SETTINGS.flatMap { listOf(it, "*/$it") }) ?: return null
         return settings
             .lineSequence()
             .filter(String::isNotEmpty)
@@ -886,7 +894,7 @@ internal class Wirings(
 
     private fun logicFiles(root: Path, build: String, included: List<String>): List<String>? {
         val specs = LOGIC.map { inBuild(build, it) } + included.filter { !it.startsWith('/') }
-        val listed = git(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
+        val listed = counted(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
         val trees = listOf(inBuild(build, BUILD_SOURCES)) + included.filter { !it.startsWith('/') }
         return listed
             .split(NUL)

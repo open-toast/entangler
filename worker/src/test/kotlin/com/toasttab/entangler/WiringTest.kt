@@ -99,7 +99,7 @@ private class Synced(
 ) {
     private val scripts = mapOf("build.gradle" to "root", "app/build.gradle" to appScript)
     val wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
+        Wiring(SPANS, listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(build)!!)), unsynced, builtIn, { scripts.getValue(it) }) {
             Instant.ofEpochMilli(written[it] ?: 0)
         }
 }
@@ -215,7 +215,7 @@ class WiringTest {
     @Test
     fun `includes all untyped detekt tasks when check runs none`() {
         val unchecked = WiringReader(builtIn.parsers).build("", StoredModel.read(BUILD.replace("\"checked\": true, ", ""))!!)
-        val wiring = Wiring(listOf(unchecked), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
+        val wiring = Wiring(SPANS, listOf(unchecked), emptyList(), builtIn, { "one" }) { Instant.EPOCH }
 
         assertThat(wiring.detekt("app/src/testFixtures/kotlin/Fixture.kt", false)!!.second.name).isEqualTo("detektTestFixturesSourceSet")
         assertThat(wiring.detekt(SOURCE, false)!!.second.name).isEqualTo("detekt")
@@ -230,6 +230,7 @@ class WiringTest {
             )
         val wiring =
             Wiring(
+                SPANS,
                 listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(checked)!!)),
                 emptyList(),
                 builtIn,

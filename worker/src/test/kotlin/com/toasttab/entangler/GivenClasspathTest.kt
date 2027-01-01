@@ -72,10 +72,16 @@ private const val GIVEN =
 
 class GivenClasspathTest {
     private val root: Path = Files.createTempDirectory("given").toRealPath()
-    private val worktree = Worktree(root, Repo(root, Unwatched))
+    private val worktree = Worktree(SPANS, root, Repo(root, Unwatched))
     private val wiring =
-        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(GIVEN)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
-    private val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        Wiring(
+            SPANS,
+            listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(GIVEN)!!)),
+            emptyList(),
+            builtIn,
+            { NO_SCRIPT },
+        ) { Instant.EPOCH }
+    private val models = ModuleModels(SPANS, Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
 
     private fun file(relPath: String, modified: Long = WRITTEN): Path =
         root.resolve(relPath).also {
@@ -268,10 +274,14 @@ class GivenClasspathTest {
                     """"compileJava", "compileKotlin", "compileTestKotlin""""
                 )
         val wiring =
-            Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(moved)!!)), emptyList(), builtIn, {
-                NO_SCRIPT
-            }) { Instant.EPOCH }
-        val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+            Wiring(
+                SPANS,
+                listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(moved)!!)),
+                emptyList(),
+                builtIn,
+                { NO_SCRIPT },
+            ) { Instant.EPOCH }
+        val models = ModuleModels(SPANS, Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
         file("app/build/jars/debug/classes.jar")
         file("app/build/jars/shared/fixtures.jar")
@@ -301,7 +311,7 @@ class GivenClasspathTest {
         val oldest = { checkNotNull(models.compiled(worktree, "app", UNIT_TESTS)).built.single { it.set.module == "plain" }.oldest }
 
         val during =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during {
                     val seen = oldest()
                     file("plain/build/classes/java/main/plain/Older.class", WRITTEN - 9_000)

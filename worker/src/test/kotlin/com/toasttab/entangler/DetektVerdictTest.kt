@@ -837,7 +837,7 @@ class DetektVerdictTest {
         val files = (1..SET_FILES).map { "File$it.kt" }
         files.forEach { directory.resolve(it).writeText("package app\n\nfun ${it.removeSuffix(".kt").lowercase()}() = 1\n") }
         val ended = {
-            Span().use { span ->
+            SPANS.open().use { span ->
                 val planned = span.during { files.map { detekt.analyzer.plan(detekt.engine.target("$main/$it", "package app\n")) } }
                 listOf(WALKED, SOURCES, TASK_SOURCES).map(span::counted) to planned.map { (it as Plan.Run).fingerprint }
             }
@@ -861,7 +861,7 @@ class DetektVerdictTest {
         files.forEach { directory.resolve(it).writeText("package app\n\nfun ${it.removeSuffix(".kt").lowercase()}() = 1\n") }
         detekt.engine.ahead = Duration.ofMinutes(1)
         val ended = {
-            Span().use { span ->
+            SPANS.open().use { span ->
                 val planned = span.during { files.take(ENDED).map { detekt.analyzer.plan(detekt.engine.target("$main/$it", "package app\n")) } }
                 listOf(WALKED, SOURCES).map(span::counted) to planned.map { (it as Plan.Run).fingerprint }
             }
@@ -1225,7 +1225,7 @@ class DetektVerdictTest {
         val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, "package app\n\nfun two(): Long = 2\n")) as Plan.Run
 
         val read =
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during { plan.body() }
                 span.counted(SOURCES)
             }
@@ -1318,7 +1318,7 @@ class DetektVerdictTest {
         detekt.still()
         detekt.tools.reply = { told() }
         val counted = { work: () -> Unit ->
-            Span().use { span ->
+            SPANS.open().use { span ->
                 span.during(work)
                 span.counted(SOURCES)
             }
@@ -1737,7 +1737,7 @@ class DetektVerdictTest {
         val unresolved = CompileError(5, 20, "Unresolved reference 'Fresh'.", "UNRESOLVED_REFERENCE")
         detekt.tools.reply = { request -> if (request.path.endsWith(added)) told() else erring(unknown, unresolved) }
 
-        val verdict = detekt.run("package app\n\nimport app.fresh.Fresh\n\nfun newest(): Fresh = Fresh()\n")
+        val verdict = detekt.run("package app\n\nimport app.fresh.Fresh\n\nfun newest(): Fresh = Fresh(SPANS, )\n")
 
         assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
         assertThat(verdict.note)
@@ -2087,8 +2087,8 @@ class DetektVerdictTest {
         detekt.build.variants = mapOf("release" to detekt.compiled.release(emptyList()).copy(uses = listOf("lib"), built = listOf(lib)))
         val plans = { files.flatMap { file -> List(2) { (detekt.analyzer.plan(detekt.engine.target(file, CONTENT)) as Plan.Run).fingerprint } } }
 
-        val (walked, first) = Span().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
-        val (again, second) = Span().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
+        val (walked, first) = SPANS.open().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
+        val (again, second) = SPANS.open().use { span -> span.during { plans() }.let { span.counted(WALKED) to it } }
 
         val made = detekt.compiled.sources.size + 1
         assertThat(listOf(walked, again)).containsExactly(made, made)
@@ -2104,8 +2104,8 @@ class DetektVerdictTest {
         val files = (1..3).map { "app/src/main/kotlin/app/Planned$it.kt" }
         val plans = { files.flatMap { file -> List(2) { (detekt.analyzer.plan(detekt.engine.target(file, CONTENT)) as Plan.Run).fingerprint } } }
 
-        val (reread, first) = Span().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
-        val (again, second) = Span().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
+        val (reread, first) = SPANS.open().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
+        val (again, second) = SPANS.open().use { span -> span.during { plans() }.let { span.counted(REREAD) to it } }
 
         assertThat(listOf(reread, again)).containsExactly(1, 1)
         assertThat(second).isEqualTo(first)
@@ -2256,7 +2256,7 @@ class DetektVerdictTest {
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
         val source = detekt.root.resolve(SOURCE).also { it.parent.createDirectories() }
-        val compiled = Compiled(Worktrees(Unwatched, USER_HOME), detekt.engine.wirings, detekt.engine.host, listOf(detekt.analyzer))
+        val compiled = Compiled(Worktrees(SPANS, Unwatched, USER_HOME), detekt.engine.wirings, detekt.engine.host, listOf(detekt.analyzer))
 
         val said = compiled.print(source, lint = false).lines()
 

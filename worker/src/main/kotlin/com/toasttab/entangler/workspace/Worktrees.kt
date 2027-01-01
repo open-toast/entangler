@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.FRESH
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Kept
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.Watch
 import com.toasttab.entangler.Watching
@@ -69,10 +70,11 @@ internal class Repo(
 }
 
 internal class Worktree(
+    spans: Spans,
     override val root: Path,
     val repo: Repo
 ) : Checkout {
-    private val modules = Fresh<String, String>(FRESH)
+    private val modules = Fresh<String, String>(spans, FRESH)
 
     fun buildRoots(): List<Path> =
         listOf(root) + repo.checkouts().filter { it != root }
@@ -90,12 +92,13 @@ internal class Worktree(
 }
 
 internal class Worktrees(
+    private val spans: Spans,
     private val watching: Watching,
     private val userHome: Path,
 ) {
     private val repos = ConcurrentHashMap<Path, Repo>()
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
-    private val roots = Fresh<Path, Pair<Path, String>?>(FRESH)
+    private val roots = Fresh<Path, Pair<Path, String>?>(spans, FRESH)
 
     fun repos(): List<Repo> =
         repos.values.sortedBy { it.main }
@@ -160,7 +163,8 @@ internal class Worktrees(
     private fun worktree(root: Path): Worktree =
         byRoot.computeIfAbsent(root) { _ ->
             val main = gitDirectory(root)?.toString()?.takeIf { LINKED in it }?.let { Path.of(it.substringBefore(LINKED)) }
-            Worktree(root, repos.computeIfAbsent(main?.let { runCatching { it.toRealPath() }.getOrDefault(it) } ?: root) { Repo(it, watching) })
+            val shared = main?.let { runCatching { it.toRealPath() }.getOrDefault(it) } ?: root
+            Worktree(spans, root, repos.computeIfAbsent(shared) { Repo(it, watching) })
         }
 }
 

@@ -51,11 +51,11 @@ private val magic = Finding("detekt", "MagicNumber", "magic", 2, 11)
 
 private val edited = Path.of("/repo/app/src/A.kt")
 private val missing = Finding("kotlin", "NO_VALUE_FOR_PARAMETER", "No value passed for parameter 'b'.", 2, 1)
-private val unwired = Wiring(emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
+private val unwired = Wiring(SPANS, emptyList(), emptyList(), builtIn, { "" }) { Instant.EPOCH }
 private val soon = Duration.ofDays(1)
 private val START = Instant.parse("2026-01-01T00:00:00Z")
 private val IDLE = Duration.ofMinutes(20)
-private val checkout = Worktree(Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
+private val checkout = Worktree(SPANS, Path.of("/repo"), Repo(Path.of("/repo"), Unwatched))
 
 private fun uncompiled(formatter: Outcome) =
     Snapshot(

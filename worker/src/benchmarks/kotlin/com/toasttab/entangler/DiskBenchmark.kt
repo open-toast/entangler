@@ -34,8 +34,8 @@ private const val MODULES = 1400
 class DiskBenchmark {
     private val directory = Files.createTempDirectory("disk")
     private val files = List(CLASSPATH_FILES) { index -> directory.resolve("library-$index.jar").also { it.writeText("content $index") } }
-    private val disk = Disk(FRESH, UNUSED, ::monotonic, Instant::now)
-    private val unbelieving = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
+    private val disk = Disk(Spans(), FRESH, UNUSED, ::monotonic, Instant::now)
+    private val unbelieving = Disk(Spans(), Duration.ZERO, UNUSED, ::monotonic, Instant::now)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
     private val modules = List(MODULES) { index -> directory.resolve("module-$index").createDirectories() }
     private val scripts = modules.map { module -> module.resolve("build.gradle.kts").also { it.writeText("// a build script") } }

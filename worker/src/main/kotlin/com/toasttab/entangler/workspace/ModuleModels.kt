@@ -18,7 +18,7 @@ package com.toasttab.entangler.workspace
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
-import com.toasttab.entangler.Span
+import com.toasttab.entangler.Spans
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
@@ -58,6 +58,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
 internal class ModuleModels(
+    private val spans: Spans,
     fresh: Duration,
     private val refresher: Executor,
     now: () -> Duration,
@@ -218,9 +219,9 @@ internal class ModuleModels(
     private val told =
         Caffeine.newBuilder().expireAfterAccess(UNUSED).ticker { now().toNanos() }.executor(Runnable::run).build<Worktree, Wiring>()
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
-    private val offers = Fresh<String, Offered>(fresh)
-    private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
-    private val directories = Fresh<Path, ListedEntry>(Duration.ZERO)
+    private val offers = Fresh<String, Offered>(spans, fresh)
+    private val listings = Fresh<List<Path>, Pair<Long, Long>>(spans, Duration.ZERO)
+    private val directories = Fresh<Path, ListedEntry>(spans, Duration.ZERO)
     private val counts = ConcurrentHashMap<String, MutableSet<String>>()
     private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
@@ -323,8 +324,8 @@ internal class ModuleModels(
                 }
             }
         }
-        if (Span.current() == null) {
-            Span().use { it.during(renew) }
+        if (spans.current() == null) {
+            spans.open().use { it.during(renew) }
         } else {
             renew()
         }
@@ -374,7 +375,7 @@ internal class ModuleModels(
     private fun listing(entries: List<Path>, root: Path, built: List<Built>, generated: List<ResourceClass>): ClassListing {
         val written = built.flatMapTo(mutableSetOf()) { set -> set.held.map { it.path } } + generated.map { it.jar }
         val listed = entries.filter { !it.name.endsWith(JAR) || it.startsWith(root) || it in written }
-        val span = Span.current() ?: return ClassListing.of(listed, clock.instant())
+        val span = spans.current() ?: return ClassListing.of(listed, clock.instant())
         return ClassListing.of(listed) { entry ->
             directories.within(span, entry) {
                 if (!it.name.endsWith(JAR)) {
@@ -386,7 +387,7 @@ internal class ModuleModels(
     }
 
     private fun look(sources: Sources, known: Resolved?): Resolved {
-        Span.current()?.count(LOOKED)
+        spans.current()?.count(LOOKED)
         val wired = wiring(sources.worktree)
         val project = wired.at(sources.module)
         if (sources.task != null) {

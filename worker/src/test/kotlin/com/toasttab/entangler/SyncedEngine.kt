@@ -58,10 +58,11 @@ internal fun hostOver(
     System.getProperty("entangler.tools").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.tools.resolve(it.name), it)
     }
-    val disk = Disk(fresh, UNUSED, ::monotonic, clock)
-    val toolchain = Toolchain(fresh)
+    val disk = Disk(SPANS, fresh, UNUSED, ::monotonic, clock)
+    val toolchain = Toolchain(SPANS, fresh)
     val wirings =
         Wirings(
+            SPANS,
             home,
             disk,
             toolchain,
@@ -78,10 +79,11 @@ internal fun hostOver(
         )
     made(wirings)
     wirings.sync(worktree)
-    val models = ModuleModels(classpaths, refresher, ::monotonic, InstantSource { clock() }, wirings::preferred, wirings::of)
+    val models = ModuleModels(SPANS, classpaths, refresher, ::monotonic, InstantSource { clock() }, wirings::preferred, wirings::of)
     wirings.renew = models::synced
     wirings.wired = models::wired
     return AnalyzerHost(
+        SPANS,
         home,
         Settings(home, emptyMap()),
         toolchain,

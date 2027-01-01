@@ -90,7 +90,7 @@ private val FILES = listOf("Foo.kt", "Bar.kt")
 
 class BaselinesTest {
     private val directory = Files.createTempDirectory("baselines")
-    private val baselines = BaselineSlices(directory.resolve("scratch"), Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now))
+    private val baselines = BaselineSlices(directory.resolve("scratch"), Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now))
 
     @Test
     fun `detekt copies only ids that name the file byte for byte`() {
@@ -170,7 +170,7 @@ class BaselinesTest {
     @Test
     fun `concurrent requests for the same slices read identical contents`() {
         val baseline = directory.resolve("detekt.xml").also { it.writeText(DETEKT) }
-        val alone = BaselineSlices(directory.resolve("alone"), Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now))
+        val alone = BaselineSlices(directory.resolve("alone"), Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now))
         val expected = List(64) { alone.slice(baseline, FILES[it % 2], ::detektBaseline).readText() }
         val threads = Executors.newFixedThreadPool(16)
 
