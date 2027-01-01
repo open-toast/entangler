@@ -19,6 +19,18 @@ This module defines the contracts between the worker and its analyzers, and betw
 
 The worker starts the costliest analyzer first and caches a result by the analyzer's id, the plan's fingerprint, the path and the content. A fingerprint identifies every input besides the content that affects the result.
 
+`Analyzer.reads(target, changed)` says whether a plan of the target can differ once the file at `changed`, a path relative to the checkout, is written and nothing else has changed. The worker asks it when a session edits a file, for each other file the session has changed in that checkout, and plans again only the analyzers that answer true. It must be true for every path the plan reads and wherever that cannot be shown, which is what the default answers. Two answers a plan takes from the worker have their own: `Synced.reads` for the build scripts that decide which synced project answers for a file, and `Build.resyncs` for what decides whether a file's build is synced as the checkout is. `ModuleClasspath.holds`, `within` and `gitReads` answer for a classpath, for the paths a sync names and for what git reads.
+
+| Analyzer | What its plan reads in the checkout |
+|---|---|
+| Spotless | The build scripts of the projects above the file, the jars of Spotless, every file and jar a step of a format that covers the file names, every `.editorconfig` above the file, and git's own files with `.gitignore` and `.gitattributes`, which the ratchet asks git about |
+| buf | The build scripts of the projects above the file, the executable, the configuration, each directory of the workspace itself, the protobuf and buf's settings files under them, and git's own files with `.gitignore` and `.gitattributes`, since git lists a project's files |
+| detekt | The build scripts of the projects above the file, the jars of detekt and of its rules, and the configs and baseline of the task that reads the file |
+| detekt with type resolution | What detekt reads for each typed task that reads the file, with the jars of the compiler plugins; what `Build.resyncs` covers; the Kotlin files of those tasks; everything in the file's module; and every module and path named by the classpath of each of the file's compile tasks and of its lint model: class directories, jars, the model's directory, source directories and what source sets are made from. A file with no classpath to be found reads any file |
+| lint | The build scripts of the projects above the file, the jars of lint, of its checks and of Groovy, the baseline, the configuration, each `lint.xml` above the file below the checkout's top, the version catalog, what `Build.resyncs` covers, everything in the file's module, the resource directories a resource file is read with, and every module and path named by the classpaths the file is linted against. A file with no classpath to be found reads any file |
+
+`Build.resyncs` is true for git's own files, `.gitignore` and `.gitattributes`, a `gradlew`, anything under the `src` of the file's module, whose directories are its source sets, the worker's own files, a build script a project above the file was synced with, a file such a project's sync waits for, any Gradle script, version catalog or properties file, a lint model's `module.xml`, and anything in a `buildSrc` or in a build that one of the builds includes.
+
 To add an analyzer:
 
 1. Create a module with the `entangler.analyzer` plugin and implement `AnalyzerProvider`.

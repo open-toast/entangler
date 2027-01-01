@@ -835,8 +835,8 @@ internal class Guidance(
         return retry.tries < RETRIES && Duration.between(retry.since, clock.instant()) < RETRY_LIMIT
     }
 
-    private fun started(state: FileState, content: String): Map<String, CompletableFuture<Analysis>> {
-        val started = scheduler.submit(Target(state.worktree, state.relPath, content), holder = state.holder)
+    private fun started(state: FileState, content: String, only: Collection<String> = scheduler.ids): Map<String, CompletableFuture<Analysis>> {
+        val started = scheduler.submit(Target(state.worktree, state.relPath, content), only, state.holder)
         started.values.forEach { analysis ->
             analysis.thenAccept {
                 if (it.verdict.unsettled) {
@@ -1369,15 +1369,19 @@ internal class Guidance(
         gitDirectory(root) != null && !operationUnderWay(root)
 
     private fun replan(session: Session, changed: Set<FileState>) {
-        val roots = changed.mapTo(mutableSetOf()) { it.worktree.root }
-        session.files.values.filter { it.edited && it !in changed && it.worktree.root in roots }.forEach { later(session, it) }
+        for ((root, written) in changed.groupBy { it.worktree.root }) {
+            val paths = written.map { it.relPath }
+            session.files.values.filter { it.edited && it !in changed && it.worktree.root == root }.forEach { later(session, it, paths) }
+        }
     }
 
-    private fun later(session: Session, state: FileState) {
+    private fun later(session: Session, state: FileState, written: Collection<String>? = null) {
         if (state.queued) {
+            state.written = state.written?.let { known -> written?.let { known + it } }
             return
         }
         state.queued = true
+        state.written = written?.toSet()
         val batch = if (Span.current() == null) batches.computeIfAbsent(session) { Batch() } else null
         val span = batch?.span ?: Span.current()
         batch?.left?.incrementAndGet()
@@ -1401,13 +1405,16 @@ internal class Guidance(
     }
 
     private fun keepUp(session: Session, state: FileState) {
-        val (snapshots, needed) =
+        val (snapshots, needed, written) =
             session.turn.withLock {
                 batches.remove(session)
                 state.queued = false
                 val needed = state.needed
                 state.needed = false
-                listOfNotNull(state.baseline, state.current) to needed
+                val written = state.written
+                state.written = null
+                val found = listOfNotNull(state.baseline, state.current).map { Planned(it, it.analyses.takeIf { _ -> it.planned }, it.wiring) }
+                Triple(found, needed, written)
             }
         if (needed) {
             try {
@@ -1421,10 +1428,27 @@ internal class Guidance(
         try {
             planning.acquire()
             try {
-                Span.current()?.count(PLANNED)
-                for (snapshot in snapshots) {
+                var counted = false
+                for (planned in snapshots) {
+                    val snapshot = planned.snapshot
                     val wiring = wirings.of(state.worktree)
-                    val started = started(state, snapshot.content)
+                    val kept = planned.analyses?.takeIf { written != null && planned.wiring === wiring }
+                    val only = kept?.let { scheduler.reading(Target(state.worktree, state.relPath, snapshot.content), written.orEmpty()) }
+                    if (only != null && only.isEmpty()) {
+                        continue
+                    }
+                    if (!counted) {
+                        Span.current()?.count(PLANNED)
+                        counted = true
+                    }
+                    val started =
+                        if (only ==
+                            null
+                        ) {
+                            started(state, snapshot.content)
+                        } else {
+                            kept - only.toSet() + started(state, snapshot.content, only)
+                        }
                     session.turn.withLock { take(state, snapshot, Snapshot(snapshot.content, wiring, started, roster)) }
                 }
             } finally {
@@ -1498,6 +1522,12 @@ private class Batch {
     val span = Span()
     val left = AtomicInteger()
 }
+
+private class Planned(
+    val snapshot: Snapshot,
+    val analyses: Map<String, CompletableFuture<Analysis>>?,
+    val wiring: Wiring,
+)
 
 private const val PLANNED = "planned"
 

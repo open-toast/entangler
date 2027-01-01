@@ -204,6 +204,9 @@ internal class Marked(
     val shared = Fresh<String, Int>(Duration.ZERO)
     val reads = AtomicInteger()
 
+    @Volatile
+    var concerned: (Target, String) -> Boolean = { _, _ -> true }
+
     val spans = CopyOnWriteArrayList<Span?>()
 
     val setups = CopyOnWriteArrayList<Pair<Wiring, Thread>>()
@@ -212,6 +215,9 @@ internal class Marked(
         released += environments
         return environments.size
     }
+
+    override fun reads(target: Target, changed: String): Boolean =
+        concerned(target, changed)
 
     override fun plan(target: Target): Plan {
         plans += target.checkout.root.resolve(target.relPath) to Thread.currentThread()

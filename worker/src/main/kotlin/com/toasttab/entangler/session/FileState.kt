@@ -139,6 +139,8 @@ internal class FileState(
 
     var queued = false
 
+    var written: Set<String>? = null
+
     var needed = false
 
     var upkeep: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)

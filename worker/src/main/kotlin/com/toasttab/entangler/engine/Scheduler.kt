@@ -91,6 +91,17 @@ internal class Scheduler(
             .toMap()
     }
 
+    fun reading(target: Target, changed: Collection<String>): List<String> =
+        analyzers.filter { analyzer -> changed.any { reads(analyzer, target, it) } }.map { it.id }
+
+    private fun reads(analyzer: Analyzer, target: Target, changed: String): Boolean =
+        try {
+            analyzer.reads(target, changed)
+        } catch (failure: Exception) {
+            onError("${analyzer.id} reads", failure)
+            true
+        }
+
     fun released(holder: String): Int =
         close(holders.release(holder))
 

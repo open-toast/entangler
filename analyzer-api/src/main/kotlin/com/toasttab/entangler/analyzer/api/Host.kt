@@ -153,6 +153,16 @@ interface Build {
     fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean
 
     /**
+     * Returns true if writing [changed] relative to the checkout could change the result of [outdated], [failedSync],
+     * [standingSync] or [rescripted] for [relPath]. Return false only if the worker can rule out all three possibilities.
+     *
+     * - A sync of a build containing [relPath] reads the file.
+     * - The file determines which builds or modules the checkout contains.
+     * - The file belongs to the worker.
+     */
+    fun resyncs(checkout: Checkout, relPath: String, changed: String): Boolean
+
+    /**
      * Returns the compile classpath for [sources] in [module], or null if no worktree has built a lint model that covers those
      * sources.
      *
@@ -242,6 +252,12 @@ interface Synced {
 
     /** Returns the value shared under [id] by the project sections for sync reader [section], as parsed by its [SectionParser]. */
     fun shared(section: String, id: String): Any?
+
+    /**
+     * Returns true if writing [changed] relative to the checkout could change the result of [nearest] or [owner] for
+     * [relPath]. This applies to build scripts used to sync a project containing [relPath].
+     */
+    fun reads(relPath: String, changed: String): Boolean
 }
 
 /**

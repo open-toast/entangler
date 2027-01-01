@@ -35,6 +35,7 @@ import com.toasttab.entangler.analyzer.api.UNCOMPARED_FINDINGS
 import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpaths
+import com.toasttab.entangler.analyzer.api.holds
 import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
@@ -42,12 +43,14 @@ import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rebuilding
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
+import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.tool.ToolFinding
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.settings.LintSource
@@ -215,6 +218,44 @@ internal class LintAnalyzer(
         val first = runs.first().first
         val kept = Plan.Session("$id:${environment(first)}", "$id:${first.classpath.origin}", runs.map { environment(it.first) })
         return Plan.Run(runs.joinToString("+") { it.second }, kept) { together(runs.map { analyze(it.first) }) }
+    }
+
+    override fun reads(target: Target, changed: String): Boolean {
+        val checkout = target.checkout
+        val root = checkout.root
+        val kotlin = target.relPath.endsWith(KOTLIN)
+        val script = target.relPath.substringAfterLast('/') in PROJECT_SCRIPTS
+        if (!kotlin && !script && !isResource(target.relPath)) {
+            return false
+        }
+        val wiring = host.build.wiring(checkout)
+        if (wiring.reads(target.relPath, changed)) {
+            return true
+        }
+        val owner = wiring.owner(target.relPath) ?: return false
+        if (script && owner.dir != target.relPath.substringBeforeLast('/', "")) {
+            return false
+        }
+        val lint = owner.lint ?: return false
+        val settings =
+            lint.classpath + lint.checks + lint.groovy + listOfNotNull(lint.baseline, lint.config) + directoryConfigs(target) + CATALOG
+        if (
+            within(root, changed, settings) ||
+            root.resolve(changed).normalize().startsWith(host.tools.directory) ||
+            host.build.resyncs(checkout, target.relPath, changed)
+        ) {
+            return true
+        }
+        if (owner.dir.isEmpty()) {
+            return false
+        }
+        if (within(root, changed, resourceRoots(target.relPath) + owner.dir)) {
+            return true
+        }
+        val sources = if (kotlin) sourcesOf(target.relPath, owner.dir) else MAIN_SOURCES
+        val asked = if (kotlin) host.build.asked(checkout, owner.dir, sources) else emptyList()
+        val classpaths = asked + listOfNotNull(host.build.classpath(checkout, owner.dir, sources))
+        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) }
     }
 
     private fun named(target: Target, classpath: ModuleClasspath): List<Named> =

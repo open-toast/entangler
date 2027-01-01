@@ -29,12 +29,14 @@ import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unanswered
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.formatting
+import com.toasttab.entangler.analyzer.api.gitReads
 import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.unanswered
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
 import java.nio.file.Path
@@ -88,6 +90,21 @@ internal class SpotlessAnalyzer(
         } catch (silent: Unanswered) {
             unanswered(UNANSWERED.format(silent.why))
         }
+
+    override fun reads(target: Target, changed: String): Boolean {
+        val wiring = host.build.wiring(target.checkout)
+        if (wiring.reads(target.relPath, changed)) {
+            return true
+        }
+        val (spotless, covering) = wiring.spotless(target.relPath) ?: return false
+        val root = target.checkout.root
+        val file = root.resolve(changed).normalize()
+        val states = covering.flatMap { it.steps }.mapNotNull { wiring.state(it.state) }
+        return gitReads(changed) ||
+            file.startsWith(host.tools.directory) ||
+            file in editorConfigs(root.resolve(target.relPath)) ||
+            within(root, changed, spotless.lib + states.flatMap { it.local + it.fetched })
+    }
 
     override fun format(target: Target): Formatting =
         try {

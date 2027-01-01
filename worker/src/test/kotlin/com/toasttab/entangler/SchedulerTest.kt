@@ -80,6 +80,11 @@ private class Breaking(
         return Plan.Run("fingerprint", Plan.Session("$id:kept", "kept", listOf("kept"))) { Verdict(Outcome.OK, emptyList()) }
     }
 
+    override fun reads(target: Target, changed: String): Boolean {
+        check("reads" !in id) { "cannot say of $changed" }
+        return changed.endsWith(".yml")
+    }
+
     override fun trim(idle: Duration) {
         check("trim" !in id) { "cannot trim" }
         trims += idle
@@ -196,6 +201,18 @@ class SchedulerTest {
             {},
             {},
         ) { what, failure -> noted += "$what: ${failure.message}" }
+
+    @Test
+    fun `replans only analyzers that read the changed file or fail the read check and reports failures`() {
+        val scheduler = over(listOf(Breaking("breaks at reads"), Breaking("whole"), counting))
+
+        val source = scheduler.reading(target("class A"), listOf("src/B.kt"))
+        val config = scheduler.reading(target("class A"), listOf("src/B.kt", "config/detekt.yml"))
+
+        assertThat(source).containsExactly("breaks at reads", "counting").inOrder()
+        assertThat(config).containsExactly("breaks at reads", "whole", "counting").inOrder()
+        assertThat(noted).containsExactly("breaks at reads reads: cannot say of src/B.kt", "breaks at reads reads: cannot say of src/B.kt")
+    }
 
     @Test
     fun `reports planning failures, skips the failed analyzer and runs the others`() {

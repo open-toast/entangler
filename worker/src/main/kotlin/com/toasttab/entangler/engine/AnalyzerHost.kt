@@ -40,8 +40,10 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.ToolHalves
 import com.toasttab.entangler.analyzer.api.ToolPool
 import com.toasttab.entangler.analyzer.api.WholeJars
+import com.toasttab.entangler.analyzer.api.gitReads
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.Toolchain
+import com.toasttab.entangler.workspace.WRAPPER
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.building
@@ -144,6 +146,18 @@ internal class AnalyzerHost(
 
     override fun rescripted(checkout: Checkout, relPath: String, origin: Path): Boolean =
         wirings.rescripted(worktree(checkout), relPath, origin)
+
+    override fun resyncs(checkout: Checkout, relPath: String, changed: String): Boolean {
+        val worktree = worktree(checkout)
+        val file = worktree.root.resolve(changed).normalize()
+        val sets = worktree.root.resolve(worktree.moduleOf(relPath).orEmpty()).resolve(SOURCES_DIRECTORY)
+        val own = listOf(home.root, home.cache, home.run, home.tools)
+        return gitReads(changed) ||
+            changed.substringAfterLast('/') == WRAPPER ||
+            file.startsWith(sets) ||
+            own.any(file::startsWith) ||
+            wirings.of(worktree).resyncs(relPath, changed)
+    }
 
     override fun classpath(checkout: Checkout, module: String, sources: String): ModuleClasspath? =
         models.find(worktree(checkout), module, sources)

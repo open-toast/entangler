@@ -191,6 +191,13 @@ interface Analyzer {
     /** Plans analysis of [target] without running anything. */
     fun plan(target: Target): Plan
 
+    /**
+     * Returns true if writing [changed] alone could change the plan for [target]. The path is relative to the target's
+     * checkout. Return true for every path the plan reads and any path the analyzer can't rule out.
+     */
+    fun reads(target: Target, changed: String): Boolean =
+        true
+
     /** Returns the formatted version of [target] if the analyzer can format it. */
     fun format(target: Target): Formatting =
         Formatting.NotCovered

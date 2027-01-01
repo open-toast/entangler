@@ -39,6 +39,7 @@ import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.again
 import com.toasttab.entangler.analyzer.api.compiled
+import com.toasttab.entangler.analyzer.api.holds
 import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
@@ -53,6 +54,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
@@ -287,6 +289,37 @@ internal class DetektAnalyzer(
                 Plan.Session("detekt:$setup", "$id:${it.origin}", setups)
             }
         ) { both(inputs, around, others, known) }
+    }
+
+    override fun reads(target: Target, changed: String): Boolean {
+        val checkout = target.checkout
+        val root = checkout.root
+        val wiring = host.build.wiring(checkout)
+        if (wiring.reads(target.relPath, changed)) {
+            return true
+        }
+        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return false
+        val tasks = if (full) detekt.tasks(target.relPath, true) else listOf(plain)
+        val settings = tasks.flatMap { it.configs + listOfNotNull(it.baseline) + it.compiler?.plugins.orEmpty() }
+        if (
+            within(root, changed, detekt.classpath + detekt.pluginClasspath + settings) ||
+            root.resolve(changed).normalize().startsWith(host.tools.directory)
+        ) {
+            return true
+        }
+        if (!full) {
+            return false
+        }
+        if (host.build.resyncs(checkout, target.relPath, changed) || (changed.endsWith(KOTLIN) && tasks.any { it.covers(changed) })) {
+            return true
+        }
+        val owner = wiring.owner(target.relPath)?.takeIf { it.dir.isNotEmpty() } ?: return false
+        if (within(root, changed, listOf(owner.dir))) {
+            return true
+        }
+        val compiled = owner.compiling(target.relPath).mapNotNull { host.build.compiled(checkout, owner.dir, it) }
+        val classpaths = compiled + listOfNotNull(host.build.classpath(checkout, owner.dir, sourcesOf(target.relPath, owner.dir)))
+        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) }
     }
 
     override fun against(target: Target): Against? {

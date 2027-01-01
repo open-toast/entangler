@@ -31,9 +31,11 @@ import com.toasttab.entangler.analyzer.api.Unanswered
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.answered
 import com.toasttab.entangler.analyzer.api.formatting
+import com.toasttab.entangler.analyzer.api.gitReads
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.unanswered
+import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -85,6 +87,21 @@ internal class BufAnalyzer(
         } catch (silent: Unanswered) {
             unanswered(UNANSWERED.format(silent.why))
         }
+
+    override fun reads(target: Target, changed: String): Boolean {
+        val wiring = host.build.wiring(target.checkout)
+        if (wiring.reads(target.relPath, changed)) {
+            return true
+        }
+        val (buf, holder) = wiring.buf(target.relPath) ?: return false
+        val root = target.checkout.root
+        val held = if (buf.workspace == null) listOf(holder) else buf.modules.map { it.dir }
+        val listed = changed.endsWith(".$PROTO") || changed.substringAfterLast('/') in BUF_SETTINGS
+        return gitReads(changed) ||
+            changed in held ||
+            (listed && within(root, changed, held)) ||
+            within(root, changed, listOfNotNull(buf.exe, buf.config))
+    }
 
     override fun format(target: Target): Formatting =
         try {

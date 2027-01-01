@@ -20,23 +20,63 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 @Timeout(120)
 internal class GuidancePlanCountTest : GuidanceSetup() {
     @Test
-    fun `editing 5 files once each takes 30 analyzer plans by the last edit and 40 by turn end`() {
+    fun `editing 5 interdependent files once each takes 30 plans by the last edit and 40 by turn end`() {
         assertThat(edits(5)).isEqualTo(30 to 40)
     }
 
     @Test
-    fun `editing 10 files once each takes 110 analyzer plans by the last edit and 130 by turn end`() {
+    fun `editing 10 interdependent files once each takes 110 plans by the last edit and 130 by turn end`() {
         assertThat(edits(10)).isEqualTo(110 to 130)
     }
 
     @Test
-    fun `editing 20 files once each takes 420 analyzer plans by the last edit and 460 by turn end`() {
+    fun `editing 20 interdependent files once each takes 420 plans by the last edit and 460 by turn end`() {
         assertThat(edits(20)).isEqualTo(420 to 460)
+    }
+
+    @Test
+    fun `editing 5 independent files once each takes 10 plans by the last edit and 20 by turn end`() {
+        marked.concerned = { _, _ -> false }
+
+        assertThat(edits(5)).isEqualTo(10 to 20)
+    }
+
+    @Test
+    fun `editing 10 independent files once each takes 20 plans by the last edit and 40 by turn end`() {
+        marked.concerned = { _, _ -> false }
+
+        assertThat(edits(10)).isEqualTo(20 to 40)
+    }
+
+    @Test
+    fun `editing 20 independent files once each takes 40 plans by the last edit and 80 by turn end`() {
+        marked.concerned = { _, _ -> false }
+
+        assertThat(edits(20)).isEqualTo(40 to 80)
+    }
+
+    @Test
+    fun `an edit replans only the session file whose plan reads the edited file`() {
+        val files = listOf("app/src/Read.kt", "app/src/Reader.kt", "app/src/Apart.kt")
+        files.forEach { synced.main.resolve(it).writeText(CLEAN) }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "files")
+        sync()
+        hook("SessionStart")
+        marked.concerned = { target, changed -> target.relPath == "app/src/Reader.kt" && changed == "app/src/Read.kt" }
+        files.reversed().forEach { edit(it) }
+        marked.plans.clear()
+
+        edit("app/src/Read.kt")
+
+        val planned = marked.plans.groupingBy { synced.main.relativize(it.first).toString() }.eachCount()
+        assertThat(planned).containsExactly("app/src/Read.kt", 2, "app/src/Reader.kt", 2)
     }
 
     @Test
@@ -101,14 +141,16 @@ internal class GuidancePlanCountTest : GuidanceSetup() {
         hook("SessionStart")
         settle()
         marked.plans.clear()
-        for (file in files) {
-            synced.main.resolve(file).writeText(MARKED)
-            hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$file","old_string":"a","new_string":"b"}""")
-            settle()
-        }
+        files.forEach { edit(it) }
         val edited = marked.plans.size
         hook("Stop")
         settle()
         return edited to marked.plans.size
+    }
+
+    private fun edit(file: String) {
+        synced.main.resolve(file).writeText(if (synced.main.resolve(file).readText() == MARKED) "$MARKED\n" else MARKED)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$file","old_string":"a","new_string":"b"}""")
+        settle()
     }
 }

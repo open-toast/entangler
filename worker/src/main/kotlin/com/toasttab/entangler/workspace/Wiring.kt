@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.ResolvedTool
 import com.toasttab.entangler.analyzer.api.Synced
+import java.nio.file.Path
 import java.time.Instant
 
 internal class Follow(
@@ -72,6 +73,21 @@ internal class Wiring(
 
     override fun owner(relPath: String): ProjectWiring? =
         holding(relPath).firstOrNull()
+
+    override fun reads(relPath: String, changed: String): Boolean =
+        above(relPath).any { dir -> models.any { model -> model.at(dir).any { it.script == changed } } }
+
+    fun resyncs(relPath: String, changed: String): Boolean {
+        val name = changed.substringAfterLast('/')
+        val file = Path.of(changed).normalize()
+        return reads(relPath, changed) ||
+            name == MODEL_MARKER ||
+            SYNC_ENDINGS.any(name::endsWith) ||
+            BUILD_SOURCES in changed.split('/') ||
+            models.any { model -> model.included.any { !it.startsWith('/') && file.startsWith(Path.of(it).normalize()) } } ||
+            models.any { model -> model.follows.any { it.catalog == changed } } ||
+            above(relPath).any { dir -> models.any { model -> model.at(dir).any { changed in it.awaited.values } } }
+    }
 
     fun outdated(relPath: String, nearest: String?): List<Pair<String, String>> {
         val reasons =
@@ -130,6 +146,9 @@ internal class Wiring(
                 .toList()
         }
 
+    private fun above(relPath: String): Sequence<String> =
+        generateSequence(relPath.substringBeforeLast('/', "")) { if (it.isEmpty()) null else it.substringBeforeLast('/', "") }
+
     private fun current(model: BuildModel, dir: String): ProjectWiring? {
         val synced = model.at(dir)
         return synced.firstOrNull { it.scriptHash == hashOf(it) } ?: synced.firstOrNull()
@@ -144,6 +163,9 @@ internal const val NO_SCRIPT = "none"
 internal const val NO_MODEL = "its build logic has no synced model"
 internal val BUILD_SCRIPTS = listOf("build.gradle", "build.gradle.kts")
 internal val SETTINGS = listOf("settings.gradle", "settings.gradle.kts")
+
+private val SYNC_ENDINGS = listOf(".gradle", ".gradle.kts", ".toml", ".properties")
+private const val BUILD_SOURCES = "buildSrc"
 
 private fun sourceSet(relPath: String, dir: String): String? =
     relPath.removePrefix(if (dir.isEmpty()) "" else "$dir/").split('/').takeIf { it.size > 2 && it.first() == "src" }?.get(1)
