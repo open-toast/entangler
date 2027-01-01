@@ -213,7 +213,7 @@ The launcher creates the runtime directory with access restricted to the current
 |---|---|---|
 | Logs | `events.jsonl`, `events.1.jsonl` | The current and previous event logs. The log rotates at 64 MB |
 | Logs | `stats.jsonl`, `stats.1.jsonl` | The [stats](../worker/README.md#stats) and the previous log. Rotation is at 64 MB |
-| Logs | `syncs.jsonl`, `syncs.1.jsonl` | [One line per sync](../sync/README.md#the-sync-log) and the previous log. Rotation is at 64 MB |
+| Logs | `syncs.jsonl`, `syncs.1.jsonl` | [One line per sync](../sync/README.md#the-sync-log) and the previous log. Rotation is at 64 MB. A line that cannot be written is dropped, and the next that can be is preceded by one that says how many were |
 | Logs | `worker.log` | Starts, errors and syncs. A line that cannot be written is dropped, and the next that can be says how many were, since when and why the first was |
 | Logs | `worker.out`, `worker.1.out` | Output of the JVM and the analyzers. At worker startup, output over 8 MB replaces the previous output log |
 | Logs | `sync.log` | Appended Gradle output from syncs |

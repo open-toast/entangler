@@ -57,6 +57,7 @@ import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.MODELS_KEPT
 import com.toasttab.entangler.workspace.ModuleModels
+import com.toasttab.entangler.workspace.SyncLog
 import com.toasttab.entangler.workspace.Toolchain
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktrees
@@ -134,7 +135,7 @@ internal class Worker(
             disk::identity,
             InstantSource.system()::instant
         )
-    private val syncs = Journal(home.logs, "syncs")
+    private val syncs = SyncLog(Journal(home.logs, "syncs"), InstantSource.system())
     private val wirings =
         Wirings(
             home,
@@ -167,7 +168,7 @@ internal class Worker(
             settings.syncQuiet,
             roster,
             log::line,
-            { syncs.append(it.line()) },
+            syncs::line,
         ) { root, arguments -> git(root, arguments) }
     private val models =
         ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, now, InstantSource.system(), wirings::preferred, wirings::of)

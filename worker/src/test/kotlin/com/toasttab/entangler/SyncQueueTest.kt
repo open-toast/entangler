@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.api.UNREAD_ONLINE
 import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.Routed
+import com.toasttab.entangler.workspace.SyncLog
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
@@ -47,6 +48,7 @@ import kotlin.io.path.copyToRecursively
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.name
+import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -727,6 +729,46 @@ class SyncQueueTest {
         assertThat(fragile.synced.synced.map { it.trigger to it.queueSeconds })
             .containsExactly("its build logic has no synced model" to 0.0, "the sync command asked for it" to 0.0)
             .inOrder()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a failed log write still saves the model and the next entry reports the missing one`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        val unwritable = AtomicBoolean(true)
+        val journal =
+            object : Journal(synced.home.logs, "syncs") {
+                override fun append(line: String) {
+                    if (unwritable.get()) {
+                        throw IOException("the sync log cannot be written")
+                    }
+                    super.append(line)
+                }
+            }
+        synced.logged = SyncLog(journal) { START }::line
+        val wirings = synced.wirings(gradle, { START }) {}
+
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+        val failed = wirings.failed()
+        val outdated = wirings.outdated(synced.worktree, SOURCE)
+        unwritable.set(false)
+        synced.main.resolve("app/build.gradle").writeText("// changed after the sync\n")
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+        val lines = journal.file.readLines()
+
+        assertThat(failed).isEmpty()
+        assertThat(outdated).isEmpty()
+        assertThat(lines).hasSize(2)
+        assertThat(lines.first())
+            .isEqualTo("""{"unwritten":1,"since":"$START","why":"java.io.IOException: the sync log cannot be written"}""")
+        assertThat(lines.last()).contains(""""outcome":"stored"""")
     }
 
     @Test

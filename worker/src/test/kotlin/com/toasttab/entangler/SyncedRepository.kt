@@ -171,6 +171,8 @@ internal class SyncedRepository {
 
     val synced = CopyOnWriteArrayList<SyncEntry>()
 
+    var logged: (SyncEntry) -> Unit = synced::add
+
     fun wirings(): Wirings =
         wirings(GradleProcess, Instant::now) {}
 
@@ -190,7 +192,7 @@ internal class SyncedRepository {
             quiet,
             builtIn,
             log,
-            synced::add,
+            logged,
             asked,
         )
 

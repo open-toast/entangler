@@ -113,7 +113,7 @@ Every 10th Tooling API sync of a build that stored models is audited:
 
 #### The sync log
 
-`syncs.jsonl` in the [log directory](../bin/README.md#state-on-disk) has one JSON line per sync, on any route and with any setting. It holds times, numbers, names and paths, and never file contents. A fact that is unknown or does not apply is left out.
+`syncs.jsonl` in the [log directory](../bin/README.md#state-on-disk) has one JSON line per sync, on any route and with any setting. It holds times, numbers, names and paths, and never file contents. A fact that is unknown or does not apply is left out. A line that cannot be written is dropped and changes nothing of its sync: the next line that can be written is preceded by `{"unwritten": <how many>, "since": <when the first was>, "why": <what writing it threw>}`.
 
 | Field | What it holds |
 |---|---|
