@@ -63,6 +63,23 @@ private fun uncompiled(engine: SyncedEngine): Plan.Skip? {
 
 class HostTest {
     @Test
+    fun `reports a git error on classpath lookup when git cannot list builds, not a missing module`() {
+        val synced = SyncedRepository()
+        val host = hostOver(synced.home, synced.worktree, git = { _, _ -> null })
+        var skipped: Plan.Skip? = null
+
+        run {
+            host.classpath(Target(synced.worktree, "app/src/main/kotlin/A.kt", "class A\n")) {
+                skipped = it
+                return@run
+            }
+        }
+
+        assertThat(skipped?.code).isEqualTo("git")
+        assertThat(skipped?.reason).isEqualTo("git gave no answer about which Gradle builds the checkout has: check again")
+    }
+
+    @Test
     fun `explains why a module without Android lint has no classpath`() {
         val reason = missingClasspath("""{"path": ":app", "dir": "app"}""")
 

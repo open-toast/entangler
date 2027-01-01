@@ -52,9 +52,18 @@ internal class Wiring(
     val models: List<BuildModel>,
     val unsynced: List<String>,
     private val roster: Roster,
+    override val unlisted: Boolean,
     private val scriptHash: (String) -> String,
     private val modified: (String) -> Instant,
 ) : Synced {
+    constructor(
+        models: List<BuildModel>,
+        unsynced: List<String>,
+        roster: Roster,
+        scriptHash: (String) -> String,
+        modified: (String) -> Instant,
+    ) : this(models, unsynced, roster, false, scriptHash, modified)
+
     private val holders = Fresh<String, List<ProjectWiring>>(FRESH)
 
     private val projects by lazy { models.flatMap { it.latest() } }

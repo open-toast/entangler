@@ -18,11 +18,23 @@ package com.toasttab.entangler.analyzer.api
 import java.nio.file.Path
 
 /**
+ * Returns a skip plan if Git couldn't list the Gradle builds in [checkout] and no previous listing is available to determine
+ * the file's classpath. Returns null otherwise.
+ */
+fun Host.unlisted(checkout: Checkout): Plan.Skip? =
+    if (build.wiring(checkout).unlisted) {
+        Plan.Skip("git", "git gave no answer about which Gradle builds the checkout has: check again")
+    } else {
+        null
+    }
+
+/**
  * Returns the compile classpath for the target's source set in its module. Calls [otherwise] with the reason if the classpath is
  * unavailable.
  */
 inline fun Host.classpath(target: Target, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
     val checkout = target.checkout
+    unlisted(checkout)?.let(otherwise)
     val owner = build.wiring(checkout).owner(target.relPath)
     val module = owner?.dir?.takeIf { it.isNotEmpty() } ?: otherwise(Plan.Skip("module", "not inside a synced Gradle module"))
     val sources = sourcesOf(target.relPath, module)

@@ -675,7 +675,7 @@ internal class Wirings(
         val builds = builds(worktree.root)
         if (builds == null) {
             unanswered += worktree
-            return last ?: Wiring(emptyList(), emptyList(), roster, { NO_SCRIPT }) { Instant.EPOCH }
+            return last ?: Wiring(emptyList(), emptyList(), roster, unlisted = true, { NO_SCRIPT }) { Instant.EPOCH }
         }
         watch(worktree, builds, last?.models.orEmpty())
         watched[worktree]?.looks?.incrementAndGet()

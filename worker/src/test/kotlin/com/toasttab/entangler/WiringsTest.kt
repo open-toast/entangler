@@ -553,6 +553,7 @@ class WiringsTest {
 
         wirings.need(synced.worktree, SOURCE)
         val unknown = wirings.of(synced.worktree).unsynced
+        val unlisted = wirings.of(synced.worktree).unlisted
         val refused = wirings.sync(synced.worktree)
         val described = wirings.describe(synced.worktree)
         silent.set(false)
@@ -560,6 +561,8 @@ class WiringsTest {
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
 
         assertThat(unknown).isEmpty()
+        assertThat(unlisted).isEqualTo(true)
+        assertThat(wirings.of(synced.worktree).unlisted).isEqualTo(false)
         assertThat(refused).isEqualTo("git gave no answer about which Gradle builds ${synced.main} has, so nothing is synced\n")
         assertThat(described).containsExactly("git gave no answer about which Gradle builds it has")
         assertThat(synced.runs(synced.main)).isEqualTo(1)

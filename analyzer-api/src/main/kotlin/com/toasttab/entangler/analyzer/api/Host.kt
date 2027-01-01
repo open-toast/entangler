@@ -244,6 +244,12 @@ interface Build {
 
 /** A snapshot of the checkout's static analysis configuration from a single sync. File paths are relative to the checkout. */
 interface Synced {
+    /**
+     * Whether Git failed to list the checkout's Gradle builds and no previous listing is available. Project lookups then
+     * fail for every file, even files that belong to a project.
+     */
+    val unlisted: Boolean
+
     /** Applies [pick] to the synced projects containing [relPath], nearest first, and returns the first non-null result. */
     fun <T : Any> nearest(relPath: String, pick: (ProjectWiring) -> T?): T?
 
