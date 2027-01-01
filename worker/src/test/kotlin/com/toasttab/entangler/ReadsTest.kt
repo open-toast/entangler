@@ -138,12 +138,32 @@ private val SYNC_READS =
         ".git/index",
     )
 
-private fun wide(also: List<String> = emptyList(), apart: List<String> = emptyList()): WideBuild =
-    WideBuild(jars = 2, modules = 2, files = 2, moduleFiles = 2, also = also, apart = apart).also { build ->
-        build.detektTools.reply = { told() }
-        build.lintTools.reply = { told() }
-        build.root.resolve("unused/src/main/kotlin/unused").createDirectories().resolve("Unused.kt").writeText("package unused\n")
-    }
+private fun wide(
+    also: List<String> = emptyList(),
+    apart: List<String> = emptyList(),
+    lenders: List<String> = emptyList(),
+    unbuilt: List<String> = emptyList(),
+    release: List<String>? = null,
+    variants: String? = null,
+): WideBuild {
+    val build =
+        WideBuild(
+            jars = 2,
+            modules = 2,
+            files = 2,
+            moduleFiles = 2,
+            also = also,
+            apart = apart,
+            lenders = lenders,
+            unbuilt = unbuilt,
+            release = release,
+            variants = variants,
+        )
+    build.detektTools.reply = { told() }
+    build.lintTools.reply = { told() }
+    build.root.resolve("unused/src/main/kotlin/unused").createDirectories().resolve("Unused.kt").writeText("package unused\n")
+    return build
+}
 
 class ReadsTest {
     @Test
@@ -313,6 +333,48 @@ class ReadsTest {
         val reading = listOf(build.detekt, build.lint).flatMap { listOf(it.reads(target, other), it.reads(target, unused)) }
 
         assertThat(reading).containsExactly(true, false, true, false).inOrder()
+    }
+
+    @Test
+    fun `the lint plan reads a test fixtures dependency's source even without a compile timestamp`() {
+        val build = wide(lenders = listOf("lender"))
+        val target = build.target(build.sources.first(), build.content(1))
+        val fixture = "lender/src/testFixtures/kotlin/lender/Added.kt"
+
+        val tried = tried(build.lint, target, listOf(fixture))
+
+        assertThat(tried.changing).contains(fixture)
+        assertThat(tried.unsaid).isEmpty()
+        assertThat(build.lint.reads(target, "unused/src/main/kotlin/unused/Unused.kt")).isFalse()
+    }
+
+    @Test
+    fun `the typed detekt plan reads an unbuilt class used only by another variant`() {
+        val build = wide(unbuilt = listOf("only"), release = listOf("only/build/classes/kotlin/main"))
+        val target = build.target(build.sources.first(), build.content(1))
+        val built = "only/build/classes/kotlin/main/only/Added.class"
+
+        val tried = tried(build.detekt, target, listOf(built, "only/src/main/kotlin/only/Added.kt"))
+
+        assertThat(tried.changing).contains(built)
+        assertThat(tried.unsaid).isEmpty()
+        assertThat(build.detekt.reads(target, "unused/src/main/kotlin/unused/Unused.kt")).isFalse()
+    }
+
+    @Test
+    fun `typed detekt and lint plans ignore classes added only to another variant's lint model classpath`() {
+        val build =
+            wide(unbuilt = listOf("only"), variants = """{"from": "debug", "main": {"Release": {"lacks": [], "has": ["project::only"]}}}""")
+        val target = build.target(build.sources.first(), build.content(1))
+        val built = "only/build/classes/kotlin/main/only/Added.class"
+        val release = { checkNotNull(build.host.build.classpath(build.synced.worktree, "app", "src/main", "Release")).stamp }
+        val without = release()
+
+        val changing = listOf(build.detekt, build.lint).flatMap { tried(it, target, listOf(built)).changing }
+        build.root.resolve(built).also { it.parent.createDirectories() }.writeText("class")
+
+        assertThat(release()).isNotEqualTo(without)
+        assertThat(changing).doesNotContain(built)
     }
 
     @Test

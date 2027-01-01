@@ -48,6 +48,10 @@ internal class WideBuild(
     refresher: Executor = Executor(Runnable::run),
     also: List<String> = emptyList(),
     apart: List<String> = emptyList(),
+    lenders: List<String> = emptyList(),
+    unbuilt: List<String> = emptyList(),
+    release: List<String>? = null,
+    variants: String? = null,
 ) {
     val synced = SyncedRepository()
     val root: Path = synced.main
@@ -92,6 +96,22 @@ internal class WideBuild(
         }
         model(libraries)
         val classpath = libraries.map { "\"$it\"" } + used.map { "\"$it/build/classes/kotlin/main\"" } + also.map { "\"$it\"" }
+        val compiles = listOfNotNull("compileDebugKotlin", release?.let { "compileReleaseKotlin" })
+        val other = release?.let { paths -> """, "compileReleaseKotlin": [${paths.joinToString(", ") { "\"$it\"" }}]""" }.orEmpty()
+        val outputs =
+            compiles.joinToString(", ") {
+                "\"$it\": \"app/build/out/${it.removePrefix("compile").removeSuffix("Kotlin").lowercase()}\""
+            }
+        if (release != null) {
+            old(root.resolve("app/build/out/release/META-INF/app.kotlin_module"), "")
+            old(root.resolve("app/build/out/release/app/File1.class"), "class")
+        }
+        val compile =
+            listOfNotNull(
+                """"models": ["app/build/model/debug"]""",
+                """"libraries": {"main": [${lenders.joinToString(", ") { "\"fixtures::$it\"" }}]}""".takeIf { lenders.isNotEmpty() },
+                variants?.let { """"apart": $it""" },
+            )
         val reported = root.resolve("reported").createDirectories()
         reported.resolve("%.json").writeText(
             """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETED]}}}"""
@@ -99,11 +119,11 @@ internal class WideBuild(
         reported.resolve("shared/spotless").createDirectories().resolve("held.json").writeText(NO_STEP_FILES)
         reported.resolve("%app.json").writeText(
             """{"path": ":app", "dir": "app", "script": "app/build.gradle",
-                "compile": {"models": ["app/build/model/debug"]},
-                "compiles": ["compileDebugKotlin"],
-                "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]},
-                "outputs": {"compileDebugKotlin": "app/build/out/debug"},
-                "classpaths": {"compileDebugKotlin": [${classpath.joinToString(", ")}]},
+                "compile": {${compile.joinToString(", ")}},
+                "compiles": [${compiles.joinToString(", ") { "\"$it\"" }}],
+                "sources": {${compiles.joinToString(", ") { "\"$it\": [\"app/src/main/kotlin\"]" }}},
+                "outputs": {$outputs},
+                "classpaths": {"compileDebugKotlin": [${classpath.joinToString(", ")}]$other},
                 "sections": {
                     "detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$tool"], "tasks": [
                         {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin",
@@ -112,7 +132,14 @@ internal class WideBuild(
                     "lint": {"agp": "9.5.1", "classpath": ["$lintJar"]}
                 }}"""
         )
-        used.forEach { module ->
+        lenders.forEach { module ->
+            old(root.resolve("$module/build.gradle"), "// $module\n")
+            val fixtures = root.resolve("$module/build/classes/kotlin/testFixtures")
+            old(fixtures.resolve("$module/Fixture.class"), "class")
+            aged(fixtures)
+        }
+        unbuilt.forEach { module -> old(root.resolve("$module/build.gradle"), "// $module\n") }
+        (used + lenders + unbuilt).forEach { module ->
             reported.resolve("%$module.json").writeText(
                 """{"path": ":$module", "dir": "$module", "script": "$module/build.gradle",
                     "classes": ["$module/build/classes/kotlin/main"], "compiles": ["compileKotlin"],
