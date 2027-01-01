@@ -33,6 +33,7 @@ import org.jetbrains.uast.UElement
 
 private const val PROBED = "probed"
 private const val MARKED = ".Marked"
+private const val INVOKE = "invoke"
 
 class ReadsCalls :
     Detector(),
@@ -44,7 +45,7 @@ class ReadsCalls :
         object : UElementHandler() {
             override fun visitCallExpression(node: UCallExpression) {
                 val name = node.methodName ?: return
-                if (!name.startsWith(PROBED)) {
+                if (!name.startsWith(PROBED) && name != INVOKE) {
                     return
                 }
                 val called = node.resolve()

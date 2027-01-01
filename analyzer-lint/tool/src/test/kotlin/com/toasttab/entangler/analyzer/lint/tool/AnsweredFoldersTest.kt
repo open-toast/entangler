@@ -72,6 +72,7 @@ private fun ToolHalf<LintSettings>.lint(root: Path, checks: Path, file: Path, so
             folders = folders,
             model = null,
             synced = emptyList(),
+            origin = file.toString(),
         )
     return analyze(ToolRequest(file.toString(), SOURCE, root.toString(), "app", 2, settings))
 }

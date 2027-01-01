@@ -32,6 +32,7 @@ import java.util.jar.JarOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.copyTo
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
@@ -133,6 +134,24 @@ private val IMPORTS =
         probedSame()
     """.trimIndent() + "\n"
 
+private val INVOKED =
+    OWN +
+        """
+
+        operator fun String.invoke(): Int =
+            probedOwn()
+        """.trimIndent() + "\n"
+
+private val INVOKES =
+    """
+    package app
+
+    import $STALE.invoke
+
+    fun invokes(): Int =
+        "x"()
+    """.trimIndent() + "\n"
+
 private val HOLDS =
     """
     package app
@@ -201,6 +220,11 @@ private fun built(half: ToolHalf<LintSettings>, root: Path, checks: Path, source
 private fun <T> lint(half: String? = null, block: (ToolHalf<LintSettings>) -> T): T =
     withLint(half = half, block = block)
 
+private fun onDisk(file: Path, text: String) {
+    file.parent.createDirectories()
+    file.writeText(text)
+}
+
 class CompiledCopyTest {
     @TempDir
     lateinit var temporary: Path
@@ -256,6 +280,7 @@ class CompiledCopyTest {
     fun `lint hides the winning copy and reuses one rebuilt environment with or without its source`() {
         val copies = directory(root.resolve("classes"))
         val plain = sources.resolve("Plain.kt")
+        onDisk(own, OWN)
         System.clearProperty(COUNTING_BUILT)
 
         val (first, beside, alone, back) =
@@ -298,8 +323,9 @@ class CompiledCopyTest {
     }
 
     @Test
-    fun `lint reports nothing for a call when the compiled copy beat source and the caller lacks that source`() {
+    fun `loads a hidden copy's source from disk if it was omitted from the caller's inputs`() {
         val copies = directory(root.resolve("classes"))
+        onDisk(own, OWN)
 
         val alone =
             lint { half ->
@@ -308,8 +334,80 @@ class CompiledCopyTest {
             }
 
         assertThat(alone.reused).isTrue()
-        assertThat(alone.outcome.toString()).isEqualTo("TOLD")
-        assertThat(told(alone, RULE)).isEmpty()
+        assertThat(told(alone, RULE))
+            .containsExactly(
+                "8 probedOwn is read from source, marked false, with 1 parameters",
+                "8 probedBare is read from source, marked true, with 1 parameters",
+                "8 probedSame is read from source, marked false, with 0 parameters",
+            )
+    }
+
+    @Test
+    fun `loads a hidden copy's source from disk for an implicit invoke call`() {
+        val copies = directory(root.resolve("classes"))
+        val invokes = sources.resolve("Invokes.kt")
+        onDisk(own, INVOKED)
+
+        val alone =
+            lint { half ->
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to INVOKED))
+                half.lintMain(root, checks, invokes, INVOKES, classes = listOf(copies))
+            }
+
+        assertThat(alone.reused).isTrue()
+        assertThat(told(alone, RULE)).containsExactly("6 invoke is read from source, marked false, with 1 parameters")
+    }
+
+    @Test
+    fun `reads a hidden copy's source from disk when its directory differs from its package`() {
+        val copies = directory(root.resolve("classes"))
+        val misplaced = sources.resolve("misplaced/Own.kt")
+        onDisk(misplaced, OWN)
+
+        val alone =
+            lint { half ->
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(misplaced to OWN))
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies))
+            }
+
+        assertThat(alone.reused).isTrue()
+        assertThat(told(alone, RULE)).contains("8 probedOwn is read from source, marked false, with 1 parameters")
+    }
+
+    @Test
+    fun `reads a previous target from its checkout path after hiding its compiled copy`() {
+        val copies = directory(root.resolve("classes"))
+        val shadow = root.resolve("shadow/Own.kt")
+        onDisk(own, OWN)
+
+        val alone =
+            lint { half ->
+                half.lintMain(root, checks, shadow, OWN, classes = listOf(copies), origin = own)
+                shadow.deleteExisting()
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies))
+            }
+
+        assertThat(alone.reused).isTrue()
+        assertThat(told(alone, RULE)).contains("8 probedOwn is read from source, marked false, with 1 parameters")
+    }
+
+    @Test
+    fun `skips the file and explains why if a hidden copy's source is unreadable`() {
+        val copies = directory(root.resolve("classes"))
+
+        val alone =
+            lint { half ->
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN))
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies))
+            }
+
+        assertThat(alone.outcome.toString()).isEqualTo("UNABLE")
+        assertThat(alone.note)
+            .isEqualTo(
+                "lint skipped the file: the stale class ${STALE.replace('.', '/')}/OwnKt is hidden, " +
+                    "and its source app/src/main/kotlin/Own.kt could not be read"
+            )
+        assertThat(alone.findings).isEmpty()
     }
 
     @Test

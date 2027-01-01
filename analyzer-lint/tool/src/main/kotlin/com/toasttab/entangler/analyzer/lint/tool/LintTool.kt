@@ -119,11 +119,16 @@ class LintTool internal constructor(
             runs += main
             exit = main.run((settings.args + pass.arguments).toTypedArray())
             check(main.served) { "lint did not analyze the in-memory content" }
-            if (main.won.isNotEmpty() || (pass == Pass.ANALYSIS && exit != LintCliFlags.ERRNO_SUCCESS && exit != LintCliFlags.ERRNO_ERRORS)) {
+            val failed = pass == Pass.ANALYSIS && exit != LintCliFlags.ERRNO_SUCCESS && exit != LintCliFlags.ERRNO_ERRORS
+            if (main.won.isNotEmpty() || main.unread != null || failed) {
                 break
             }
         }
         val reused = runs.first().reused
+        val unread = runs.last().unread
+        if (unread != null) {
+            return ToolReply(ToolOutcome.UNABLE, skipped(request, unread), emptyList(), emptyList(), null, reused)
+        }
         val won = runs.last().won
         if (won.isNotEmpty()) {
             val hides = seat.superseded?.blind == false
@@ -158,6 +163,12 @@ class LintTool internal constructor(
         return "lint read ${first.held}, a compiled copy of $shown, in place of the file, and it could not be kept from the classpath"
     }
 
+    private fun skipped(request: ToolRequest<LintSettings>, unread: Copy): String {
+        val source = Path.of(unread.source)
+        val shown = if (source.startsWith(request.checkout)) Path.of(request.checkout).relativize(source) else source
+        return "lint skipped the file: the stale class ${unread.held} is hidden, and its source $shown could not be read"
+    }
+
     private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass, listing: Listing, asks: ModelAsks): PooledMain {
         val settings = request.settings
         return PooledMain(
@@ -165,6 +176,7 @@ class LintTool internal constructor(
             File(settings.empty),
             File(request.path),
             request.content,
+            Path.of(settings.origin),
             settings.beside.associate { Path.of(it.path) to it.content },
             settings.checkTestSources,
             settings.everyResource,

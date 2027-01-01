@@ -49,6 +49,9 @@ internal class Learned {
     fun all(): Set<String> =
         copies.values.flatMapTo(HashSet()) { it }
 
+    fun hidden(): Set<Copy> =
+        copies.flatMapTo(HashSet()) { (source, held) -> held.map { Copy(source, it) } }
+
     fun of(paths: List<String>): Set<String> =
         paths.flatMapTo(HashSet()) { copies[it].orEmpty() }
 }

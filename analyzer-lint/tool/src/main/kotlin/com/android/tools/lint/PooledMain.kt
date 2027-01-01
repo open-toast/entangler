@@ -77,6 +77,7 @@ import org.w3c.dom.Document
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -104,6 +105,7 @@ import java.nio.file.Path
  * @param seat cache for this classpath's environment, held by the caller throughout the run
  * @param emptyDirectory existing empty directory used as the cached environment's only source root
  * @param file path on disk of the file under analysis, as listed by the lint project
+ * @param origin checkout path used to trace a hidden compiled copy back to this file when it is the source
  * @param beside other Kotlin files in the module, keyed by path, whose in-memory sources take precedence over their compiled
  *     classes
  * @param checkTestSources whether to run every check on test sources too
@@ -121,6 +123,7 @@ class PooledMain internal constructor(
     private val emptyDirectory: File,
     private val file: File,
     private val content: String,
+    private val origin: Path,
     private val beside: Map<Path, String>,
     private val checkTestSources: Boolean,
     private val everyResource: Boolean,
@@ -145,6 +148,9 @@ class PooledMain internal constructor(
         private set
 
     internal val won: MutableSet<Copy> = mutableSetOf()
+
+    internal var unread: Copy? = null
+        private set
 
     /** The IDs of issues whose checks collected partial results for analysis across files. */
     val gathered: MutableSet<String> = mutableSetOf()
@@ -415,7 +421,7 @@ class PooledMain internal constructor(
                 check(context.file.canonicalFile == canonical) { "lint asked for ${context.file}, which is not the file under analysis" }
                 val source = loaded ?: load().also { loaded = it }
                 served = true
-                if (won.isNotEmpty()) {
+                if (won.isNotEmpty() || unread != null) {
                     return null
                 }
                 val skipped = context.driver.skipAnnotations
@@ -428,12 +434,24 @@ class PooledMain internal constructor(
             @OptIn(KaExperimentalApi::class, KaPlatformInterface::class)
             private fun load(): KtFile {
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
-                val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside, null)
+                val module = structure.allModules.filterIsInstance<KaSourceModule>().single()
+                val source = kotlinFile(module, file.toPath(), content, beside + stale(), null)
                 val files = (checkNotNull(source.explicitModule) as KaDanglingFileModule).files
                 pin = analyze(source) { this }
-                won += analyze(source) { copies(this, source, files) }
+                val here = file.toPath()
+                val found = analyze(source) { copies(this, source, files) }
+                won += found.map { if (Path.of(it.source) == here) it.copy(source = origin.toString()) else it }
                 classes = InMemoryClasses.of(ideaProject).also { it.files = files }
                 return source
+            }
+
+            // Hiding a compiled copy removes its declarations for every file in the environment. Include its source even when the current file never names it.
+            private fun stale(): Map<Path, String> {
+                val given = beside.keys + setOf(origin)
+                val hidden = seat.learned.hidden().filter { Path.of(it.source) !in given }
+                val texts = hidden.map { it.source }.distinct().associateWith { runCatching { Files.readString(Path.of(it)) }.getOrNull() }
+                unread = hidden.filter { texts[it.source] == null }.minWithOrNull(compareBy({ it.source }, { it.held }))
+                return texts.mapNotNull { (path, text) -> text?.let { Path.of(path) to it } }.toMap()
             }
         }
     }

@@ -159,6 +159,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
     model: Path? = null,
     synced: List<Path> = emptyList(),
     beside: Map<Path, String> = emptyMap(),
+    origin: Path? = null,
 ): ToolReply {
     val report = root.resolve("report.xml")
     val sources = (listOf(file) + others).joinToString("\n") { "<src file=\"$it\"/>" }
@@ -197,6 +198,7 @@ internal fun ToolHalf<LintSettings>.lintMain(
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
             model = model?.toString(),
             synced = synced.map { it.toString() },
+            origin = (origin ?: file).toString(),
         )
     return analyze(ToolRequest(file.toString(), content, root.toString(), environment, 2, settings))
 }

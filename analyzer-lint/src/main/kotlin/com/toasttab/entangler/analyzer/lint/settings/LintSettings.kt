@@ -16,26 +16,28 @@
 package com.toasttab.entangler.analyzer.lint.settings
 
 /**
- * Lint settings for one file.
+ * Inputs for a single-file lint run.
  *
- * @property args lint's command-line arguments
- * @property report the report destination specified on the command line
+ * @property args lint's command line
+ * @property report report destination specified on the command line
  * @property empty an existing empty directory
- * @property beside other Kotlin files in the module that lint reads as source instead of using their compiled classes
- * @property checkTestSources whether the build's lint options enable every check for test sources
- * @property everyResource whether the lint project lists all XML files the module's cross-resource checks read
- * @property manifestUnsure why the project's manifest might differ from the one the build would merge for the module, or
- *     null if they match
+ * @property beside other Kotlin files in the module that lint reads as source in place of their compiled classes
+ * @property checkTestSources whether the build's lint options enable every check for test sources too
+ * @property everyResource whether the lint project lists every XML resource file the module's cross-resource checks read
+ * @property manifestUnsure why the listed manifest might differ from the one the build would merge for the module, or null
+ *     if they match
  * @property sourceSet lint's name for the Kotlin file's source type
- * @property resources the directories lint searches for module resources when analyzing a Kotlin file
- * @property resourcesStamp an identifier for the contents of [resources]
- * @property partial the directory for partial results when lint analyzes the file without [resources] and uses them later
- *     for reporting, as the build does for tests and test fixtures. Null if lint does both in one run.
- * @property backported files listing the APIs the build desugars when core library desugaring is enabled
- * @property folders the test and test fixture source directories the lint project reports for a Kotlin file
- * @property model the directory containing the build's lint model for the file's variant when lint uses the model's compile
- *     classpath, or null if the build wrote no model
- * @property synced compile classpath jars found by a sync after the build wrote the lint model. The model may omit them.
+ * @property resources directories lint searches for module resources when checking a Kotlin file
+ * @property resourcesStamp identifier for the contents of [resources]
+ * @property partial project directory for partial results when lint analyzes without [resources] and uses them at report
+ *     time, as the build does for test sources and test fixtures. Null if one run handles both phases.
+ * @property backported files listing what the build desugars when core library desugaring is enabled
+ * @property folders test and test fixture source directories the lint project returns for a Kotlin file
+ * @property model directory containing the build's lint model for the file's variant when the supplied compile classpath
+ *     matches the model, or null if no such model was written
+ * @property synced jars discovered on the build's compile classpath by sync since the lint model was written, which the
+ *     model may omit
+ * @property origin checkout path of the file under analysis when lint receives it at a different path
  */
 class LintSettings(
     val args: List<String>,
@@ -53,6 +55,7 @@ class LintSettings(
     val folders: LintFolders,
     val model: String?,
     val synced: List<String>,
+    val origin: String,
 )
 
 /**

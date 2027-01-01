@@ -510,6 +510,7 @@ internal class LintAnalyzer(
                     folders = lintFolders(inputs.folders, root, shadow.root, shadow.file),
                     model = inputs.model?.toString(),
                     synced = inputs.synced,
+                    origin = root.resolve(target.relPath).toString(),
                 )
             val request =
                 ToolRequest(

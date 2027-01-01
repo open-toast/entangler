@@ -76,6 +76,7 @@ internal fun ToolHalf<LintSettings>.lintListed(
             folders = LintFolders(emptyList(), emptyList(), emptyList()),
             model = null,
             synced = emptyList(),
+            origin = file.toString(),
         )
     return analyze(ToolRequest(file.toString(), content, root.toString(), "app-$library", 2, settings))
 }
