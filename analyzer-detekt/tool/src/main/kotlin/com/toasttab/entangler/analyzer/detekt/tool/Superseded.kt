@@ -46,6 +46,8 @@ internal class Superseded(
     private var names = emptySet<String>()
     private var read = false
 
+    val blind: Boolean
+
     init {
         val scopes =
             libraries.sumOf { library ->
@@ -58,7 +60,8 @@ internal class Superseded(
                     }
                     .count()
             }
-        if (scopes == 0 && System.getProperties().putIfAbsent("$TOLD${KotlinCompilerVersion.VERSION}", "") == null) {
+        blind = libraries.isNotEmpty() && scopes == 0
+        if (blind && System.getProperties().putIfAbsent("$TOLD${KotlinCompilerVersion.VERSION}", "") == null) {
             System.err.println(
                 "entangler: the Kotlin compiler ${KotlinCompilerVersion.VERSION} keeps what its libraries are searched through in a " +
                     "way that is not known here, so a call can resolve to the compiled copy of a function a source file declares"

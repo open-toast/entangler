@@ -22,11 +22,14 @@ import com.intellij.psi.search.EverythingGlobalScope
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.testFramework.LightVirtualFile
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.shared.Leftovers
+import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.lang.reflect.Proxy
 import java.nio.file.Files
+import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -105,6 +108,33 @@ class SupersededTest {
         assertThat(library.searched.isSearchInLibraries).isTrue()
         assertThat(library.searched.isSearchInModuleContent(module)).isTrue()
         assertThat(library.searched).isNotInstanceOf(EverythingGlobalScope::class.java)
+    }
+
+    @Test
+    fun `each reply explains skipped checks only if the library search scope is inaccessible`() {
+        val base = Files.createTempDirectory("unhidden")
+        val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
+        val source = "package app\n\nfun f(): Int = 1\n"
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+
+        val unhidden = blind.use { tool -> List(2) { tool.analyze(request("blind", base, jar, source)) } }
+        val hidden = DetektTool().use { it.analyze(request("seeing", base, jar, source)) }
+
+        val rule = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
+        val why =
+            "the Kotlin compiler ${KotlinCompilerVersion.VERSION} keeps what its libraries are searched through in a way that is " +
+                "not known here"
+        assertThat(unhidden.map { it.unchecked }).containsExactly(listOf(rule), listOf(rule))
+        assertThat(unhidden.map { it.note }).containsExactly(why, why)
+        assertThat(hidden.unchecked).isEmpty()
+        assertThat(hidden.note).isNull()
+    }
+
+    @Test
+    fun `a setup without libraries is not blind`() {
+        assertThat(Superseded(emptyList(), emptyList()).blind).isFalse()
+        assertThat(Superseded(listOf(Any()), emptyList()).blind).isTrue()
+        assertThat(superseded.blind).isFalse()
     }
 
     @Test

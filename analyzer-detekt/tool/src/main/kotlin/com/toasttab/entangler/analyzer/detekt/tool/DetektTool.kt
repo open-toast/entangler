@@ -58,6 +58,7 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaLibraryModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.diagnostics.DiagnosticUtils.getLineAndColumnRangeInPsiFile
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.Writer
@@ -84,14 +85,17 @@ import kotlin.concurrent.withLock
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
  * @param parsed receives the path of each file parsed alongside the requested file
+ * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in
+ *     those libraries
  */
 class DetektTool internal constructor(
     clock: InstantSource,
     private val leftovers: Leftovers,
     private val parsed: (Path) -> Unit,
+    private val hiding: (List<Any>, List<String>) -> Superseded,
 ) : ToolHalf<DetektSettings>,
     AutoCloseable {
-    constructor() : this(InstantSource.system(), Leftovers.KNOWN, {})
+    constructor() : this(InstantSource.system(), Leftovers.KNOWN, {}, ::Superseded)
 
     private companion object {
         val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
@@ -193,7 +197,8 @@ class DetektTool internal constructor(
         if (!setup.released) {
             dispose(slot)
         }
-        return ToolReply(ToolOutcome.TOLD, null, findings, errors, null, reused)
+        val unhidden = setup.unhidden
+        return ToolReply(ToolOutcome.TOLD, unhidden, findings, errors, null, reused, listOfNotNull(COPIES.takeIf { unhidden != null }))
     }
 
     private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>, errorsOnly: Boolean): List<Issue> {
@@ -226,7 +231,7 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, plugged, leftovers, parsed)
+            return Setup(request.settings, request.checkout, plugins, plugged, leftovers, parsed, hiding)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -322,6 +327,7 @@ private class Setup(
     plugged: Boolean,
     private val leftovers: Leftovers,
     parsed: (Path) -> Unit,
+    hiding: (List<Any>, List<String>) -> Superseded,
 ) : AutoCloseable {
     var released = true
         private set
@@ -334,6 +340,8 @@ private class Setup(
     private val compilerPlugins: CompilerPlugins?
     private val superseded: Superseded?
     private val parsed = ParsedFiles(parsed)
+
+    val unhidden: String?
 
     init {
         val friends = request.friends
@@ -388,10 +396,11 @@ private class Setup(
                 }
             superseded =
                 if (request.full) {
-                    Superseded(module.directRegularDependencies.filterIsInstance<KaLibraryModule>(), request.classpath)
+                    hiding(module.directRegularDependencies.filterIsInstance<KaLibraryModule>(), request.classpath)
                 } else {
                     null
                 }
+            unhidden = UNHIDDEN.takeIf { superseded?.blind == true }
             compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
             settings.close()
@@ -437,3 +446,6 @@ private val ENVIRONMENT =
 private val ONE_FILE_ERRORS = setOf("SEALED_INHERITOR_IN_DIFFERENT_MODULE")
 
 private const val ERROR = "Error"
+private const val COPIES = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
+private val UNHIDDEN =
+    "the Kotlin compiler ${KotlinCompilerVersion.VERSION} keeps what its libraries are searched through in a way that is not known here"

@@ -1274,6 +1274,20 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `reports skipped checks and the reason even when the file has no findings`() {
+        val detekt = TypedDetekt()
+        val copies = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
+        detekt.tools.reply =
+            { ToolReply(ToolOutcome.TOLD, "the compiler is not known here", emptyList(), emptyList(), null, true, listOf(copies)) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isEqualTo("the compiler is not known here")
+        assertThat(verdict.unchecked).isEqualTo(Unchecked("app", listOf(copies), null))
+    }
+
+    @Test
     fun `skips compilation and marks the other variant unchecked when classpath entries are missing`() {
         val detekt = TypedDetekt()
         detekt.onlyForDebug()

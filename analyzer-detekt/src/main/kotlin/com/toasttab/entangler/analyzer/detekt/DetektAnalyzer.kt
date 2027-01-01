@@ -658,9 +658,9 @@ internal class DetektAnalyzer(
         val unsure = classpath?.unsure.orEmpty()
         val uncompared = unsure.joinToString("; ").takeIf { it.isNotEmpty() }
         val behind = BEHIND_UNCHECKED.takeIf { unsure.isNotEmpty() }
-        val rules = inputs.unrun?.rules.orEmpty() + listOfNotNull(behind) + known.left?.rules.orEmpty()
+        val rules = inputs.unrun?.rules.orEmpty() + listOfNotNull(behind) + known.left?.rules.orEmpty() + usual.unchecked?.rules.orEmpty()
         val left = classpath?.takeIf { rules.isNotEmpty() }?.let { Unchecked(it.module, rules, inputs.unrun?.task ?: known.left?.task) }
-        val note = listOfNotNull(inputs.stands, uncompared, known.note).joinToString("; ").takeIf { it.isNotEmpty() }
+        val note = listOfNotNull(inputs.stands, uncompared, known.note, usual.note).joinToString("; ").takeIf { it.isNotEmpty() }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), note, cold, unchecked = left)
     }
 
@@ -702,7 +702,8 @@ internal class DetektAnalyzer(
             return outpaced(inputs, findings, !reply.reused)
         }
         if (reply.errors.isEmpty()) {
-            return Verdict(Outcome.OK, findings, cold = !reply.reused)
+            val left = classpath?.takeIf { reply.unchecked.isNotEmpty() }?.let { Unchecked(it.module, reply.unchecked, null) }
+            return Verdict(Outcome.OK, findings, reply.note, !reply.reused, unchecked = left)
         }
         val shown =
             reply.errors
