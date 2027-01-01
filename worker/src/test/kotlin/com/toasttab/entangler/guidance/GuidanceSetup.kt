@@ -287,6 +287,12 @@ internal class Marked(
 internal class Defaults : Analyzer {
     override val id = "lint"
 
+    @Volatile
+    var concerned: (Target, String) -> Boolean = { _, _ -> true }
+
+    override fun reads(target: Target, changed: String): Boolean =
+        concerned(target, changed)
+
     override fun plan(target: Target): Plan {
         if ("listing()" in target.content) {
             val module = target.relPath.substringBefore('/')
@@ -319,6 +325,12 @@ internal class Typed(
 
     @Volatile
     var beside: Path? = null
+
+    @Volatile
+    var concerned: (Target, String) -> Boolean = { _, _ -> true }
+
+    override fun reads(target: Target, changed: String): Boolean =
+        concerned(target, changed)
 
     override fun plan(target: Target): Plan =
         if (!on || wirings.of(target.checkout as Worktree).models.isEmpty()) {
@@ -442,9 +454,10 @@ internal abstract class GuidanceSetup {
     protected val stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, _ -> }
     protected val marked = Marked(wirings)
     protected val typed = Typed(wirings)
+    protected val defaults = Defaults()
     protected val scheduler =
         Scheduler(
-            analyzers = listOf(marked, typed, Defaults()),
+            analyzers = listOf(marked, typed, defaults),
             cache = ResultCache(100),
             warmUpRuns = 0,
             stats = stats,

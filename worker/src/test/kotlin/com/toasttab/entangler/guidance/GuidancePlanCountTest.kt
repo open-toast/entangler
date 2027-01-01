@@ -80,6 +80,30 @@ internal class GuidancePlanCountTest : GuidanceSetup() {
     }
 
     @Test
+    fun `an edit skips session files that no analyzer says depend on it, but turn end replans them all`() {
+        val files = listOf("app/src/Read.kt", "app/src/Apart.kt")
+        files.forEach { synced.main.resolve(it).writeText(CLEAN) }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "files")
+        sync()
+        hook("SessionStart")
+        marked.concerned = { _, _ -> false }
+        typed.concerned = { _, _ -> false }
+        defaults.concerned = { _, _ -> false }
+        files.reversed().forEach { edit(it) }
+        marked.plans.clear()
+
+        edit("app/src/Read.kt")
+        val edited = marked.plans.groupingBy { synced.main.relativize(it.first).toString() }.eachCount()
+        hook("Stop")
+        settle()
+
+        val ended = marked.plans.groupingBy { synced.main.relativize(it.first).toString() }.eachCount()
+        assertThat(edited).containsExactly("app/src/Read.kt", 2)
+        assertThat(ended).containsExactly("app/src/Read.kt", 4, "app/src/Apart.kt", 2)
+    }
+
+    @Test
     @Timeout(60, threadMode = SEPARATE_THREAD)
     fun `turn end plans a file even when another session has all its planning slots blocked`() {
         sync()

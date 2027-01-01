@@ -22,6 +22,8 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.buf.BufAnalyzer
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.analyzer.lint.LintAnalyzer
+import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -253,5 +255,41 @@ class ReadsTest {
             unsaid(analyzer, target, "app/added.proto", "app/deep/buf.yaml", "app/buf.lock", ".gitignore", ".git/index", "$exe")
         ).isEmpty()
         assertThat(analyzer.reads(target, "app/notes.txt")).isFalse()
+    }
+
+    @Test
+    fun `plans for root project files, skipped projects or unsupported file types read no other sources`() {
+        val tool = Files.createTempFile("detekt-cli", ".jar")
+        val jar = Files.createTempFile("lint-gradle", ".jar")
+        val task = """{"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "src"}]}"""
+        val lint = """"lint": {"agp": "9.5.1", "classpath": ["$jar"]}"""
+        val top =
+            """{"path": ":", "dir": "", "script": "build.gradle",
+                "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$tool"], "tasks": [$task]}, $lint}}"""
+        val engine = SyncedEngine(top, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {$lint}}""")
+        val root = engine.synced.main
+        root.resolve("build.gradle").writeText("// root\n")
+        root.resolve("app/src").createDirectories().resolve("B.kt").writeText("class B\n")
+        root.resolve("app/build.gradle").writeText("// app\n")
+        val detektTools = ScriptedTools<DetektSettings>(kept = 1)
+        val lintTools = ScriptedTools<LintSettings>(kept = 1)
+        val detekt = DetektAnalyzer(true, SteeredHost(engine.host, SteeredBuild(engine.host.build), detektTools), detektTools)
+        val linter = LintAnalyzer(SteeredHost(engine.host, SteeredBuild(engine.host.build), lintTools))
+        val buf = BufAnalyzer(engine.host)
+        val other = "app/src/B.kt"
+        val asked =
+            listOf(
+                detekt to engine.target("src/Top.kt", "class Top\n"),
+                linter to engine.target("src/Top.kt", "class Top\n"),
+                linter to engine.target("app/notes.txt", "notes\n"),
+                linter to engine.target("app/src/build.gradle.kts", "// a script\n"),
+                buf to engine.target("app/item.proto", "syntax = \"proto3\";\n"),
+            )
+
+        val reading = asked.map { (analyzer, target) -> analyzer.reads(target, other) }
+        val unsaid = asked.flatMap { (analyzer, target) -> tried(analyzer, target, ADDED).unsaid.map { "${analyzer.id} ${target.relPath} $it" } }
+
+        assertThat(reading).containsExactly(false, false, false, false, false)
+        assertThat(unsaid).isEmpty()
     }
 }
