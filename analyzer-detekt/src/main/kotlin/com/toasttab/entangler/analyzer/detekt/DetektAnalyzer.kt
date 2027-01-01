@@ -627,6 +627,13 @@ internal class DetektAnalyzer(
         }
     }
 
+    private fun holding(found: Behind, built: Built?): List<Held> {
+        val written = runCatching { Files.getLastModifiedTime(found.file).toMillis() }.getOrDefault(Long.MAX_VALUE)
+        val writers = listOf(null, built?.set?.task)
+        val compiled = built?.held.orEmpty().filter { it.written > 0 && (it.path.toString().endsWith(JAR) || it.writer in writers) }
+        return compiled.filter { it.written <= written }.ifEmpty { compiled }
+    }
+
     private fun lent(root: Path, file: Path, built: Built): Boolean {
         val copy = built.root.resolve(root.relativize(file))
         val written = runCatching { Files.getLastModifiedTime(copy).toMillis() }.getOrDefault(Long.MAX_VALUE)
@@ -797,16 +804,24 @@ internal class DetektAnalyzer(
         val made = classpath?.built.orEmpty() + listOfNotNull(classpath?.itself)
         val outdated = behind(target.checkout.root, target.content, messages, made, sourced + inputs.candidates, host.files::source)
         if (outdated.isNotEmpty()) {
+            val root = target.checkout.root
+            val placed = outdated.map { found -> found to holding(found, made.firstOrNull { it.set.named == found.set.named }) }
             val sets =
-                outdated.joinToString(", ") { found ->
-                    "${found.set.named} are behind ${found.set.behind}" + found.set.builder?.let { " ($it compiles them)" }.orEmpty()
+                placed.joinToString(", ") { (found, entries) ->
+                    val compiler = found.set.builder?.let { " ($it compiles them)" }.orEmpty()
+                    "${found.set.named} are behind ${found.set.behind}" + if (entries.isEmpty()) compiler else within(root, found.set, entries)
+                }
+            val waiting =
+                placed.map { (found, entries) ->
+                    entries.firstNotNullOfOrNull { it.writer }?.let { found.set.copy(task = it) }
+                        ?: found.set
                 }
             return Verdict(
                 Outcome.DEGRADED,
                 findings,
                 "not analyzed yet: $sets. ${unread(inputs, outdated.first(), reply.errors)} Check again once they are compiled.",
                 !reply.reused,
-                unbuilt = outdated.map { it.set },
+                unbuilt = waiting,
                 against = against,
             )
         }

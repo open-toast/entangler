@@ -923,6 +923,38 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `a newer member declaration flags the stale jar and its task but omits other compilers' directories`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("lib/src/main/kotlin")
+        val api = sources.resolve("lib").createDirectories().resolve("Api.kt")
+        api.writeText("package lib\n\nobject Api {\n    fun two() = 2\n\n    fun three() = 3\n}\n")
+        val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "tools")
+        val jar = detekt.root.resolve("lib/build/libs/lib.jar")
+        val kotlin = detekt.root.resolve("lib/build/classes/kotlin/main")
+        val java = Held(detekt.root.resolve("lib/build/classes/java/main"), COMPILED, ":lib:compileJava")
+        val older = listOf(Held(jar, COMPILED, ":lib:jar"), java, Held(kotlin, 0, ":lib:compileKotlin"))
+        val newer = listOf(Held(jar, Long.MAX_VALUE, ":lib:jar"), java, Held(kotlin, Long.MAX_VALUE, ":lib:compileKotlin"))
+        val three = CompileError(5, 24, "Unresolved reference 'three'.", "UNRESOLVED_REFERENCE")
+        detekt.tools.reply = { request -> if (request.path.endsWith("Api.kt")) told() else erring(three) }
+        val content = "package app\n\nimport lib.Api\n\nfun three(): Int = Api.three()\n"
+
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root, held = older)))
+        val behind = detekt.run(content)
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root, held = newer)))
+        val lacking = detekt.run(content)
+
+        val declared = "not analyzed yet: the classes of lib are behind lib/src/main/kotlin/lib/Api.kt, which declares three"
+        val read = "Read as source, lib/src/main/kotlin/lib/Api.kt did not give the compiler three. Check again once they are compiled."
+        assertThat(behind.note).isEqualTo("$declared, in lib/build/libs/lib.jar (:lib:jar in the build at tools writes it). $read")
+        assertThat(lacking.note)
+            .isEqualTo(
+                "$declared, in lib/build/libs/lib.jar (:lib:jar in the build at tools writes it) " +
+                    "and lib/build/classes/kotlin/main (:lib:compileKotlin in the build at tools writes it). $read"
+            )
+        assertThat(behind.unbuilt).containsExactly(lib.copy(task = ":lib:jar", behind = "lib/src/main/kotlin/lib/Api.kt, which declares three"))
+    }
+
+    @Test
     fun `defers analysis until a stale Java dependency is rebuilt even if the file compiles`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("app/src/testFixtures/java")

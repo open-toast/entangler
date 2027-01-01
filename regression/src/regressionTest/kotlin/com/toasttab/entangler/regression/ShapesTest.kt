@@ -463,7 +463,7 @@ class ShapesTest {
 
     @Test
     @Order(28)
-    fun `defers analysis and names the compile task for imports from a package added since the module built`() {
+    fun `importing a package added since compilation blocks analysis and reports the stale directory and task`() {
         val file = "$SOURCES/Newest.kt"
         val added = "$SOURCES/fresh/Fresh.kt"
         shapes.worktree.resolve(added).parent.createDirectories()
@@ -475,8 +475,9 @@ class ShapesTest {
                     assertThat(listOf(said.outcome, said.note.substringBefore(" Read as source")))
                         .containsExactly(
                             "DEGRADED",
-                            "not analyzed yet: the debug classes of notes are behind $added, which declares Fresh " +
-                                "(:notes:compileDebugKotlin compiles them)."
+                            "not analyzed yet: the debug classes of notes are behind $added, which declares Fresh, " +
+                                "in notes/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes " +
+                                "(:notes:compileDebugKotlin writes it)."
                         )
                         .inOrder()
                     assertThat(said.findings).isEmpty()
