@@ -169,6 +169,9 @@ internal fun unresolved(errors: List<String>): List<String> =
 
 internal fun declarers(errors: List<String>, files: List<Path>, read: (Path) -> String?): List<Path> {
     val names = unresolved(errors)
+    if (names.isEmpty()) {
+        return emptyList()
+    }
     return files.distinct().filter { file ->
         val text = read(file)?.takeIf { names.any(it::contains) }
         text != null && names.any(declared(text).all::contains)

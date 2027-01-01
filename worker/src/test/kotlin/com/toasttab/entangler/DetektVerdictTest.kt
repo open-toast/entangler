@@ -169,6 +169,7 @@ private const val RERUN =
     "A task Gradle finds up to date writes nothing: they were then compiled from what the file holds now, " +
         "and running the task with --rerun, which Gradle 7.6 and later have, writes them again."
 private const val SET_FILES = 40
+private const val OUTRUN = MAX_SOURCES_BESIDE + 6
 private const val LARGE_SET = 300
 private const val ENDED = 4
 private const val CHANGED = "lib/src/main/kotlin/lib/Api.kt"
@@ -246,6 +247,19 @@ private class TypedDetekt(
     fun changed(): Unbuilt {
         root.resolve(CHANGED).also { it.parent.createDirectories() }.writeText("package lib\n\nobject Api {\n    fun two(): Long = 2\n}\n")
         return Unbuilt("lib", "classes", listOf(root.resolve("lib/src/main/kotlin")), ":lib:compileKotlin", "")
+    }
+
+    fun outrun(count: Int): Unbuilt {
+        val sources = root.resolve("lib/src/main/kotlin")
+        val directory = sources.resolve("lib").createDirectories()
+        repeat(count) { number ->
+            val file = directory.resolve("Api$number.kt")
+            file.writeText("package lib\n\nobject Api$number {\n    fun two(): Long = 2\n}\n")
+            Files.setLastModifiedTime(file, FileTime.fromMillis(COMPILED + (number + 1) * 60_000L))
+        }
+        val lib = Unbuilt("lib", "classes", listOf(sources), ":lib:compileKotlin", "")
+        build.usual = compiled.copy(uses = listOf("lib"), built = listOf(Built(lib, COMPILED, root)))
+        return lib
     }
 
     fun run(content: String = CONTENT): Verdict =
@@ -1141,6 +1155,23 @@ class DetektVerdictTest {
         assertThat(verdict.outcome).isEqualTo(Outcome.OK)
         assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
         assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(CHANGED)
+    }
+
+    @Test
+    fun `reads only planned files and skips declaration lookups when all names resolve`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(OUTRUN)
+        detekt.tools.reply = { told() }
+        val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, "package app\n\nfun two(): Long = 2\n")) as Plan.Run
+
+        val read =
+            Span().use { span ->
+                span.during { plan.body() }
+                span.counted(SOURCES)
+            }
+
+        assertThat(read).isEqualTo(MAX_SOURCES_BESIDE)
+        assertThat(detekt.tools.requests).hasSize(1)
     }
 
     @Test
