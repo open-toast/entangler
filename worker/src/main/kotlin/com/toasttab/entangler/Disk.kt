@@ -114,6 +114,15 @@ internal class Disk(
         return name
     }
 
+    fun held(file: Path): String? =
+        seen(file)?.stamp ?: MISSING.takeIf { Files.notExists(file) }
+
+    fun settled(file: Path): String? {
+        val now = clock()
+        val seen = seen(file) ?: return MISSING.takeIf { Files.notExists(file) }
+        return seen.stamp.takeIf { seen.changed.plus(SETTLED).isBefore(now) }
+    }
+
     override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
         remembered(names, file, stamp(file)) { runCatching { told(Files.readString(file)) }.getOrDefault(emptySet()) }
 

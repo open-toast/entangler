@@ -294,6 +294,7 @@ A sync fails when Gradle exits with an error or cannot be run. While its inputs 
 | 4 or more | 1 hour | A changed file, `check` or `format` after the rest |
 
 - A change to the sync's inputs allows a sync at once, as after any sync.
+- The rest holds for a file of another module of the build too, while the build logic is the same and the file system shows that neither that module's build scripts nor the build's settings scripts were changed since the failed sync began: each is the same file, of the same size, last modified and last changed at the same times. A script changed less than two seconds before that sync began, one git does not have, and one on a file system that tells no such times count as changed, and the build is synced for the file at once.
 - A sync from `bin/entangle sync` that fails is not tried again by the worker.
 - A sync that breaks off for something other than what Gradle answered, such as git failing as it begins, counts as one that failed, with what was thrown as what went wrong. The log says `sync of <checkout> <build>: broke off: <what was thrown>`, and nobody is left waiting for it.
 - Until a sync goes through, a file that waits on it is [told](../worker/README.md#what-an-analyzer-says-when-it-cannot-answer) when the sync failed, the first line of what Gradle said and when it is tried again. `bin/entangle status` shows the same for each build of the repository's worktrees.

@@ -80,6 +80,8 @@ private class Later : CacheScheduler {
     }
 }
 private val SYNC_LIMIT = Duration.ofMinutes(2)
+
+private val SETTLED = Duration.ofMinutes(1)
 private val QUIET = Duration.ofSeconds(2)
 
 private class Following(
@@ -843,7 +845,10 @@ class WiringsTest {
         synced.main.resolve("lib/build.gradle").writeText("// lib\n")
         synced.git("add", "-A")
         synced.git("commit", "-q", "-m", "lib")
-        val wirings = synced.wirings()
+        val logged = CopyOnWriteArrayList<String>()
+        val began = Instant.parse("2030-01-01T00:00:00Z")
+        synced.stamped = { Instant.now().plus(SETTLED) }
+        val wirings = synced.wirings(GradleProcess, { began }, logged::add)
         synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
         wirings.need(synced.worktree, SOURCE)
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
@@ -851,6 +856,7 @@ class WiringsTest {
 
         wirings.need(synced.worktree, other)
         wirings.settle(synced.worktree, other, SYNC_LIMIT)
+        wirings.need(synced.worktree, SOURCE)
         val again = synced.runs(synced.main)
         val said = wirings.failure(synced.worktree, other)
         val first = wirings.failure(synced.worktree, SOURCE)
@@ -862,6 +868,58 @@ class WiringsTest {
         assertThat(again).isEqualTo(1)
         assertThat(said).startsWith("A problem occurred configuring project ':app'.")
         assertThat(first).startsWith("A problem occurred configuring project ':app'.")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(logged.single { " is not asked for before " in it })
+            .isEqualTo(
+                "sync of ${synced.main} . is not asked for before 2030-01-01T00:01:00Z: its build logic has no synced model, and the " +
+                    "sync asked for at 2030-01-01T00:00:00Z failed with the same build logic, since when no build script of lib and no " +
+                    "settings script of the build was changed"
+            )
+    }
+
+    @Test
+    fun `retries a failed sync for another module when its build script changes with the same mtime`() {
+        val synced = SyncedRepository()
+        val other = "lib/src/main/kotlin/B.kt"
+        val script = synced.main.resolve("lib/build.gradle")
+        synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
+        script.writeText("// lib\n")
+        synced.git("add", "-A")
+        synced.git("commit", "-q", "-m", "lib")
+        synced.stamped = { Instant.now().plus(SETTLED) }
+        val wirings = synced.wirings()
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val dated = Files.getLastModifiedTime(script)
+
+        script.writeText("// lib, mended\n")
+        Files.setLastModifiedTime(script, dated)
+        wirings.need(synced.worktree, other)
+        wirings.settle(synced.worktree, other, SYNC_LIMIT)
+
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `retries a failed sync for another module if its script was too new to detect later edits`() {
+        val synced = SyncedRepository()
+        val other = "lib/src/main/kotlin/B.kt"
+        synced.main.resolve(other).also { it.parent.createDirectories() }.writeText("class B")
+        synced.main.resolve("lib/build.gradle").writeText("// lib\n")
+        synced.git("add", "-A")
+        synced.git("commit", "-q", "-m", "lib")
+        synced.stamped = { Instant.EPOCH }
+        val wirings = synced.wirings()
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        wirings.need(synced.worktree, other)
+        wirings.settle(synced.worktree, other, SYNC_LIMIT)
+        wirings.need(synced.worktree, other)
+        wirings.settle(synced.worktree, other, SYNC_LIMIT)
+
         assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 

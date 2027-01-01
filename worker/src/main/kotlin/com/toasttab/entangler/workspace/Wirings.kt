@@ -99,6 +99,7 @@ internal class Wirings(
         val said: String?,
         val failures: Int,
         val ended: Instant,
+        val seen: Map<String, String> = emptyMap(),
     ) {
         fun saidFor(asked: Asked): String? =
             said.takeIf { this.asked == asked }
@@ -107,13 +108,24 @@ internal class Wirings(
             if (this.asked == asked) failures else 0
 
         fun broken(said: String): Attempt =
-            Attempt(at, running = false, failed = true, asked, said, failures + 1, at)
+            Attempt(at, running = false, failed = true, asked, said, failures + 1, at, seen)
 
         fun under(): Attempt =
-            Attempt(at, running = true, failed, asked, said, failures, ended)
+            Attempt(at, running = true, failed, asked, said, failures, ended, seen)
 
         fun running(at: Instant, asked: Asked): Attempt =
-            Attempt(at, running = true, failed = false, asked, saidFor(asked), failuresFor(asked), at)
+            Attempt(
+                at,
+                running = true,
+                failed = false,
+                asked,
+                saidFor(asked),
+                failuresFor(asked),
+                at,
+                seen.takeIf {
+                    this.asked == asked
+                }.orEmpty()
+            )
 
         fun rest(): Duration =
             if (failures == 1 && said?.contains(LOCK_TIMEOUT) == true) LOCKED_REST else FAILED_RESTS[minOf(failures, FAILED_RESTS.size) - 1]
@@ -150,7 +162,8 @@ internal class Wirings(
         val started: Instant,
         val before: List<String>,
         val stop: CompletableFuture<Unit> = CompletableFuture(),
-        val own: MutableMap<String, String> = ConcurrentHashMap()
+        val own: MutableMap<String, String> = ConcurrentHashMap(),
+        var seen: Map<String, String> = emptyMap(),
     )
 
     /**
@@ -465,7 +478,19 @@ internal class Wirings(
     }
 
     private fun covers(attempt: Attempt, asked: Asked, root: Path, build: String, module: String?): Boolean =
-        attempt.asked == asked || (attempt.failed && attempt.asked.logic == asked.logic && !written(root, own(build, module), attempt.at))
+        attempt.asked == asked ||
+            (
+                attempt.failed &&
+                    attempt.asked.logic == asked.logic &&
+                    own(build, module).all { script -> attempt.seen[script]?.let { it == disk.held(root.resolve(script)) } == true }
+                )
+
+    private fun scripts(root: Path, build: String): Map<String, String> {
+        val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }) ?: return emptyMap()
+        val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct()
+        val scripts = modules.flatMap { module -> own(build, module.ifEmpty { null }) }.distinct()
+        return scripts.mapNotNull { script -> disk.settled(root.resolve(script))?.let { script to it } }.toMap()
+    }
 
     fun failed(): List<Failed> =
         attempts.entries
@@ -829,11 +854,18 @@ internal class Wirings(
             val covered = last != null && covers(last, asked, worktree.root, build, module)
             if (last != null && until != null && covered && !retry && now < until) {
                 if (rested.put(key, last.at) != last.at) {
+                    val at = last.at.truncatedTo(ChronoUnit.SECONDS)
+                    val same =
+                        if (last.asked == asked) {
+                            "what a sync reads for it is as it was for the sync asked for at $at, which failed"
+                        } else {
+                            "the sync asked for at $at failed with the same build logic, since when no build script of " +
+                                "${module ?: "the root project"} and no settings script of the build was changed"
+                        }
                     quietly {
                         log(
                             "sync of ${worktree.root} ${shown(build)} is not asked for before ${until.truncatedTo(ChronoUnit.SECONDS)}: " +
-                                "$reason, and what a sync reads for it is as it was for the sync asked for at " +
-                                "${last.at.truncatedTo(ChronoUnit.SECONDS)}, which failed"
+                                "$reason, and $same"
                         )
                     }
                 }
@@ -1051,7 +1083,16 @@ internal class Wirings(
                 val asked = progress.asked ?: prior?.asked?.takeIf { followUp } ?: Asked(null, "")
                 val failures = (prior?.failuresFor(asked) ?: 0) + 1
                 line.follow = line.follow ?: progress.passed
-                Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
+                Attempt(
+                    running?.started ?: now,
+                    running = false,
+                    failed = true,
+                    asked,
+                    failure.toString(),
+                    failures,
+                    now,
+                    running?.seen.orEmpty()
+                )
             }
         quietly { followed(worktree, build, line, attempt, attempt) }
         if (relPath != null && attempt.retried) {
@@ -1120,6 +1161,7 @@ internal class Wirings(
             running.own[module.orEmpty()] = asked.own
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
+        running.seen = scripts(root, build)
         val prior =
             synchronized(line) {
                 if (relPath != null || followUp) {
@@ -1227,9 +1269,9 @@ internal class Wirings(
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
         val attempt =
             if (followUp && failed && prior != null) {
-                Attempt(prior.at, running = false, prior.failed, prior.asked, prior.said, prior.failures, prior.ended)
+                Attempt(prior.at, running = false, prior.failed, prior.asked, prior.said, prior.failures, prior.ended, prior.seen)
             } else {
-                Attempt(started, running = false, failed = failed, asked, said, failures, ended)
+                Attempt(started, running = false, failed = failed, asked, said, failures, ended, running.seen.takeIf { failed }.orEmpty())
             }
         if (relPath != null && result != null && attempt.retried) {
             val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)

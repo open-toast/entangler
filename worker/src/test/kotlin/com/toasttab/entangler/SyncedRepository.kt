@@ -167,6 +167,8 @@ internal class SyncedRepository {
 
     var quiet: Duration = Duration.ZERO
 
+    var stamped: () -> Instant = Instant::now
+
     var asked: (Path, List<String>) -> String? = ::gitOutput
 
     val synced = CopyOnWriteArrayList<SyncEntry>()
@@ -182,7 +184,7 @@ internal class SyncedRepository {
     fun wirings(runner: SyncRunner, clock: () -> Instant, scheduler: CacheScheduler, log: (String) -> Unit): Wirings =
         Wirings(
             home,
-            Disk(fresh, UNUSED, ::monotonic, Instant::now),
+            Disk(fresh, UNUSED, ::monotonic, stamped),
             Toolchain(Duration.ZERO),
             Runnable::run,
             watching,
