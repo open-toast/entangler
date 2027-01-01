@@ -21,11 +21,17 @@ import com.toasttab.entangler.analyzer.api.Formatting
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.cli.Format
+import com.toasttab.entangler.workspace.GradleProcess
+import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -74,6 +80,31 @@ class FormatTest {
         assertThat(file.readText()).isEqualTo(TIDY)
         assertThat(seen.single().relPath).isEqualTo("app/src/A.kt")
         assertThat(seen.single().content).isEqualTo(UNTIDY)
+    }
+
+    @Test
+    fun `waits for sync and formats the file using the updated build configuration`() {
+        file.writeText(UNTIDY)
+        val begun = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val held =
+            SyncRunner { command, directory, output, limit, stop ->
+                begun.countDown()
+                gate.await()
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        val wirings = synced.wirings(held, Instant::now) {}
+        val covering = { target: Target ->
+            val unsynced = wirings.outdated(synced.worktree, target.relPath).isNotEmpty()
+            if (unsynced) Formatting.NotCovered else Formatting.Done(TIDY, emptyList())
+        }
+        val format = Format(Worktrees(Unwatched), wirings, listOf(covering))
+
+        val rewriting = CompletableFuture.supplyAsync { format.rewrite(listOf(file)) }
+        begun.await()
+        gate.countDown()
+
+        assertThat(rewriting.get(2, TimeUnit.MINUTES)).isEqualTo("app/src/A.kt: formatted\n${passed(1)}")
     }
 
     @Test

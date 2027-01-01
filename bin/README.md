@@ -77,6 +77,8 @@ For a directory, the command selects changed files covered by an analyzer. Chang
 
 The launcher reads the exit value from the last line. Older launchers and workers retain the previous behavior: they exit with 0 unless a path does not exist.
 
+`format` waits for a sync of the file's build that is due or under way before it formats the file, as `check` does, so both answer from the same build model: a formatter that covers the file in the build as it is now formats it, and the build has no formatter for a file only when the synced build says so. Before, `format` answered from the model before the sync it had asked for, and said that no formatter covers a file `check` then showed Spotless to cover.
+
 `format` prints one line per file: `formatted`, `already formatted`, what formatting cannot correct, why formatting failed, or that the build has no formatter for it. It preserves fixes from successful Spotless steps if another step reports a lint finding it cannot fix. A failed format produces no rewrite. If the file changes during formatting, the command leaves it alone and asks you to run it again. Its last line and exit value follow the same order:
 
 | Exit | Last line | When |

@@ -156,7 +156,7 @@ internal class Check(
     }
 }
 
-private val LIMIT = Duration.ofMinutes(5)
+internal val LIMIT: Duration = Duration.ofMinutes(5)
 
 private val SETTLE = Duration.ofSeconds(2)
 

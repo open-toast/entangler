@@ -65,6 +65,7 @@ internal class Format(
         tally.files++
         if (named || isSource(relPath) || wirings.outdated(worktree, relPath).isNotEmpty()) {
             wirings.need(worktree, relPath)
+            wirings.settle(worktree, relPath, LIMIT)
         }
         val target = Target(worktree, relPath, content)
         val done =
