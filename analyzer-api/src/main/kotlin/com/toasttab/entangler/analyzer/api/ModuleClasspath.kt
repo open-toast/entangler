@@ -317,5 +317,8 @@ fun madeFrom(module: Path, sources: List<Path>): List<Path> {
     return all.filter { path -> all.none { it != path && path.startsWith(it) } }
 }
 
+/** The label for findings a verdict leaves unchecked when [ModuleClasspath.unsure] lists a reason. */
+const val UNCOMPARED_FINDINGS = "findings that depend on classes that may be behind their sources"
+
 private const val STAMP_SHOWN = 8
 private const val BUILD_DIRECTORY = "build"

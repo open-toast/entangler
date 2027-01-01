@@ -31,6 +31,7 @@ import com.toasttab.entangler.analyzer.api.Rewritten
 import com.toasttab.entangler.analyzer.api.SourceKind
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.TestFolders
+import com.toasttab.entangler.analyzer.api.UNCOMPARED_FINDINGS
 import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpaths
@@ -308,8 +309,11 @@ internal class LintAnalyzer(
                         !beyond(inputs, it)
                 }
                 .map { Finding(id, it.rule, it.message, it.line, it.column) }
-        val note = reply.note?.let { unchecked -> "$unchecked; ${inputs.task ?: "the module's lint task"} checks them" }
-        val unchecked = reply.unchecked.takeIf { it.isNotEmpty() }?.let { Unchecked(inputs.classpath.module, it, inputs.task) }
+        val unsure = if (inputs.kind == Kind.KOTLIN) inputs.classpath.unsure else emptyList()
+        val left = reply.note?.let { unchecked -> "$unchecked; ${inputs.task ?: "the module's lint task"} checks them" }
+        val note = (unsure + listOfNotNull(left)).joinToString("; ").takeIf { it.isNotEmpty() }
+        val rules = listOfNotNull(UNCOMPARED_FINDINGS.takeIf { unsure.isNotEmpty() }) + reply.unchecked
+        val unchecked = rules.takeIf { it.isNotEmpty() }?.let { Unchecked(inputs.classpath.module, it, inputs.task) }
         return Verdict(Outcome.OK, findings, note, cold, unchecked = unchecked)
     }
 

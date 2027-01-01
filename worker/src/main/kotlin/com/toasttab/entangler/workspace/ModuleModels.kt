@@ -85,6 +85,17 @@ internal class ModuleModels(
         val built: Built?,
     )
 
+    private class Had(
+        val module: String,
+        val variant: String,
+        val fixtures: Boolean,
+        val timed: Built?,
+        val entries: List<Path>,
+    ) {
+        constructor(module: String, variant: String, fixtures: Boolean, stood: Stood) :
+            this(module, variant, fixtures, stood.built, if (stood.unbuilt == null) stood.entries else emptyList())
+    }
+
     private class Lent(
         val entries: List<Path>,
         val written: Long,
@@ -626,18 +637,44 @@ internal class ModuleModels(
             } else {
                 null
             }
-        val depended =
-            model.libraries.zip(offered).mapNotNull { (library, offer) ->
+        val timed =
+            model.libraries.zip(offered).map { (library, offer) ->
                 when (library) {
-                    is Dependency -> depended(worktree, place.root, library.module, variant, checkNotNull(offer))
+                    is Dependency ->
+                        depended(worktree, place.root, library.module, variant, checkNotNull(offer))
+                            ?.let { read(worktree, place.root, it, offer.entries) }
 
                     is Jars ->
                         library.local
                             ?.takeIf { library.gone == null && (it.fixtures || it.module != module) }
-                            ?.let { named(worktree, place.root, it, variant, library.paths) }
+                            ?.let {
+                                named(worktree, place.root, it, variant, library.paths)?.let { found ->
+                                    read(worktree, place.root, found, library.paths)
+                                }
+                            }
                 }
             }
+        val depended = timed.filterNotNull()
         val built = (listOfNotNull(beneath) + depended + (stood.values + lending + joined).mapNotNull { it.built }).distinctBy { it.set }
+        val scoped = { dir: String -> variant.takeIf { varies(worktree, dir) }.orEmpty() }
+        val had =
+            listOfNotNull(Had(module, variant, false, beneath, mainClasses).takeIf { apart }) +
+                model.libraries.zip(offered).mapIndexedNotNull { index, (library, offer) ->
+                    when (library) {
+                        is Dependency -> Had(library.module, scoped(library.module), false, timed[index], checkNotNull(offer).entries)
+
+                        is Jars ->
+                            library.local
+                                ?.takeIf { timed[index] != null }
+                                ?.let { Had(it.module, it.variant ?: scoped(it.module), it.fixtures, timed[index], library.paths) }
+                    }
+                } +
+                stood.map { (library, found) ->
+                    checkNotNull(library.gone).let { Had(it.module, it.variant ?: scoped(it.module), it.fixtures, found) }
+                } +
+                lending.mapIndexed { index, found -> Had(lenders[index], scoped(lenders[index]), true, found) } +
+                joined.mapIndexed { index, found -> Had(added[index], scoped(added[index]), false, found) }
+        val unsure = unsure(worktree, place.root, had)
         val standing =
             (stood.values + lending + joined).map { listOf(it.entries, it.written) } + stale.map { it to it.toFile().lastModified() } + unbuilt +
                 listOfNotNull(generates) + built
@@ -678,7 +715,8 @@ internal class ModuleModels(
                 classes.contents,
                 generated.hashCode(),
                 generated.map { it.jar.toFile().lastModified() }.hashCode(),
-                friends.hashCode()
+                friends.hashCode(),
+                unsure.hashCode()
             )
                 .joinToString("|")
         val modelled = place.coverage.takeIf { it.main.isNotEmpty() } ?: covered
@@ -732,7 +770,33 @@ internal class ModuleModels(
             built,
             generated,
             assumed,
+            unsure = unsure,
         )
+    }
+
+    private fun unsure(worktree: Worktree, root: Path, had: List<Had>): List<String> {
+        val untimed =
+            had
+                .filter { it.timed == null && undated(worktree, it.module, it.entries) }
+                .map { set(worktree, it.module, it.variant, if (it.fixtures) Classes.FIXTURES else Classes.MAIN, emptyList()) { false }.named }
+        val unread =
+            had
+                .filter { it.timed?.inputs == null && !modeled(worktree, root, it.module, it.fixtures) }
+                .mapNotNull { it.timed?.set?.named }
+        return untimed.distinct().map { "$UNCOMPARED $it are behind their sources, as nothing says when they were compiled" } +
+            unread.distinct().map { "$UNCOMPARED $it are behind their sources, as no sync read what they are compiled from" }
+    }
+
+    private fun undated(worktree: Worktree, module: String, entries: List<Path>): Boolean {
+        val owner = wiring(worktree).at(module)
+        val roots = worktree.buildRoots()
+        return entries.any { entry -> roots.firstOrNull(entry::startsWith)?.let { sourced(owner, it, entry) } != false }
+    }
+
+    private fun read(worktree: Worktree, root: Path, built: Built, files: List<Path>): Built {
+        val owner = wiring(worktree).at(built.set.module) ?: return built
+        val inputs = inputs(root, owner, files) ?: return built
+        return built.copy(inputs = inputs.map { if (it.startsWith(root)) worktree.root.resolve(root.relativize(it)) else it })
     }
 
     private fun given(worktree: Worktree, project: ProjectWiring?, module: String, task: String, last: ModuleClasspath?): ModuleClasspath? {
@@ -1097,7 +1161,10 @@ internal class ModuleModels(
             val offer = found?.second
             val sources = mainCoverage(root, wiring(worktree).at(local.module))?.main ?: MAIN_DIRECTORIES
             val lacked = if (offer == null) unbuilt(worktree, local.module, local.variant ?: usual, Classes.MAIN, sources) else null
-            val built = found?.let { (under, offered) -> depended(worktree, under, local.module, local.variant ?: usual, offered) }
+            val built =
+                found?.let { (under, offered) ->
+                    depended(worktree, under, local.module, local.variant ?: usual, offered)?.let { read(worktree, under, it, offered.entries) }
+                }
             return Stood(offer?.entries.orEmpty(), offer?.written ?: 0, emptyList(), lacked, built)
         }
         val models = fixtureModels(worktree, local.module)
@@ -1105,7 +1172,11 @@ internal class ModuleModels(
         val lent = lend(worktree, local.module, local.variant, models) ?: offeredFixtures(worktree, root, local.module)
         val lacked = if (lent == null) unbuilt(worktree, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources) else null
         val directories = sources.map(worktree.root.resolve(local.module)::resolve).distinct()
-        val built = lent?.let { built(worktree, it.root, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources, it.compiled) }
+        val built =
+            lent?.let { from ->
+                built(worktree, from.root, local.module, local.variant.orEmpty(), Classes.FIXTURES, sources, from.compiled)
+                    ?.let { read(worktree, from.root, it, from.entries) }
+            }
         return Stood(lent?.entries.orEmpty(), lent?.written ?: 0, lent?.let { stale(worktree, directories, it) }.orEmpty(), lacked, built)
     }
 
@@ -1115,7 +1186,7 @@ internal class ModuleModels(
             offered
                 .map { jars -> jars.map(under::resolve) }
                 .firstOrNull { jars -> jars.all { it.exists() } }
-                ?.let { jars -> Lent(jars, jars.maxOf { it.toFile().lastModified() }, under, 0) }
+                ?.let { jars -> jars.maxOf { it.toFile().lastModified() }.let { written -> Lent(jars, written, under, written) } }
         }
     }
 

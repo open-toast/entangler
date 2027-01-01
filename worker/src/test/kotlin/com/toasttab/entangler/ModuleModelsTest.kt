@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.Build
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.ModuleClasspath
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.REBUILDING
 import com.toasttab.entangler.analyzer.api.ResourceClass
@@ -450,6 +451,24 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `uses the test fixtures jar's timestamp as the latest possible compile time`() {
+        val checkout = usingJvmFixtures()
+        checkout.file("plain/build/libs/plain-test-fixtures.jar", COMPILED + 3_000)
+
+        val tests = checkout.find("src/test")!!
+
+        assertThat(
+            tests.built.filter {
+                it.set.classes == "test fixtures"
+            }.map { it.set.module to it.compiled }
+        ).containsExactly("plain" to COMPILED + 3_000)
+        assertThat(tests.unsure.filter { "test fixtures" in it })
+            .containsExactly(
+                "cannot tell whether the test fixtures of plain are behind their sources, as no sync read what they are compiled from"
+            )
+    }
+
+    @Test
     fun `without a lint model, a source set uses its own classes or is reported unbuilt if they are missing`() {
         val checkout = Checkout(""""libraries": {"behaviorTest": []}, """, """, "compileDebugBehaviorTestJavaWithJavac"""")
         checkout.model(
@@ -795,6 +814,72 @@ class ModuleModelsTest {
         Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
 
         assertThat(checkout.find("src/test")!!.built).isEmpty()
+    }
+
+    @Test
+    fun `reports each source set whose classes lack a compile time for comparison with sources`() {
+        val checkout = Checkout()
+        checkout.tested(FIXTURES)
+        checkout.file("app/build/out/debugTestFixtures/classes/Fixture.class", COMPILED)
+        Files.delete(checkout.root.resolve("app/build/classes/META-INF/app.kotlin_module"))
+        val before = checkout.find("src/test")!!
+
+        checkout.file("app/build/classes/META-INF/app.kotlin_module", COMPILED)
+        val after = checkout.find("src/test")!!
+
+        assertThat(before.unsure)
+            .containsExactly(
+                "cannot tell whether the debug classes of app are behind their sources, as nothing says when they were compiled",
+                "cannot tell whether the debug test fixtures of app are behind their sources, as nothing says when they were compiled",
+            )
+            .inOrder()
+        assertThat(after.unsure)
+            .containsExactly(
+                "cannot tell whether the debug test fixtures of app are behind their sources, as nothing says when they were compiled"
+            )
+        assertThat(after.stamp).isNotEqualTo(before.stamp)
+    }
+
+    @Test
+    fun `cannot check a lint classpath module's classes if neither sync nor lint models identify its sources`() {
+        val bare = Checkout()
+        val read =
+            Checkout(
+                plain =
+                """, "compiles": ["compileKotlin"], "sources": {"compileKotlin": ["plain/src/main/kotlin"]},
+                   "builders": {"plain/build/libs/plain.jar": ":plain:jar"}"""
+            )
+        read.model(
+            "debug",
+            """<sourceProviders><sourceProvider javaDirectories="src/main/kotlin"/></sourceProviders><artifact classOutputs="build/classes" type="MAIN"/>""",
+            module = "lib",
+        )
+
+        assertThat(bare.find().unsure)
+            .containsExactly(
+                "cannot tell whether the classes of lib are behind their sources, as no sync read what they are compiled from",
+                "cannot tell whether the classes of plain are behind their sources, as no sync read what they are compiled from",
+            )
+            .inOrder()
+        assertThat(read.find().unsure).isEmpty()
+        assertThat(read.find().built.map { it.inputs }).containsExactly(null, listOf(read.root.resolve("plain/src/main"))).inOrder()
+    }
+
+    @Test
+    fun `an empty class directory with no compile task from sync has no known compile time`() {
+        val checkout = Checkout()
+        Files.delete(checkout.root.resolve("plain/build/libs/plain.jar"))
+        Files.delete(checkout.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
+        val empty =
+            Checkout(
+                plain = """, "sources": {"compileKotlin": ["plain/src/main/kotlin"]}, "outputs": {"compileKotlin": "plain/build/classes"}"""
+            )
+        Files.delete(empty.root.resolve("plain/build/libs/plain.jar"))
+        Files.delete(empty.root.resolve("plain/build/classes/META-INF/plain.kotlin_module"))
+
+        assertThat(checkout.find().unsure)
+            .contains("cannot tell whether the classes of plain are behind their sources, as nothing says when they were compiled")
+        assertThat(empty.find().unsure.filter { "plain" in it }).isEmpty()
     }
 
     @Test
@@ -1589,7 +1674,7 @@ class ModuleModelsTest {
                     Files.deleteIfExists(gone)
                     told()
                 }
-                listOf(typed.run(), typed.run(), typed.run()).map { it.note ?: it.outcome.name } +
+                listOf(typed.run(), typed.run(), typed.run()).map { if (it.outcome == Outcome.OK) "OK" else it.note } +
                     typed.tools.requests.map { it.environment }.distinct().size
             }
 

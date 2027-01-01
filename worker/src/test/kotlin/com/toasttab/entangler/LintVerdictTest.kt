@@ -276,6 +276,42 @@ class LintVerdictTest {
     }
 
     @Test
+    fun `reports once when lint cannot compare classpath classes with their sources`() {
+        val lint = Linted()
+        val lib = "cannot tell whether the classes of lib are behind their sources, as nothing says when they were compiled"
+        val plain = "cannot tell whether the classes of plain are behind their sources, as no sync read what they are compiled from"
+        val behind = "findings that depend on classes that may be behind their sources"
+        lint.compiled = lint.compiled.copy(unsure = listOf(lib, plain))
+        lint.tools.reply = { told() }
+
+        val alone = lint.run()
+        lint.tools.reply =
+            { ToolReply(ToolOutcome.TOLD, "lint could not check Planted", emptyList(), emptyList(), null, false, listOf("Planted")) }
+        lint.compiled = lint.compiled.copy(stamp = "second")
+        val both = lint.run()
+
+        assertThat(alone.outcome).isEqualTo(Outcome.OK)
+        assertThat(alone.note).isEqualTo("$lib; $plain")
+        assertThat(alone.unchecked).isEqualTo(Unchecked("app", listOf(behind), null))
+        assertThat(both.note).isEqualTo("$lib; $plain; lint could not check Planted; the module's lint task checks them")
+        assertThat(both.unchecked).isEqualTo(Unchecked("app", listOf(behind, "Planted"), null))
+    }
+
+    @Test
+    fun `lint skips class freshness warnings for build scripts because they resolve against no classes`() {
+        val lint = Linted()
+        lint.compiled = lint.compiled.copy(unsure = listOf("cannot tell whether the classes of lib are behind their sources, as nothing says"))
+        lint.build.usual = lint.compiled
+        lint.tools.reply = { told() }
+
+        val verdict = (lint.plan("app/build.gradle.kts") as Plan.Run).body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isNull()
+        assertThat(verdict.unchecked).isNull()
+    }
+
+    @Test
     fun `passes lint the model used for the classpath if the variant matches plus jars synced since`() {
         val lint =
             Linted(compile = """"models": [], "libraries": {"main": ["project::lib", "/fetched/added.jar"], "test": ["/fetched/added.jar"]}""")
