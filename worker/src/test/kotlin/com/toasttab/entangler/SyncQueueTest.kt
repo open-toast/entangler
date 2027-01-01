@@ -41,6 +41,7 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -602,6 +603,106 @@ class SyncQueueTest {
                 "sync of ${queued.synced.main} . is not asked for again: app/src/extra was added since it was synced, which the " +
                     "sync asked for at 2100-01-01T00:00:00Z left as it is, so none is asked for until what a sync reads for it changes"
             )
+    }
+
+    @Test
+    fun `after restart an unresolved reason from a successful sync triggers no retry until sync inputs change`() {
+        val queued = Queued()
+        val extra = "app/src/extra/kotlin/E.kt"
+        queued.synced.report(
+            queued.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": ["main"]}""",
+            emptyMap()
+        )
+        queued.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        val model = queued.synced.models().single()
+        val before = model.resolveSibling("${model.name.removeSuffix(".json")}.standing").exists()
+        queued.now = START.plusSeconds(7200)
+        val later = queued.synced.wirings(queued.gradle, { queued.now }, queued.log::add)
+
+        later.need(queued.synced.worktree, extra)
+        val resting = later.underWay()
+        val asked = queued.asked()
+        val told = later.standing(queued.synced.worktree, extra)
+        val elsewhere = later.standing(queued.synced.worktree, SOURCE)
+        queued.synced.main.resolve("app/build.gradle").writeText("// changed after the sync\n")
+        val changed = later.standing(queued.synced.worktree, extra)
+        later.need(queued.synced.worktree, extra)
+        queued.gradle.awaitRun()
+        queued.gradle.finish()
+        await { later.underWay() == 0 }
+
+        assertThat(before).isTrue()
+        assertThat(resting).isEqualTo(0)
+        assertThat(asked).isEqualTo(1)
+        assertThat(told)
+            .isEqualTo(
+                "app/src/extra was added since it was synced, which the sync asked for at 2100-01-01T00:00:00Z left as it is, so " +
+                    "none is asked for until what a sync reads for it changes"
+            )
+        assertThat(elsewhere).isNull()
+        assertThat(changed).isNull()
+        assertThat(queued.asked()).isEqualTo(2)
+    }
+
+    @Test
+    fun `deleting the stored model also clears unresolved sync reasons`() {
+        val queued = Queued()
+        val extra = "app/src/extra/kotlin/E.kt"
+        queued.synced.report(
+            queued.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": ["main"]}""",
+            emptyMap()
+        )
+        queued.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        val model = queued.synced.models().single()
+        val kept = model.resolveSibling("${model.name.removeSuffix(".json")}.standing")
+        val before = kept.exists()
+
+        queued.synced.main.resolve("build.gradle").writeText("// other build logic\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+
+        assertThat(before).isTrue()
+        assertThat(queued.synced.models()).doesNotContain(model)
+        assertThat(kept.exists()).isFalse()
+    }
+
+    @Test
+    fun `a new worker retries the sync if it cannot read the saved unresolved reason`() {
+        val queued = Queued()
+        val extra = "app/src/extra/kotlin/E.kt"
+        queued.synced.report(
+            queued.synced.main,
+            """{"path": ":", "dir": "", "script": "build.gradle"}""",
+            """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": ["main"]}""",
+            emptyMap()
+        )
+        queued.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        val model = queued.synced.models().single()
+        model.resolveSibling("${model.name.removeSuffix(".json")}.standing").writeText("not what a worker stores")
+        val later = queued.synced.wirings(queued.gradle, { queued.now }, queued.log::add)
+
+        val told = later.standing(queued.synced.worktree, extra)
+        later.need(queued.synced.worktree, extra)
+        queued.gradle.awaitRun()
+        queued.gradle.finish()
+        await { later.underWay() == 0 }
+
+        assertThat(told).isNull()
+        assertThat(queued.asked()).isEqualTo(2)
     }
 
     @Test

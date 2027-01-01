@@ -40,7 +40,13 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Instant
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 
 /**
  * Use each reader from one thread at a time. Reading a model updates unsynchronized caches shared across models.
@@ -163,6 +169,24 @@ internal class WiringReader(
 internal const val SHARED = "shared"
 
 internal const val SECTIONS = "sections"
+
+@Serializable
+internal class StoredStanding(
+    val own: String,
+    val at: String,
+    val reasons: Map<String, String>,
+) {
+    companion object {
+        fun read(file: Path): Map<String, StoredStanding> =
+            runCatching { STORED.decodeFromString<Map<String, StoredStanding>>(file.readText()) }.getOrDefault(emptyMap())
+
+        fun write(file: Path, all: Map<String, StoredStanding>) {
+            val written = file.resolveSibling("${file.name}.part")
+            written.writeText(STORED.encodeToString(all))
+            Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
 
 @Suppress("NoRawJson")
 @Serializable

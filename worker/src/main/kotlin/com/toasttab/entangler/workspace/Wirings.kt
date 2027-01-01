@@ -254,6 +254,8 @@ internal class Wirings(
 
     private val standing = ConcurrentHashMap<String, Standing>()
 
+    private val restored = ConcurrentHashMap.newKeySet<String>()
+
     private val marked = ConcurrentHashMap<Path, Instant>()
     private val syncing = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sync").factory())
 
@@ -443,16 +445,30 @@ internal class Wirings(
             "sync reads for it changes"
 
     fun standing(worktree: Worktree, relPath: String): String? {
-        if (standing.isEmpty()) {
-            return null
-        }
         val module = worktree.moduleOf(relPath)
         return outdated(worktree, relPath).firstNotNullOfOrNull { (build, reason) ->
-            standing[module(key(worktree, build), module)]
-                ?.takeIf { reason in it.reasons && it.asked == asked(worktree, find(worktree, build), build, module) }
+            left(worktree, build, module, asked(worktree, find(worktree, build), build, module))
+                ?.takeIf { reason in it.reasons }
                 ?.let { "$reason, ${left(it)}" }
         }
     }
+
+    private fun left(worktree: Worktree, build: String, module: String?, asked: Asked): Standing? {
+        val name = module(key(worktree, build), module)
+        synchronized(standing) {
+            standing[name]?.let { return it.takeIf { kept -> kept.asked == asked } }
+            val logic = asked.logic ?: return null
+            if (!restored.add("$name|$logic")) {
+                return null
+            }
+            val stored = StoredStanding.read(stood(worktree, build, logic))[name]?.takeIf { it.own == asked.own } ?: return null
+            val at = runCatching { Instant.parse(stored.at) }.getOrNull() ?: return null
+            return Standing(asked, at, stored.reasons).also { standing[name] = it }
+        }
+    }
+
+    private fun stood(worktree: Worktree, build: String, logic: String): Path =
+        store(worktree.repo.main, build).resolve("$logic$STANDING")
 
     private fun stand(worktree: Worktree, build: String, relPath: String, asked: Asked, at: Instant) {
         val name = module(key(worktree, build), worktree.moduleOf(relPath))
@@ -462,11 +478,20 @@ internal class Wirings(
                 .distinct()
                 .flatMap { file -> outdated(worktree, file).filter { it.first == build }.map { it.second to file } }
                 .toMap()
-        if (left.isEmpty()) {
-            standing.remove(name)
-        } else {
-            standing[name] = Standing(asked, at, left)
+        synchronized(standing) {
+            if (left.isEmpty()) {
+                standing.remove(name)
+            } else {
+                standing[name] = Standing(asked, at, left)
+            }
+            asked.logic?.let { keep(stood(worktree, build, it), name, standing[name]) }
         }
+    }
+
+    private fun keep(file: Path, name: String, left: Standing?) {
+        val others = StoredStanding.read(file) - name
+        val all = if (left == null) others else others + (name to StoredStanding(left.asked.own, left.at.toString(), left.reasons))
+        quietly { if (all.isEmpty()) file.deleteIfExists() else StoredStanding.write(file, all) }
     }
 
     private fun asked(worktree: Worktree, found: Found, build: String, module: String?): Asked {
@@ -688,7 +713,7 @@ internal class Wirings(
             }
             val now = clock()
             val last = attempts[key]
-            val left = standing[module(key, module)]?.takeIf { it.asked == asked && reason in it.reasons }
+            val left = left(worktree, build, module, asked)?.takeIf { reason in it.reasons }
             if (left != null) {
                 if (rested.put(key, left.at) != left.at) {
                     quietly { log("sync of ${worktree.root} ${shown(build)} is not asked for again: $reason, ${left(left)}") }
@@ -1072,7 +1097,7 @@ internal class Wirings(
             .filter {
                 it != file && Duration.between(Files.getLastModifiedTime(it).toInstant(), now) > MODELS_KEPT
             }
-            .forEach { it.deleteIfExists() }
+            .forEach { old -> listOf(old, old.resolveSibling(old.name.removeSuffix(JSON) + STANDING)).forEach(Path::deleteIfExists) }
         return "${reported.size} projects"
     }
 
@@ -1111,6 +1136,10 @@ internal class Wirings(
             )
             .resolve(if (build.isEmpty()) ROOT_BUILD else build.replace('/', '+'))
 }
+
+private const val JSON = ".json"
+
+private const val STANDING = ".standing"
 
 private const val UNLISTED = "git gave no answer about which Gradle builds"
 
