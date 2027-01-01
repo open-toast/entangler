@@ -111,7 +111,7 @@ internal class SteeredBuild(
 
     var asked: List<ModuleClasspath> = emptyList()
 
-    var differing: List<String> = emptyList()
+    var differing: List<String>? = emptyList()
 
     var built: Map<String, Path> = emptyMap()
 
@@ -131,7 +131,7 @@ internal class SteeredBuild(
         asked
 
     override fun differing(checkout: Checkout): List<String> =
-        differing
+        differing ?: real.differing(checkout)
 
     override fun built(checkout: Checkout, relPath: String): Path? =
         built[relPath] ?: real.built(checkout, relPath)

@@ -28,6 +28,7 @@ A format the build has Spotless `ratchetFrom` a commit is checked as Spotless 8.
 - The commit to compare with is where the named commit's history and the checked-out commit's part, or the named commit when they share none. If git says it has no commit by that name, by the exit of `rev-parse --verify --quiet`, the worker skips Spotless with a note: the build's Spotless tasks fail too.
 - A file whose content is what that commit has for it is not checked and has no findings, and `format` leaves it as it is. So is a file git neither tracks nor would, being told to ignore it.
 - A git that could not be started, had not ended in ten seconds or failed has said none of this. Nothing is kept of it, the file's run fails with a note that git did not say whether Spotless checks the file, and the worker plans the file again as it does one a build unsettled. `format` says it was unable.
+- Within a span of work git is asked once about a directory, whatever the number of its files that are planned: what the commit holds there, and for a file the commit lacks what git tracks there and which of the directory's untracked files it is told to ignore. A file that was not in the directory then is asked about alone. The content of each file the commit holds is named by a `hash-object` of its own, which applies the repository's filters to it.
 - Any other file is checked whole, as its task checks it. Its verdict says so, and the worker then reports every finding in it, [including those it held before the change](../worker/README.md#findings).
 
 ### Suppressions

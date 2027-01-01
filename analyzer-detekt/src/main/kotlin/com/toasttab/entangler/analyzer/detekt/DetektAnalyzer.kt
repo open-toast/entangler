@@ -39,6 +39,7 @@ import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.again
 import com.toasttab.entangler.analyzer.api.compiled
+import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rebuilding
@@ -140,6 +141,7 @@ internal class DetektAnalyzer(
     )
 
     private val taskSources = host.spanned<Triple<Path, DetektTask, String?>, TaskSources>(TASK_SOURCES)
+    private val listings = host.spanned<Path, List<Path>>(DETEKT_LISTED)
     private val held = ConcurrentHashMap<Path, WeakReference<DetektSource>>()
     private val hashes = Collections.synchronizedMap(WeakHashMap<DetektSource, String>())
 
@@ -549,7 +551,12 @@ internal class DetektAnalyzer(
         host.files.sourceName(file)?.let { Named(file, root.relativize(file).toString(), it) }
 
     private fun named(target: Target, classpath: ModuleClasspath): List<Path> =
-        named(target.checkout.root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
+        named(
+            target.checkout.root.resolve(target.relPath),
+            target.content,
+            classpath.sources,
+            { listings.get(it, ::kotlinIn) },
+        ) { host.files.names(it, ::topLevelNames) }
 
     private fun generating(target: Target, classpath: ModuleClasspath): Boolean? {
         val checkout = target.checkout
@@ -882,6 +889,8 @@ private const val UNREPORTED = "the build was synced before a sync reported dete
 internal const val DETEKT = "detekt"
 
 internal const val TASK_SOURCES = "detekt task sources"
+
+internal const val DETEKT_LISTED = "directories listed for detekt"
 
 internal const val DETEKT_TYPED = "detekt-tr"
 private const val COST = 30

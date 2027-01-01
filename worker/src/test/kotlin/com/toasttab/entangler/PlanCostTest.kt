@@ -18,11 +18,13 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.detekt.DETEKT_LISTED
 import com.toasttab.entangler.analyzer.detekt.TASK_SOURCES
 import com.toasttab.entangler.analyzer.lint.LINT_LISTED
 import com.toasttab.entangler.analyzer.lint.LINT_MANIFESTS
 import com.toasttab.entangler.engine.REREAD
 import com.toasttab.entangler.engine.WALKED
+import com.toasttab.entangler.workspace.GIT_STARTED
 import com.toasttab.entangler.workspace.LISTED
 import com.toasttab.entangler.workspace.LOOKED
 import com.toasttab.entangler.workspace.Worktree
@@ -38,6 +40,10 @@ private const val FILES = 24
 private const val WRITTEN_SINCE = 3
 private val COUNTED = listOf(WALKED, SOURCES, TASK_SOURCES, LOOKED, LISTED, REREAD)
 private val HOUR: Duration = Duration.ofHours(1)
+
+private const val LOOK_GITS = 2
+
+private const val RATCHET_GITS = 3
 
 private class Planned(
     val counts: List<Int>,
@@ -60,6 +66,19 @@ private fun ended(
                 }
             }
         Planned(counted.map(span::counted), plans.map { (it as Plan.Run).fingerprint })
+    }
+
+private fun keptUp(build: WideBuild, analyzers: List<Analyzer>): List<Int> =
+    Span().use { span ->
+        val looked = build.looks.get()
+        span.during {
+            build.sources.forEachIndexed { index, source ->
+                build.wirings.need(build.synced.worktree, source)
+                val contents = listOf(build.content(index + 1), build.content(index + 1, "\nfun added$index() = 2\n"))
+                contents.forEach { content -> analyzers.forEach { it.plan(build.target(source, content)) } }
+            }
+        }
+        listOf(span.counted(GIT_STARTED), build.looks.get() - looked)
     }
 
 private fun wide(refresher: Executor = Executor(Runnable::run)): WideBuild =
@@ -109,6 +128,36 @@ class PlanCostTest {
         assertThat(second.counts).containsExactly(0, 2, 1).inOrder()
         assertThat(second.fingerprints).isEqualTo(first.fingerprints)
         assertThat(build.lintTools.requests).isEmpty()
+    }
+
+    @Test
+    fun `at turn end detekt lists each directory once when resolving references from one package`() {
+        val build = wide()
+
+        val first = ended(build, listOf(build.detekt), counted = listOf(DETEKT_LISTED))
+        val second = ended(build, listOf(build.detekt), counted = listOf(DETEKT_LISTED))
+
+        assertThat(first.counts + second.counts).containsExactly(2, 2).inOrder()
+        assertThat(second.fingerprints).isEqualTo(first.fingerprints)
+    }
+
+    @Test
+    fun `turn end checks partly watched build logic once and runs git once per query across files`() {
+        val build = wide()
+        build.detektBuild.differing = null
+        build.wirings.of(build.synced.worktree)
+
+        val detekt = keptUp(build, listOf(build.detekt))
+        val lint = keptUp(build, listOf(build.lint))
+        val spotless = keptUp(build, listOf(build.spotless))
+
+        assertThat(listOf(detekt, lint, spotless))
+            .containsExactly(
+                listOf(LOOK_GITS + 1, 1),
+                listOf(LOOK_GITS, 1),
+                listOf(LOOK_GITS + RATCHET_GITS + 2 * FILES, 1),
+            )
+            .inOrder()
     }
 
     @Test

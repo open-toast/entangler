@@ -16,6 +16,7 @@
 package com.toasttab.entangler.workspace
 
 import com.toasttab.entangler.RUNTIME
+import com.toasttab.entangler.Span
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Printed
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
@@ -393,6 +394,9 @@ internal fun execute(
             builder.redirectInput(ProcessBuilder.Redirect.from(NOTHING))
         }
         builder.environment() += environment
+        if (command.firstOrNull() == GIT_COMMAND) {
+            Span.current()?.count(GIT_STARTED)
+        }
         val process = builder.start()
         try {
             if (input != null) {
@@ -425,6 +429,9 @@ private val OUTPUTS: Path by lazy {
 }
 
 internal val NOTHING = File("/dev/null")
+
+internal const val GIT_STARTED = "git started"
+private const val GIT_COMMAND = "git"
 private val PIPES = Executors.newVirtualThreadPerTaskExecutor()
 private val GIT_LIMIT = Duration.ofSeconds(10)
 

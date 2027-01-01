@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.github.benmanes.caffeine.cache.Scheduler
 import com.toasttab.entangler.CHECKOUT
 import com.toasttab.entangler.Disk
+import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Home
 import com.toasttab.entangler.Kept
 import com.toasttab.entangler.Roster
@@ -217,6 +218,8 @@ internal class Wirings(
 
     private val watched = ConcurrentHashMap<Worktree, Watched>()
 
+    private val relooked = Fresh<Pair<Worktree, Path?>, Unit>(Duration.ZERO)
+
     private val unanswered = ConcurrentHashMap.newKeySet<Worktree>()
     private val views =
         Kept<Worktree, Wiring>(UNUSED, ::monotonic, expiry, ::look) { worktree -> watched.remove(worktree)?.watch?.close() }
@@ -260,8 +263,11 @@ internal class Wirings(
         val file = worktree.root.resolve(relPath)
         val watching = watched[worktree]
         watching?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
-        if (watching == null || !watching.whole || watching.logic.holds(file)) {
-            changed(worktree, file)
+        val logic = watching?.logic?.holds(file) == true
+        if (watching == null || !watching.whole || logic) {
+            disk.changed(file)
+            toolchain.changed(file)
+            relooked.get(worktree to file.takeIf { logic }) { views.changed(worktree) }
         }
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }

@@ -50,7 +50,7 @@ private enum class Question(
 ) {
     COMMIT("rev-parse", "base^{commit}", HELD),
     PARTING("merge-base", "", HELD),
-    FILE("rev-parse", ":$HELD", HELD),
+    FILE("ls-tree", "", HELD),
     TRACKED("ls-files", "", ADDED_SINCE),
     IGNORED("check-ignore", "", ADDED_SINCE),
     CONTENT("hash-object", "", HELD);
@@ -63,6 +63,8 @@ private const val GIT_COMMAND = 4
 
 private class Ratcheting {
     val scripted = mutableMapOf<Question, () -> Printed>()
+
+    val ran = mutableListOf<String>()
     private val engine =
         SyncedEngine(
             """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETING]}}}""",
@@ -73,9 +75,11 @@ private class Ratcheting {
         object : Host by engine.host {
             override val processes =
                 object : Processes by engine.host.processes {
-                    override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed =
-                        scripted.entries.firstOrNull { it.key.asks(command) }?.value?.invoke()
+                    override fun run(command: List<String>, directory: Path, input: ByteArray, limit: Duration): Printed {
+                        ran += command[GIT_COMMAND]
+                        return scripted.entries.firstOrNull { it.key.asks(command) }?.value?.invoke()
                             ?: engine.host.processes.run(command, directory, input, limit)
+                    }
                 }
         }
     private val analyzer = SpotlessAnalyzer(host)
@@ -87,6 +91,16 @@ private class Ratcheting {
         engine.synced.git("add", HELD)
         engine.synced.git("commit", "--quiet", "-m", "held")
         engine.synced.git("tag", "base")
+    }
+
+    fun write(relPath: String, content: String = AS_HELD) {
+        val file = engine.synced.main.resolve(relPath)
+        file.parent.createDirectories()
+        file.writeText(content)
+    }
+
+    fun git(vararg arguments: String) {
+        engine.synced.git(*arguments)
     }
 
     fun plan(relPath: String, content: String = AS_HELD): Plan =
@@ -130,10 +144,56 @@ class RatchetGitTest {
         val same = read(ratcheting.plan(HELD))
         val changed = read(ratcheting.plan(HELD, "class Changed\n"))
         val added = read(ratcheting.plan(ADDED_SINCE))
-        ratcheting.scripted[Question.FILE] = { ended(1) }
+        ratcheting.scripted[Question.FILE] = { ended(0) }
         val lacked = read(ratcheting.plan(HELD))
 
         assertThat(listOf(same, changed, added, lacked)).containsExactly("left alone", "checked", "checked", "checked").inOrder()
+    }
+
+    @Test
+    fun `queries git once per directory per span and reads each file present in the ratchet commit`() {
+        val ratcheting = Ratcheting()
+        val added = listOf("src/Added.kt", "src/More.kt", "src/Ignored.kt", "src/other/Added.kt")
+        added.forEach(ratcheting::write)
+        ratcheting.write(".git/info/exclude", "src/Ignored.kt\n")
+        ratcheting.write("src/Staged.kt")
+        ratcheting.git("add", "src/Staged.kt")
+        val files = listOf(HELD, HELD, "src/Staged.kt") + added + added
+
+        val read = Span().use { span -> span.during { files.map { read(ratcheting.plan(it)) } } }
+
+        assertThat(read)
+            .containsExactly(
+                "left alone",
+                "left alone",
+                "checked",
+                "checked",
+                "checked",
+                "left alone",
+                "checked",
+                "checked",
+                "checked",
+                "left alone",
+                "checked",
+            )
+            .inOrder()
+        assertThat(ratcheting.ran.groupingBy { it }.eachCount())
+            .containsExactly("rev-parse", 1, "merge-base", 1, "ls-tree", 2, "ls-files", 2, "check-ignore", 2, "hash-object", 2)
+    }
+
+    @Test
+    fun `checks git ignores separately once for a file added after the directory check`() {
+        val ratcheting = Ratcheting()
+        ratcheting.write("src/Added.kt")
+        ratcheting.write(".git/info/exclude", "src/Late*.kt\n")
+
+        val read =
+            Span().use { span ->
+                span.during { listOf("src/Added.kt", "src/Later.kt", "src/Later.kt", "src/Last.kt").map { read(ratcheting.plan(it)) } }
+            }
+
+        assertThat(read).containsExactly("checked", "left alone", "left alone", "checked").inOrder()
+        assertThat(ratcheting.ran.count { it == "check-ignore" }).isEqualTo(3)
     }
 
     @Test

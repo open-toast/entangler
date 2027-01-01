@@ -46,6 +46,8 @@ import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
 
 private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotless/spotless-lib/4.12.0/0a1b/spotless-lib-4.12.0.jar"
 private const val SOURCE = "app/src/main/kotlin/A.kt"
+
+private val BUILDS_ASKED = listOf("ls-files", "--")
 private val DROPPED_AFTER = Duration.ofMinutes(25)
 private const val CONFIGURING = "A problem occurred configuring project ':app'.\n> Not allowed here"
 private const val LOCKED = "Timeout waiting to lock build logic queue. It is currently in use by another process.\nOwner PID: 1"
@@ -272,6 +274,72 @@ class WiringsTest {
 
         assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
         assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `checks partly watched build logic once per span and again for each requested build logic file`() {
+        val synced = SyncedRepository()
+        val looks = AtomicInteger()
+        synced.asked = { root, arguments ->
+            if (arguments.take(2) == BUILDS_ASKED) {
+                looks.incrementAndGet()
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.of(synced.worktree)
+        val before = looks.get()
+
+        Span().use { span ->
+            span.during {
+                listOf(SOURCE, "app/src/main/kotlin/B.kt", "gradle.properties", "gradle.properties", "build.gradle", SOURCE).forEach {
+                    wirings.need(synced.worktree, it)
+                }
+            }
+        }
+
+        assertThat(looks.get() - before).isEqualTo(3)
+    }
+
+    @Test
+    fun `reads build logic changed after the span's worktree check and triggers sync`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+
+        Span().use { span ->
+            span.during {
+                wirings.need(synced.worktree, SOURCE)
+                synced.main.resolve("gradle.properties").writeText("changed=true\n")
+                synced.report(synced.main, "9.6.0")
+                wirings.need(synced.worktree, "gradle.properties")
+            }
+        }
+        wirings.settle(synced.worktree, "gradle.properties", SYNC_LIMIT)
+
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `outside a span each file request rechecks partly watched build logic`() {
+        val synced = SyncedRepository()
+        val looks = AtomicInteger()
+        synced.asked = { root, arguments ->
+            if (arguments.take(2) == BUILDS_ASKED) {
+                looks.incrementAndGet()
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        wirings.of(synced.worktree)
+        val before = looks.get()
+
+        repeat(3) { wirings.need(synced.worktree, SOURCE) }
+
+        assertThat(looks.get() - before).isEqualTo(3)
     }
 
     @Test

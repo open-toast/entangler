@@ -405,7 +405,7 @@ Wiring views, source-set classpaths, cached hashes, text, jar listings and lint-
 | Each build's root and `gradle/` directory, the directories of followed version catalogs and the directory of each build's stored models. On Linux, also `buildSrc` and included builds inside the checkout, including subdirectories but excluding hidden and `build` directories | Reload checkout wiring after changes not reported by session events. Request a [sync](../sync/README.md#when-a-sync-runs) as needed for files requested by sessions | When the checkout's wiring has gone unused for 30 minutes |
 | `.git`, `.git/worktrees` and each directory in it | The repository's worktree list | With the worker |
 
-On macOS, the watcher excludes `buildSrc` and included builds because polling their hundreds of directories costs several percent of a core per checkout. For checkouts with either, the worker instead rereads build logic at each changed file, `check` or `format`.
+On macOS, the watcher excludes `buildSrc` and included builds because polling their hundreds of directories costs several percent of a core per checkout. For checkouts with either, the worker instead looks at the build logic again when a changed file is needed: once in a span of work, such as an edit or a turn's end, for all the files needed in it, once more there for each of them that is itself build logic, and at each `check` or `format`.
 
 The watcher registers each directory once, even if multiple registrations cover it. It includes subdirectories when registering a directory under a watched tree. If events are lost, the worker reloads the affected build logic or worktree list. If registration fails, it reloads that data at every request. `status` reports the number of registered directories.
 

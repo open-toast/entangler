@@ -44,6 +44,7 @@ internal fun hostOver(
     fresh: Duration = Duration.ZERO,
     classpaths: Duration = fresh,
     refresher: Executor = Executor(Runnable::run),
+    git: (Path, List<String>) -> String? = ::gitOutput,
     made: (Wirings) -> Unit = {},
 ): AnalyzerHost {
     home.tools.createDirectories()
@@ -64,7 +65,7 @@ internal fun hostOver(
             Instant::now,
             builtIn,
             {},
-            ::gitOutput,
+            git,
         )
     made(wirings)
     wirings.sync(worktree)

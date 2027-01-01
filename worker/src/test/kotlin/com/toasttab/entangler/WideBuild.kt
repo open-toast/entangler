@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
@@ -29,8 +30,11 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
+
+internal const val WIDE_RATCHET = "base"
 
 internal const val WIDE_COMPILED = 1_700_000_000_000L
 
@@ -49,7 +53,13 @@ internal class WideBuild(
     val detektTools = ScriptedTools<DetektSettings>(kept = 1)
     val lintTools = ScriptedTools<LintSettings>(kept = 1)
     val detekt: DetektAnalyzer
+
+    val detektBuild: SteeredBuild
     val lint: LintAnalyzer
+
+    val spotless: SpotlessAnalyzer
+
+    val looks = AtomicInteger()
 
     lateinit var wirings: Wirings
         private set
@@ -81,7 +91,10 @@ internal class WideBuild(
         model(libraries)
         val classpath = libraries.map { "\"$it\"" } + used.map { "\"$it/build/classes/kotlin/main\"" }
         val reported = root.resolve("reported").createDirectories()
-        reported.resolve("%.json").writeText("""{"path": ":", "dir": "", "script": "build.gradle"}""")
+        reported.resolve("%.json").writeText(
+            """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETED]}}}"""
+        )
+        reported.resolve("shared/spotless").createDirectories().resolve("held.json").writeText(NO_STEP_FILES)
         reported.resolve("%app.json").writeText(
             """{"path": ":app", "dir": "app", "script": "app/build.gradle",
                 "compile": {"models": ["app/build/model/debug"]},
@@ -107,15 +120,28 @@ internal class WideBuild(
         }
         synced.git("add", ".")
         synced.git("commit", "--quiet", "-m", "wide")
+        synced.git("tag", WIDE_RATCHET)
         host =
-            hostOver(synced.home, synced.worktree, clock = {
-                Instant.now() + ahead
-            }, fresh = fresh, classpaths = classpaths, refresher = refresher) {
-                wirings =
-                    it
-            }
-        detekt = DetektAnalyzer(true, SteeredHost(host, SteeredBuild(host.build), detektTools), detektTools)
+            hostOver(
+                synced.home,
+                synced.worktree,
+                clock = { Instant.now() + ahead },
+                fresh = fresh,
+                classpaths = classpaths,
+                refresher = refresher,
+                git = ::looked,
+            ) { wirings = it }
+        detektBuild = SteeredBuild(host.build)
+        detekt = DetektAnalyzer(true, SteeredHost(host, detektBuild, detektTools), detektTools)
         lint = LintAnalyzer(SteeredHost(host, SteeredBuild(host.build), lintTools))
+        spotless = SpotlessAnalyzer(host)
+    }
+
+    private fun looked(root: Path, arguments: List<String>): String? {
+        if (arguments.take(2) == BUILDS_ASKED) {
+            looks.incrementAndGet()
+        }
+        return gitOutput(root, arguments)
     }
 
     fun content(index: Int, more: String = ""): String =
@@ -159,3 +185,8 @@ internal class WideBuild(
 private const val MODULE_FILES = 6
 private val FILLER = (1..80).joinToString("") { "// a line of a source file that is about as long as lines are, numbered $it\n" }
 private const val WRITTEN_BEFORE = 60_000L
+private const val RATCHETED =
+    """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["**/*.kt"]}], """ +
+        """"ratchet": "$WIDE_RATCHET", "steps": [{"name": "ktlint", "state": "held"}]}"""
+private const val NO_STEP_FILES = """{"bytes": "", "local": [], "fetched": []}"""
+private val BUILDS_ASKED = listOf("ls-files", "--")
