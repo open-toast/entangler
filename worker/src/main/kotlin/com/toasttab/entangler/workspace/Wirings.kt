@@ -335,7 +335,7 @@ internal class Wirings(
             val remembered = disk.stamp(file)
             disk.changed(file)
             if (disk.stamp(file) != remembered) {
-                log("$script of ${worktree.root} was written since it was last read, and is read again for $relPath")
+                quietly { log("$script of ${worktree.root} was written since it was last read, and is read again for $relPath") }
             }
         }
     }
@@ -853,13 +853,7 @@ internal class Wirings(
             val held = held(key, synchronized(queue) { queue.toList() })
             log("sync of ${worktree.root} ${shown(build)} asked for: $reason${held?.let { "; it $it" }.orEmpty()}")
         }
-        try {
-            begin(worktree, build, relPath, synchronized(line) { line.turn })
-        } catch (failure: Throwable) {
-            asks.remove(key)
-            unasked(key, line, synchronized(line) { line.before })
-            throw failure
-        }
+        toward(worktree, build, relPath) { begin(worktree, build, relPath, synchronized(line) { line.turn }) }
     }
 
     private fun begin(worktree: Worktree, build: String, relPath: String, turn: Int) {
@@ -922,18 +916,6 @@ internal class Wirings(
         val files = find(worktree, build).files.orEmpty() + catalogs(build) + line.wanted.keys.flatMap { own(build, it.ifEmpty { null }) }
         val written = files.maxOfOrNull { worktree.root.resolve(it).toFile().lastModified() } ?: 0
         return quiet.minus(Duration.between(Instant.ofEpochMilli(written), now)).coerceIn(Duration.ZERO, quiet)
-    }
-
-    private fun unasked(key: String, line: Line, before: Attempt?) {
-        synchronized(line) {
-            synchronized(queue) { queue -= key }
-            line.waiting = false
-            line.wanted.clear()
-            line.hurried = false
-            line.held = null
-            attempts.compute(key) { _, _ -> before }
-            finishing.remove(key)?.complete(Unit)
-        }
     }
 
     private fun waiting(key: String): List<String>? =

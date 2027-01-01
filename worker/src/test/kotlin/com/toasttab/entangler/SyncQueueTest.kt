@@ -133,6 +133,16 @@ private class Deferred : Scheduler {
     }
 }
 
+private class Refusing : Scheduler {
+    @Volatile
+    var refusing = true
+
+    override fun schedule(executor: Executor, command: Runnable, delay: Long, unit: TimeUnit): Future<*> {
+        check(!refusing || Duration.of(delay, unit.toChronoUnit()) > QUIET) { "nothing can be scheduled" }
+        return CompletableFuture.completedFuture(Unit)
+    }
+}
+
 private class Queued {
     val synced = SyncedRepository()
     val gradle = Held()
@@ -490,6 +500,76 @@ class SyncQueueTest {
         assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: git cannot run")
         assertThat(fragile.gradle.runs.get()).isEqualTo(1)
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a quiet period scheduling failure releases waiters and allows retries without throwing to the caller`() {
+        val later = Refusing()
+        val fragile = Fragile(QUIET, later)
+        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+
+        val thrown = runCatching { fragile.need() }.exceptionOrNull()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        later.refusing = false
+        fragile.again()
+
+        assertThat(thrown).isNull()
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.IllegalStateException: nothing can be scheduled")
+        assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.IllegalStateException: nothing can be scheduled")
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `logs failed cleanup after a quiet period abort, cancels the wait, releases waiters and allows retries`() {
+        val later = Deferred()
+        val fragile = Fragile(QUIET, later)
+        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.need()
+        fragile.timeless = { Thread.currentThread().name == "sync" }
+
+        later.runNext()
+        val waited = fragile.waited()
+        val failed = fragile.wirings.failed().single()
+        fragile.again()
+
+        assertThat(waited).isFalse()
+        assertThat(failed.why).isEqualTo("java.lang.IllegalStateException: the clock cannot be read")
+        assertThat(fragile.log.single { "broke off" in it })
+            .endsWith(
+                ".: broke off: java.lang.IllegalStateException: the clock cannot be read, and what is kept of it could not be " +
+                    "settled: java.lang.IllegalStateException: the clock cannot be read"
+            )
+        assertThat(fragile.gradle.runs.get()).isEqualTo(1)
+        assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `runs offline after an online sync if a repeated file request no longer needs a sync`() {
+        val fragile = Fragile()
+        fragile.gradle.fetches = true
+        fragile.need()
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        fragile.need()
+
+        fragile.gradle.finish()
+        fragile.gradle.awaitRun()
+        val offline = "--offline" in fragile.gradle.commands.last()
+        fragile.gradle.finish()
+        val waited = fragile.waited()
+
+        assertThat(offline).isTrue()
+        assertThat(waited).isFalse()
+        assertThat(fragile.log.filter { FOLLOWED in it }).hasSize(1)
+        assertThat(fragile.log.filter { " asked for: " in it }).hasSize(1)
+        assertThat(fragile.gradle.runs.get()).isEqualTo(3)
     }
 
     @Test

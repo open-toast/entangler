@@ -1493,6 +1493,29 @@ class WiringsTest {
     }
 
     @Test
+    fun `a log failure on rereading a script leaves the caller unaffected and the relevant file triggers sync`() {
+        val synced = SyncedRepository()
+        synced.fresh = Duration.ofHours(1)
+        val wirings =
+            synced.wirings(GradleProcess, Instant::now) { line ->
+                if (" was written since it was last read" in line) {
+                    throw IOException("the log cannot be written")
+                }
+            }
+        wirings.sync(synced.worktree)
+        val before = wirings.outdated(synced.worktree, SOURCE)
+
+        synced.main.resolve("app/build.gradle").writeText("// app, changed\n")
+        val thrown = runCatching { wirings.need(synced.worktree, SOURCE) }.exceptionOrNull()
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(before).isEmpty()
+        assertThat(thrown).isNull()
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
     fun `if the file still needs a sync, retries once on a different route then waits for input changes`() {
         val synced = SyncedRepository()
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
