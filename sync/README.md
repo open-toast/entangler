@@ -157,7 +157,7 @@ Every 10th Tooling API sync of a build that stored models is audited:
 
 - Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs).
 - The worker reports each configuration failure once to sessions that changed an affected file.
-- A sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). Otherwise, the sync detects it when Gradle ends.
+- A sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). Otherwise, the sync detects it when Gradle ends: a file it reads was modified after the sync began, or is no longer the file the file system showed as the sync began (the same file, size and times of last modification and last change), which also tells a file replaced by one with an earlier date. The second holds for a file last changed two seconds or more before the sync began, on a file system that tells those times.
 - The first sync cannot detect deletions from an included build because it did not know about that build when it started.
 
 ## Readers

@@ -1251,6 +1251,24 @@ class WiringsTest {
     }
 
     @Test
+    fun `discards the model and keeps the file waiting if a backdated script replaces one during sync`() {
+        val synced = SyncedRepository()
+        val logged = CopyOnWriteArrayList<String>()
+        synced.stamped = { Instant.now().plus(SETTLED) }
+        val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
+        val edits = "echo '// written while Gradle ran' >> \"\$here/app/build.gradle\"\ntouch -t 200001010000 \"\$here/app/build.gradle\"\n"
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits)
+
+        val said = wirings.sync(synced.worktree)
+
+        assertThat(said).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(logged.single { " stores nothing: " in it })
+            .endsWith(" stores nothing: app/build.gradle was changed since, by what the file system says of it")
+        assertThat(synced.models()).isEmpty()
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isNotEmpty()
+    }
+
+    @Test
     fun `logs each sync's trigger, request time, wait time, duration and runner report on one line`() {
         val synced = SyncedRepository()
         val ticks = AtomicLong()

@@ -485,11 +485,11 @@ internal class Wirings(
                     own(build, module).all { script -> attempt.seen[script]?.let { it == disk.held(root.resolve(script)) } == true }
                 )
 
-    private fun scripts(root: Path, build: String): Map<String, String> {
-        val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }) ?: return emptyMap()
+    private fun scripts(root: Path, build: String, logic: List<String>): Map<String, String> {
+        val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }).orEmpty()
         val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct()
-        val scripts = modules.flatMap { module -> own(build, module.ifEmpty { null }) }.distinct()
-        return scripts.mapNotNull { script -> disk.settled(root.resolve(script))?.let { script to it } }.toMap()
+        val scripts = modules.flatMap { module -> own(build, module.ifEmpty { null }) } + own(build, null) + logic + catalogs(build)
+        return scripts.distinct().mapNotNull { script -> disk.settled(root.resolve(script))?.let { script to it } }.toMap()
     }
 
     fun failed(): List<Failed> =
@@ -1161,7 +1161,7 @@ internal class Wirings(
             running.own[module.orEmpty()] = asked.own
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
-        running.seen = scripts(root, build)
+        running.seen = scripts(root, build, running.before)
         val prior =
             synchronized(line) {
                 if (relPath != null || followUp) {
@@ -1199,7 +1199,7 @@ internal class Wirings(
                     null
                 } else if (ran.exit == 0) {
                     said = null
-                    ingest(worktree, build, out, started, running.before).also { failed = false }
+                    ingest(worktree, build, out, started, running).also { failed = false }
                 } else {
                     said = wentWrong(ran.output) ?: before
                     "Gradle exit ${ran.exit}, see ${home.logs.resolve(SYNC_LOG)}"
@@ -1413,8 +1413,9 @@ internal class Wirings(
         output.substringAfterLast(WENT_WRONG, "").substringBefore(TRY).trim().take(FAILURE_LENGTH).takeIf { it.isNotEmpty() }
 
     @Suppress("NoRawJson")
-    private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant, before: List<String>): String? {
+    private fun ingest(worktree: Worktree, build: String, out: Path, started: Instant, running: Running): String? {
         val root = worktree.root
+        val before = running.before
         val now = clock()
         val projects =
             out.listDirectoryEntries("*.json").mapNotNull { parseObject(it.readText()) }.map { project ->
@@ -1451,6 +1452,15 @@ internal class Wirings(
         if (later != null) {
             val written = Instant.ofEpochMilli(root.resolve(later).toFile().lastModified())
             log("sync of $root ${shown(build)} began at $started and stores nothing: $later was written at $written")
+            return null
+        }
+        val moved = read.firstOrNull { file -> running.seen[file]?.let { it != disk.held(root.resolve(file)) } == true }
+        if (moved != null) {
+            log(
+                "sync of $root ${shown(
+                    build
+                )} began at $started and stores nothing: $moved was changed since, by what the file system says of it"
+            )
             return null
         }
         if (reported.any { UNREAD_ONLINE in it.unread.values }) {
