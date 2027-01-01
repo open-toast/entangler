@@ -403,6 +403,33 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
+    fun `a resumed subagent's dependency edit rechecks its earlier file and blocks the session's turn`() {
+        typed.on = true
+        typed.beside = synced.main.resolve(OTHER)
+        synced.main.resolve(OTHER).writeText("// lenient\n")
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "lenient")
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(SOURCE).writeText("$IGNORING\n")
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+        val stopped = hook("SubagentStop", BY_A)
+        val before = hook("Stop")
+
+        hook("PreToolUse", SHELL + BY_A)
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", SHELL + BY_A)
+        looked()
+        val after = holding(hook("Stop"))
+
+        assertThat(listOf(stopped, before)).containsExactly(NOTHING, NOTHING)
+        assertThat(after).isEqualTo(unplaced(1, SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns"))
+    }
+
+    @Test
     fun `treats a subagent as stopped when it leaves the running list`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
