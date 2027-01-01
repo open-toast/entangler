@@ -32,6 +32,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermission
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -1474,13 +1475,41 @@ class SyncQueueTest {
         await { wirings.underWay() == 0 }
 
         assertThat(stopped).isEqualTo(1)
-        assertThat(
-            log.single {
-                " is stopped: " in it
-            }
-        ).isEqualTo("sync of ${synced.main} . is stopped: lib/build.gradle was changed while it ran")
+        assertThat(log.single { " is stopped: " in it })
+            .isEqualTo(
+                "sync of ${synced.main} . is stopped: lib/build.gradle was changed while it ran: the file system says of it " +
+                    "another size, another time of last modification, another time of last change"
+            )
         assertThat(synced.synced.map { it.outcome to it.triggerPath }).containsExactly("stopped" to SOURCE, "stored" to SOURCE).inOrder()
         assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `changing only script permissions stops sync and logs the change in ctime`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        val log = CopyOnWriteArrayList<String>()
+        val script = synced.main.resolve("app/build.gradle")
+        synced.quiet = QUIET
+        synced.stamped = { Instant.now().plus(WITHIN) }
+        val wirings = synced.wirings(gradle, { START }, log::add)
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+
+        Files.setPosixFilePermissions(script, Files.getPosixFilePermissions(script) + PosixFilePermission.OWNER_EXECUTE)
+        gradle.awaitRun()
+        val stopped = gradle.stopped.get()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+
+        assertThat(stopped).isEqualTo(1)
+        assertThat(log.single { " is stopped: " in it })
+            .isEqualTo(
+                "sync of ${synced.main} . is stopped: app/build.gradle was changed while it ran: the file system says of it " +
+                    "another time of last change"
+            )
+        assertThat(synced.synced.map { it.outcome }).containsExactly("stopped", "stored").inOrder()
     }
 
     @Test

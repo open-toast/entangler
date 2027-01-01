@@ -113,6 +113,26 @@ internal class Disk(
     fun held(file: Path): String? =
         told(file)?.stamp
 
+    fun differing(was: String, now: String?): String {
+        val before = was.split(FACTS)
+        val after = now?.split(FACTS)
+        return when {
+            after == null -> "nothing any more"
+
+            now == MISSING -> "that it is gone"
+
+            was == MISSING -> "that it is there, which it was not"
+
+            else ->
+                listOfNotNull(
+                    "another file".takeIf { before.take(FILE_FACTS) != after.take(FILE_FACTS) },
+                    "another size".takeIf { before.getOrNull(FILE_FACTS) != after.getOrNull(FILE_FACTS) },
+                    "another time of last modification".takeIf { before.getOrNull(FILE_FACTS + 1) != after.getOrNull(FILE_FACTS + 1) },
+                    "another time of last change".takeIf { before.getOrNull(FILE_FACTS + 2) != after.getOrNull(FILE_FACTS + 2) },
+                ).joinToString(", ")
+        }
+    }
+
     fun settled(file: Path): String? {
         val now = clock()
         val seen = told(file) ?: return null
@@ -159,7 +179,7 @@ internal class Disk(
             val modified = facts.getValue("lastModifiedTime") as FileTime
             val stamp =
                 listOf(facts["dev"], facts["ino"], facts["size"], modified.to(TimeUnit.NANOSECONDS), changed.to(TimeUnit.NANOSECONDS))
-                    .joinToString(":")
+                    .joinToString(FACTS)
             Seen(stamp, changed.toInstant())
         } catch (_: NoSuchFileException) {
             GONE
@@ -182,6 +202,9 @@ private class Seen(
 
 private val GONE = Seen(MISSING, Instant.MIN)
 private const val SEEN = "unix:dev,ino,size,lastModifiedTime,ctime"
+
+private const val FACTS = ":"
+private const val FILE_FACTS = 2
 
 private val SETTLED: Duration = Duration.ofSeconds(2)
 private const val CLASS = ".class"

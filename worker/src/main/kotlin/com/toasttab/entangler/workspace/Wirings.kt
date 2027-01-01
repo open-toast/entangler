@@ -501,6 +501,12 @@ internal class Wirings(
                     own(build, module).all { script -> attempt.seen[script]?.let { it == disk.held(root.resolve(script)) } == true }
                 )
 
+    private fun how(root: Path, file: String, running: Running): String {
+        val was = running.seen[file] ?: running.recent[file]?.first ?: return "it is dated after the sync began"
+        val now = disk.held(root.resolve(file))
+        return if (was == now) "it holds something else" else "the file system says of it ${disk.differing(was, now)}"
+    }
+
     private fun note(root: Path, build: String, running: Running) {
         val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }).orEmpty()
         val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") } + running.own.keys
@@ -1369,7 +1375,12 @@ internal class Wirings(
                     if (line.running === running && running.stop.complete(Unit)) {
                         line.follow = line.follow ?: relPath
                         line.moved = moved
-                        quietly { log("sync of ${worktree.root} ${shown(build)} is stopped: $moved was changed while it ran") }
+                        quietly {
+                            log(
+                                "sync of ${worktree.root} ${shown(build)} is stopped: $moved was changed while it ran: " +
+                                    how(worktree.root, moved, running)
+                            )
+                        }
                     }
                 }
             }
