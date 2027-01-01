@@ -54,6 +54,13 @@ internal class Assembled(
         facts.filter { it.first == kind }.map { it.second }
 }
 
+internal class Input(
+    val analyzer: String,
+    val task: String,
+    val checked: Boolean,
+    val file: String,
+)
+
 internal class Given(
     val libraries: List<Path>,
     val friends: List<Path>,
@@ -176,6 +183,23 @@ internal class Shapes(
         } finally {
             Files.deleteIfExists(written)
         }
+    }
+
+    fun inputs(): List<Input> {
+        var printed = ""
+        scripted(ANALYZER_INPUTS) {
+            val command = GRADLE + listOf("--no-configuration-cache", "-I", it.toString(), "analyzerInputs")
+            val ran = run(command, worktree, environment = environment)
+            check(ran.status == 0) {
+                "${command.joinToString(" ")} ended with ${ran.status}:\n${(ran.output + ran.errors).takeLast(OUTPUT_KEPT)}"
+            }
+            printed = ran.output
+        }
+        return printed
+            .lines()
+            .filter { it.startsWith(INPUT) }
+            .map { it.removePrefix(INPUT).split(' ', limit = INPUT_FIELDS) }
+            .map { (analyzer, task, checked, file) -> Input(analyzer, task, checked.toBoolean(), file) }
     }
 
     private fun scripted(script: String, work: (Path) -> Unit) {
@@ -344,6 +368,66 @@ private val FETCHED =
         project.tasks.register("fetched") {
             doLast {
                 project.tasks.getByName(named).libraries.files.size()
+            }
+        }
+    }
+    """.trimIndent()
+
+private const val INPUT = "INPUT "
+private const val INPUT_FIELDS = 4
+
+private val ANALYZER_INPUTS =
+    """
+    allprojects { project ->
+        project.tasks.register("analyzerInputs") {
+            doLast {
+                def root = project.rootDir.toPath()
+                def reached = [] as Set
+                def visit
+                visit = { task ->
+                    if (reached.add(task)) {
+                        task.taskDependencies.getDependencies(task).each { if (it.project == project) { visit(it) } }
+                    }
+                }
+                def check = project.tasks.findByName("check")
+                if (check != null) {
+                    visit(check)
+                }
+                def kept = { File file ->
+                    file.isFile() && file.toPath().startsWith(root) &&
+                        !root.relativize(file.toPath()).any { it.toString() == "build" || it.toString().startsWith(".") }
+                }
+                project.tasks.each { task ->
+                    def type = task.class.name
+                    def analyzer = null
+                    def files = null
+                    if (type == "dev.detekt.gradle.Detekt" || type.startsWith("dev.detekt.gradle.Detekt_")) {
+                        analyzer = task.libraries.from.isEmpty() ? "detekt" : "detekt-tr"
+                        files = task.source.files
+                    } else if (type.startsWith("com.diffplug.gradle.spotless.SpotlessTaskImpl")) {
+                        analyzer = "spotless"
+                        files = task.target.files
+                    } else if (type.startsWith("com.android.build.gradle.internal.lint.AndroidLintAnalysisTask")) {
+                        analyzer = "lint"
+                        try {
+                            files = []
+                            task.inputs.files.files.each { given ->
+                                if (given.isDirectory() && given.toPath().startsWith(root)) {
+                                    given.eachFileRecurse { files << it }
+                                } else {
+                                    files << given
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            files = null
+                        }
+                    }
+                    if (files != null) {
+                        files.findAll(kept).each {
+                            println "INPUT " + analyzer + " " + project.path + ":" + task.name + " " + reached.contains(task) + " " + root.relativize(it.toPath())
+                        }
+                    }
+                }
             }
         }
     }

@@ -604,6 +604,25 @@ class ShapesTest {
         }
     }
 
+    @Test
+    @Order(33)
+    fun `each analyzer covers every file its tasks read when check runs them`() {
+        val read = shapes.inputs()
+        val project = { input: Input -> input.task.substringBeforeLast(':') }
+        val enforced = read.filter { it.checked && it.analyzer == DETEKT }.map(project).toSet()
+        val inputs = read.filter { it.checked || (it.analyzer == DETEKT && project(it) !in enforced) }
+
+        val said = shapes.check(*inputs.map { it.file }.distinct().toTypedArray())
+        val silent =
+            inputs
+                .filter { it.analyzer !in said.getValue(it.file) }
+                .map { "${it.analyzer} says nothing of ${it.file}, which ${it.task} reads" }
+                .distinct()
+
+        assertThat(inputs.map { it.analyzer }.distinct()).containsExactly(DETEKT, TYPED, LINT, "spotless")
+        assertThat(silent).isEmpty()
+    }
+
     companion object {
         @JvmStatic
         @BeforeAll
