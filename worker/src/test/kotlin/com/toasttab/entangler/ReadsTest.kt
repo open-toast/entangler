@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.reaches
 import com.toasttab.entangler.analyzer.buf.BufAnalyzer
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
@@ -137,8 +138,8 @@ private val SYNC_READS =
         ".git/index",
     )
 
-private fun wide(): WideBuild =
-    WideBuild(jars = 2, modules = 2, files = 2, moduleFiles = 2).also { build ->
+private fun wide(also: List<String> = emptyList(), apart: List<String> = emptyList()): WideBuild =
+    WideBuild(jars = 2, modules = 2, files = 2, moduleFiles = 2, also = also, apart = apart).also { build ->
         build.detektTools.reply = { told() }
         build.lintTools.reply = { told() }
         build.root.resolve("unused/src/main/kotlin/unused").createDirectories().resolve("Unused.kt").writeText("package unused\n")
@@ -255,6 +256,44 @@ class ReadsTest {
             unsaid(analyzer, target, "app/added.proto", "app/deep/buf.yaml", "app/buf.lock", ".gitignore", ".git/index", "$exe")
         ).isEmpty()
         assertThat(analyzer.reads(target, "app/notes.txt")).isFalse()
+    }
+
+    @Test
+    fun `detekt with type resolution and lint track missing compile inputs from sync even outside all modules`() {
+        val build = wide(also = listOf("generated/extra"))
+        val target = build.target(build.sources.first(), build.content(1))
+
+        val tried = tried(build.detekt, target, listOf("generated/extra/Added.class"))
+
+        assertThat(tried.changing).contains("generated/extra/Added.class")
+        assertThat(tried.unsaid).isEmpty()
+        assertThat(build.lint.reads(target, "generated/extra/Added.class")).isTrue()
+    }
+
+    @Test
+    fun `detekt with type resolution and lint track files in compile dependency modules and skip unrelated modules`() {
+        val build = wide(also = listOf("extra/build/made"), apart = listOf("extra"))
+        build.root.resolve("extra/build/made/extra").createDirectories().resolve("Made.class").writeText("class")
+        val target = build.target(build.sources.first(), build.content(1))
+        val other = "extra/src/main/kotlin/extra/Other.kt"
+        val unused = "unused/src/main/kotlin/unused/Unused.kt"
+
+        val reading = listOf(build.detekt, build.lint).flatMap { listOf(it.reads(target, other), it.reads(target, unused)) }
+
+        assertThat(reading).containsExactly(true, false, true, false).inOrder()
+    }
+
+    @Test
+    fun `class directories in another checkout match any file, otherwise only classpath modules match`() {
+        val build = wide()
+        val classpath = checkNotNull(build.host.build.classpath(build.synced.worktree, "app", "src/main"))
+        val lent = classpath.copy(entries = classpath.entries + build.synced.base.resolve("elsewhere/lib1/build/classes/kotlin/main"))
+        val wiring = build.host.build.wiring(build.synced.worktree)
+        val unused = "unused/src/main/kotlin/unused/Unused.kt"
+
+        val reached = listOf(lent, classpath).map { it.reaches(build.root, unused, wiring, emptyList()) }
+
+        assertThat(reached).containsExactly(true, false).inOrder()
     }
 
     @Test

@@ -46,6 +46,8 @@ internal class WideBuild(
     fresh: Duration = Duration.ZERO,
     classpaths: Duration = fresh,
     refresher: Executor = Executor(Runnable::run),
+    also: List<String> = emptyList(),
+    apart: List<String> = emptyList(),
 ) {
     val synced = SyncedRepository()
     val root: Path = synced.main
@@ -89,7 +91,7 @@ internal class WideBuild(
             source(root.resolve(source), content(index + 1))
         }
         model(libraries)
-        val classpath = libraries.map { "\"$it\"" } + used.map { "\"$it/build/classes/kotlin/main\"" }
+        val classpath = libraries.map { "\"$it\"" } + used.map { "\"$it/build/classes/kotlin/main\"" } + also.map { "\"$it\"" }
         val reported = root.resolve("reported").createDirectories()
         reported.resolve("%.json").writeText(
             """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"spotless": {"lib": ["lib.jar"], "formats": [$RATCHETED]}}}"""
@@ -117,6 +119,10 @@ internal class WideBuild(
                     "sources": {"compileKotlin": ["$module/src/main/kotlin"]},
                     "outputs": {"compileKotlin": "$module/build/classes/kotlin/main"}}"""
             )
+        }
+        apart.forEach { module ->
+            old(root.resolve("$module/build.gradle"), "// $module\n")
+            reported.resolve("%$module.json").writeText("""{"path": ":$module", "dir": "$module", "script": "$module/build.gradle"}""")
         }
         synced.git("add", ".")
         synced.git("commit", "--quiet", "-m", "wide")

@@ -40,6 +40,7 @@ import com.toasttab.entangler.analyzer.api.isResource
 import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
+import com.toasttab.entangler.analyzer.api.reaches
 import com.toasttab.entangler.analyzer.api.rebuilding
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
@@ -255,7 +256,8 @@ internal class LintAnalyzer(
         val sources = if (kotlin) sourcesOf(target.relPath, owner.dir) else MAIN_SOURCES
         val asked = if (kotlin) host.build.asked(checkout, owner.dir, sources) else emptyList()
         val classpaths = asked + listOfNotNull(host.build.classpath(checkout, owner.dir, sources))
-        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) }
+        val reported = owner.classpaths.values.flatten()
+        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) || it.reaches(root, changed, wiring, reported) }
     }
 
     private fun named(target: Target, classpath: ModuleClasspath): List<Named> =

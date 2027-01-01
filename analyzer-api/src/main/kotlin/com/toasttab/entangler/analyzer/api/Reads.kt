@@ -41,14 +41,42 @@ fun gitReads(changed: String): Boolean {
  */
 fun ModuleClasspath.holds(root: Path, changed: String): Boolean {
     val file = root.resolve(changed).normalize()
-    val sets = unbuilt + built.map { it.set } + resources.map { it.set } + listOfNotNull(generates, itself?.set)
-    val modules = (uses + module + sets.map { it.module }).distinct()
-    val tests = facts.tests.unit + facts.tests.instrumented + facts.tests.fixtures
-    val made = inputs.orEmpty() + built.flatMap { it.inputs.orEmpty() } + sets.flatMap { it.sources }
-    val named = facts.resources + facts.annotations + facts.backported + facts.withheld + tests + resources.map { it.jar }
-    val paths = boot + entries + friends + checks + sources + stale + made + named + listOfNotNull(origin, manifest?.merged)
-    return modules.any { file.startsWith(root.resolve(it).normalize()) } || paths.any(file::startsWith)
+    val modules = (uses + module + sets().map { it.module }).distinct()
+    return modules.any { file.startsWith(root.resolve(it).normalize()) } || paths().any(file::startsWith)
 }
 
+/**
+ * Returns true if a plan using this classpath might read [changed] even when the classpath lists neither the file nor its
+ * module. The path is relative to the checkout at [root].
+ *
+ * Checks whether a project in [wiring] contains both the file and a path listed on the classpath or in [reported]. The
+ * latter lists the paths read during sync for the target project's compile tasks.
+ *
+ * Returns true for every file if any such path in the checkout can't be mapped to a project with its own directory, or if
+ * the classpath comes from another checkout or includes class directories there. In those cases the plan's other inputs
+ * can't be located reliably.
+ */
+fun ModuleClasspath.reaches(root: Path, changed: String, wiring: Synced, reported: Collection<String>): Boolean {
+    val file = root.resolve(changed).normalize()
+    val lent = (entries + friends + listOf(origin)).filter { !it.startsWith(root) && !it.toString().endsWith(JAR_FILE) }
+    if (lent.isNotEmpty()) {
+        return true
+    }
+    val here = paths() + reported.filter { !it.startsWith('/') }.map { root.resolve(it).normalize() }
+    val projects = here.filter { it.startsWith(root) }.map { wiring.owner("${root.relativize(it)}/")?.dir.orEmpty() }.distinct()
+    return projects.any { it.isEmpty() || file.startsWith(root.resolve(it).normalize()) }
+}
+
+private fun ModuleClasspath.sets(): List<Unbuilt> =
+    unbuilt + built.map { it.set } + resources.map { it.set } + listOfNotNull(generates, itself?.set)
+
+private fun ModuleClasspath.paths(): List<Path> {
+    val tests = facts.tests.unit + facts.tests.instrumented + facts.tests.fixtures
+    val made = inputs.orEmpty() + built.flatMap { it.inputs.orEmpty() } + sets().flatMap { it.sources }
+    val named = facts.resources + facts.annotations + facts.backported + facts.withheld + tests + resources.map { it.jar }
+    return boot + entries + friends + checks + sources + stale + made + named + listOfNotNull(origin, manifest?.merged)
+}
+
+private const val JAR_FILE = ".jar"
 private const val GIT_DIRECTORY = ".git"
 private val GIT_RULES = setOf(".gitignore", ".gitattributes")

@@ -43,6 +43,7 @@ import com.toasttab.entangler.analyzer.api.holds
 import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
+import com.toasttab.entangler.analyzer.api.reaches
 import com.toasttab.entangler.analyzer.api.rebuilding
 import com.toasttab.entangler.analyzer.api.reread
 import com.toasttab.entangler.analyzer.api.sha256
@@ -319,7 +320,8 @@ internal class DetektAnalyzer(
         }
         val compiled = owner.compiling(target.relPath).mapNotNull { host.build.compiled(checkout, owner.dir, it) }
         val classpaths = compiled + listOfNotNull(host.build.classpath(checkout, owner.dir, sourcesOf(target.relPath, owner.dir)))
-        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) }
+        val reported = owner.classpaths.values.flatten()
+        return classpaths.isEmpty() || classpaths.any { it.holds(root, changed) || it.reaches(root, changed, wiring, reported) }
     }
 
     override fun against(target: Target): Against? {
