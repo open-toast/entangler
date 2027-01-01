@@ -86,7 +86,7 @@ private val copiesJar: Path by lazy {
 }
 
 private fun loading(hiding: (List<Any>, List<String>) -> Superseded = ::Superseded): DetektTool =
-    DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, hiding, setOf("kotlin.scripting"))
+    DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, hiding)
 
 private fun DetektTool.ask(
     setup: String,
@@ -110,12 +110,41 @@ private fun kinds(reply: ToolReply): List<String> =
 
 class ComposeTest {
     @Test
-    fun `production skips Compose without a note and reports no Compose-only errors`() {
-        val reply = DetektTool().use { it.ask("product", SCREEN + PLAIN, copies) }
+    fun `production loads Compose and reports a Compose-only error`() {
+        val (clean, outside) = DetektTool().use { it.ask("product", SCREEN, copies) to it.ask("product", SCREEN + PLAIN, copies) }
 
-        assertThat(reply.errors).isEmpty()
-        assertThat(reply.note).isNull()
-        assertThat(reply.unchecked).isEmpty()
+        assertThat(clean.errors).isEmpty()
+        assertThat(clean.note).isNull()
+        assertThat(kinds(outside)).contains(OUTSIDE)
+        assertThat(outside.doubt).isNull()
+        assertThat(outside.unchecked).isEmpty()
+    }
+
+    @Test
+    fun `reports compiler errors when the Compose jar has no registrar the compiler uses`() {
+        val former = plugin("compose-former", COMPOSE, "", processes = COMPOSE, service = FORMER_REGISTRAR)
+
+        val (wrong, outside) =
+            DetektTool().use {
+                it.ask("former", SCREEN + WRONG, copies, plugin = former) to it.ask("former", SCREEN + PLAIN, copies, plugin = former)
+            }
+
+        assertThat(kinds(wrong)).containsExactly("RETURN_TYPE_MISMATCH")
+        assertThat(wrong.note).startsWith("the compiler plugin $COMPOSE was not loaded (its jar lists no registrar that the Kotlin compiler ")
+        assertThat(wrong.doubt).isNull()
+        assertThat(outside.errors).isEmpty()
+        assertThat(outside.unchecked).containsExactly("compiler errors of the compiler plugin $COMPOSE")
+    }
+
+    @Test
+    fun `reports compiler errors when the Compose registrar cannot return its id`() {
+        val untold = plugin("compose-untold", COMPOSE, "", tells = NO_ID, processes = COMPOSE)
+
+        val wrong = DetektTool().use { it.ask("untold", SCREEN + WRONG, copies, plugin = untold) }
+
+        assertThat(kinds(wrong)).containsExactly("RETURN_TYPE_MISMATCH")
+        assertThat(wrong.note).isNull()
+        assertThat(wrong.doubt).isNull()
     }
 
     @Test

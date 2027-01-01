@@ -43,11 +43,11 @@ private const val UNIMPLEMENTED = "package app\n\ninterface Stored {\n    fun st
 private const val CLEAN = "package app\n\nfun f() {\n}\n"
 
 private const val REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
-private const val FORMER_REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar"
+internal const val FORMER_REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar"
 private const val PROCESSOR = "org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor"
 private const val PARCELIZE = "org.jetbrains.kotlin.parcelize"
 internal const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
-private const val NO_ID = "throw new AbstractMethodError(\"getPluginId\");"
+internal const val NO_ID = "throw new AbstractMethodError(\"getPluginId\");"
 private const val UNKNOWN = "and the compiler errors it would add or remove are not known"
 
 internal fun plugin(

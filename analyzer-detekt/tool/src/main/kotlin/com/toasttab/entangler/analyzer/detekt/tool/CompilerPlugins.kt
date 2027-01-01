@@ -219,7 +219,7 @@ private val UNCALLED = "its jar lists no registrar that the Kotlin compiler ${Ko
  * Loading Compose makes the compiler treat a composable function in source and its compiled copy on the classpath as separate
  * candidates, making calls ambiguous.
  */
-internal val UNUSED = setOf("kotlin.scripting", COMPOSE)
+internal val UNUSED = setOf("kotlin.scripting")
 
 private val NEEDED_AGAINST: Map<String?, Set<String>> =
     mapOf(
