@@ -232,7 +232,7 @@ At most `ENTANGLER_AGENT_SESSIONS` agent sessions hold compiler state, 8 by defa
 Session-start advice and advice about Gradle commands that repeat analyzer work use `check <file or directory>...`. Both end with the same two sentences to direct agents to use `check` after edits and for their final verification:
 
 ```text
-A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's root checks the whole change. It exits non-zero when something is wrong, and format takes the same arguments.
+A directory stands for the files under it that the branch changes and an analyzer covers, so check . checks what the branch changes under the directory it runs in, whichever session changed it. It exits non-zero when something is wrong, and format takes the same arguments.
 ```
 
 Standing advice includes the launcher's path in the `format` command. Every other message names files to check and never a checkout's directory: up to 20 of them, and then how many it left out. A message about a checkout that could not be read names the checkout and asks for the files. None repeats the command's behavior. The exit values are in [bin](../bin/README.md#what-check-and-format-say-and-how-they-exit).

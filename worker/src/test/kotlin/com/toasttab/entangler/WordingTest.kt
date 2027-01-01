@@ -31,8 +31,9 @@ import java.time.Duration
 import java.time.Instant
 
 private const val GATE =
-    "A directory stands for the files under it that the branch changes and an analyzer covers, so check . at the checkout's root " +
-        "checks the whole change. It exits non-zero when something is wrong, and format takes the same arguments."
+    "A directory stands for the files under it that the branch changes and an analyzer covers, so check . checks what the branch " +
+        "changes under the directory it runs in, whichever session changed it. It exits non-zero when something is wrong, and " +
+        "format takes the same arguments."
 
 private fun told(relPath: String, rule: String, line: Int): Told =
     Told(relPath, Path.of("/work/$relPath"), Finding("detekt", rule, "says so", line, 3))
