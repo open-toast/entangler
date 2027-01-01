@@ -186,7 +186,7 @@ private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNR
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
-    of("release", entries, ClassListing.of(entries, Instant.now())).copy(task = "compileReleaseKotlin", inputs = sources)
+    of("release", entries, ClassListing.of(entries, LONG_AFTER)).copy(task = "compileReleaseKotlin", inputs = sources)
 
 private fun erring(vararg errors: CompileError): ToolReply =
     ToolReply(ToolOutcome.TOLD, null, emptyList(), errors.toList(), null, true)
@@ -231,6 +231,10 @@ private class TypedDetekt(
         return changed
     }
 
+    fun still() {
+        engine.ahead = Duration.ofMinutes(5)
+    }
+
     fun run(content: String = CONTENT): Verdict =
         (analyzer.plan(engine.target(SOURCE, content)) as Plan.Run).body()
 
@@ -245,6 +249,56 @@ private class TypedDetekt(
 }
 
 class DetektVerdictTest {
+    @Test
+    fun `skips analysis and reports a rebuild if classes changed less than 2 s before listing`() {
+        val detekt = TypedDetekt()
+        compiledPackage(detekt.classes)
+        detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), Instant.now()))
+
+        val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
+        val verdict = plan.body()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.unsettled).isTrue()
+        assertThat(verdict.watch).isEqualTo(detekt.classes)
+        assertThat(verdict.against).isEqualTo("${detekt.classes} was changed less than two seconds before it was listed")
+        assertThat(plan.session).isNull()
+        assertThat(detekt.tools.requests).isEmpty()
+        assertThat(detekt.build.rereads).containsExactly("compileDebugKotlin")
+    }
+
+    @Test
+    fun `refreshes a listing taken too soon after a class change and analyzes once classes settle`() {
+        val detekt = TypedDetekt()
+        compiledPackage(detekt.classes)
+        val settled = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), LONG_AFTER))
+        detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), Instant.now()))
+        detekt.build.reread = { detekt.build.usual = settled }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests).hasSize(1)
+        assertThat(detekt.build.rereads).containsExactly("compileDebugKotlin")
+    }
+
+    @Test
+    fun `skips analysis if even another variant's classes changed less than 2 s before listing`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val other = detekt.root.resolve("app/build/release").createDirectories()
+        val release = detekt.compiled.of("release", listOf(other), ClassListing.of(listOf(other), Instant.now()))
+        detekt.build.variants = mapOf("release" to release.copy(task = "compileReleaseKotlin", inputs = detekt.compiled.sources))
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isEqualTo(REBUILDING)
+        assertThat(verdict.watch).isEqualTo(other)
+        assertThat(detekt.tools.requests).isEmpty()
+        assertThat(detekt.build.rereads).containsExactly("compileReleaseKotlin")
+    }
+
     @Test
     fun `suggests rechecking after the build finishes if the tool fails after a classpath rewrite`() {
         val detekt = TypedDetekt()
@@ -1739,6 +1793,7 @@ class DetektVerdictTest {
         detekt.build.usual = null
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
+        detekt.still()
 
         val verdict = detekt.run()
 
@@ -1754,6 +1809,7 @@ class DetektVerdictTest {
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
         val target = detekt.engine.target(SOURCE, CONTENT)
+        detekt.still()
 
         val verdict = (detekt.analyzer.plan(target) as Plan.Run).body()
         jar.deleteExisting()
@@ -1825,6 +1881,7 @@ class DetektVerdictTest {
         val detekt = TypedDetekt(app)
         detekt.build.usual = null
         detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }.writeText("")
+        detekt.still()
 
         val verdict = detekt.run()
 
@@ -1843,6 +1900,7 @@ class DetektVerdictTest {
                 "app/build/r/harborAudit/R.jar, which app/src/main compiles against " +
                 "(:app:compileHarborAuditKotlin builds what it compiles against)"
         val left = Unchecked("app", listOf("what :app:detektHarborAudit finds against the classes of its own variant"), ":app:detektHarborAudit")
+        detekt.still()
 
         val inOrder = detekt.run()
         detekt.tools.reply = { erring(MISMATCH) }
@@ -1868,6 +1926,7 @@ class DetektVerdictTest {
         val tools = ScriptedTools<DetektSettings>(kept = 2)
         val analyzer = DetektAnalyzer(true, SteeredHost(engine.host, SteeredBuild(engine.host.build), tools), tools)
         tools.reply = { request -> if (request.settings.errorsOnly) erring(UNRESOLVED) else told() }
+        engine.ahead = Duration.ofMinutes(5)
 
         val verdict = (analyzer.plan(engine.target(SOURCE, CONTENT)) as Plan.Run).body()
 

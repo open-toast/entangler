@@ -1826,7 +1826,7 @@ private class TypedModule(
     val built = Checkout()
     val tools = ScriptedTools<DetektSettings>(kept = 0)
     private val models =
-        ModuleModels(Duration.ZERO, refresher(mutableListOf()), ::monotonic, InstantSource.system(), { emptyList() }) { built.wiring }
+        ModuleModels(Duration.ZERO, refresher(mutableListOf()), ::monotonic, InstantSource.fixed(LONG_AFTER), { emptyList() }) { built.wiring }
     private val cli = Files.createTempFile("detekt-cli", ".jar")
     private val app =
         """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},

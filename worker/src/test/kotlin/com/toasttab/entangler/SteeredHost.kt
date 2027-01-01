@@ -115,6 +115,10 @@ internal class SteeredBuild(
 
     var built: Map<String, Path> = emptyMap()
 
+    var reread: () -> Unit = {}
+
+    val rereads = mutableListOf<String?>()
+
     override fun classpath(checkout: Checkout, module: String, sources: String): ModuleClasspath? =
         usual ?: real.classpath(checkout, module, sources)
 
@@ -124,8 +128,11 @@ internal class SteeredBuild(
     override fun compiled(checkout: Checkout, module: String, task: String): ModuleClasspath? =
         usual?.takeIf { it.task == task } ?: variants.values.firstOrNull { it.task == task } ?: real.compiled(checkout, module, task)
 
-    override fun reread(checkout: Checkout, module: String, sources: String, task: String?) =
+    override fun reread(checkout: Checkout, module: String, sources: String, task: String?) {
+        rereads += task
+        reread()
         real.reread(checkout, module, sources, task)
+    }
 
     override fun asked(checkout: Checkout, module: String, sources: String): List<ModuleClasspath> =
         asked
@@ -201,11 +208,13 @@ internal fun compiledAgainst(root: Path, module: String, entries: List<Path>, st
         unbuilt = emptyList(),
         stale = emptyList(),
         generates = null,
-        classes = ClassListing.of(entries, Instant.now()),
+        classes = ClassListing.of(entries, LONG_AFTER),
         built = emptyList(),
         resources = emptyList(),
         assumed = null,
     )
+
+internal val LONG_AFTER: Instant = Instant.parse("2100-01-01T00:00:00Z")
 
 internal fun sourcesOfKind(kind: SourceKind): SourceFacts =
     SourceFacts(kind, emptyList(), emptyList(), null, emptyList(), TestFolders.NONE, emptyList())

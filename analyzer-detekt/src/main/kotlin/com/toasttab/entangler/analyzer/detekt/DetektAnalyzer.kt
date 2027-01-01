@@ -208,7 +208,8 @@ internal class DetektAnalyzer(
         val task = stood.task
         val tasked = stood.tasked
         tasked?.rewriting?.let { seen -> return Plan.Run("rewriting|${seen.path}", null) { rebuilding(seen) } }
-        val classpath = if (full) host.compiled(target, tasked) { return it } else null
+        val classpath = if (full) settled(target, host.compiled(target, tasked) { return it }) { return it } else null
+        classpath?.classes?.unsettled?.let { return unsettled(it) }
         val configs = task.configs.map { checkout.root.resolve(it) }
         configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
@@ -276,6 +277,10 @@ internal class DetektAnalyzer(
                 java.filter { it.held },
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
+        val recent = known.checked.firstNotNullOfOrNull { (_, other) -> other.classes.unsettled?.also { host.reread(target, other) } }
+        if (recent != null) {
+            return unsettled(recent)
+        }
         val others =
             known.checked.map { (name, other) ->
                 Variant(name, inputs.copy(classpath = other, setup = sha256("$rest|${other.identity}")))
@@ -304,6 +309,21 @@ internal class DetektAnalyzer(
             }
         ) { both(inputs, around, others, known) }
     }
+
+    private inline fun settled(target: Target, classpath: ModuleClasspath, otherwise: (Plan.Skip) -> Nothing): ModuleClasspath {
+        if (classpath.classes.unsettled == null) {
+            return classpath
+        }
+        host.reread(target, classpath)
+        return host.again(target, classpath, otherwise)
+    }
+
+    /**
+     * A session can read a newer version of [entry] than the listing shows and cache its result under the older version's
+     * key.
+     */
+    private fun unsettled(entry: Path): Plan =
+        Plan.Run("unsettled|$entry", null) { rebuilding(Rewritten("$entry was changed less than two seconds before it was listed", entry)) }
 
     override fun reads(target: Target, changed: String): Boolean {
         val checkout = target.checkout
