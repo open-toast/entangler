@@ -84,7 +84,7 @@ internal class Guidance(
 ) {
     private val wording = Wording(launcher)
     private val ownership = Ownership(sessions.claims)
-    private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording)
+    private val gradle = GradleAdvice(worktrees, wirings, scheduler, roster, settings, stats, wording, read)
     private val background = Executors.newVirtualThreadPerTaskExecutor()
     private val planning = Semaphore(PLANS_AT_ONCE)
     private val pending = ConcurrentHashMap.newKeySet<CompletableFuture<Unit>>()

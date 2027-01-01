@@ -15,7 +15,9 @@
 
 package com.toasttab.entangler
 
-import com.toasttab.entangler.workspace.git
+import com.toasttab.entangler.workspace.GIT
+import com.toasttab.entangler.workspace.Git
+import com.toasttab.entangler.workspace.said
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -97,20 +99,29 @@ internal class Updates(
     }
 }
 
-internal fun mainCommit(checkout: Path): String? {
-    val asked =
-        runCatching {
-            val ssh = System.getenv("GIT_SSH_COMMAND") ?: git(checkout, listOf("config", "--get", "core.sshCommand"))?.trim() ?: "ssh"
-            val quiet =
-                mapOf(
-                    "GIT_TERMINAL_PROMPT" to "0",
-                    "GIT_ASKPASS" to "true",
-                    "SSH_ASKPASS_REQUIRE" to "never",
-                    "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
-                )
-            git(checkout, listOf("ls-remote", "origin", "refs/heads/main"), quiet)?.substringBefore('\t')
-        }
-    return asked.getOrNull()
+internal fun mainCommit(checkout: Path): String? =
+    mainCommit(checkout, GIT)
+
+internal fun mainCommit(checkout: Path, git: Git): String? {
+    val ssh = System.getenv("GIT_SSH_COMMAND") ?: sshCommand(checkout, git) ?: return null
+    val quiet =
+        mapOf(
+            "GIT_TERMINAL_PROMPT" to "0",
+            "GIT_ASKPASS" to "true",
+            "SSH_ASKPASS_REQUIRE" to "never",
+            "GIT_SSH_COMMAND" to "$ssh -o BatchMode=yes"
+        )
+    val said = git.said(checkout, listOf("ls-remote", "origin", "refs/heads/main"), environment = quiet)
+    return said?.takeIf { it.exit == 0 }?.output?.toString(Charsets.UTF_8)?.substringBefore('\t')
+}
+
+private fun sshCommand(checkout: Path, git: Git): String? {
+    val said = git.said(checkout, listOf("config", "--get", "core.sshCommand")) ?: return null
+    return when (said.exit) {
+        0 -> said.output.toString(Charsets.UTF_8).trim()
+        1 -> "ssh"
+        else -> null
+    }
 }
 
 private val COMMIT = Regex("[a-f0-9]{40}")

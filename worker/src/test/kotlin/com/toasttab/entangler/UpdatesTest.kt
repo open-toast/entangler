@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.workspace.GIT
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -187,5 +188,22 @@ class UpdatesTest {
 
         assertThat(mainCommit(clone)).isEqualTo(gitSays(origin, listOf("rev-parse", "HEAD"))!!.trim())
         assertThat(mainCommit(origin)).isNull()
+    }
+
+    @Test
+    fun `main's commit stays unknown if git times out or fails to start reading the checkout's ssh command`() {
+        val base = Files.createTempDirectory("updates-silent").toRealPath()
+        val origin = base.resolve("origin").createDirectories()
+        origin.resolve("README.md").writeText("tool\n")
+        git(origin, listOf("init", "--quiet", "--initial-branch=main"))
+        git(origin, listOf("add", "."))
+        git(origin, listOf("commit", "--quiet", "-m", "first"))
+        val clone = base.resolve("clone")
+        git(base, listOf("clone", "--quiet", origin.toString(), clone.toString()))
+
+        val known = UNANSWERING.map { silent -> mainCommit(clone, silentOn("config", silent)) }
+
+        assertThat(known).containsExactly(null, null)
+        assertThat(mainCommit(clone, GIT)).isNotNull()
     }
 }

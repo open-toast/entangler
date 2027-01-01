@@ -65,6 +65,7 @@ import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readDeleted
 import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
@@ -462,6 +463,9 @@ internal abstract class GuidanceSetup {
     protected var entering: (Path) -> Unit = unheld
 
     @Volatile
+    protected var deleting: (Path, String) -> List<String>? = ::readDeleted
+
+    @Volatile
     protected var tracing: CountDownLatch? = null
 
     protected val traced = Semaphore(0)
@@ -482,6 +486,7 @@ internal abstract class GuidanceSetup {
                 }
                 readCommitted(root, revision, paths)
             },
+            { root, base -> deleting(root, base) },
         )
     protected val ticks = Ticks()
     private var pointed = ""

@@ -48,6 +48,7 @@ import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.git
 import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.readCommitted
+import com.toasttab.entangler.workspace.readDeleted
 import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import java.io.IOException
@@ -162,7 +163,7 @@ internal class Worker(
             HEARD_WITHIN,
             InstantSource.system(),
             FileClock(home.stamp),
-            Looking(::readDiffering, ::readSurvey, ::readCommitted),
+            Looking(::readDiffering, ::readSurvey, ::readCommitted, ::readDeleted),
             now,
             deadlines,
             log::failure,

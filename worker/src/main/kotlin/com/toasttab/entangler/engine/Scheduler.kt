@@ -178,8 +178,15 @@ internal class Scheduler(
         unfinished += started
         executor.execute {
             try {
-                stats.record("wait for a thread µs|${analyzer.id}", now() - started.at)
-                val flown = current(analyzer, target, plan, holder, started)
+                attempt { stats.record("wait for a thread µs|${analyzer.id}", now() - started.at) }
+                val flown =
+                    try {
+                        current(analyzer, target, plan, holder, started)
+                    } catch (failure: Throwable) {
+                        attempt { onError("${analyzer.id} on ${target.relPath}", failure) }
+                        val verdict = Verdict(Outcome.FAILED, emptyList(), failure.toString().take(NOTE_LENGTH))
+                        Flown(Analysis(verdict, now() - started.at, false), null)
+                    }
                 val analysis = flown.analysis
                 try {
                     stats.record(
@@ -232,7 +239,7 @@ internal class Scheduler(
         var again = 0
         while (flown.analysis.verdict.outrun && again < REPLANS) {
             again++
-            stats.record("plans outrun|${analyzer.id}", 1)
+            attempt { stats.record("plans outrun|${analyzer.id}", 1) }
             started.again()
             flown =
                 when (val next = planned(analyzer, target, holder)) {

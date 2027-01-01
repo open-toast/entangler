@@ -18,6 +18,8 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.harness.await
 import com.toasttab.entangler.workspace.Differing
+import com.toasttab.entangler.workspace.GIT
+import com.toasttab.entangler.workspace.UNREAD_HEAD
 import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.output
@@ -248,6 +250,57 @@ class TreeStateTest {
     }
 
     @Test
+    fun `marks HEAD as unread rather than absent if git times out or fails to start`() {
+        val root = repository()
+        val unborn = Files.createTempDirectory("tree-state-unborn")
+        git(unborn, "init", "--quiet")
+
+        val read = UNANSWERING.map { silent -> readHead(root, silentOn("rev-parse", silent)) }
+
+        assertThat(read).containsExactly(UNREAD_HEAD, UNREAD_HEAD)
+        assertThat(readHead(unborn)).isNull()
+        assertThat(readHead(Files.createTempDirectory("not-a-repository"))).isEqualTo(UNREAD_HEAD)
+    }
+
+    @Test
+    fun `returns unknown changes since a known commit if git cannot read the reflog or a commit's files`() {
+        val root = repository()
+        val start = readHead(root)!!
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "second")
+
+        val read = listOf("reflog", "diff-tree").flatMap { command -> UNANSWERING.map { readCommitsSince(root, start, silentOn(command, it)) } }
+
+        assertThat(read).containsExactly(null, null, null, null)
+    }
+
+    @Test
+    fun `returns no scan result if git cannot list new commits or failed to read the initial HEAD`() {
+        val root = repository()
+        val start = readHead(root)!!
+        val entered = FileTime.from(Instant.now())
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        git(root, "commit", "--quiet", "-am", "second")
+
+        val looks =
+            UNANSWERING.map { readSurvey(root, start, entered, null, emptyMap(), silentOn("reflog", it)) } +
+                readSurvey(root, UNREAD_HEAD, entered, null, emptyMap())
+
+        assertThat(looks).containsExactly(null, null, null)
+        assertThat(readSurvey(root, start, entered, null, emptyMap())!!.changed.keys).containsExactly("src/Kept.kt")
+    }
+
+    @Test
+    fun `returns unknown contents if git cannot verify which files are missing from the commit`() {
+        val root = repository()
+
+        val read = UNANSWERING.map { readCommitted(root, "HEAD", listOf("src/Kept.kt", "src/Missing.kt"), silentOn("ls-tree", it)) }
+
+        assertThat(read).containsExactly(null, null)
+        assertThat(readCommitted(root, "HEAD", listOf("src/Kept.kt", "src/Missing.kt"))!!.keys).containsExactly("src/Kept.kt")
+    }
+
+    @Test
     fun `lists commits since a known commit oldest first with their changed files`() {
         val root = repository()
         val start = readHead(root)!!
@@ -258,7 +311,7 @@ class TreeStateTest {
         git(root, "add", ".")
         git(root, "commit", "--quiet", "-m", "third")
 
-        val commits = readCommitsSince(root, start)
+        val commits = readCommitsSince(root, start, GIT)!!
 
         assertThat(commits.map { it.files }).containsExactly(listOf("src/Kept.kt"), listOf("src/Added.kt")).inOrder()
         assertThat(commits.last().id).isEqualTo(readHead(root))
@@ -273,7 +326,7 @@ class TreeStateTest {
         root.resolve("src/Kept.kt").writeText("class Kept { }\n")
         git(root, "commit", "--quiet", "-am", "second")
 
-        assertThat(readCommitsSince(root, "0".repeat(40))).isEmpty()
+        assertThat(readCommitsSince(root, "0".repeat(40), GIT)).isEmpty()
     }
 
     @Test
@@ -284,7 +337,7 @@ class TreeStateTest {
         git(root, "commit", "--quiet", "-am", "second")
         repeat(45) { git(root, "commit", "--quiet", "--allow-empty", "-m", "move $it") }
 
-        assertThat(readCommitsSince(root, start).flatMap { it.files }).containsExactly("src/Kept.kt")
+        assertThat(readCommitsSince(root, start, GIT)!!.flatMap { it.files }).containsExactly("src/Kept.kt")
     }
 
     @Test
@@ -298,8 +351,8 @@ class TreeStateTest {
         git(root, "checkout", "--quiet", "-")
         git(root, "merge", "--quiet", "--ff-only", "other")
 
-        assertThat(readCommitsSince(root, start).flatMap { it.files }).isEmpty()
-        assertThat(readCommitsSince(root, other)).isEmpty()
+        assertThat(readCommitsSince(root, start, GIT)!!.flatMap { it.files }).isEmpty()
+        assertThat(readCommitsSince(root, other, GIT)).isEmpty()
     }
 
     @Test

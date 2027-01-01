@@ -28,6 +28,7 @@ internal class Relief(
 ) {
     private var unloadedAt: Long? = null
     private var unreleased = false
+    private var failed: String? = null
 
     @Synchronized
     fun check() {
@@ -42,10 +43,23 @@ internal class Relief(
         if (before == now) {
             return
         }
+        val loaders: Spared
+        val held: String
+        try {
+            held = kept().joinToString(", ")
+            trim()
+            loaders = shed()
+        } catch (failure: Exception) {
+            if (failure.toString() != failed) {
+                failed = failure.toString()
+                say(
+                    "class metadata is at ${usage.used / MEGABYTE} of ${usage.max / MEGABYTE} MB and releasing it failed, which is tried again: $failure"
+                )
+            }
+            return
+        }
+        failed = null
         unloadedAt = now
-        val held = kept().joinToString(", ")
-        trim()
-        val loaders = shed()
         if (loaders.closed == 0 && unreleased) {
             return
         }

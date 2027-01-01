@@ -30,10 +30,12 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private class Beside : Analyzer {
@@ -51,10 +53,15 @@ private class Beside : Analyzer {
 
     @Volatile
     var unable: String? = null
+
+    @Volatile
+    var broken: Throwable? = null
     override val id = "beside"
 
     override fun plan(target: Target): Plan {
-        plans.incrementAndGet()
+        if (plans.incrementAndGet() > 1) {
+            broken?.let { throw it }
+        }
         val read = held.get()
         return when {
             !covers -> Plan.NotApplicable
@@ -103,8 +110,26 @@ class OutrunTest {
             {},
         ) { _, failure -> throw failure }
 
+    private fun submitted(holder: String? = null) =
+        scheduler.submit(Target(worktree, "src/A.kt", "class A"), holder = holder).getValue("beside")
+
     private fun ask(holder: String? = null) =
-        scheduler.submit(Target(worktree, "src/A.kt", "class A"), holder = holder).getValue("beside").join()
+        submitted(holder).join()
+
+    @Test
+    @Timeout(120)
+    fun `reports failure if replanning after an outrun throws and runs again on the next request`() {
+        beside.writes.set(1)
+        beside.broken = NoClassDefFoundError("a class of the analyzer is gone")
+
+        val failed = runCatching { submitted().get(UNANSWERED_SECONDS, TimeUnit.SECONDS) }
+        beside.broken = null
+        val next = runCatching { submitted().get(UNANSWERED_SECONDS, TimeUnit.SECONDS) }
+
+        assertThat(failed.getOrThrow().verdict.note).isEqualTo("java.lang.NoClassDefFoundError: a class of the analyzer is gone")
+        assertThat(failed.getOrThrow().verdict.outcome).isEqualTo(Outcome.FAILED)
+        assertThat(next.getOrThrow().verdict.outcome).isEqualTo(Outcome.OK)
+    }
 
     @Test
     fun `immediately replans and returns the retry result when a plan input changes during analysis`() {
@@ -198,3 +223,5 @@ class OutrunTest {
         assertThat(beside.closed).containsExactly("session 0", "session 1")
     }
 }
+
+private const val UNANSWERED_SECONDS = 20L

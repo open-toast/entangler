@@ -154,6 +154,18 @@ internal class GuidanceGradleTest : GuidanceSetup() {
     }
 
     @Test
+    fun `skips Gradle task advice and records why when git cannot list files deleted on the branch`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        deleting = { _, _ -> null }
+
+        assertThat(hook("PreToolUse", GRADLE)).isEqualTo(NOTHING)
+        assertThat(parseObject(events.file.readLines().last())!!.obj("tasks")!!.str("verdict"))
+            .isEqualTo("not checked, git could not say which files the branch deleted")
+    }
+
+    @Test
     fun `skips Gradle task advice if its analyzer missed a file changed on the branch and logs the path`() {
         sync()
         branchFromHere()

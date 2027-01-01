@@ -135,6 +135,7 @@ internal class Looking(
     val entry: (root: Path) -> Differing?,
     val survey: (root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>) -> Survey?,
     val committed: (root: Path, revision: String, paths: List<String>) -> Map<String, String>?,
+    val deleted: (root: Path, base: String) -> List<String>?,
 )
 
 internal fun readDiffering(root: Path): Differing? =
@@ -154,14 +155,21 @@ internal fun readDiffering(root: Path): Differing? =
         }
     }.getOrNull()
 
-internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>): Survey? {
+internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>): Survey? =
+    readSurvey(root, since, entered, differed, seen, GIT)
+
+internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>, git: Git,): Survey? {
     val survey =
         runCatching {
             if (operationUnderWay(root)) {
                 return null
             }
             val tree = readTreeState(root) ?: return null
-            val commits = if (since != null && tree.commit != null && tree.commit != since) readCommitsSince(root, since) else emptyList()
+            if (since == UNREAD_HEAD) {
+                return null
+            }
+            val made = since != null && tree.commit != null && tree.commit != since
+            val commits = if (made) readCommitsSince(root, since, git) ?: return null else emptyList()
             val changed = linkedMapOf<String, String?>()
             val modified = mutableMapOf<String, FileTime>()
             val unknown = mutableSetOf<String>()
@@ -181,7 +189,7 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
                         written?.takeIf { counts }?.let { relPath to it }
                     }
                 val taken = fresh.take(MAX_DISCOVERED - changed.size)
-                val before = readCommitted(root, revision, taken.map { it.first }) ?: return null
+                val before = readCommitted(root, revision, taken.map { it.first }, git) ?: return null
                 taken.forEach { (relPath, written) ->
                     val committed = before[relPath]
                     when {
@@ -223,22 +231,29 @@ private fun Differing?.touched(relPath: String, written: FileTime, entered: File
 }
 
 internal fun readHead(root: Path): String? =
-    git(root, listOf("rev-parse", "--verify", "--quiet", "HEAD"))?.trim()?.takeIf(COMMIT_ID::matches)
+    readHead(root, GIT)
 
-internal fun readCommitsSince(root: Path, since: String): List<Commit> {
-    val moves =
-        git(root, listOf("reflog", "show", "--format=%H %gs", "HEAD"))
-            ?.lines()
-            .orEmpty()
-            .filter(String::isNotEmpty)
+internal fun readHead(root: Path, git: Git): String? {
+    val said = git.said(root, listOf("rev-parse", "--verify", "--quiet", "HEAD")) ?: return UNREAD_HEAD
+    return when (said.exit) {
+        0 -> said.output.toString(Charsets.UTF_8).trim().takeIf(COMMIT_ID::matches) ?: UNREAD_HEAD
+        1 -> null
+        else -> UNREAD_HEAD
+    }
+}
+
+internal fun readCommitsSince(root: Path, since: String, git: Git): List<Commit>? {
+    val moves = git.answered(root, listOf("reflog", "show", "--format=%H %gs", "HEAD"))?.lines()?.filter(String::isNotEmpty) ?: return null
     val after = moves.takeWhile { !it.startsWith(since) }
     if (after.size == moves.size) {
         return emptyList()
     }
     return after.filter { move -> COMMIT_MOVES.any(move.substringAfter(' ')::startsWith) }.reversed().map { move ->
         val id = move.substringBefore(' ')
-        val files = git(root, listOf("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "--diff-filter=d", "-r", "-z", id))
-        Commit(id, files.orEmpty().split(NUL).filter(String::isNotEmpty))
+        val files =
+            git.answered(root, listOf("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "--diff-filter=d", "-r", "-z", id))
+                ?: return null
+        Commit(id, files.split(NUL).filter(String::isNotEmpty))
     }
 }
 
@@ -265,15 +280,22 @@ internal fun readDeleted(root: Path, base: String): List<String>? =
  * Check the tree before treating a path as absent. When Git cannot read a blob, `cat-file --batch` can give the same answer
  * as for a missing path.
  */
-internal fun readCommitted(root: Path, revision: String, paths: List<String>): Map<String, String>? {
+internal fun readCommitted(root: Path, revision: String, paths: List<String>): Map<String, String>? =
+    readCommitted(root, revision, paths, GIT)
+
+internal fun readCommitted(root: Path, revision: String, paths: List<String>, git: Git): Map<String, String>? {
     if (paths.isEmpty()) {
         return emptyMap()
     }
     val requests = paths.joinToString("") { "$revision:$it\n" }.toByteArray()
-    val contents = run(root, listOf("cat-file", "--batch"), emptyMap(), requests)?.let { committed(it, paths) } ?: return null
+    val contents =
+        git.said(root, listOf("cat-file", "--batch"), requests)?.takeIf { it.exit == 0 }?.let { committed(it.output, paths) } ?: return null
     val unread = paths - contents.keys
-    val listed = if (unread.isEmpty()) null else git(root, listOf("--literal-pathspecs", "ls-tree", "-z", revision, "--") + unread)
-    val blobs = listed.orEmpty().split(NUL).filter { " blob " in it.substringBefore('\t') }.map { it.substringAfter('\t') }
+    if (unread.isEmpty()) {
+        return contents
+    }
+    val listed = git.answered(root, listOf("--literal-pathspecs", "ls-tree", "-z", revision, "--") + unread) ?: return null
+    val blobs = listed.split(NUL).filter { " blob " in it.substringBefore('\t') }.map { it.substringAfter('\t') }
     return contents.takeIf { blobs.none(unread::contains) }
 }
 
@@ -295,6 +317,27 @@ private fun committed(output: ByteArray, paths: List<String>): Map<String, Strin
     }
     return contents
 }
+
+internal fun interface Git {
+    fun run(root: Path, arguments: List<String>, environment: Map<String, String>, input: ByteArray?): Printed
+}
+
+internal val GIT =
+    Git { root, arguments, environment, input ->
+        execute(listOf("git", "-C", root.toString(), "--no-optional-locks") + arguments, null, environment, input, GIT_LIMIT, errors = false)
+    }
+
+internal fun Git.said(root: Path, arguments: List<String>, input: ByteArray? = null, environment: Map<String, String> = emptyMap()): Printed? =
+    try {
+        run(root, arguments, environment, input).takeIf { it.exit != TIMED_OUT }
+    } catch (_: IOException) {
+        null
+    }
+
+private fun Git.answered(root: Path, arguments: List<String>): String? =
+    said(root, arguments)?.takeIf { it.exit == 0 }?.output?.toString(Charsets.UTF_8)
+
+internal const val UNREAD_HEAD = "unread"
 
 internal fun git(root: Path, arguments: List<String>, environment: Map<String, String> = emptyMap()): String? =
     run(root, arguments, environment, null)?.toString(Charsets.UTF_8)

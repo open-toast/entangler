@@ -30,13 +30,17 @@ class ReliefTest {
     private var unloaded = 0L
     private var spared = Spared(2, 0)
     private val said = mutableListOf<String>()
+    private var failing: Exception? = null
     private val done = mutableListOf<String>()
     private val relief =
         Relief(
             { usage },
             { unloaded },
             { listOf("lint 3 sessions", "detekt 1 sessions") },
-            { done += "trimmed" },
+            {
+                failing?.let { throw it }
+                done += "trimmed"
+            },
             { spared.also { done += "shed" } },
             said::add,
         )
@@ -63,6 +67,25 @@ class ReliefTest {
             "class metadata is at 800 of 1000 MB, so the sessions nothing is using were closed " +
                 "(kept before: lint 3 sessions, detekt 1 sessions), and 2 tool class loaders"
         )
+    }
+
+    @Test
+    fun `logs a failed release once and retries on the next check even if the JVM unloaded no classes`() {
+        failing = IllegalStateException("a session would not close")
+        at(850)
+        at(860)
+        failing = null
+        at(870)
+
+        assertThat(done).containsExactly("trimmed", "shed").inOrder()
+        assertThat(said)
+            .containsExactly(
+                "class metadata is at 850 of 1000 MB and releasing it failed, which is tried again: " +
+                    "java.lang.IllegalStateException: a session would not close",
+                "class metadata is at 870 of 1000 MB, so the sessions nothing is using were closed " +
+                    "(kept before: lint 3 sessions, detekt 1 sessions), and 2 tool class loaders",
+            )
+            .inOrder()
     }
 
     @Test

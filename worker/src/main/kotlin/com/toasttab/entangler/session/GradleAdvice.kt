@@ -24,6 +24,7 @@ import com.toasttab.entangler.harness.Event
 import com.toasttab.entangler.log.TasksAsked
 import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.workspace.BranchChanges
+import com.toasttab.entangler.workspace.Looking
 import com.toasttab.entangler.workspace.TaskTable
 import com.toasttab.entangler.workspace.Wirings
 import com.toasttab.entangler.workspace.Worktree
@@ -32,8 +33,6 @@ import com.toasttab.entangler.workspace.isSource
 import com.toasttab.entangler.workspace.operationUnderWay
 import com.toasttab.entangler.workspace.readBaselineChanges
 import com.toasttab.entangler.workspace.readBranchChanges
-import com.toasttab.entangler.workspace.readCommitted
-import com.toasttab.entangler.workspace.readDeleted
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.readTreeState
 import java.nio.file.Files
@@ -54,6 +53,7 @@ internal class GradleAdvice(
     private val settings: Settings,
     private val stats: Stats,
     private val wording: Wording,
+    private val looking: Looking,
 ) {
     private class Review(
         val why: String,
@@ -112,7 +112,7 @@ internal class GradleAdvice(
         val changes = readBranchChanges(root, tree) ?: return unchecked("the branch has no base to compare with", 0)
         val sources = changes.files.filter { isSource(it) && worktrees.find(root.resolve(it)) != null }
         wirings.prefer(worktree, covered, sources)
-        val deleted = readDeleted(root, changes.base).orEmpty()
+        val deleted = looking.deleted(root, changes.base) ?: return unchecked("git could not say which files the branch deleted", sources.size)
         val read = changes.files - settled(root, changes, deleted).toSet()
         val unable =
             covered.mapValues { (task, analyzers) ->
@@ -139,7 +139,8 @@ internal class GradleAdvice(
         val asked = able.values.flatten().distinct()
         val started = roster.grounded(asked)
         val before =
-            readCommitted(root, changes.base, sources) ?: return unchecked("git could not read the commit the branch started from", sources.size)
+            looking.committed(root, changes.base, sources)
+                ?: return unchecked("git could not read the commit the branch started from", sources.size)
         val wiring = wirings.of(worktree)
         val unsynced = sources.filter { wirings.outdated(worktree, it).isNotEmpty() }
         if (unsynced.isNotEmpty()) {
