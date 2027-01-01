@@ -150,6 +150,13 @@ class SchedulerTest {
             {},
         ) { _, failure -> throw failure }
 
+    private fun unrecorded(): Stats =
+        object : Stats(Journal(directory, "unrecorded"), InstantSource.system(), { _, _ -> }) {
+            override fun record(name: String, value: Long) {
+                check(RUN_SERIES.none(name::startsWith)) { "cannot record $name" }
+            }
+        }
+
     private fun ask(scheduler: Scheduler, holder: String?, module: String, name: String) {
         scheduler.submit(target("class $name", "$module/$name.kt"), holder = holder).getValue("keeping").join()
     }
@@ -172,19 +179,47 @@ class SchedulerTest {
     @Test
     @Timeout(120)
     fun `returns and caches the result even if recording run timing fails`() {
-        val unrecorded =
-            object : Stats(Journal(directory, "unrecorded"), InstantSource.system(), { _, _ -> }) {
-                override fun record(name: String, value: Long) {
-                    check(RUN_SERIES.none(name::startsWith)) { "cannot record $name" }
-                }
-            }
-        val scheduler = scheduler(0, unrecorded) { _, _ -> }
+        val scheduler = scheduler(0, unrecorded()) { _, _ -> }
 
         val first = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
         val second = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
 
         assertThat(listOf(first.verdict.outcome, second.verdict.outcome)).containsExactly(Outcome.OK, Outcome.OK)
         assertThat(counting.runs.get()).isEqualTo(1)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a successful run stays cached even if recording its duration fails`() {
+        val scheduler = scheduler(0, unrecorded()) { _, _ -> }
+
+        val first = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+        val second = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+
+        assertThat(listOf(first.cached, second.cached)).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a failed run is retried even if recording its duration fails`() {
+        val scheduler = scheduler(0, unrecorded()) { _, _ -> }
+
+        val first = scheduler.submit(target("boom")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+        val second = scheduler.submit(target("boom")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+
+        assertThat(listOf(first.verdict.outcome, second.verdict.outcome)).containsExactly(Outcome.FAILED, Outcome.FAILED)
+        assertThat(counting.runs.get()).isEqualTo(2)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `warmup repeats the first run even if recording its duration fails`() {
+        val scheduler = scheduler(WARM_UP_RUNS, unrecorded()) { _, _ -> }
+
+        scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+        scheduler.settle()
+
+        assertThat(counting.runs.get()).isEqualTo(1 + WARM_UP_RUNS)
     }
 
     private fun over(analyzers: List<Analyzer>): Scheduler =

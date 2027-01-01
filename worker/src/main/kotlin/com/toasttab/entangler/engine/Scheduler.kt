@@ -200,13 +200,17 @@ internal class Scheduler(
                     }
                 val analysis = flown.analysis
                 try {
-                    stats.record(
-                        "analysis µs|${analyzer.id}|${analysis.verdict.outcome}|${if (analysis.cold) "new session" else "kept session"}",
-                        analysis.took
-                    )
-                    flown.plan?.session?.let { session ->
-                        history.note(session.name, session.purpose, analysis.cold)?.let { why ->
-                            stats.record("sessions built|${analyzer.id}|$why", 1)
+                    attempt {
+                        stats.record(
+                            "analysis µs|${analyzer.id}|${analysis.verdict.outcome}|${if (analysis.cold) "new session" else "kept session"}",
+                            analysis.took
+                        )
+                    }
+                    attempt {
+                        flown.plan?.session?.let { session ->
+                            history.note(session.name, session.purpose, analysis.cold)?.let { why ->
+                                stats.record("sessions built|${analyzer.id}|$why", 1)
+                            }
                         }
                     }
                     if (flown.plan !== plan) {
