@@ -53,6 +53,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
@@ -77,6 +79,13 @@ private const val TYPED_APP =
         "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%s"], "tasks": [
             {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "sources": [{"path": "app/src/main/kotlin"}]}
         ]}}}"""
+
+private val JAVA_APP =
+    TYPED_APP.replace(
+        """"sources": {""",
+        """"outputs": {"compileDebugTestFixturesJavaWithJavac": "app/build/fixtures/java"},
+        "sources": {"compileDebugTestFixturesKotlin": ["app/src/testFixtures/java"], """
+    )
 
 private const val UNTASKED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
@@ -990,6 +999,87 @@ class DetektVerdictTest {
 
         assertThat(same.fingerprint).isEqualTo(first.fingerprint)
         assertThat(rewritten.fingerprint).isNotEqualTo(first.fingerprint)
+    }
+
+    @Test
+    fun `an older jar is current if it matches freshly compiled Java bytecode or lacks the class`() {
+        val detekt = TypedDetekt(JAVA_APP.format(CLI))
+        val file = "app/src/testFixtures/java/fixtures/Legacy.java"
+        val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
+        legacy.writeText("package fixtures;\n\npublic class Legacy {\n}\n")
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(COMPILED + 10_000))
+        val jar = detekt.root.resolve("app/build/fixtures.jar")
+        ZipOutputStream(Files.newOutputStream(jar)).use { zip ->
+            listOf(
+                "fixtures/Legacy.class" to "outer",
+                "fixtures/Legacy\$Inner.class" to "inner",
+                "fixtures/LegacyOther.class" to "other"
+            ).forEach { (name, content) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(content.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        val set = Unbuilt("app", "debug test fixtures", listOf(detekt.root.resolve("app/src/testFixtures/java")), FIXTURES_TASK, "")
+        val held = listOf(Held(jar, COMPILED, null), Held(detekt.root.resolve("app/build/generated.jar"), COMPILED, null))
+        detekt.build.usual = detekt.compiled.copy(built = listOf(Built(set, COMPILED, detekt.root, held = held)))
+        detekt.tools.reply = { told() }
+        val target = detekt.engine.target(SOURCE, "package app\n\nimport fixtures.Legacy\n\nfun legacy(): Legacy = Legacy()\n")
+        val compiled = detekt.root.resolve("app/build/fixtures/java/fixtures").createDirectories()
+        fun write(name: String, content: String, written: Long) {
+            compiled.resolve(name).writeText(content)
+            Files.setLastModifiedTime(compiled.resolve(name), FileTime.fromMillis(written))
+        }
+        val planned = { detekt.analyzer.plan(target) as Plan.Run }
+
+        val uncompiled = planned()
+        write("Legacy.class", "outer", COMPILED + 11_000)
+        val lacking = planned().body()
+        write("Legacy\$Inner.class", "changed", COMPILED + 11_000)
+        val differing = planned().body()
+        write("Legacy\$Inner.class", "inner", COMPILED + 10_000)
+        val early = planned().body()
+        write("Legacy\$Inner.class", "inner", COMPILED + 11_000)
+        val current = planned()
+
+        val waiting =
+            "not analyzed yet: the debug test fixtures of app are behind $file, which declares Legacy, " +
+                "in app/build/fixtures.jar (no sync read which task writes it). " +
+                "$file is Java, which is not read as source. Check again once they are built."
+        assertThat(listOf(uncompiled.body().note, lacking.note, differing.note, early.note)).containsExactly(waiting, waiting, waiting, waiting)
+        assertThat(current.body().note).isNull()
+        assertThat(current.body().outcome).isEqualTo(Outcome.OK)
+        assertThat(current.fingerprint).isNotEqualTo(uncompiled.fingerprint)
+    }
+
+    @Test
+    fun `a fresh Java class keeps its directory current even if another class is older`() {
+        val detekt = TypedDetekt()
+        val file = "lib/src/main/java/lib/Legacy.java"
+        val legacy = detekt.root.resolve(file).also { it.parent.createDirectories() }
+        legacy.writeText("package lib;\n\npublic class Legacy {\n}\n")
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(COMPILED + 10_000))
+        val lib = detekt.lib.copy(sources = listOf(detekt.root.resolve("lib/src/main/java")))
+        val classes = detekt.root.resolve("lib/build/classes/java/main")
+        val compiled = classes.resolve("lib").createDirectories().resolve("Legacy.class").also { it.writeText("") }
+        detekt.build.usual =
+            detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root, held = listOf(Held(classes, COMPILED, ":lib:compileJava")))))
+        detekt.tools.reply = { told() }
+        val content = "package app\n\nimport lib.Legacy\n\nfun legacy(): Legacy = Legacy()\n"
+
+        Files.setLastModifiedTime(compiled, FileTime.fromMillis(COMPILED + 10_000))
+        val behind = detekt.run(content)
+        Files.setLastModifiedTime(compiled, FileTime.fromMillis(COMPILED + 11_000))
+        val current = detekt.run(content)
+
+        assertThat(behind.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $file, which declares Legacy, " +
+                    "in lib/build/classes/java/main (:lib:compileJava writes it). " +
+                    "$file is Java, which is not read as source. Check again once they are built."
+            )
+        assertThat(current.outcome).isEqualTo(Outcome.OK)
+        assertThat(current.note).isNull()
     }
 
     @Test

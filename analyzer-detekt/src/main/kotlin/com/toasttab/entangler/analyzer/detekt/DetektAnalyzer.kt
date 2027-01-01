@@ -60,6 +60,7 @@ import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import java.io.InputStream
 import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
@@ -68,6 +69,9 @@ import java.time.Duration
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
 
 internal class DetektAnalyzer(
@@ -101,8 +105,9 @@ internal class DetektAnalyzer(
         val built: Built,
         val written: Long,
         val entries: List<Held>,
+        val held: Boolean,
     ) {
-        val judged: String = "$file:$written:${built.held.map { "${it.path}@${it.written}" }}:${entries.map { it.path }}"
+        val judged: String = "$file:$written:${built.held.map { "${it.path}@${it.written}" }}:${entries.map { it.path }}:$held"
     }
 
     private class Stood(
@@ -264,7 +269,7 @@ internal class DetektAnalyzer(
                 setup,
                 stood.note,
                 stood.unrun,
-                java,
+                java.filter { it.held },
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
         val others =
@@ -528,9 +533,66 @@ internal class DetektAnalyzer(
                 .filter { (file, written) -> file.toString().endsWith(JAVA) && written >= built.oldest }
                 .filter { (file, _) -> roots.firstOrNull(file::startsWith)?.let { wanted.declares(it, file, named) } == true }
                 .filter { (file, _) -> built.root == root || lent(root, file, built) }
-                .map { (file, written) -> Outpaced(file, built, written, built.held.filter { written >= it.written }) }
+                .map { (file, written) ->
+                    val packaged = roots.first(file::startsWith).relativize(file.parent).joinToString("/")
+                    val compiled = compiled(target.checkout, built.root, file)
+                    val name = file.nameWithoutExtension
+                    val old = built.held.filter { written >= it.written && !current(it.path, packaged, name, written, compiled) }
+                    val behind = if (built.held.any { holds(it.path, packaged, name) }) old.filter { holds(it.path, packaged, name) } else old
+                    Outpaced(file, built, written, behind, built.held.isEmpty() || behind.isNotEmpty())
+                }
         }
     }
+
+    private fun compiled(checkout: Checkout, root: Path, file: Path): List<Path> {
+        val relPath = checkout.root.relativize(file).toString()
+        val project = host.build.wiring(checkout).owner(relPath) ?: return emptyList()
+        return project.sources
+            .orEmpty()
+            .filterValues { directories -> directories.any { relPath.startsWith("$it/") } }
+            .keys
+            .flatMap { task -> JAVA_COMPILERS.mapNotNull { project.outputs[task.removeSuffix(KOTLIN_COMPILER) + it] } }
+            .map(root::resolve)
+    }
+
+    private fun current(entry: Path, packaged: String, name: String, written: Long, compiled: List<Path>): Boolean {
+        val fresh = { directory: Path ->
+            typed(directory.resolve(packaged), name).takeIf { files -> files.isNotEmpty() && files.all { it.toFile().lastModified() > written } }
+        }
+        if (!entry.toString().endsWith(JAR)) {
+            return fresh(entry) != null
+        }
+        val jarred = jarred(entry, packaged, name) ?: return false
+        return compiled.mapNotNull(fresh).any { files ->
+            files.map { it.name }.toSet() == jarred.keys &&
+                files.all { file -> runCatching { Files.readAllBytes(file) }.getOrNull()?.contentEquals(jarred.getValue(file.name)) == true }
+        }
+    }
+
+    private fun holds(entry: Path, packaged: String, name: String): Boolean {
+        if (entry.toString().endsWith(JAR)) {
+            return jarred(entry, packaged, name).orEmpty().isNotEmpty()
+        }
+        return typed(entry.resolve(packaged), name).isNotEmpty()
+    }
+
+    private fun typed(directory: Path, name: String): List<Path> =
+        runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList()).filter { typed(it.name, name) }
+
+    private fun typed(file: String, name: String): Boolean =
+        file == name + CLASS || (file.startsWith("$name$") && file.endsWith(CLASS))
+
+    private fun jarred(jar: Path, packaged: String, name: String): Map<String, ByteArray>? =
+        runCatching {
+            ZipFile(jar.toFile()).use { zip ->
+                zip
+                    .entries()
+                    .asSequence()
+                    .filter { it.name.substringBeforeLast('/', "") == packaged && typed(it.name.substringAfterLast('/'), name) }
+                    .associate { it.name.substringAfterLast('/') to zip.getInputStream(it).use(InputStream::readAllBytes) }
+            }
+        }
+            .getOrNull()
 
     private fun outpaced(inputs: Inputs, findings: List<Finding>, cold: Boolean): Verdict {
         val root = inputs.target.checkout.root
@@ -917,6 +979,10 @@ internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val JAVA = ".java"
 private const val UNWRITTEN = "no sync read which task writes"
+private const val KOTLIN_COMPILER = "Kotlin"
+private val JAVA_COMPILERS = listOf("JavaWithJavac", "Java")
+private const val CLASS = ".class"
+private const val JAR = ".jar"
 private const val LATEST_KEPT = 2
 
 private const val SOURCES_DIRECTORY = "src"
