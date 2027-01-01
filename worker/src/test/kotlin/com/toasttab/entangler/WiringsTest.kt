@@ -1621,9 +1621,35 @@ class WiringsTest {
         together.countDown()
         asking.forEach { it.join() }
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        await { wirings.underWay() == 0 }
 
-        assertThat(wirings.underWay()).isEqualTo(0)
         assertThat(synced.models()).hasSize(1)
+        assertThat(synced.runs(synced.main)).isEqualTo(1)
+    }
+
+    @Test
+    fun `after model storage the sync stays active until it ends but the requested file stops waiting`() {
+        val synced = SyncedRepository()
+        val stored = CountDownLatch(1)
+        val ending = CountDownLatch(1)
+        val wirings =
+            synced.wirings(GradleProcess, Instant::now) { line ->
+                if (" projects in " in line) {
+                    stored.countDown()
+                    ending.await()
+                }
+            }
+
+        wirings.need(synced.worktree, SOURCE)
+        val reached = stored.await(2, TimeUnit.MINUTES)
+        val waited = wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val under = wirings.underWay()
+        ending.countDown()
+        await { wirings.underWay() == 0 }
+
+        assertThat(reached).isTrue()
+        assertThat(waited).isFalse()
+        assertThat(under).isEqualTo(1)
         assertThat(synced.runs(synced.main)).isEqualTo(1)
     }
 
