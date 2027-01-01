@@ -109,13 +109,14 @@ internal fun request(
     compiler: DetektCompiler = DetektCompiler.PLAIN,
     more: List<String> = emptyList(),
     own: List<DetektSource> = emptyList(),
+    limit: Int = 4,
 ): ToolRequest<DetektSettings> =
     ToolRequest(
         path = base.resolve(relPath).toString(),
         content = content,
         checkout = base.toString(),
         environment = setup,
-        limit = 4,
+        limit = limit,
         settings =
         DetektSettings(
             full = true,

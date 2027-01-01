@@ -18,6 +18,8 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Relief
 import com.toasttab.entangler.engine.Spared
+import com.toasttab.entangler.engine.collected
+import com.toasttab.entangler.engine.heapAfterCollection
 import com.toasttab.entangler.engine.metaspace
 import org.junit.jupiter.api.Test
 import java.lang.management.MemoryUsage
@@ -28,6 +30,8 @@ private const val LIMIT = 1000 * MEGABYTE
 class ReliefTest {
     private var usage: MemoryUsage? = null
     private var unloaded = 0L
+    private var heap: MemoryUsage? = null
+    private var collections = 0L
     private var spared = Spared(2, 0)
     private val said = mutableListOf<String>()
     private var failing: Exception? = null
@@ -36,6 +40,8 @@ class ReliefTest {
         Relief(
             { usage },
             { unloaded },
+            { heap },
+            { collections },
             { listOf("lint 3 sessions", "detekt 1 sessions") },
             {
                 failing?.let { throw it }
@@ -48,6 +54,91 @@ class ReliefTest {
     private fun at(megabytes: Long, limit: Long = LIMIT) {
         usage = MemoryUsage(0, megabytes * MEGABYTE, megabytes * MEGABYTE, limit)
         relief.check()
+    }
+
+    private fun holding(megabytes: Long, collections: Long, limit: Long = LIMIT) {
+        heap = MemoryUsage(0, megabytes * MEGABYTE, megabytes * MEGABYTE, limit)
+        this.collections = collections
+        relief.check()
+    }
+
+    @Test
+    fun `above 80 percent heap usage after GC, closes idle sessions but no class loaders regardless of metaspace usage`() {
+        holding(799, 1)
+        val within = done.toList()
+        holding(801, 2)
+
+        assertThat(within).isEmpty()
+        assertThat(done).containsExactly("trimmed")
+        assertThat(said)
+            .containsExactly(
+                "the heap held 801 of 1000 MB after it was last collected, so the sessions nothing is using were closed " +
+                    "(kept before: lint 3 sessions, detekt 1 sessions), and are after each collection that leaves it so"
+            )
+    }
+
+    @Test
+    fun `closes sessions again only after another GC above 80 percent and logs again only after a dip below it`() {
+        holding(850, 1)
+        holding(900, 1)
+        val uncollected = done.toList()
+        holding(900, 2)
+        val collected = done.toList()
+        holding(700, 3)
+        holding(850, 3)
+
+        assertThat(uncollected).containsExactly("trimmed")
+        assertThat(collected).containsExactly("trimmed", "trimmed")
+        assertThat(done).containsExactly("trimmed", "trimmed", "trimmed")
+        assertThat(said.map { it.substringBefore(" after") }).containsExactly("the heap held 850 of 1000 MB", "the heap held 850 of 1000 MB")
+    }
+
+    @Test
+    fun `logs a failed heap cleanup once and retries on the next check even without another GC`() {
+        failing = IllegalStateException("a session would not close")
+        holding(850, 1)
+        holding(860, 1)
+        failing = null
+        holding(870, 1)
+
+        assertThat(done).containsExactly("trimmed")
+        assertThat(said.map { it.substringBefore(" (kept") })
+            .containsExactly(
+                "the heap held 850 of 1000 MB after it was last collected and releasing it failed, which is tried again: " +
+                    "java.lang.IllegalStateException: a session would not close",
+                "the heap held 870 of 1000 MB after it was last collected, so the sessions nothing is using were closed",
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `heap and metaspace trigger cleanup independently when both are low on space after GC`() {
+        at(850)
+        holding(850, 1)
+
+        assertThat(done).containsExactly("trimmed", "shed", "trimmed").inOrder()
+        assertThat(
+            said.map {
+                it.substringBefore(" MB")
+            }
+        ).containsExactly("class metadata is at 850 of 1000", "the heap held 850 of 1000").inOrder()
+    }
+
+    @Test
+    fun `skips heap cleanup if the JVM has no heap limit or no post-GC usage data`() {
+        holding(900, 1, -1)
+        heap = null
+        relief.check()
+
+        assertThat(done).isEmpty()
+    }
+
+    @Test
+    fun `the current JVM reports a GC count and post-GC heap usage within its limit`() {
+        val heap = heapAfterCollection()
+
+        assertThat(collected()).isAtLeast(0)
+        assertThat(heap?.used ?: 0).isAtMost(heap?.max ?: 0)
     }
 
     @Test

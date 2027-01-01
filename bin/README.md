@@ -173,6 +173,8 @@ When class metadata passes four fifths of `MaxMetaspaceSize`, the worker closes 
 - It closes a tool class loader only when no request is using it and none has asked for it since the worker last released class metadata, so the first release closes none. A loader that requests keep asking for would be made again at once, and its classes, about 75 MB of metadata for detekt's or lint's, loaded a second time before the JVM unloads the first.
 - Closed sessions free next to no class metadata. When every loader has been asked for, nothing here can release more: the line says so once, and no further line is written until a release closes a loader or class metadata falls back within four fifths.
 
+When what the heap held after it was last collected passes four fifths of `-Xmx`, the worker closes the compiler sessions nothing is using as well, and writes a line to `worker.log` with what it kept. What a session keeps in the heap goes with it: its compiler's state, and the parsed files of a detekt task that the last request of each detekt setup was read beside, about 28 times their source in memory. The worker does so again after each collection that leaves the heap that full, and writes no further line until the heap has held less. The figure is what the JVM says each part of the heap held after the last collection of that part, so it counts nothing a collection would free, and it is behind until the old generation has been collected, which marking from 70% sees to.
+
 The launcher does not select a garbage collector or schedule timed collections.
 
 The launcher starts the worker with `GIT_OPTIONAL_LOCKS=0`. Both launchers run on `/bin/dash`.

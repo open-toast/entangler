@@ -21,11 +21,13 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.time.Duration
 import java.time.InstantSource
 
 private val directory = Files.createTempDirectory("parsed-files")
 private val jar = directory.resolve("lib.jar").also { write(it, directory.resolve("work"), "Api" to "public class Api {}") }
 
+private const val KEPT_SETUPS = 2
 private const val ONE = "src/main/kotlin/app/One.kt"
 private const val CHAINED = "src/main/kotlin/app/Chained.kt"
 private const val PLAIN = "package app\n\nfun one(): Int = 1\n"
@@ -46,6 +48,26 @@ class ParsedFilesTest {
 
     private fun ask(content: String, own: List<DetektSource>, name: String = "File.kt", setup: String = "kept"): ToolReply =
         tool.analyze(request(setup, directory, jar, content, "src/main/kotlin/app/$name", own = own))
+
+    private fun parsedAfter(setup: String): Int {
+        tool.analyze(request(setup, directory, jar, CALLER, own = own(ONE to PLAIN, CHAINED to CHAIN), limit = KEPT_SETUPS))
+        return parsed.size
+    }
+
+    @Test
+    fun `caches companion files from each retained setup's last request until the setup closes`() {
+        tool.use {
+            val first = listOf("a", "b", "c").map(::parsedAfter)
+            val kept = listOf("c", "b").map(::parsedAfter)
+            val beyond = listOf("a", "b", "c").map(::parsedAfter)
+            val closed = tool.trim(Duration.ZERO)
+            val after = listOf("c", "b").map(::parsedAfter)
+
+            assertThat(first + kept + beyond).containsExactly(2, 4, 6, 6, 6, 8, 8, 10).inOrder()
+            assertThat(closed).isEqualTo(KEPT_SETUPS)
+            assertThat(after).containsExactly(12, 14).inOrder()
+        }
+    }
 
     @Test
     fun `reparses a supporting file on a later request only if its contents changed`() {

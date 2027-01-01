@@ -16,11 +16,14 @@
 package com.toasttab.entangler.engine
 
 import java.lang.management.ManagementFactory
+import java.lang.management.MemoryType
 import java.lang.management.MemoryUsage
 
 internal class Relief(
     private val metaspace: () -> MemoryUsage?,
     private val unloaded: () -> Long,
+    private val heap: () -> MemoryUsage?,
+    private val collected: () -> Long,
     private val kept: () -> List<String>,
     private val trim: () -> Unit,
     private val shed: () -> Spared,
@@ -29,9 +32,46 @@ internal class Relief(
     private var unloadedAt: Long? = null
     private var unreleased = false
     private var failed: String? = null
+    private var collectedAt: Long? = null
+    private var unfreed: String? = null
 
     @Synchronized
     fun check() {
+        crowded()
+        short()
+    }
+
+    private fun short() {
+        val usage = heap() ?: return
+        if (usage.max <= 0 || usage.used * WHOLE < usage.max * SHARE) {
+            collectedAt = null
+            return
+        }
+        val now = collected()
+        val before = collectedAt
+        if (before == now) {
+            return
+        }
+        val at = "the heap held ${usage.used / MEGABYTE} of ${usage.max / MEGABYTE} MB after it was last collected"
+        val held: String
+        try {
+            held = kept().joinToString(", ")
+            trim()
+        } catch (failure: Exception) {
+            if (failure.toString() != unfreed) {
+                unfreed = failure.toString()
+                say("$at and releasing it failed, which is tried again: $failure")
+            }
+            return
+        }
+        unfreed = null
+        collectedAt = now
+        if (before == null) {
+            say("$at, so the sessions nothing is using were closed (kept before: $held), and are after each collection that leaves it so")
+        }
+    }
+
+    private fun crowded() {
         val usage = metaspace() ?: return
         if (usage.max <= 0 || usage.used * WHOLE < usage.max * SHARE) {
             unloadedAt = null
@@ -80,6 +120,18 @@ internal class Relief(
 
 internal fun metaspace(): MemoryUsage? =
     ManagementFactory.getMemoryPoolMXBeans().firstOrNull { it.name == METASPACE }?.usage
+
+internal fun heapAfterCollection(): MemoryUsage? {
+    val parts = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP }.mapNotNull { it.collectionUsage }
+    if (parts.isEmpty()) {
+        return null
+    }
+    val used = parts.sumOf { it.used }
+    return MemoryUsage(0, used, used, maxOf(used, Runtime.getRuntime().maxMemory()))
+}
+
+internal fun collected(): Long =
+    ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionCount.coerceAtLeast(0) }
 
 internal fun unloaded(): Long =
     ManagementFactory.getClassLoadingMXBean().unloadedClassCount
