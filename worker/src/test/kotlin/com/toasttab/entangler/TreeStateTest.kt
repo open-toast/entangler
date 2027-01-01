@@ -253,6 +253,13 @@ class TreeStateTest {
     }
 
     @Test
+    fun `writes the input to the command's stdin`() {
+        val printed = output(listOf("cat"), emptyMap(), "given\n".toByteArray(), Duration.ofMinutes(2))
+
+        assertThat(printed?.decodeToString()).isEqualTo("given\n")
+    }
+
+    @Test
     fun `keeps stdout even if the command exits without reading stdin`() {
         val printed = output(listOf("sh", "-c", "echo printed"), emptyMap(), ByteArray(4 * 1024 * 1024), Duration.ofMinutes(2))
 

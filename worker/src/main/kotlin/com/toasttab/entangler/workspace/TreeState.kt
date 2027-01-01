@@ -27,7 +27,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -403,7 +402,7 @@ internal fun execute(
         val process = builder.start()
         try {
             if (input != null) {
-                PIPES.execute {
+                Thread.startVirtualThread {
                     try {
                         process.outputStream.use { it.write(input) }
                     } catch (_: IOException) {
@@ -435,7 +434,6 @@ internal val NOTHING = File("/dev/null")
 
 internal const val GIT_STARTED = "git started"
 private const val GIT_COMMAND = "git"
-private val PIPES = Executors.newVirtualThreadPerTaskExecutor()
 private val GIT_LIMIT = Duration.ofSeconds(10)
 
 internal const val NUL = '\u0000'
