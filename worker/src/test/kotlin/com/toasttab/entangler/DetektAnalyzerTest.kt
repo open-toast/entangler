@@ -143,6 +143,22 @@ class DetektAnalyzerTest {
     }
 
     @Test
+    fun `a Kotlin file in a source set added since sync waits for the build to sync`() {
+        val engine = SyncedEngine(ROOT_PROJECT, app("").replace(""""script":""", """"sets": ["main"], "script":"""))
+        val added = "app/src/suite/kotlin/A.kt"
+        val before = DetektAnalyzer(false, engine.host, Loaders(DetektSettings::class.java)).plan(engine.target(added, ""))
+        engine.synced.main.resolve("app/src/suite/kotlin").createDirectories()
+
+        val gained = DetektAnalyzer(false, engine.host, Loaders(DetektSettings::class.java)).plan(engine.target(added, ""))
+
+        assertThat(before).isEqualTo(Plan.NotApplicable)
+        assertThat((gained as Plan.Skip).reason)
+            .isEqualTo(
+                "a build script changed since the build was synced: whether a detekt task reads the file is known once it is synced again"
+            )
+    }
+
+    @Test
     fun `leaves new files uncovered for explicit paths, excluded names or non-Kotlin files`() {
         val made = "tools/made.settings.gradle.kts"
         val others = listOf("tools/made.draft.kts", "tools/notes.md")
