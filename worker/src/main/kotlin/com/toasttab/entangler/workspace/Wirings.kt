@@ -269,8 +269,6 @@ internal class Wirings(
 
     private val behindhand = ConcurrentHashMap<String, Int>()
 
-    private val stood = ConcurrentHashMap<String, Pair<Asked, Int>>()
-
     private val asks = ConcurrentHashMap<String, Pair<String, Instant>>()
     private val preferred = ConcurrentHashMap<Path, List<String>>()
 
@@ -802,9 +800,6 @@ internal class Wirings(
             return
         }
         val asked = asked(worktree, found, build, module)
-        if (stood["$key|$reason"]?.let { it.first == asked && it.second >= STANDING_LIMIT } == true) {
-            return
-        }
         val line = lines.computeIfAbsent(key) { Line() }
         val running = synchronized(line) { line.running }
         val stops = running != null && changed(running, worktree.root, found, asked, build, module)
@@ -985,14 +980,7 @@ internal class Wirings(
         }
     }
 
-    private fun settled(
-        worktree: Worktree,
-        build: String,
-        relPath: String?,
-        followUp: Boolean,
-        progress: Progress,
-        failure: Throwable
-    ): String =
+    private fun settled(worktree: Worktree, build: String, relPath: String?, followUp: Boolean, progress: Progress, failure: Throwable): String =
         try {
             broken(worktree, build, relPath, followUp, progress, failure)
         } catch (unsettled: Throwable) {
@@ -1175,11 +1163,8 @@ internal class Wirings(
         views.changed()
         val stored = !failed && result != null && relPath != null
         val reason = relPath?.takeIf { stored }?.let { file -> outdated(worktree, file).firstOrNull { it.first == build }?.second }
-        val left = reason != null
-        val times = reason?.let { stands(worktree, build, module, it) } ?: 0
-        val redone = times == 1
-        if (left) {
-            runner.unsatisfied(root.resolve(build))
+        val otherwise = reason != null && runner.unsatisfied(root.resolve(build))
+        if (reason != null) {
             log("sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: $reason")
         }
         val told =
@@ -1193,7 +1178,9 @@ internal class Wirings(
         log("sync of $root $summary")
         tally()?.let { log("before the sync of $root ${shown(build)}, $it") }
         renew(worktree)
-        if (relPath != null && result != null && !failed) {
+        val behind = stored && behindhand[key] == 1
+        val again = behind || otherwise
+        if (relPath != null && stored && !again) {
             stand(worktree, build, relPath, asked, prior?.takeIf { it.running }?.at ?: started)
         }
         val ask = asks.remove(key)
@@ -1230,30 +1217,14 @@ internal class Wirings(
             val retry = expiry.schedule(syncing, { again(worktree, build, relPath) }, attempt.rest().toMillis(), TimeUnit.MILLISECONDS)
             retries.put(key, retry)?.cancel(false)
         }
-        val behind = stored && behindhand[key] == 1
-        val again = behind || redone
         if (again) {
-            val why = if (behind) BEHIND_ANSWER else "the model it stored still gives $relPath a reason to sync"
+            val why = if (behind) BEHIND_ANSWER else "the model it stored still gives $relPath a reason to sync$ANOTHER_WAY"
             log("sync of $root ${shown(build)} is run again at once, this once: $why")
             synchronized(line) { line.follow = line.follow ?: relPath }
         }
         progress.passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
-        end(worktree, build, result != null || followUp, attempt, again, !followUp && !failed && result != null && key in unreadOnline)
+        end(worktree, build, result != null || followUp, attempt, !followUp && !failed && result != null && key in unreadOnline)
         return "$summary\n"
-    }
-
-    private fun stands(worktree: Worktree, build: String, module: String?, reason: String): Int {
-        val key = key(worktree, build)
-        val read = asked(worktree, find(worktree, build), build, module)
-        val times =
-            stood.merge("$key|$reason", read to 1) { before, _ -> read to if (before.first == read) before.second + 1 else 1 }?.second ?: 1
-        if (times >= STANDING_LIMIT) {
-            log(
-                "sync of ${worktree.root} ${shown(build)} stored a model $times times in a row that leaves this reason to sync: $reason. " +
-                    "The build is not synced for it again until what a sync of it reads changes"
-            )
-        }
-        return times
     }
 
     private fun unneeded(worktree: Worktree, build: String, relPath: String, at: Instant): String {
@@ -1295,21 +1266,13 @@ internal class Wirings(
         }?.let { (_, reason) -> request(worktree, build, relPath, reason, retry = true) }
     }
 
-    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt, retry: Boolean, unread: Boolean) {
+    private fun end(worktree: Worktree, build: String, kept: Boolean, attempt: Attempt, unread: Boolean) {
         val line = lines.getValue(key(worktree, build))
         synchronized(line) { line.running = null }
-        followed(worktree, build, line, attempt.takeIf { kept }, attempt, retry, unread)
+        followed(worktree, build, line, attempt.takeIf { kept }, attempt, unread)
     }
 
-    private fun followed(
-        worktree: Worktree,
-        build: String,
-        line: Line,
-        kept: Attempt?,
-        ended: Attempt,
-        retry: Boolean = false,
-        unread: Boolean = false
-    ) {
+    private fun followed(worktree: Worktree, build: String, line: Line, kept: Attempt?, ended: Attempt, unread: Boolean = false) {
         val key = key(worktree, build)
         val under = kept?.under() ?: Attempt(ended.at, running = true, failed = false, Asked(null, ""), null, 0, ended.at)
         val follow =
@@ -1325,9 +1288,7 @@ internal class Wirings(
                 follow
             } ?: return
         try {
-            outdated(worktree, follow)
-                .firstOrNull { it.first == build }
-                ?.let { (_, reason) -> request(worktree, build, follow, reason, retry) }
+            outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
         } finally {
             synchronized(line) {
                 if (!line.waiting) {
@@ -1542,8 +1503,8 @@ internal fun interface SyncRunner {
     fun last(build: Path): String? =
         null
 
-    fun unsatisfied(build: Path) {
-    }
+    fun unsatisfied(build: Path): Boolean =
+        false
 
     fun interrupted(build: Path, rewritten: Set<String>?) {
     }
@@ -1581,7 +1542,7 @@ private const val COMMANDED = "the sync command asked for it"
 
 private const val FOLLOW_UP = "a sync with the network left compile classpaths unread"
 private const val BEHIND_ANSWER = "Gradle answered from before a build script changed"
-private const val STANDING_LIMIT = 2
+private const val ANOTHER_WAY = ", and it is synced another way next"
 private const val STORED = "stored"
 private const val STOPPED = "stopped"
 private const val CHANGED = "changed"

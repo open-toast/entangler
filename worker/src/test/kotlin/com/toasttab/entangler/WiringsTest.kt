@@ -1493,15 +1493,24 @@ class WiringsTest {
     }
 
     @Test
-    fun `retries once if the file still needs a sync and waits for input changes before retrying again`() {
+    fun `if the file still needs a sync, retries once on a different route then waits for input changes`() {
         val synced = SyncedRepository()
         val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
         val app = { sets: String -> """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets], "sections": {}}""" }
         synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
         val added = "app/src/extra/kotlin/B.kt"
         synced.main.resolve(added).also { it.parent.createDirectories() }.writeText("class B")
+        val another = AtomicBoolean(true)
+        val runner =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    GradleProcess.run(command, directory, output, limit, stop)
+
+                override fun unsatisfied(build: Path): Boolean =
+                    another.getAndSet(false)
+            }
         val logged = CopyOnWriteArrayList<String>()
-        val wirings = synced.wirings(GradleProcess, Instant::now, logged::add)
+        val wirings = synced.wirings(runner, Instant::now, logged::add)
         wirings.sync(synced.worktree)
 
         wirings.need(synced.worktree, added)
@@ -1516,6 +1525,7 @@ class WiringsTest {
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
         val satisfied = wirings.outdated(synced.worktree, added)
+        another.set(true)
         synced.report(synced.main, rootProject, app("\"main\""), emptyMap())
         synced.main.resolve("app/build.gradle").writeText("// changed again\n")
         wirings.need(synced.worktree, added)
@@ -1527,10 +1537,11 @@ class WiringsTest {
         assertThat(synced.runs(synced.main)).isEqualTo(7)
         assertThat(
             logged.count {
-                " is run again at once, this once: the model it stored still gives $added a reason to sync" in it
+                " is run again at once, this once: the model it stored still gives $added a reason to sync, and it is synced another way next" in
+                    it
             }
         ).isEqualTo(2)
-        assertThat(logged.filter { " is not synced for it again until what a sync of it reads changes" in it }).hasSize(2)
+        assertThat(logged.filter { " is not asked for again: " in it }).hasSize(1)
     }
 
     @Test
@@ -1547,8 +1558,9 @@ class WiringsTest {
                 override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
                     GradleProcess.run(command, directory, output, limit, stop)
 
-                override fun unsatisfied(build: Path) {
+                override fun unsatisfied(build: Path): Boolean {
                     told.add(build)
+                    return false
                 }
             }
         val logged = CopyOnWriteArrayList<String>()
@@ -1563,10 +1575,9 @@ class WiringsTest {
         wirings.need(synced.worktree, added)
         wirings.settle(synced.worktree, added, SYNC_LIMIT)
 
-        assertThat(after).containsExactly(synced.main, synced.main)
-        assertThat(logged.filter { " stored a model that still gives " in it }).hasSize(2)
-        assertThat(logged.first { " stored a model that still gives " in it }).contains(" still gives $added a reason to sync: ")
-        assertThat(told).containsExactly(synced.main, synced.main)
+        assertThat(after).containsExactly(synced.main)
+        assertThat(logged.single { " stored a model that still gives " in it }).contains(" still gives $added a reason to sync: ")
+        assertThat(told).containsExactly(synced.main)
         assertThat(wirings.outdated(synced.worktree, added)).isEmpty()
     }
 

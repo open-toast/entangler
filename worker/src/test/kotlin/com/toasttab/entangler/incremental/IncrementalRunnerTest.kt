@@ -503,22 +503,25 @@ class IncrementalRunnerTest {
         val route = places.eligible()
         val runner = runner(route)
 
-        runner.unsatisfied(build)
+        val unsynced = runner.unsatisfied(build)
         assertThat(route.declined(build)).isNull()
         assertThat(run(runner)).isEqualTo(0)
-        runner.unsatisfied(build)
+        val afterTooling = runner.unsatisfied(build)
 
+        assertThat(unsynced).isFalse()
+        assertThat(afterTooling).isTrue()
         assertThat(route.declined(build))
             .isEqualTo("the last sync through the Tooling API left what it was asked for as it was, so the task runs once")
         assertThat(logged.last()).isEqualTo("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
         assertThat(run(runner)).isEqualTo(0)
-        runner.unsatisfied(build)
+        val afterTask = runner.unsatisfied(build)
         assertThat(run(runner)).isEqualTo(0)
 
+        assertThat(afterTask).isFalse()
         assertThat(ran).isEqualTo(1)
         assertThat(asked).hasSize(2)
         assertThat(route.declined(build)).isNull()
-        assertThat(task.unsatisfied(build)).isEqualTo(Unit)
+        assertThat(task.unsatisfied(build)).isFalse()
     }
 
     @Test

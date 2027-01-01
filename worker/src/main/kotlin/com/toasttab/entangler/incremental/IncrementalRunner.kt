@@ -269,12 +269,14 @@ internal class IncrementalRunner(
     override fun last(build: Path): String? =
         ran[build]
 
-    override fun unsatisfied(build: Path) {
-        if (ran[build]?.startsWith(TOOLING_ROUTE) == true) {
-            suspect(build)
-            route.once(build)
-            log("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
+    override fun unsatisfied(build: Path): Boolean {
+        if (ran[build]?.startsWith(TOOLING_ROUTE) != true) {
+            return false
         }
+        suspect(build)
+        route.once(build)
+        log("sync of $build through the Tooling API left what it was asked for as it was, so the task runs next")
+        return true
     }
 
     /**
