@@ -16,6 +16,9 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Checkout
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
@@ -97,6 +100,46 @@ class DetektAnalyzerTest {
 
         assertThat(before).containsExactly(unknown, unknown)
         assertThat(after).containsExactly("NotApplicable", unknown).inOrder()
+    }
+
+    @Test
+    fun `an unmatched Kotlin file waits for a stale build to sync and is uncovered if the build is current`() {
+        val stale = """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0", "sections": {"detekt": {"version": "2.0.0",
+            "plugins": [], "classpath": ["$CLI"], "tasks": [{"name": "detekt", "typed": false, "checked": true, "configs": [],
+            "sources": [{"path": "app/src/main/kotlin"}]}]}}}"""
+        val plans = { host: Host, target: Target ->
+            listOf(false, true).map { DetektAnalyzer(it, host, Loaders(DetektSettings::class.java)).plan(target) }
+        }
+        val current = SyncedEngine(ROOT_PROJECT, app(""))
+        val engine = SyncedEngine(ROOT_PROJECT, stale)
+        engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
+        val added = "app/src/suite/kotlin/A.kt"
+        val read =
+            object : Build by engine.host.build {
+                override fun standingSync(checkout: Checkout, relPath: String): String =
+                    "left as it is"
+            }
+        val settled =
+            object : Host by engine.host {
+                override val build = read
+            }
+
+        val synced = plans(current.host, current.target(added, "")).map { it.toString() }
+        val waiting = plans(engine.host, engine.target(added, "")).map { it as Plan.Skip }
+        val left = plans(settled, engine.target(added, "")).map { it.toString() }
+
+        assertThat(synced).containsExactly("NotApplicable", "NotApplicable")
+        assertThat(waiting.map { it.reason })
+            .containsExactly(
+                "a build script changed since the build was synced: whether a detekt task reads the file is known once it is synced again",
+                "a build script changed since the build was synced: whether a detekt task with type resolution reads the file is known " +
+                    "once it is synced again",
+            )
+            .inOrder()
+        assertThat(waiting.all { it.sync }).isTrue()
+        assertThat(left).containsExactly("NotApplicable", "NotApplicable")
+        assertThat(plans(engine.host, engine.target("app/src/suite/notes.md", "")).map { it.toString() })
+            .containsExactly("NotApplicable", "NotApplicable")
     }
 
     @Test

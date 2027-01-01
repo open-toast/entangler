@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.analyzer.detekt
 
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Synced
@@ -26,10 +27,16 @@ import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-internal fun uncovered(target: Target, wiring: Synced, typed: Boolean): Plan {
+internal fun Host.uncovered(target: Target, wiring: Synced, typed: Boolean): Plan {
     val relPath = target.relPath
     if (!relPath.endsWith(KOTLIN) && !relPath.endsWith(SCRIPT)) {
         return Plan.NotApplicable
+    }
+    if (build.outdated(target) && build.standingSync(target.checkout, relPath) == null) {
+        val reads = "whether a detekt task${if (typed) " with type resolution" else ""} reads the file is known once"
+        val failed = build.failedSync(target.checkout, relPath)
+        val waits = if (failed == null) ": $reads it is synced again" else ", and the sync of it $failed: $reads a sync goes through"
+        return Plan.Skip("sync", "a build script changed since the build was synced$waits", sync = true)
     }
     val (task, began) =
         wiring.nearest(relPath) { project -> project.detekt?.listing(relPath, typed)?.let { project.named(it.name) to project.began } }

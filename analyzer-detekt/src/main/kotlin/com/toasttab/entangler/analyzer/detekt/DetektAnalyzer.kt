@@ -181,7 +181,7 @@ internal class DetektAnalyzer(
         if (SCRIPTS.any(target.relPath::endsWith)) {
             host.unlisted(checkout)?.let { return it }
         }
-        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return uncovered(target, wiring, full)
+        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return host.uncovered(target, wiring, full)
         if (detekt.classpath.isEmpty()) {
             return Plan.Skip(
                 "tool",
@@ -340,7 +340,9 @@ internal class DetektAnalyzer(
         if (wiring.reads(target.relPath, changed)) {
             return true
         }
-        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return false
+        val (detekt, plain) =
+            wiring.detekt(target.relPath, full)
+                ?: return SCRIPTS.any(target.relPath::endsWith) && host.build.resyncs(checkout, target.relPath, changed)
         val tasks = if (full) detekt.tasks(target.relPath, true) else listOf(plain)
         val settings = tasks.flatMap { it.configs + listOfNotNull(it.baseline) + it.compiler?.plugins.orEmpty() }
         if (
