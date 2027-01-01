@@ -122,6 +122,7 @@ internal class Guidance(
             val fresh = mutableListOf<Told>()
             var blocked: String? = null
             var advice: Pair<String, String>? = null
+            var committing: String? = null
             if (session.resting) {
                 wake(session)
             }
@@ -156,6 +157,7 @@ internal class Guidance(
                         record.tasks = advised?.record
                         advice = advised?.note?.let { SAID_TASKS to it }
                         fresh += found.filterNot { it in advised?.told.orEmpty() }
+                        committing = event.command?.takeIf(::commits)?.let { uncommitted(session, roots, event) }
                     }
                 }
 
@@ -218,7 +220,8 @@ internal class Guidance(
             before.take(session)
             val unchecked = if (during) unchecked(session, actor, record) else null
             val carrying = session.carried
-            val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record) else emptyList()
+            val said = listOfNotNull(advice, committing?.let { SAID_COMMITTING to it })
+            val notes = if (blocked == null) notes(session, event, during, said, unchecked, fresh, record) else emptyList()
             record.notices += notes.map { it.first }
             if (advice?.first == SAID_STANDING) {
                 record.once += Once.STANDING to ""
@@ -258,7 +261,7 @@ internal class Guidance(
         session: Session,
         event: Event,
         during: Boolean,
-        advice: Pair<String, String>?,
+        advice: List<Pair<String, String>>,
         unchecked: String?,
         fresh: List<Told>,
         record: Record,
@@ -278,7 +281,24 @@ internal class Guidance(
                 unchecked?.let { SAID_UNCHECKED to it },
                 wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
             )
-        return listOfNotNull(advice) + carried + before + moving + after
+        return advice + carried + before + moving + after
+    }
+
+    private fun uncommitted(session: Session, roots: List<Path>, event: Event): String? {
+        val unfinished =
+            session.files.values
+                .filter { it.edited && it.worktree.root in roots && (it.underWay() || syncing(it) != null) }
+                .filter { !it.worktree.root.resolve(it.relPath).notExists() }
+                .sortedBy { it.relPath }
+        if (unfinished.isEmpty()) {
+            return null
+        }
+        return wording.unfinished(
+            unfinished.map { it.worktree.root.resolve(it.relPath) },
+            unfinished.map { it.worktree.root }.distinct(),
+            event.cwd,
+            "you commit or push",
+        )
     }
 
     private fun wake(session: Session) {

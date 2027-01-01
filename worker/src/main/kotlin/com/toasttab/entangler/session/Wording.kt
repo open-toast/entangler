@@ -203,13 +203,13 @@ internal class Wording(
             "before you finish: $command check <file>...\n"
     }
 
-    fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
+    fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?, before: String = "you finish"): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED
         val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
         val them = if (more > 0) "$named and $more more" else named
         val checked = if (more > 0) checkouts.joinToString(" ") { named(it, within) } else named
-        return "entangler: static analysis of $them is not finished, so what it finds is not known yet. Before you finish, run " +
+        return "entangler: static analysis of $them is not finished, so what it finds is not known yet. Before $before, run " +
             "this, which waits for it and then prints what the analyzers find: $command check $checked\n"
     }
 

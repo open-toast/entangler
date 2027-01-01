@@ -81,6 +81,9 @@ internal class FileState(
             .takeIf { upkeep.isDone && it.all(Snapshot::planned) }
             ?.flatMapTo(mutableSetOf()) { snapshot -> snapshot.analyses.values.filter { !it.isDone } }
 
+    fun underWay(): Boolean =
+        pending()?.isNotEmpty() != false
+
     fun unfinished() {
         if (Mark.UNFINISHED !in marks || !marked(Mark.UNFINISHED)) {
             late = emptySet()

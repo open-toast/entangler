@@ -45,7 +45,7 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | Before an edit | Establish the baseline if needed and analyze the proposed content when the harness can supply it. A refused or failed edit does not replace the file's current state |
 | After an edit | Request any needed sync, analyze the file on disk and wait up to `ENTANGLER_EDIT_WAIT_MS` for findings |
 | After a shell command | Scan the command's affected checkouts for changed files in the background |
-| Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks |
+| Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks. Before one that [commits or pushes](#a-commit-or-push), name the files that are not analyzed yet |
 | Prompt | Report late findings and give standing advice if it was not available earlier |
 | Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain or something is not known yet |
 | Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
@@ -116,7 +116,20 @@ Every entry says what its reply was:
 | `carried` | At such a stop, the lines a hold would have had, which are left to the next reply: `findings`, `sync`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered`, `lost` |
 | `shown` | The findings a hold listed, whether an earlier reply told them or not: file, analyzer, rule and line. `told` holds only those among them that no reply told before |
 | `hold` | The lines of a hold, in order: `findings`, `sync`, `rebuilding`, `outrun`, `silent`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered`, `lost`. Of files the worker gave up planning again, `rebuilding` is for those a build was rewriting the classes of, `outrun` for those whose every run had a file it is read beside written before it, and `silent` for those whose analyzer git gave no answer. `unanswered` is for a checkout git could not report on, and `lost` for one where git could not tell which commit it was at when the session came to it |
-| `notices` | The messages of any other reply, in order: `standing`, `tasks`, then what a stop that could not be held left to it (`rebuilding`, `outrun`, `silent`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered`, `lost`), then `unconfigured`, `sync`, `unbuilt`, `subagents`, `rebuilding`, `outrun`, `silent`, `unchecked`, `findings` |
+| `notices` | The messages of any other reply, in order: `standing`, `tasks`, `committing`, then what a stop that could not be held left to it (`rebuilding`, `outrun`, `silent`, `unanalyzed`, `unplaced`, `unfinished`, `unread`, `unanswered`, `lost`), then `unconfigured`, `sync`, `unbuilt`, `subagents`, `rebuilding`, `outrun`, `silent`, `unchecked`, `findings` |
+
+### A commit or push
+
+A shell command that runs `git commit` or `git push` is an event the worker sees before the command runs. A stop holds a turn for a file whose analyses are unfinished only once, so a commit made after that hold can take a file nothing was told of. The reply before such a command therefore ends the same way each time, whatever was said before:
+
+```text
+entangler: static analysis of <files> is not finished, so what it finds is not known yet. Before you commit or push, run this, which waits for it and then prints what the analyzers find: bin/entangle check <files>
+```
+
+- The files are those the session changed in the checkouts the command [affects](#guidance-session) whose planning or analyses have not ended, or that wait on a sync under way, and that are there. They are named whichever agent of the session changed them: the commit takes what the checkout holds, and which of them it takes is not known before it runs.
+- The reply waits no longer than any reply before a shell command does, `ENTANGLER_EDIT_WAIT_MS` for the agent's own files, and the command runs unchanged. Findings that are ready are told as at any reply.
+- The command is read as the shell would run it, as far as its own words say: `git`, by name or path, after variable assignments, `time`, `nohup`, `exec`, `command`, `env` or a shell keyword, with `commit` or `push` as its first word that is no option, in any command of the line or in a command substitution. A commit made by a script, an alias, a function, `eval` or a command passed as a string is not seen, nor is one in a command that leaves a quote, a substitution or a here-document open.
+- The entry's `notices` names the line `committing`.
 
 ### Subagents
 
