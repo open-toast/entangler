@@ -289,7 +289,7 @@ internal class DetektAnalyzer(
                 stood.note,
                 stood.unrun,
                 java.filter { it.held },
-                (lent + behind).distinct(),
+                (lent + newer.map { (file, _) -> file }).distinct(),
             )
         val known = classpath?.takeIf { generating != null }?.let { settled(target, wiring, it) } ?: Others(emptyList(), null, null, "", null)
         val recent = known.checked.firstOrNull { (_, other) -> other.classes.unsettled != null }?.second

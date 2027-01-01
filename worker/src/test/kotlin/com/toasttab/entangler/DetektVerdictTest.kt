@@ -2423,4 +2423,22 @@ class DetektVerdictTest {
         assertThat(detekt.tools.released).containsExactly(listOf("one", "two"))
         assertThat(detekt.analyzer.kept()).isEqualTo("2 sessions")
     }
+
+    @Test
+    fun `keeps the result from compiled classes if the extra source is no newer than the classes`() {
+        val detekt = TypedDetekt()
+        val beside = "app/src/debug/kotlin/app/Beside.kt"
+        val read = detekt.root.resolve(beside).also { it.parent.createDirectories() }
+        read.writeText("package app\n\nobject Beside\n")
+        Files.setLastModifiedTime(read, FileTime.fromMillis(COMPILED - 60_000))
+        detekt.build.usual = detekt.compiled.copy(sources = detekt.compiled.sources + listOf(detekt.root.resolve("app/src/debug/kotlin")))
+        val finding = ToolFinding("MagicNumber", "This is a magic number.", SOURCE, 5, 30, "Error")
+        detekt.tools.reply = { apart(listOf(finding)) }
+
+        val verdict = detekt.run("package app\n\nimport app.Beside\n\nfun two(): Int = Beside.hashCode()\n")
+
+        assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(beside)
+        assertThat(listOf(verdict.outcome, verdict.note)).containsExactly(Outcome.OK, null).inOrder()
+        assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
+    }
 }
