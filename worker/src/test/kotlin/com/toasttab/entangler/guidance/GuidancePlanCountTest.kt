@@ -82,6 +82,7 @@ internal class GuidancePlanCountTest : GuidanceSetup() {
             hook("PreToolUse", SHELL, session = "other", guidance = narrow)
             synced.main.resolve(OTHER).writeText(MARKED)
             hook("PostToolUse", SHELL, session = "other", guidance = narrow)
+            narrow.looked("other")
 
             val ended = holding(hook("Stop", session = "other", guidance = narrow))
 

@@ -1096,16 +1096,12 @@ internal class Guidance(
     }
 
     fun settle(id: String) {
-        val session = sessions.get(id)
-        session.turn.withLock {
-            for (checkout in session.checkouts.values.toList()) {
-                checkout.survey?.let { look ->
-                    look.handle { _, _ -> }.join()
-                    fold(session, checkout, look)
-                }
-            }
-        }
+        looked(id)
         settle()
+    }
+
+    fun looked(id: String) {
+        sessions.get(id).checkouts.values.toList().forEach { checkout -> checkout.taken?.handle { _, _ -> }?.join() }
     }
 
     fun entered(id: String) {

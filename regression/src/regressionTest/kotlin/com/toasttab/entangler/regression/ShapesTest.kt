@@ -519,7 +519,7 @@ class ShapesTest {
         try {
             val said = shapes.check(file).getValue(file).getValue(LINT)
 
-            assertThat(said.outcome).isEqualTo(OK)
+            assertWithMessage(said.note).that(said.outcome).isEqualTo(OK)
             assertThat(
                 said.note
             ).startsWith("lint here has no lint model of the build for what these sources compile against now, so it could not check ")
