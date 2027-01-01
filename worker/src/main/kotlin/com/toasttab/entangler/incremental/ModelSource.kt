@@ -49,8 +49,8 @@ internal class StoppedException(
 ) : RuntimeException(message)
 
 /**
- * Let an unwanted fetch finish unless it times out. Cancelling it shuts down the Gradle 9.9.4 daemon ten seconds later and
- * loses its in-memory cache.
+ * Gradle 9.9.4 ignores cancellation during project configuration. If the build is still running ten seconds after
+ * cancellation, Gradle shuts down the daemon.
  */
 internal class ToolingModels(
     private val agent: Path,
@@ -95,15 +95,22 @@ internal class ToolingModels(
             }
             request.run(Completing(done))
             val ended = done.handle { _, _ -> }
-            try {
-                ended.get(limit.toMillis(), TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
+            val late =
+                try {
+                    CompletableFuture.anyOf(ended, stop).get(limit.toMillis(), TimeUnit.MILLISECONDS)
+                    false
+                } catch (_: TimeoutException) {
+                    true
+                }
+            if (!ended.isDone) {
                 cancellation.cancel()
                 try {
                     ended.get(grace.toMillis(), TimeUnit.MILLISECONDS)
                 } catch (_: TimeoutException) {
                     connections.remove(build)
                 }
+            }
+            if (late) {
                 throw StoppedException("$TOOK_LONGER${limit.toSeconds()} s")
             }
         }

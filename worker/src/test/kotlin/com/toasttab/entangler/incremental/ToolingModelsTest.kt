@@ -24,14 +24,18 @@ import com.toasttab.entangler.workspace.syncArguments
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.GradleConnectionException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
@@ -43,6 +47,8 @@ import kotlin.io.path.walk
 
 private val LIMIT = Duration.ofMinutes(10)
 private val GRACE = Duration.ofMinutes(1)
+
+private val HELD_WITHIN = Duration.ofMinutes(2)
 private val KEY = actionKey(Path.of("/the/settings/of/a/worker"))
 private const val HEAP = "300m"
 private const val REUSED = "Configuration cache entry reused."
@@ -357,7 +363,35 @@ class ToolingModelsTest {
     }
 
     @Test
-    fun `an unwanted fetch finishes and reports that it stopped`() {
+    @Timeout(600)
+    fun `cancelling a fetch during Gradle configuration ends the fetch even if the build keeps running`() {
+        val build = Build(isolated = true)
+        val settings = build.root.resolve("settings.gradle.kts")
+        val plain = settings.readText()
+        val stop = CompletableFuture<Unit>()
+        val ended =
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { held ->
+                held.soTimeout = HELD_WITHIN.toMillis().toInt()
+                settings.toFile().writeText("java.net.Socket(\"127.0.0.1\", ${held.localPort}).getInputStream().read()\n$plain")
+                val fetching =
+                    CompletableFuture.supplyAsync {
+                        runCatching { build.models.fetch(build.root, build.arguments, build.output, LIMIT, stop, false) }
+                    }
+                held.accept().use {
+                    stop.complete(Unit)
+                    fetching.get(HELD_WITHIN.toMillis(), TimeUnit.MILLISECONDS).exceptionOrNull()
+                }
+            }
+        settings.toFile().writeText(plain)
+        val fetched = build.models.fetch(build.root, build.arguments, build.output, LIMIT, CompletableFuture(), false)
+
+        assertThat(ended).isInstanceOf(StoppedException::class.java)
+        assertThat(ended).hasMessageThat().isEqualTo("stopped")
+        assertThat(fetched.keys).containsAtLeast("project :", "project :app", "project :lib")
+    }
+
+    @Test
+    fun `cancels a fetch no longer needed at startup and reports it as stopped`() {
         val build = Build(isolated = true)
         build.synced(build.runner)
 
