@@ -20,30 +20,43 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 
 /**
- * Immutable copies of build jars stored under [directory] and named by content. Tools can keep a copy open without reading a
- * partially written jar or seeing its contents change on the next build.
+ * Immutable copies of build jars stored under [directory] and named by content. Tools can keep a copy open across builds
+ * without seeing partial writes or changes.
+ *
+ * @param now a monotonic clock for measuring how long it's been since [of] returned a copy
  */
 class WholeJars(
     private val files: FileFacts,
-    private val directory: Path
+    private val directory: Path,
+    private val now: () -> Duration
 ) {
     private val known = ConcurrentHashMap<String, Path>()
+    private val returned = ConcurrentHashMap<Path, Duration>()
+    private val trimming = ReentrantReadWriteLock()
 
-    /** Returns a snapshot of [jar], or null if the jar is unreadable or incomplete, as it may be during a build. */
+    /**
+     * Returns a snapshot of [jar], or null if the jar is unreadable or incomplete, as can happen during a build. Request the
+     * snapshot again before each use because [trim] deletes snapshots this method hasn't returned recently.
+     */
     fun of(jar: Path): Path? {
         val stamp = files.stamp(jar)
-        known[stamp]?.takeIf { it.exists() }?.let { return it }
+        known[stamp]?.takeIf { copy -> kept(copy) { copy.exists() } }?.let { return it }
         val bytes =
             try {
                 jar.readBytes()
@@ -51,7 +64,7 @@ class WholeJars(
                 return null
             }
         val copy = directory.resolve("${sha256(bytes)}.jar")
-        if (!copy.exists() && !write(bytes, copy)) {
+        if (!kept(copy) { copy.exists() || write(bytes, copy) }) {
             return null
         }
         if (files.stamp(jar) == stamp) {
@@ -59,6 +72,26 @@ class WholeJars(
         }
         return copy
     }
+
+    /** Deletes every file in the directory that [of] hasn't returned within [unused] and returns the deleted files' paths. */
+    fun trim(unused: Duration): List<Path> =
+        trimming.write {
+            val since = now() - unused
+            val held = runCatching { directory.listDirectoryEntries() }.getOrDefault(emptyList())
+            val deleted =
+                held
+                    .filter { copy -> returned[copy]?.let { it >= since } != true }
+                    .filter { copy -> runCatching { copy.deleteIfExists() }.isSuccess }
+            returned.keys.retainAll((held - deleted.toSet()).toSet())
+            known.values.retainAll(returned.keys)
+            deleted
+        }
+
+    private fun kept(copy: Path, there: () -> Boolean): Boolean =
+        trimming.read {
+            returned[copy] = now()
+            there()
+        }
 
     private fun write(bytes: ByteArray, copy: Path): Boolean {
         directory.createDirectories()

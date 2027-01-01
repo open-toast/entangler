@@ -27,6 +27,7 @@ import java.time.LocalDateTime
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
+import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
@@ -41,6 +42,7 @@ internal fun jarOf(jar: Path, text: String, written: LocalDateTime? = null): Pat
     return jar
 }
 
+private val DAY = Duration.ofDays(1)
 private val AT_AN_R = LocalDateTime.of(2026, 3, 4, 9, 2, 36)
 private const val LOCAL_HEADER = 30
 private const val NAME_LENGTH_AT = 26
@@ -63,7 +65,8 @@ private fun held(jar: Path): List<Pair<Long, List<Byte>>>? =
 class WholeJarsTest {
     private val directory = Files.createTempDirectory("whole")
     private val copies = directory.resolve("copies")
-    private val whole = WholeJars(Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies)
+    private var time = Duration.ZERO
+    private val whole = WholeJars(Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies) { time }
 
     @Test
     fun `copies a jar by content hash and reuses the copy while the jar is unchanged`() {
@@ -76,6 +79,52 @@ class WholeJarsTest {
         assertThat(copy.readBytes()).isEqualTo(jar.readBytes())
         assertThat(whole.of(jar)).isEqualTo(copy)
         assertThat(whole.of(same)).isEqualTo(copy)
+    }
+
+    @Test
+    fun `deletes only jar copies idle for more than a day`() {
+        val used = whole.of(jarOf(directory.resolve("used.jar"), "used"))!!
+        val idle = whole.of(jarOf(directory.resolve("idle.jar"), "idle"))!!
+        time = Duration.ofHours(12)
+        whole.of(directory.resolve("used.jar"))
+        time = DAY
+        val early = whole.trim(DAY)
+        time = DAY + Duration.ofMinutes(1)
+
+        val deleted = whole.trim(DAY)
+
+        assertThat(early).isEmpty()
+        assertThat(deleted).containsExactly(idle)
+        assertThat(listOf(used, idle).map { it.exists() }).containsExactly(true, false).inOrder()
+    }
+
+    @Test
+    fun `recreates a trimmed jar copy on the next request`() {
+        val jar = jarOf(directory.resolve("checks.jar"), "first")
+        val copy = whole.of(jar)!!
+        time = DAY + Duration.ofMinutes(1)
+        whole.trim(DAY)
+
+        val again = whole.of(jar)
+
+        assertThat(again).isEqualTo(copy)
+        assertThat(copy.readBytes()).isEqualTo(jar.readBytes())
+        assertThat(whole.trim(DAY)).isEmpty()
+    }
+
+    @Test
+    fun `deletes the previous worker's files except copies reused since`() {
+        val jar = jarOf(directory.resolve("checks.jar"), "first")
+        val left = whole.of(jar)!!
+        val unfinished = copies.resolve("writing1.jar").also { it.writeBytes(jar.readBytes()) }
+        val next = WholeJars(Disk(SPANS, Duration.ZERO, UNUSED, ::monotonic, Instant::now), copies) { time }
+        val stale = copies.resolve("stale.jar").also { it.writeBytes(jar.readBytes()) }
+        next.of(jar)
+
+        val deleted = next.trim(DAY)
+
+        assertThat(deleted).containsExactly(unfinished, stale)
+        assertThat(left.exists()).isTrue()
     }
 
     @Test

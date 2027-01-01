@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.WholeJars
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.BaselineSlices
 import com.toasttab.entangler.engine.Shadows
@@ -91,6 +92,7 @@ internal fun hostOver(
         models,
         BaselineSlices(home.scratch, disk),
         Shadows(home.scratch, disk, Duration.ofMinutes(30), ::monotonic),
+        WholeJars(disk, home.scratch.resolve("jars"), ::monotonic),
         disk
     )
 }

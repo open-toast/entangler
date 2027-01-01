@@ -154,6 +154,18 @@ private const val BUF_ROOT =
 
 class WiringsTest {
     @Test
+    fun `clears sync output from the previous worker`() {
+        val synced = SyncedRepository()
+        val left = synced.home.scratch.resolve("sync/0a1b/%app.json")
+        left.parent.createDirectories()
+        left.writeText("{}")
+
+        synced.wirings().clear()
+
+        assertThat(synced.home.scratch.resolve("sync").exists()).isFalse()
+    }
+
+    @Test
     fun `sync saves project reports for the worktree to use`() {
         val synced = SyncedRepository()
         val wirings = synced.wirings()

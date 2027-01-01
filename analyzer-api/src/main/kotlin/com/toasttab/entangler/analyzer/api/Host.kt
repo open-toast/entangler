@@ -220,8 +220,9 @@ interface Build {
     fun built(checkout: Checkout, relPath: String): Path?
 
     /**
-     * Returns an immutable snapshot of the build output [jar], or null if [jar] is incomplete. Tools can keep the copy open
-     * without reading a partially written jar or seeing its contents change on the next build.
+     * Returns an immutable snapshot of the build output [jar], or null if [jar] is incomplete. Tools can keep the snapshot
+     * open across builds without seeing partial writes or changes. Request it again in each plan. The worker deletes
+     * snapshots it hasn't returned for a day.
      */
     fun whole(jar: Path): Path?
 

@@ -75,6 +75,7 @@ internal class AnalyzerHost(
     private val models: ModuleModels,
     override val baselines: Baselines,
     private val shadows: Shadows,
+    private val whole: WholeJars,
     private val disk: Disk,
 ) : Host,
     Build,
@@ -87,7 +88,6 @@ internal class AnalyzerHost(
     private val walked = Fresh<Path, Walk>(spans, Duration.ZERO)
     private val reread = Fresh<List<Any?>, Unit>(spans, Duration.ZERO)
     private val asked = Fresh<Pair<Path, String?>, Unit>(spans, Duration.ZERO)
-    private val whole = WholeJars(disk, home.scratch.resolve("jars"))
     private val pools = CopyOnWriteArrayList<Loaders<*>>()
     private val walkers =
         ThreadPoolExecutor(

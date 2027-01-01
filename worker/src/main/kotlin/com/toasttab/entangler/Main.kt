@@ -16,6 +16,7 @@
 package com.toasttab.entangler
 
 import com.toasttab.entangler.analyzer.api.AnalyzerProvider
+import com.toasttab.entangler.analyzer.api.WholeJars
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Commands
 import com.toasttab.entangler.cli.Compiled
@@ -120,6 +121,7 @@ internal class Worker(
     private val disk = Disk(spans, FRESH, UNUSED, now, InstantSource.system()::instant)
     private val baselines = BaselineSlices(home.scratch, disk)
     private val shadows = Shadows(home.scratch, disk, settings.sessionIdle, now)
+    private val whole = WholeJars(disk, home.scratch.resolve("jars"), now)
     private val extensions = home.extensionJars.map { it.name }
     private val providers = ServiceLoader.load(AnalyzerProvider::class.java).toList()
     private val roster: Roster = Roster(providers.flatMap { it.sections }) { providers.flatMap { it.analyzers(host) } }
@@ -188,7 +190,7 @@ internal class Worker(
                 wirings.renew = it::synced
                 wirings.wired = it::wired
             }
-    private val host = AnalyzerHost(spans, home, settings, toolchain, wirings, models, baselines, shadows, disk)
+    private val host = AnalyzerHost(spans, home, settings, toolchain, wirings, models, baselines, shadows, whole, disk)
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system(), log::failure)
@@ -284,6 +286,7 @@ internal class Worker(
         }
         shadows.clear()
         baselines.clear()
+        wirings.clear()
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 home.socket.deleteIfExists()
@@ -345,6 +348,7 @@ internal class Worker(
         }
         swept = time
         sweep(home.scratch, SCRATCH_OWNED, SCRATCH_KEPT, InstantSource.system()).forEach { log.line("deleted $it, unused for a day") }
+        whole.trim(SCRATCH_KEPT).forEach { log.line("deleted $it, a jar copy that no analysis by this worker asked for in the last day") }
         sweepModels(home.sync, MODELS_KEPT, InstantSource.system()).forEach {
             log.line("deleted $it, whose checkout is gone or unused for 14 days")
         }
@@ -395,7 +399,7 @@ private const val RESULTS_IN_MEMORY = 4_000
 private const val PORT_ADVICE = "Stop that, or name another port in ENTANGLER_PORT."
 private const val OWNER_ONLY = "rwx------"
 
-private val SCRATCH_OWNED = setOf("shadow", "baseline", "empty")
+internal val SCRATCH_OWNED = setOf("shadow", "baseline", "empty", "jars", "sync")
 private val SCRATCH_KEPT = Duration.ofDays(1)
 private val SWEEP_EVERY = Duration.ofHours(1)
 internal const val MEGABYTE = 1024 * 1024

@@ -317,6 +317,11 @@ internal class Wirings(
         return git(root, arguments)
     }
 
+    @OptIn(ExperimentalPathApi::class)
+    fun clear() {
+        home.scratch.resolve(SYNC_OUTPUT).deleteRecursively()
+    }
+
     fun of(worktree: Worktree): Wiring {
         val wiring = views.get(worktree)
         if (unanswered.remove(worktree)) {
@@ -1291,7 +1296,7 @@ internal class Wirings(
         val before = prior?.saidFor(asked)
         var failed = true
         var said = before
-        val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
+        val out = home.scratch.resolve("$SYNC_OUTPUT/${sha256(key).take(NAME_LENGTH)}")
         val result =
             try {
                 watch(worktree, build, relPath, line, running)
@@ -1788,6 +1793,7 @@ private const val TASK = "entanglerModel"
 
 internal const val CATALOG = "gradle/libs.versions.toml"
 private const val SYNC_LOG = "sync.log"
+private const val SYNC_OUTPUT = "sync"
 
 private const val ROOT_BUILD = "root"
 private val LOGIC = BUILD_SCRIPTS + SETTINGS + listOf("gradle.properties", "gradle/*.gradle", "gradle/*.gradle.kts", "buildSrc")

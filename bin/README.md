@@ -223,7 +223,7 @@ The launcher creates the runtime directory with access restricted to the current
 | Cache | `asked/` | For each build synced through the Tooling API, how often Gradle's cache for it was found suspect, a marker while a request is under way, and in `facts/` what its last task sync reported of Gradle, Isolated Projects and the agent |
 | Cache | `lint/` | Lint's own cache |
 | Cache | `update.json` | The latest update-check result |
-| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch and profiler recordings. The worker clears the first two at startup. It deletes other entries with no writes for a day, at startup and when closing idle compiler sessions, at most once an hour |
+| Cache | `tmp/` | Baseline slices, one-file lint projects, sync scratch, copies of jars built in the repository and profiler recordings. The worker clears the first three at startup. At startup and when closing idle compiler sessions, at most once an hour, it deletes the jar copies that none of its analyses asked for within a day and other entries with no writes for a day |
 | Settings | `mode` | The saved mode, if set |
 | Settings | `route` | The sync route saved by `bin/entangle route`, if set |
 | Settings | `route-seed` | The number that the `half` route [draws each half hour's route](../sync/README.md#comparing-the-two-routes) from. The worker writes it at the first draw. Deleting it changes the draws |

@@ -31,7 +31,6 @@ import kotlin.io.path.writeText
 private val NOW = Instant.parse("2026-12-27T12:00:00Z")
 private val DAY = Duration.ofDays(1)
 private val FORTNIGHT = Duration.ofDays(14)
-private val OWNED = setOf("shadow", "baseline", "empty")
 
 class SweepTest {
     @TempDir
@@ -46,32 +45,30 @@ class SweepTest {
     }
 
     @Test
-    fun `deletes files untouched for a day unless the worker keeps them or writes are ongoing`() {
+    fun `deletes files older than a day unless the worker owns them`() {
         val recording = written("load.jfr", DAY + Duration.ofMinutes(1))
         val recent = written("today.jfr", DAY - Duration.ofMinutes(1))
-        val ended = written("sync/0a1b/%app.json", Duration.ofDays(3))
         val tree = written("shadow/1-ab/app/lint-project.xml", Duration.ofDays(3))
         val slice = written("baseline/ab/slice.xml", Duration.ofDays(3))
         val empty = scratch.resolve("empty").createDirectories()
         Files.setLastModifiedTime(empty, FileTime.from(NOW - Duration.ofDays(3)))
 
-        val deleted = sweep(scratch, OWNED, DAY) { NOW }
+        val deleted = sweep(scratch, SCRATCH_OWNED, DAY) { NOW }
 
-        assertThat(deleted.map { it.name }).containsExactly("load.jfr", "sync")
-        assertThat(listOf(recording, ended).map { it.exists() }).containsExactly(false, false)
+        assertThat(deleted.map { it.name }).containsExactly("load.jfr")
+        assertThat(recording.exists()).isFalse()
         assertThat(listOf(recent, tree, slice, empty).map { it.exists() }).containsExactly(true, true, true, true)
     }
 
     @Test
-    fun `keeps earlier sync output while a sync writes to the same directory`() {
-        val earlier = written("sync/0a1b/%app.json", Duration.ofDays(3))
-        val running = written("sync/2c3d.log", Duration.ofMinutes(5))
-        Files.setLastModifiedTime(scratch.resolve("sync"), FileTime.from(NOW - Duration.ofDays(3)))
+    fun `keeps jar copies and sync output regardless of age`() {
+        val copy = written("jars/0a1b.jar", Duration.ofDays(3))
+        val output = written("sync/0a1b/%app.json", Duration.ofDays(3))
 
-        val deleted = sweep(scratch, OWNED, DAY) { NOW }
+        val deleted = sweep(scratch, SCRATCH_OWNED, DAY) { NOW }
 
         assertThat(deleted).isEmpty()
-        assertThat(listOf(earlier, running).map { it.exists() }).containsExactly(true, true)
+        assertThat(listOf(copy, output).map { it.exists() }).containsExactly(true, true)
     }
 
     @Test
@@ -107,6 +104,6 @@ class SweepTest {
 
     @Test
     fun `skips cleanup if the scratch directory is missing`() {
-        assertThat(sweep(scratch.resolve("absent"), OWNED, DAY) { NOW }).isEmpty()
+        assertThat(sweep(scratch.resolve("absent"), SCRATCH_OWNED, DAY) { NOW }).isEmpty()
     }
 }
