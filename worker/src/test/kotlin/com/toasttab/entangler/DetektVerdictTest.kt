@@ -183,6 +183,9 @@ private val UNINFERRED = CompileError(4, 5, "Cannot infer type for type paramete
 private val ORDER = CompileError(4, 5, "Unresolved reference 'order'.", "UNRESOLVED_REFERENCE")
 private val TOTAL = CompileError(5, 9, "Unresolved reference 'seeTotal'.", "UNRESOLVED_REFERENCE")
 private val UNRESOLVED = CompileError(3, 18, "Unresolved reference 'Api'.", "UNRESOLVED_REFERENCE")
+private const val UNLOADED =
+    "the compiler plugin app.broken was not loaded (java.lang.NoSuchMethodError), and the compiler errors it would add or remove are not known"
+private const val UNLOADED_ERRORS = "compiler errors of the compiler plugin app.broken"
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
@@ -1571,6 +1574,62 @@ class DetektVerdictTest {
         assertThat(verdict.errors).isEmpty()
         assertThat(verdict.compiler.map { it.rule }).containsExactly("UNRESOLVED_REFERENCE", "RETURN_TYPE_MISMATCH").inOrder()
         assertThat(verdict.doubt).isEqualTo("the build may have code yet to generate")
+    }
+
+    @Test
+    fun `keeps compiler errors available on request and flags the missing unknown plugin as a possible cause`() {
+        val detekt = TypedDetekt()
+        detekt.tools.reply =
+            { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(MISMATCH), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note).isEqualTo("1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.; $UNLOADED")
+        assertThat(verdict.errors).isEmpty()
+        assertThat(verdict.compiler.map { it.rule }).containsExactly("RETURN_TYPE_MISMATCH")
+        assertThat(verdict.doubt).isEqualTo("a compiler plugin of its compile task was not loaded")
+    }
+
+    @Test
+    fun `missing plugins cast no doubt on syntax errors`() {
+        val detekt = TypedDetekt()
+        val syntax = CompileError(2, 1, "Expecting a top level declaration", CompileError.SYNTAX)
+        detekt.tools.reply =
+            { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(syntax), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.note).isEqualTo("1 compiler errors, first at 2:1 Expecting a top level declaration")
+        assertThat(verdict.errors.map { it.rule }).containsExactly("SYNTAX")
+        assertThat(verdict.doubt).isNull()
+    }
+
+    @Test
+    fun `accepts a file that compiles without an unknown plugin and marks that plugin's errors unchecked`() {
+        val detekt = TypedDetekt()
+        detekt.tools.reply = { ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), emptyList(), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isEqualTo(UNLOADED)
+        assertThat(verdict.unchecked).isEqualTo(Unchecked("app", listOf(UNLOADED_ERRORS), null))
+    }
+
+    @Test
+    fun `marks another variant missing an unknown plugin as unchecked and omits its errors from findings`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val doubted = ToolReply(ToolOutcome.TOLD, UNLOADED, emptyList(), listOf(UNRESOLVED), null, true, listOf(UNLOADED_ERRORS), UNLOADED)
+        detekt.tools.reply = { request -> if (request.settings.errorsOnly) doubted else told() }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.findings).isEmpty()
+        assertThat(verdict.note).isEqualTo("not checked for release: $UNLOADED")
+        assertThat(verdict.unchecked?.rules).containsExactly("compiler errors for release")
     }
 
     @Test

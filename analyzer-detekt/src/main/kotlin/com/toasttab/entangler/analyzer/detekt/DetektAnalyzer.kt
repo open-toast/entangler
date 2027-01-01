@@ -771,17 +771,29 @@ internal class DetektAnalyzer(
         val failing =
             elsewhere
                 .filter { (other, reply) ->
-                    reply.errors.isNotEmpty() && host.steady(inputs.target, checkNotNull(other.inputs.classpath), other.name)
+                    reply.errors.isNotEmpty() &&
+                        reply.doubt == null &&
+                        host.steady(inputs.target, checkNotNull(other.inputs.classpath), other.name)
                 }
                 .flatMap { (other, reply) -> elsewhere(reply.errors, other.name) }
+        val doubted = elsewhere.filter { (_, reply) -> reply.doubt != null }
+        val unloaded = doubted.map { (other, reply) -> "not checked for ${other.name}: ${reply.doubt}" }
         val cold = usual.cold || elsewhere.any { (_, reply) -> !reply.reused }
         val classpath = inputs.classpath
         val unsure = classpath?.unsure.orEmpty()
         val uncompared = unsure.joinToString("; ").takeIf { it.isNotEmpty() }
         val behind = BEHIND_UNCHECKED.takeIf { unsure.isNotEmpty() }
-        val rules = inputs.unrun?.rules.orEmpty() + listOfNotNull(behind) + known.left?.rules.orEmpty() + usual.unchecked?.rules.orEmpty()
+        val rules =
+            inputs.unrun?.rules.orEmpty() +
+                listOfNotNull(behind) +
+                known.left?.rules.orEmpty() +
+                doubted.map { (other, _) -> "compiler errors for ${other.name}" } +
+                usual.unchecked?.rules.orEmpty()
         val left = classpath?.takeIf { rules.isNotEmpty() }?.let { Unchecked(it.module, rules, inputs.unrun?.task ?: known.left?.task) }
-        val note = listOfNotNull(inputs.stands, uncompared, known.note, usual.note).joinToString("; ").takeIf { it.isNotEmpty() }
+        val note =
+            (listOfNotNull(inputs.stands, uncompared, known.note) + unloaded + listOfNotNull(usual.note)).joinToString("; ").takeIf {
+                it.isNotEmpty()
+            }
         return Verdict(Outcome.OK, (usual.findings + failing).sortedWith(FINDING_ORDER), note, cold, unchecked = left)
     }
 
@@ -836,7 +848,11 @@ internal class DetektAnalyzer(
                 .take(ERRORS_SHOWN)
                 .joinToString("; ") { "${it.line}:${it.column} ${it.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}" }
         classpath?.let { moved(target, it, whole) }?.let { return rebuilding(it.and("and the file has compiler errors")) }
-        val said = "${reply.errors.size} compiler errors, first at $shown" + classpath?.assumed?.let { " $it" }.orEmpty()
+        val unloaded = reply.doubt.takeUnless { reply.errors.all { error -> error.kind == CompileError.SYNTAX } }
+        val said =
+            "${reply.errors.size} compiler errors, first at $shown" +
+                classpath?.assumed?.let { " $it" }.orEmpty() +
+                unloaded?.let { "; $it" }.orEmpty()
         val against = classpath?.described(host.files::exists)
         val messages = reply.errors.map { it.message }
         val lacked = lacked(inputs, messages)
@@ -888,7 +904,8 @@ internal class DetektAnalyzer(
         }
         val steady = classpath != null && host.steady(target, classpath)
         val unsure = classpath?.unsure.orEmpty()
-        val told = inputs.generating?.takeIf { steady && unsure.isEmpty() }?.let { compilerFindings(reply.errors, it) }.orEmpty()
+        val told =
+            inputs.generating?.takeIf { steady && unsure.isEmpty() && unloaded == null }?.let { compilerFindings(reply.errors, it) }.orEmpty()
         val certain = told.size == all.size || reply.errors.all { it.kind == CompileError.SYNTAX }
         val doubt =
             when {
@@ -896,6 +913,7 @@ internal class DetektAnalyzer(
                 unsure.isNotEmpty() -> unsure.first()
                 inputs.generating == null -> "what the file compiles against is not known for certain"
                 !steady -> "the classes it compiles against are missing or were changing"
+                unloaded != null -> UNLOADED
                 else -> "the build may have code yet to generate"
             }
         val absent =
@@ -1056,6 +1074,7 @@ private const val SOURCES_DIRECTORY = "src"
 private const val UNREAD = "the sync read no classpath of the file's compile task"
 private const val STOOD_FOR = "finds against the classes of its own variant"
 private const val UNLINKED = "its sync found no compile task that compiles against it"
+private const val UNLOADED = "a compiler plugin of its compile task was not loaded"
 private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val CHANGED_SINCE = "%s, which the file's detekt task reads with it, was written while the file waited to be analyzed"
