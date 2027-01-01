@@ -264,16 +264,19 @@ internal class Guidance(
     ): List<Pair<String, String>> {
         val actor = event.agent
         val carried = if (during && actor == null) carried(session, event) else emptyList()
-        val once =
+        val before =
             listOfNotNull(
                 unconfigured(session, actor, record)?.let { SAID_UNCONFIGURED to it },
                 if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
                 if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
-                if (during) rebuilt(session, actor, event)?.let { SAID_REBUILDING to it } else null,
+            )
+        val moving = if (during) rebuilt(session, actor, event) else emptyList()
+        val after =
+            listOfNotNull(
                 unchecked?.let { SAID_UNCHECKED to it },
                 wording.introduced(fresh, record.later).takeIf { fresh.isNotEmpty() }?.let { SAID_FINDINGS to it },
             )
-        return listOfNotNull(advice) + carried + once
+        return listOfNotNull(advice) + carried + before + moving + after
     }
 
     private fun wake(session: Session) {
@@ -718,6 +721,7 @@ internal class Guidance(
             return null
         }
         unanswered.forEach { session.checkouts.getValue(it).saidUnanswered = true }
+        val (lost, silent) = unanswered.partition { session.checkouts.getValue(it).partial }
         if (unplaced.isNotEmpty()) {
             record.hold += SAID_UNPLACED
         }
@@ -727,7 +731,8 @@ internal class Guidance(
                 unplaced.takeIf { it.isNotEmpty() }?.let { unplaced(it, event, record.shown) },
                 undone.takeIf { it.isNotEmpty() }?.let { unfinished(it, event) },
                 unread.takeIf { it.isNotEmpty() }?.let { wording.unread(it, settings.stopWait, event.cwd) },
-                unanswered.takeIf { it.isNotEmpty() }?.let { wording.unanswered(it, event.cwd) },
+                silent.takeIf { it.isNotEmpty() }?.let { wording.unanswered(it, event.cwd) },
+                lost.takeIf { it.isNotEmpty() }?.let { wording.lost(it, event.cwd) },
             )
         if (undone.isNotEmpty()) {
             record.hold += SAID_UNFINISHED
@@ -735,8 +740,11 @@ internal class Guidance(
         if (unread.isNotEmpty()) {
             record.hold += SAID_UNREAD
         }
-        if (unanswered.isNotEmpty()) {
+        if (silent.isNotEmpty()) {
             record.hold += SAID_UNANSWERED
+        }
+        if (lost.isNotEmpty()) {
+            record.hold += SAID_LOST
         }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
     }
@@ -782,6 +790,7 @@ internal class Guidance(
     ) {
         retract(record, fresh)
         val untold = ending.untold.map { it.first }
+        val (lost, silent) = unanswered.partition { session.checkouts.getValue(it).partial }
         record.carried += kinds
         record.carried +=
             listOfNotNull(
@@ -789,7 +798,8 @@ internal class Guidance(
                 SAID_UNPLACED.takeIf { unplaced.isNotEmpty() },
                 SAID_UNFINISHED.takeIf { ending.undone.isNotEmpty() },
                 SAID_UNREAD.takeIf { unread.isNotEmpty() },
-                SAID_UNANSWERED.takeIf { unanswered.isNotEmpty() },
+                SAID_UNANSWERED.takeIf { silent.isNotEmpty() },
+                SAID_LOST.takeIf { lost.isNotEmpty() },
             )
         val before = session.carried
         session.carried =
@@ -813,21 +823,24 @@ internal class Guidance(
                 .partition { it.second.unsettled }
         val (silent, late) = carried.unread.mapNotNull { session.checkouts[it] }.partition { it.survey == null && it.unanswered }
         val unread = late.filter { it.survey != null || wirings.known(it.worktree) == null }.map { it.worktree.root }
-        val unanswered = silent.filter { !it.saidUnanswered }
-        unanswered.forEach { it.saidUnanswered = true }
+        val (lost, unanswered) = silent.filter { !it.saidUnanswered }.partition { it.partial }
+        (lost + unanswered).forEach { it.saidUnanswered = true }
         val unplaced =
             carried.unplaced
                 .filter { it in mine && it.current != null }
                 .associateWith { unplaced(session, it) }
                 .filter { (state, found) -> found.any { it.second !in state.unplaced } }
-        return listOfNotNull(
-            unsettled.takeIf { it.isNotEmpty() }?.let { SAID_REBUILDING to unanalyzed(it, event, mutableListOf()) },
-            failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
-            unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event, mutableListOf()) },
-            undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
-            unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
-            unanswered.map { it.worktree.root }.takeIf { it.isNotEmpty() }?.let { SAID_UNANSWERED to wording.unanswered(it, event.cwd) },
-        )
+        unsettled.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
+        val rest =
+            listOfNotNull(
+                failed.takeIf { it.isNotEmpty() }?.let { SAID_UNANALYZED to unanalyzed(it, event, mutableListOf()) },
+                unplaced.takeIf { it.isNotEmpty() }?.let { SAID_UNPLACED to unplaced(it, event, mutableListOf()) },
+                undone.takeIf { it.isNotEmpty() }?.let { SAID_UNFINISHED to unfinished(it, event) },
+                unread.takeIf { it.isNotEmpty() }?.let { SAID_UNREAD to wording.unread(it, settings.stopWait, event.cwd) },
+                unanswered.map { it.worktree.root }.takeIf { it.isNotEmpty() }?.let { SAID_UNANSWERED to wording.unanswered(it, event.cwd) },
+                lost.map { it.worktree.root }.takeIf { it.isNotEmpty() }?.let { SAID_LOST to wording.lost(it, event.cwd) },
+            )
+        return changing(unsettled, event) + rest
     }
 
     private fun retract(record: Record, fresh: MutableList<Told>) {
@@ -883,24 +896,25 @@ internal class Guidance(
     private fun named(state: FileState, found: Unanalyzed): Boolean =
         found.unsettled && state.marked(Mark.UNFINISHED)
 
-    private fun rebuilt(session: Session, actor: String?, event: Event): String? {
+    private fun rebuilt(session: Session, actor: String?, event: Event): List<Pair<String, String>> {
         val given =
             ownership
                 .mine(session, actor)
                 .filter { state -> !state.marked(Mark.UNANALYZED) && !retrying(state) }
                 .mapNotNull { state -> unanalyzed(session, state)?.takeIf { named(state, it) }?.let { state to it } }
         given.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
-        return given.takeIf { it.isNotEmpty() }?.let { changing(it, event) }
+        return changing(given, event)
     }
 
-    private fun changing(files: List<Pair<FileState, Unanalyzed>>, event: Event): String {
+    private fun changing(files: List<Pair<FileState, Unanalyzed>>, event: Event): List<Pair<String, String>> {
         val (silent, changed) = files.partition { it.second.unanswered }
         val (outrun, rebuilt) = changed.partition { it.second.outrun }
         val paths = { of: List<Pair<FileState, Unanalyzed>> -> of.map { (state, _) -> state.worktree.root.resolve(state.relPath) } }
-        val builds = rebuilt.takeIf { it.isNotEmpty() }?.let { wording.rebuilding(paths(it), event.cwd) }
-        val writes = outrun.takeIf { it.isNotEmpty() }?.let { wording.outrun(paths(it), event.cwd) }
-        val unanswered = silent.takeIf { it.isNotEmpty() }?.let { wording.silent(paths(it), event.cwd) }
-        return builds.orEmpty() + writes.orEmpty() + unanswered.orEmpty()
+        return listOfNotNull(
+            rebuilt.takeIf { it.isNotEmpty() }?.let { SAID_REBUILDING to wording.rebuilding(paths(it), event.cwd) },
+            outrun.takeIf { it.isNotEmpty() }?.let { SAID_OUTRUN to wording.outrun(paths(it), event.cwd) },
+            silent.takeIf { it.isNotEmpty() }?.let { SAID_SILENT to wording.silent(paths(it), event.cwd) },
+        )
     }
 
     private fun retrying(state: FileState): Boolean {
@@ -1060,15 +1074,14 @@ internal class Guidance(
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, kinds: MutableList<String>): String {
         untold.forEach { (state, _) -> state.mark(Mark.UNANALYZED) }
         val (unsettled, failed) = untold.partition { it.second.unsettled }
-        if (unsettled.isNotEmpty()) {
-            kinds += SAID_REBUILDING
-        }
+        val moving = changing(unsettled, event)
+        kinds += moving.map { it.first }
         if (failed.isNotEmpty()) {
             kinds += SAID_UNANALYZED
         }
         val notices =
             listOfNotNull(
-                unsettled.takeIf { it.isNotEmpty() }?.let { changing(it, event) },
+                moving.joinToString("") { it.second }.takeIf { it.isNotEmpty() },
                 failed
                     .groupBy { (state, found) -> Triple(found.said, found.why, state.worktree.root) }
                     .values
@@ -1382,7 +1395,9 @@ internal class Guidance(
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
         checkout.more = survey?.whole == false
-        checkout.unanswered = checkout.untold(survey) || (survey == null && unanswerable(checkout.worktree.root))
+        val silent = survey == null && unanswerable(checkout.worktree.root)
+        checkout.unanswered = checkout.untold(survey) || silent
+        checkout.partial = !silent
         checkout.saidUnanswered = checkout.saidUnanswered && survey?.lost != false
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit

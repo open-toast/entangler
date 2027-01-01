@@ -700,6 +700,12 @@ internal abstract class GuidanceSetup {
             "changed in it, nor what the analyzers find in its changes there: .\nThis is not said again until git has answered. " +
             "If you changed source files there, name each to this before you finish: ${home.launcher} check <file>...\n"
 
+    protected fun lost(): String =
+        "entangler: git could not tell which commit 1 checkout was at when this session came to it, so it is not known which " +
+            "source files the commits made there between then and git's first answer changed, nor what the analyzers find in " +
+            "those changes: .\nThis is not said again. If this session committed changes to source files there before now, name " +
+            "each to this before you finish: ${home.launcher} check <file>...\n"
+
     protected fun silence() {
         val head = synced.main.resolve(".git/HEAD")
         pointed = head.readText()

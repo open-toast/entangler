@@ -305,6 +305,19 @@ class WordingTest {
     }
 
     @Test
+    fun `names checkouts with an unknown starting commit and explains what git could not determine`() {
+        val checkouts = listOf("/work", "/else").map(Path::of)
+
+        assertThat(wording.lost(checkouts, Path.of("/work"))).isEqualTo(
+            "entangler: git could not tell which commit 2 checkouts were at when this session came to them, so it is not known " +
+                "which source files the commits made there between then and git's first answer changed, nor what the analyzers " +
+                "find in those changes: . /else\nThis is not said again. If this session committed changes to source files " +
+                "there before now, name each to this before you finish: '/opt/my tools/bin/entangle' check <file>...\n"
+        )
+        assertThat(wording.lost(checkouts.take(1), null)).startsWith("entangler: git could not tell which commit 1 checkout was at when")
+    }
+
+    @Test
     fun `the Stop hook groups remaining findings by file relative to the session directory`() {
         val files = listOf("/work/app/A.kt", "/else/B.kt").map(Path::of)
         val left =

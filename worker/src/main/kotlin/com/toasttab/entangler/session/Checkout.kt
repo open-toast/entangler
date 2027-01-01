@@ -47,6 +47,8 @@ internal class Checkout(
 
     private var lost = false
 
+    var partial = false
+
     /**
      * Call once per [survey] before updating [saidUnanswered]. The previous value determines whether the session still
      * needs to hear about an earlier Git failure.

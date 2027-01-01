@@ -159,9 +159,11 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         val first = holding(hook("Stop"))
         repeat(RETRIES) { quiet() }
         val during = said(hook("UserPromptSubmit"))
+        val entry = events.file.readLines().last()
         val last = hook("Stop")
 
         assertThat(first).startsWith("entangler: static analysis of $SOURCE is not finished")
+        assertThat(entry).contains(""""notices":["standing","outrun"],"""")
         assertThat(
             during
         ).contains("entangler: source files that $SOURCE is analyzed beside were written each time the analyzers were about to run")
@@ -194,9 +196,11 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
 
         repeat(RETRIES) { quiet() }
         val stopped = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
         val last = hook("Stop")
 
         assertThat(stopped).startsWith("entangler: git gave no answer each time the analyzers asked it what to check $SOURCE against")
+        assertThat(entry).contains(""""hold":["silent"],"""")
         assertThat(stopped).contains("Run ${home.launcher} check ")
         assertThat(stopped).doesNotContain("a build was rewriting")
         assertThat(stopped).doesNotContain("could not be completed")

@@ -192,6 +192,16 @@ internal class Wording(
             "finish: $command check <file>...\n"
     }
 
+    fun lost(checkouts: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val (them, there) = if (checkouts.size == 1) "1 checkout was" to "it" else "${checkouts.size} checkouts were" to "them"
+        return "entangler: git could not tell which commit $them at when this session came to $there, so it is not known which " +
+            "source files the commits made there between then and git's first answer changed, nor what the analyzers find in " +
+            "those changes: ${checkouts.joinToString(" ") { named(it, within) }}\n" +
+            "This is not said again. If this session committed changes to source files there before now, name each to this " +
+            "before you finish: $command check <file>...\n"
+    }
+
     fun unfinished(files: List<Path>, checkouts: List<Path>, cwd: Path?): String {
         val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
         val more = files.size - MAX_NAMED

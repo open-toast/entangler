@@ -175,6 +175,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
         glance()
         glance()
         val first = holding(hook("Stop"))
+        val entry = events.file.readLines().last()
         val again = hook("Stop")
         glance()
         val answered = hook("Stop")
@@ -183,7 +184,8 @@ internal class GuidanceLookTest : GuidanceSetup() {
         glance()
         val later = held()
 
-        assertThat(first).isEqualTo(unanswered())
+        assertThat(first).isEqualTo(lost())
+        assertThat(entry).contains(""""hold":["lost"]""")
         assertThat(listOf(again, answered)).containsExactly(NOTHING, NOTHING)
         assertThat(later).contains("5:1 detekt Marked")
         assertThat(later).doesNotContain("could not report")
@@ -203,6 +205,29 @@ internal class GuidanceLookTest : GuidanceSetup() {
         assertThat(ended).isEqualTo(NOTHING)
         assertThat(entry).contains(""""carried":["unanswered"]""")
         assertThat(prompted).isEqualTo(unanswered())
+        assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a second stop defers the unknown commit history warning to the next reply which reports it once`() {
+        sync()
+        heading = { UNREAD_HEAD }
+        time = Instant.now().minusSeconds(60)
+        hook("SessionStart")
+        time = null
+        synced.git("commit", "--quiet", "--allow-empty", "-m", "later")
+        glance()
+
+        val ended = hook("Stop", ENDING_AGAIN)
+        val entry = events.file.readLines().last()
+        val prompted = said(hook("UserPromptSubmit"))
+        val told = events.file.readLines().last()
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(entry).contains(""""carried":["lost"]""")
+        assertThat(prompted).isEqualTo(lost())
+        assertThat(told).contains(""""notices":["lost"]""")
         assertThat(hook("UserPromptSubmit")).isEqualTo(NOTHING)
         assertThat(hook("Stop")).isEqualTo(NOTHING)
     }
