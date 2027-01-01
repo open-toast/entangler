@@ -142,7 +142,7 @@ class DetektTool internal constructor(
             return try {
                 answer(slot, request)
             } catch (failure: Throwable) {
-                if (slot.unplugged || !settings.full || settings.compiler.plugins.isEmpty() || !settings.compiler.pluginsWhole) {
+                if (slot.unplugged != null || !settings.full || settings.compiler.plugins.isEmpty() || !settings.compiler.pluginsWhole) {
                     throw failure
                 }
                 unplugged(slot, request, failure)
@@ -158,11 +158,11 @@ class DetektTool internal constructor(
 
     private fun unplugged(slot: Slot, request: ToolRequest<DetektSettings>, failure: Throwable): ToolReply {
         dispose(slot)
-        slot.unplugged = true
+        slot.unplugged = "a request failed with the compile task's plugins loaded: ${said(failure)}"
         try {
             return answer(slot, request)
         } catch (_: Throwable) {
-            slot.unplugged = false
+            slot.unplugged = null
             throw failure
         }
     }
@@ -188,7 +188,7 @@ class DetektTool internal constructor(
         val created = {
             slot.setup {
                 reused = false
-                create(request, !slot.unplugged)
+                create(request, slot.unplugged)
             }
         }
         val sources = settings.own + DetektSource(relPath, request.content)
@@ -224,7 +224,17 @@ class DetektTool internal constructor(
             dispose(slot)
         }
         val unhidden = setup.unhidden
-        return ToolReply(ToolOutcome.TOLD, unhidden, findings, errors, null, reused, listOfNotNull(COPIES.takeIf { unhidden != null }))
+        val absent = setup.absent
+        return ToolReply(
+            ToolOutcome.TOLD,
+            (listOfNotNull(unhidden) + absent.map { it.said }).joinToString("; ").ifEmpty { null },
+            findings,
+            errors,
+            null,
+            reused,
+            listOfNotNull(COPIES.takeIf { unhidden != null }) + absent.map { "compiler errors of ${it.plugin}" },
+            absent.filter { it.kinds == null }.joinToString("; ") { it.said }.ifEmpty { null },
+        )
     }
 
     private fun typed(
@@ -270,10 +280,10 @@ class DetektTool internal constructor(
         return CompileError(start.line, start.column, message, kind, library)
     }
 
-    private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
+    private fun create(request: ToolRequest<DetektSettings>, unplugged: String?): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, plugged, leftovers, parsed, hiding)
+            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, parsed, hiding)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -348,8 +358,11 @@ private class Slot(
     private val changing = ReentrantLock()
     private var setup: Setup? = null
 
-    /** Hold [turn] when reading or changing this flag. A plugin failure affects later requests that rebuild the same setup. */
-    var unplugged = false
+    /**
+     * Hold [turn] for both reads and writes. Requests share this slot, and later rebuilds must keep compiler plugins disabled after a
+     * failure with them loaded.
+     */
+    var unplugged: String? = null
 
     /** Hold [turn] for both reads and writes. Requests share this map across setup rebuilds. */
     private val copies = HashMap<String, MutableSet<String>>()
@@ -376,7 +389,7 @@ private class Setup(
     request: DetektSettings,
     checkout: String,
     val plugins: PluginLoader?,
-    plugged: Boolean,
+    unplugged: String?,
     private val leftovers: Leftovers,
     parsed: (Path) -> Unit,
     hiding: (List<Any>, List<String>) -> Superseded,
@@ -394,6 +407,8 @@ private class Setup(
     private val parsed = ParsedFiles(parsed)
 
     val unhidden: String?
+
+    val absent: List<Absent>
 
     val libraries = Libraries(request.classpath)
 
@@ -437,17 +452,19 @@ private class Setup(
             val environment = ENVIRONMENT.get(settings)
             module = environment.javaClass.getDeclaredField("sourceModule").apply { isAccessible = true }.get(environment) as KaSourceModule
             compilerPlugins =
-                if (request.full && compiler.plugins.isNotEmpty()) {
+                if (request.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
                     val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)
                     CompilerPlugins(
                         compiler.plugins,
                         compiler.pluginOptions,
                         configuration as CompilerConfiguration,
-                        plugged && compiler.pluginsWhole
+                        unplugged,
+                        compiler.pluginsWhole,
                     )
                 } else {
                     null
                 }
+            absent = compilerPlugins?.absent.orEmpty()
             val libraries = module.directRegularDependencies.filterIsInstance<KaLibraryModule>()
             superseded = if (request.full) hiding(libraries, request.classpath) else null
             unread(request.classpath, libraries.map { it.contentScope })?.let {
@@ -486,7 +503,7 @@ private class Setup(
         Analyzer(settings, rules, emptyList(), mode).run(listOf(file))
 
     fun excuses(kind: String): Boolean =
-        compilerPlugins?.excuses(kind) == true
+        absent.any { it.kinds?.contains(kind) == true }
 
     override fun close() {
         try {

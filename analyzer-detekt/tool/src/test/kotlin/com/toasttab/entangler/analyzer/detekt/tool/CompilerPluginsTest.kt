@@ -40,9 +40,24 @@ private const val OPENED = "package app\n\n@lib.Open\nclass Base\n\nclass Derive
 private const val UNRESOLVED = "package app\n\nfun f() {\n}\n\nfun g(): Int = missing()\n"
 private const val UNIMPLEMENTED = "package app\n\ninterface Stored {\n    fun store()\n}\n\nclass Tip : Stored\n\nfun f() {\n}\n"
 
-private const val REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
+private const val CLEAN = "package app\n\nfun f() {\n}\n"
 
-private fun plugin(name: String, id: String, registers: String, extra: String = ""): String {
+private const val REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
+private const val PROCESSOR = "org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor"
+private const val PARCELIZE = "org.jetbrains.kotlin.parcelize"
+private const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
+private const val NO_ID = "throw new AbstractMethodError(\"getPluginId\");"
+private const val UNKNOWN = "and the compiler errors it would add or remove are not known"
+
+private fun plugin(
+    name: String,
+    id: String,
+    registers: String,
+    extra: String = "",
+    tells: String = "return \"$id\";",
+    processes: String? = null,
+    service: String = REGISTRAR,
+): String {
     val work = directory.resolve(name).createDirectories()
     val source =
         work.resolve("Plugin.java").also {
@@ -54,12 +69,26 @@ private fun plugin(name: String, id: String, registers: String, extra: String = 
                 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter;
 
                 public class Plugin extends CompilerPluginRegistrar {
-                    public String getPluginId() { return "$id"; }
+                    public String getPluginId() { $tells }
                     public boolean getSupportsK2() { return true; }
                     public void registerExtensions(ExtensionStorage storage, CompilerConfiguration configuration) {
                         $registers
                     }
                     $extra
+                }
+                """.trimIndent()
+            )
+        }
+    val processor =
+        work.resolve("Processor.java").also {
+            it.writeText(
+                """
+                import org.jetbrains.kotlin.compiler.plugin.AbstractCliOption;
+                import org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor;
+
+                public class Processor implements CommandLineProcessor {
+                    public String getPluginId() { return "$processes"; }
+                    public java.util.Collection<AbstractCliOption> getPluginOptions() { return java.util.Collections.emptyList(); }
                 }
                 """.trimIndent()
             )
@@ -70,7 +99,7 @@ private fun plugin(name: String, id: String, registers: String, extra: String = 
         }
     val output = work.resolve("classes").createDirectories()
     val classpath = System.getProperty("java.class.path")
-    val sources = arrayOf(source.toString(), bundled.toString())
+    val sources = arrayOf(source.toString(), processor.toString(), bundled.toString())
     val exit = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", classpath, "-d", output.toString(), *sources)
     check(exit == 0) { "javac failed" }
     val made = work.resolve("plugin.jar")
@@ -80,9 +109,12 @@ private fun plugin(name: String, id: String, registers: String, extra: String = 
             out.write(compiled.readBytes())
             out.closeEntry()
         }
-        out.putNextEntry(JarEntry("META-INF/services/$REGISTRAR"))
-        out.write("Plugin\n".toByteArray())
-        out.closeEntry()
+        val services = listOfNotNull("$service" to "Plugin", processes?.let { PROCESSOR to "Processor" })
+        services.forEach { (listed, implementation) ->
+            out.putNextEntry(JarEntry("META-INF/services/$listed"))
+            out.write("$implementation\n".toByteArray())
+            out.closeEntry()
+        }
     }
     return made.toString()
 }
@@ -136,21 +168,39 @@ class CompilerPluginsTest {
     }
 
     @Test
-    fun `runs rules but ignores errors a plugin that failed to load could explain`() {
-        val broken = plugin("broken", "app.broken", "throw new NoSuchMethodError(\"made for another compiler\");")
+    fun `reports why an unknown plugin failed to load and keeps all compiler errors`() {
+        val broken = plugin("broken", "app.broken", OTHER_COMPILER)
+        val said = "the compiler plugin app.broken was not loaded (java.lang.NoSuchMethodError: made for another compiler), $UNKNOWN"
         DetektTool().use { tool ->
             val reply = tool.analyze(request("broken", UNRESOLVED, compiler(listOf(broken))))
-            val later = tool.analyze(request("broken", UNRESOLVED, compiler(listOf(broken))))
+            val clean = tool.analyze(request("broken", CLEAN, compiler(listOf(broken))))
 
-            assertThat(reply.errors).isEmpty()
-            assertThat(reply.findings.map { it.rule }).contains("EmptyFunctionBlock")
-            assertThat(later.reused).isTrue()
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.findings).isEmpty()
+            assertThat(reply.doubt).isEqualTo(said)
+            assertThat(clean.errors).isEmpty()
+            assertThat(clean.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(clean.note).isEqualTo(said)
+            assertThat(clean.unchecked).containsExactly("compiler errors of the compiler plugin app.broken")
+            assertThat(clean.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `lists no missing plugins or doubts when all plugins load`() {
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("loaded", UNRESOLVED, compiler(listOf(allOpen))))
+
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.note).isNull()
+            assertThat(reply.unchecked).isEmpty()
+            assertThat(reply.doubt).isNull()
         }
     }
 
     @Test
     fun `a missing Parcelize plugin explains only unimplemented members`() {
-        val parcelize = plugin("parcelize", "org.jetbrains.kotlin.parcelize", "throw new NoSuchMethodError(\"made for another compiler\");")
+        val parcelize = plugin("parcelize", PARCELIZE, OTHER_COMPILER)
         DetektTool().use { tool ->
             val unimplemented = tool.analyze(request("parcelize", UNIMPLEMENTED, compiler(listOf(parcelize))))
             val unresolved = tool.analyze(request("parcelize", UNRESOLVED, compiler(listOf(parcelize))))
@@ -158,23 +208,105 @@ class CompilerPluginsTest {
 
             assertThat(unimplemented.errors).isEmpty()
             assertThat(unimplemented.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(unimplemented.unchecked).containsExactly("compiler errors of the compiler plugin $PARCELIZE")
+            assertThat(unimplemented.note).endsWith("so the compiler errors it adds are not told")
             assertThat(unresolved.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(unresolved.doubt).isNull()
             assertThat(plain.errors.map { it.kind }).containsExactly("ABSTRACT_MEMBER_NOT_IMPLEMENTED")
         }
     }
 
     @Test
-    fun `skips a plugin after its first call fails and suppresses all compiler errors`() {
+    fun `loads a plugin whose registrar cannot report its id and reports the compiler error`() {
+        val untold = plugin("untold", "app.untold", "", tells = NO_ID)
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("untold", UNRESOLVED, compiler(listOf(untold))))
+
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.findings).isEmpty()
+            assertThat(reply.note).isNull()
+            assertThat(reply.doubt).isNull()
+            assertThat(reply.reused).isFalse()
+        }
+    }
+
+    @Test
+    fun `uses the option processor's id for a failed plugin when the registrar has none`() {
+        val untold = plugin("untold-known", "app.untold", OTHER_COMPILER, tells = NO_ID, processes = PARCELIZE)
+        DetektTool().use { tool ->
+            val unimplemented = tool.analyze(request("untold-known", UNIMPLEMENTED, compiler(listOf(untold))))
+            val unresolved = tool.analyze(request("untold-known", UNRESOLVED, compiler(listOf(untold))))
+
+            assertThat(unimplemented.errors).isEmpty()
+            assertThat(unimplemented.unchecked).containsExactly("compiler errors of the compiler plugin $PARCELIZE")
+            assertThat(unresolved.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(unresolved.doubt).isNull()
+        }
+    }
+
+    @Test
+    fun `names a failed plugin by jar when no id is available and keeps all compiler errors`() {
+        val untold = plugin("untold-unknown", "app.untold", OTHER_COMPILER, tells = NO_ID)
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("untold-unknown", UNIMPLEMENTED, compiler(listOf(untold))))
+
+            assertThat(reply.errors.map { it.kind }).containsExactly("ABSTRACT_MEMBER_NOT_IMPLEMENTED")
+            assertThat(reply.doubt)
+                .isEqualTo("the compiler plugin of plugin.jar was not loaded (java.lang.NoSuchMethodError: made for another compiler), $UNKNOWN")
+        }
+    }
+
+    @Test
+    fun `drops a plugin after its first call fails and keeps errors it is not known to cause`() {
         val later =
             plugin("later", "app.later", "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());", FAILS_LATER)
+        val failed = "a request failed with the compile task's plugins loaded: java.lang.NoSuchMethodError: made for another compiler"
         DetektTool().use { tool ->
             val first = tool.analyze(request("later", UNRESOLVED, compiler(listOf(later))))
             val second = tool.analyze(request("later", OPENED, compiler(listOf(later))))
 
-            assertThat(first.errors).isEmpty()
-            assertThat(first.findings.map { it.rule }).contains("EmptyFunctionBlock")
-            assertThat(second.errors).isEmpty()
+            assertThat(first.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(first.findings).isEmpty()
+            assertThat(first.doubt).isEqualTo("the compiler plugin app.later was not loaded ($failed), $UNKNOWN")
+            assertThat(second.errors.map { it.kind }).containsExactly("FINAL_SUPERTYPE")
             assertThat(second.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `if Parcelize fails on first use, suppresses only missing implementation errors`() {
+        val registers = "storage.registerExtension(FirExtensionRegistrarAdapter.Companion, new Later());"
+        val later = plugin("later-known", PARCELIZE, registers, FAILS_LATER)
+        DetektTool().use { tool ->
+            val unresolved = tool.analyze(request("later-known", UNRESOLVED, compiler(listOf(later))))
+            val unimplemented = tool.analyze(request("later-known", UNIMPLEMENTED, compiler(listOf(later))))
+
+            assertThat(unresolved.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(unresolved.doubt).isNull()
+            assertThat(unimplemented.errors).isEmpty()
+            assertThat(unimplemented.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(unimplemented.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `reports an unreadable plugin jar as unloaded and keeps all errors`() {
+        val unread = Files.writeString(directory.resolve("unread.jar"), "no jar").toString()
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("unread jar", UNRESOLVED, compiler(listOf(unread))))
+
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.doubt).startsWith("the compiler plugin of unread.jar was not loaded (java.util.zip.ZipException: ")
+        }
+    }
+
+    @Test
+    fun `ignores jars that list no plugin`() {
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("library", CLEAN, compiler(listOf(allOpen, jar.toString()))))
+
+            assertThat(reply.note).isNull()
+            assertThat(reply.unchecked).isEmpty()
         }
     }
 
@@ -215,7 +347,7 @@ class CompilerPluginsTest {
     }
 
     @Test
-    fun `skips the plugin and suppresses compiler errors if its jar lacks the declared registrar`() {
+    fun `reports a missing registrar as a load failure and keeps all compiler errors`() {
         val unheld = directory.resolve("unheld.jar")
         JarOutputStream(unheld.outputStream()).use { out ->
             out.putNextEntry(JarEntry("META-INF/services/$REGISTRAR"))
@@ -225,18 +357,28 @@ class CompilerPluginsTest {
         DetektTool().use { tool ->
             val reply = tool.analyze(request("unheld", UNRESOLVED, compiler(listOf(unheld.toString()))))
 
-            assertThat(reply.errors).isEmpty()
-            assertThat(reply.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.doubt)
+                .isEqualTo("the compiler plugin of unheld.jar was not loaded (java.lang.ClassNotFoundException: Absent), $UNKNOWN")
         }
     }
 
     @Test
-    fun `skips plugins with missing jars and suppresses all compiler errors`() {
+    fun `skips plugins with missing jars and keeps errors they are not known to cause`() {
+        val parcelize = plugin("parcelize-beside", PARCELIZE, "")
+        val gone = directory.resolve("gone.jar").toString()
         DetektTool().use { tool ->
-            val reply = tool.analyze(request("gone", UNRESOLVED, compiler(listOf(directory.resolve("gone.jar").toString()), whole = false)))
+            val reply = tool.analyze(request("gone", UNRESOLVED, compiler(listOf(gone), whole = false)))
+            val beside = tool.analyze(request("gone beside", UNIMPLEMENTED, compiler(listOf(gone, parcelize), whole = false)))
+            val unread = tool.analyze(request("unread", UNRESOLVED, compiler(emptyList(), whole = false)))
 
-            assertThat(reply.errors).isEmpty()
-            assertThat(reply.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(reply.doubt).isEqualTo("the compiler plugin jar gone.jar was not loaded (it is not there), $UNKNOWN")
+            assertThat(beside.errors).isEmpty()
+            assertThat(beside.unchecked)
+                .containsExactly("compiler errors of the compiler plugin jar gone.jar", "compiler errors of the compiler plugin $PARCELIZE")
+            assertThat(unread.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(unread.doubt).startsWith("a compiler plugin of the compile task was not loaded (not every jar of the compile task's")
         }
     }
 

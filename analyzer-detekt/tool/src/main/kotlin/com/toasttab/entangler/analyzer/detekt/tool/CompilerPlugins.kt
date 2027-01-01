@@ -32,36 +32,43 @@ import org.jetbrains.org.objectweb.asm.commons.Remapper
 import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
-import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
+import kotlin.io.path.isRegularFile
 
 @OptIn(ExperimentalCompilerApi::class, KaPlatformInterface::class)
 internal class CompilerPlugins(
     jars: List<String>,
     options: List<String>,
     configuration: CompilerConfiguration,
-    load: Boolean
+    unloaded: String?,
+    whole: Boolean,
 ) : KotlinCompilerPluginsProvider,
     AutoCloseable {
     private val loader =
         CompilerPluginLoader(jars.map { Path.of(it).toUri().toURL() }.toTypedArray(), CompilerPluginRegistrar::class.java.classLoader)
     private val extensions = mutableListOf<FirExtensionRegistrarAdapter>()
     private val disposables = mutableListOf<CompilerPluginRegistrar.PluginDisposable>()
+    private val left = mutableListOf<Absent>()
 
-    private val absent = mutableListOf<String?>()
+    val absent: List<Absent> = left
 
     init {
-        val registrars = if (load) services(CompilerPluginRegistrar::class.java) else null
         val settings = configuration.copy()
-        if (registrars == null || !configure(settings, options)) {
-            absent += null
-        } else {
-            registrars.filter { it.pluginId !in UNUSED }.forEach { register(it, settings) }
+        val unable = unloaded ?: PARTIAL.takeUnless { whole }
+        val (there, gone) = jars.map(Path::of).partition { it.isRegularFile() }
+        gone.forEach { left += Absent("the compiler plugin jar ${it.fileName}", GONE, null) }
+        if (!whole && gone.isEmpty()) {
+            left += Absent("a compiler plugin of the compile task", PARTIAL, null)
+        }
+        there.forEach { jar ->
+            try {
+                plugin(jar, options, settings, unable)
+            } catch (failure: Throwable) {
+                left += Absent("the compiler plugin of ${jar.fileName}", said(failure), null)
+            }
         }
     }
-
-    fun excuses(kind: String): Boolean =
-        absent.any { plugin -> NEEDED_AGAINST[plugin]?.let { kind in it } ?: true }
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : Any> getRegisteredExtensions(module: KaModule, extensionType: ExtensionPointDescriptor<T>): List<T> =
@@ -83,34 +90,84 @@ internal class CompilerPlugins(
         }
     }
 
-    private fun register(registrar: CompilerPluginRegistrar, settings: CompilerConfiguration) {
-        try {
-            val storage = CompilerPluginRegistrar.ExtensionStorage()
-            with(registrar) { storage.registerExtensions(settings) }
-            extensions += storage[FirExtensionRegistrarAdapter]
-            disposables += storage.disposables
-        } catch (_: Throwable) {
-            absent += runCatching { registrar.pluginId }.getOrNull()
+    private fun plugin(jar: Path, options: List<String>, settings: CompilerConfiguration, unable: String?) {
+        val registrars = services(jar, CompilerPluginRegistrar::class.java)
+        val processors = services(jar, CommandLineProcessor::class.java)
+        if (registrars.isEmpty()) {
+            return
         }
+        val id =
+            registrars.firstNotNullOfOrNull { made -> made.mapCatching { it.pluginId }.getOrNull() }
+                ?: processors.firstNotNullOfOrNull { made -> made.mapCatching { it.pluginId }.getOrNull() }
+        if (id in UNUSED) {
+            return
+        }
+        val named = id?.let { "the compiler plugin $it" } ?: "the compiler plugin of ${jar.fileName}"
+        val why =
+            unable
+                ?: registered(id, registrars, processors, options, settings)?.let(::said)
+                ?: return
+        left += Absent(named, why, NEEDED_AGAINST[id])
     }
 
-    private fun configure(settings: CompilerConfiguration, options: List<String>): Boolean {
-        val processors = services(CommandLineProcessor::class.java) ?: return false
-        return options.all { stated ->
-            val (plugin, option) = stated.removePrefix(OPTION).split(':', limit = 2).takeIf { it.size == 2 } ?: return@all false
-            val processor = processors.firstOrNull { it.pluginId == plugin && plugin !in UNUSED } ?: return@all true
-            val declared = processor.pluginOptions.firstOrNull { it.optionName == option.substringBefore('=') } ?: return@all true
-            runCatching { processor.processOption(declared, option.substringAfter('=', ""), settings) }.isSuccess
-        }
-    }
-
-    private fun <T : Any> services(type: Class<T>): List<T>? =
+    private fun registered(
+        id: String?,
+        registrars: List<Result<CompilerPluginRegistrar>>,
+        processors: List<Result<CommandLineProcessor>>,
+        options: List<String>,
+        settings: CompilerConfiguration,
+    ): Throwable? =
         try {
-            ServiceLoader.load(type, loader).filter { it.javaClass.classLoader === loader }
-        } catch (_: Throwable) {
+            val stated = options.map { it.removePrefix(OPTION) }.filter { id != null && it.substringBefore(':') == id }
+            if (stated.isNotEmpty()) {
+                val processor = processors.map { it.getOrThrow() }.firstOrNull { it.pluginId == id }
+                stated.map { it.substringAfter(':') }.forEach { option ->
+                    processor
+                        ?.pluginOptions
+                        ?.firstOrNull { it.optionName == option.substringBefore('=') }
+                        ?.let { processor.processOption(it, option.substringAfter('=', ""), settings) }
+                }
+            }
+            val storages =
+                registrars.map { made ->
+                    CompilerPluginRegistrar.ExtensionStorage().also { with(made.getOrThrow()) { it.registerExtensions(settings) } }
+                }
+            storages.forEach {
+                extensions += it[FirExtensionRegistrarAdapter]
+                disposables += it.disposables
+            }
             null
+        } catch (failure: Throwable) {
+            failure
         }
+
+    private fun <T : Any> services(jar: Path, type: Class<T>): List<Result<T>> =
+        listed(jar, type.name).filter(::held).map { name ->
+            runCatching { type.cast(loader.loadClass(name).getDeclaredConstructor().newInstance()) }
+        }
+
+    private fun held(name: String): Boolean =
+        runCatching { loader.loadClass(name).classLoader }.getOrNull().let { it == null || it === loader }
 }
+
+internal class Absent(
+    val plugin: String,
+    val reason: String,
+    val kinds: Set<String>?
+) {
+    val said =
+        "$plugin was not loaded ($reason), " +
+            if (kinds == null) "and the compiler errors it would add or remove are not known" else "so the compiler errors it adds are not told"
+}
+
+private fun listed(jar: Path, service: String): List<String> =
+    ZipFile(jar.toFile()).use { zip ->
+        val entry = zip.getEntry("META-INF/services/$service") ?: return emptyList()
+        zip.getInputStream(entry).bufferedReader().readLines().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+    }
+
+internal fun said(failure: Throwable): String =
+    failure.toString().lineSequence().first().take(SAID_LENGTH)
 
 private class CompilerPluginLoader(
     jars: Array<URL>,
@@ -140,6 +197,9 @@ private class CompilerPluginLoader(
 
 private const val BUNDLED = "org/jetbrains/kotlin/"
 private const val OPTION = "plugin:"
+private const val SAID_LENGTH = 160
+private const val GONE = "it is not there"
+private const val PARTIAL = "not every jar of the compile task's compiler plugins is there"
 
 /**
  * Loading Compose makes the compiler treat a composable function in source and its compiled copy on the classpath as separate
@@ -147,7 +207,7 @@ private const val OPTION = "plugin:"
  */
 private val UNUSED = setOf("kotlin.scripting", "androidx.compose.compiler.plugins.kotlin")
 
-private val NEEDED_AGAINST =
+private val NEEDED_AGAINST: Map<String?, Set<String>> =
     mapOf(
         "org.jetbrains.kotlin.parcelize" to setOf("ABSTRACT_MEMBER_NOT_IMPLEMENTED", "ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED")
     )

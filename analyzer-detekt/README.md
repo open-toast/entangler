@@ -112,13 +112,15 @@ detekt’s own task does not load compiler plugins and runs rules even when comp
 - Plugin jars load in a separate class loader alongside detekt’s compiler. Each `CommandLineProcessor` processes its options, then each registered `CompilerPluginRegistrar` registers its extensions for the setup’s analysis session.
 - `kotlin.scripting` and `androidx.compose.compiler.plugins.kotlin` are not loaded. Scripting does nothing for a Kotlin source file. Compose does not declare anything needed by source code. Loading it makes calls to composable functions in the file ambiguous with their compiled copies on the classpath. Errors reported only by the Compose plugin, such as a composable call outside a composable function, are not returned.
 - Plugins loaded by build tools reference bundled compiler libraries under the compiler’s package, such as `org.jetbrains.kotlin.com.intellij`. If detekt’s compiler uses the library’s original package, the tool half rewrites those references when loading the plugin’s classes.
-- Plugins target a specific compiler version. The tool half skips any plugin that fails to register. If a request fails with plugins loaded, the tool half closes the setup and retries with a new setup without plugins. It retains the new setup. If the retry fails, the request fails.
-- The tool half suppresses errors that an omitted plugin could explain, then runs the rules.
+- A plugin is what one jar of the compile task's plugins lists as its services. It is known by the id its registrar tells, else by the id its option processor tells, else by the name of its jar. A jar that lists no registrar is a library of the plugins and no plugin.
+- Plugins target a specific compiler version. A plugin that cannot be made, rejects an option or fails to register is not loaded, and the others are. If a request fails with plugins loaded, the tool half closes the setup and retries with a new setup without plugins. It retains the new setup, in which every plugin is one that is not loaded. If the retry fails, the request fails.
+- A plugin that is not loaded is named in the reply with why. The tool half leaves out the errors that the plugin's absence is known to cause, and runs the rules when no others remain. `compiler errors of <plugin>` is then not checked in the file, which an agent is told once for the module.
+- What the absence of any other plugin causes is not known: it may declare what the source names. No error is left out for it. The reply says which plugin was not loaded, why, and that the compiler errors it would add or remove are not known.
 
-| Plugin left out | Errors it accounts for |
+| Plugin not loaded | Errors left out |
 |---|---|
 | `org.jetbrains.kotlin.parcelize` | `ABSTRACT_MEMBER_NOT_IMPLEMENTED`, `ABSTRACT_CLASS_MEMBER_NOT_IMPLEMENTED` |
-| Any other plugin, plugins with missing jars, and plugins disabled after a failure | All |
+| Any other plugin, a plugin jar that is not there, and plugins Gradle could not resolve | None |
 
 See [shared helpers](../tool-shared/README.md) for compiler state.
 

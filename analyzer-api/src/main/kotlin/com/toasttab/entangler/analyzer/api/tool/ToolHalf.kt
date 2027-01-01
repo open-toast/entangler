@@ -93,6 +93,7 @@ class ToolOutcome private constructor(
  * @property rewrite the formatted file, or null if the tool doesn't format files
  * @property reused whether an earlier request built the analysis environment
  * @property unchecked the rules the tool couldn't run, also listed in the note
+ * @property doubt why a build might not report the [errors], or null if the tool knows of no reason
  */
 class ToolReply(
     val outcome: ToolOutcome,
@@ -102,7 +103,19 @@ class ToolReply(
     val rewrite: Rewrite?,
     val reused: Boolean,
     val unchecked: List<String>,
+    val doubt: String?,
 ) {
+    /** Keep this overload. The tool half cannot link a call that uses a default argument across class loaders. */
+    constructor(
+        outcome: ToolOutcome,
+        note: String?,
+        findings: List<ToolFinding>,
+        errors: List<CompileError>,
+        rewrite: Rewrite?,
+        reused: Boolean,
+        unchecked: List<String>,
+    ) : this(outcome, note, findings, errors, rewrite, reused, unchecked, null)
+
     /** Keep this overload. The tool half cannot link a call that uses a default argument across class loaders. */
     constructor(
         outcome: ToolOutcome,
