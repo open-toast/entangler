@@ -137,13 +137,19 @@ data class ToolFinding(
  *
  * @property message the compiler's description of the error
  * @property kind the compiler's name for the error, or [SYNTAX] if the file fails to parse
+ * @property library whether the compiler failed to resolve a name that a library on the compile classpath declares where
+ *     the file expects it. False if the tool wasn't asked to check.
  */
 data class CompileError(
     val line: Int,
     val column: Int,
     val message: String,
     val kind: String,
+    val library: Boolean,
 ) {
+    /** Keep this overload. The tool half cannot link a call that uses a default argument across class loaders. */
+    constructor(line: Int, column: Int, message: String, kind: String) : this(line, column, message, kind, false)
+
     companion object {
         /** The error [kind] for a file that fails to parse. */
         const val SYNTAX = "SYNTAX"

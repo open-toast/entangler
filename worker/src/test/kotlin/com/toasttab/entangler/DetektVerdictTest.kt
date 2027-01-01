@@ -572,6 +572,34 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `skips an in-scope library name and flags the next unresolved name as possibly generated`() {
+        val detekt = TypedDetekt()
+        val sources = detekt.root.resolve("app/src/main/kotlin")
+        val set = Unbuilt("app", "debug unit tests", listOf(sources), ":app:compileDebugUnitTestKotlin", "", true)
+        detekt.build.usual = detekt.compiled.copy(generates = set)
+        detekt.tools.reply = {
+            erring(
+                CompileError(3, 19, "Unresolved reference 'listOf'.", "UNRESOLVED_REFERENCE", true),
+                CompileError(3, 28, "Unresolved reference 'DaggerApp'.", "UNRESOLVED_REFERENCE", false),
+            )
+        }
+
+        val verdict = detekt.run("package app\n\nfun made(first: listOf, second: DaggerApp) = 1\n")
+        detekt.build.usual = detekt.compiled
+        detekt.run("package app\n\nfun made() = 2\n")
+
+        val told =
+            "No source file here declares DaggerApp. The build generates sources for the debug unit tests of app: if DaggerApp is one " +
+                "it generates, :app:compileDebugUnitTestKotlin makes it, and the file is checked again here once that has run."
+        assertThat(verdict.note)
+            .isEqualTo("2 compiler errors, first at 3:19 Unresolved reference 'listOf'.; 3:28 Unresolved reference 'DaggerApp'. $told")
+        assertThat(verdict.errors.map { it.message })
+            .containsExactly("Unresolved reference 'listOf'.", "Unresolved reference 'DaggerApp'. $told")
+            .inOrder()
+        assertThat(detekt.tools.requests.map { it.settings.sought }).containsExactly(true, false).inOrder()
+    }
+
+    @Test
     fun `a built source set with codegen flags the first name missing from source as possibly generated`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("app/src/main/kotlin")

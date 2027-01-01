@@ -27,6 +27,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.detekt.settings.UNRESOLVED_REFERENCE
 import com.toasttab.entangler.analyzer.shared.EventThread
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.ParsedFiles
@@ -187,10 +188,10 @@ class DetektTool internal constructor(
         }
         val target = setup.file(relPath, request.content, settings.own + settings.beside)
         val errors = mutableListOf<CompileError>()
-        var issues = if (settings.full) typed(setup, target, errors, settings.errorsOnly) else setup.run(target)
+        var issues = if (settings.full) typed(setup, target, errors, settings) else setup.run(target)
         if (errors.isNotEmpty() && settings.beside.isNotEmpty()) {
             val alone = mutableListOf<CompileError>()
-            val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings.errorsOnly)
+            val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings)
             if (alone.isEmpty()) {
                 errors.clear()
                 issues = against
@@ -205,10 +206,13 @@ class DetektTool internal constructor(
         return ToolReply(ToolOutcome.TOLD, unhidden, findings, errors, null, reused, listOfNotNull(COPIES.takeIf { unhidden != null }))
     }
 
-    private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>, errorsOnly: Boolean): List<Issue> {
+    private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>, settings: DetektSettings): List<Issue> {
         PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
-            errors += error(it, it.errorDescription, CompileError.SYNTAX)
+            errors += error(it, it.errorDescription, CompileError.SYNTAX, false)
             return emptyList()
+        }
+        val library = { message: String ->
+            settings.sought && UNRESOLVED.find(message)?.groupValues?.get(1)?.let { setup.libraries.declares(target, it) } == true
         }
         try {
             return analyze(target) {
@@ -219,17 +223,17 @@ class DetektTool internal constructor(
                             it.factoryName !in ONE_FILE_ERRORS &&
                             !setup.excuses(it.factoryName)
                     }
-                    .forEach { errors += error(it.psi, it.defaultMessage, it.factoryName) }
-                if (errors.isEmpty() && !errorsOnly) setup.run(target) else emptyList()
+                    .forEach { errors += error(it.psi, it.defaultMessage, it.factoryName, library(it.defaultMessage)) }
+                if (errors.isEmpty() && !settings.errorsOnly) setup.run(target) else emptyList()
             }
         } finally {
             setup.forget()
         }
     }
 
-    private fun error(element: PsiElement, message: String, kind: String): CompileError {
+    private fun error(element: PsiElement, message: String, kind: String, library: Boolean): CompileError {
         val start = getLineAndColumnRangeInPsiFile(element.containingFile, element.textRange).start
-        return CompileError(start.line, start.column, message, kind)
+        return CompileError(start.line, start.column, message, kind, library)
     }
 
     private fun create(request: ToolRequest<DetektSettings>, plugged: Boolean): Setup {
@@ -347,6 +351,8 @@ private class Setup(
 
     val unhidden: String?
 
+    val libraries = Libraries(request.classpath)
+
     init {
         val friends = request.friends
         val compiler = request.compiler
@@ -449,6 +455,7 @@ private val ENVIRONMENT =
 /** Analyzing one file against its module's compiled classes can make a sealed class and its subclass appear to belong to different modules. */
 private val ONE_FILE_ERRORS = setOf("SEALED_INHERITOR_IN_DIFFERENT_MODULE")
 
+private val UNRESOLVED = Regex(UNRESOLVED_REFERENCE)
 private const val ERROR = "Error"
 private const val COPIES = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
 private val UNHIDDEN =

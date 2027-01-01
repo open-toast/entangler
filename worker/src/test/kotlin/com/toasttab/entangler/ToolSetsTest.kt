@@ -56,6 +56,36 @@ class ToolSetsTest {
         assertWithMessage(held.joinToString("\n")).that(held.size).isAtMost(LOADER_LIMIT)
     }
 
+    @Test
+    fun `the isolated tool reports whether a library declares each unresolved name`() {
+        val stdlib = classpath.first { it.name.startsWith("kotlin-stdlib-") }
+        val settings =
+            DetektSettings(
+                full = true,
+                errorsOnly = true,
+                own = emptyList(),
+                beside = emptyList(),
+                configs = emptyList(),
+                buildUponDefaultConfig = true,
+                plugins = emptyList(),
+                pluginsName = "",
+                classpath = listOf(stdlib.toString()),
+                friends = emptyList(),
+                jvmTarget = "21",
+                compiler = DetektCompiler.PLAIN,
+                baseline = null,
+                sought = true,
+            )
+        val content = "package app\n\nfun made(first: listOf, second: Gone): Int = 1\n"
+        val request = ToolRequest("$directory/src/main/kotlin/app/Named.kt", content, "$directory", "naming", 2, settings)
+
+        val errors = loaders.ask("detekt-tr", "naming", classpath) { half -> half.analyze(request).errors }
+
+        assertThat(errors.map { it.message to it.library })
+            .containsExactly("Unresolved reference 'listOf'." to true, "Unresolved reference 'Gone'." to false)
+            .inOrder()
+    }
+
     private fun analyzed(user: String, name: String, made: MutableList<Watched>) {
         val request = ToolRequest("$directory/src/main/kotlin/app/File.kt", "package app\n\nfun f() {\n}\n", "$directory", "shared", 2, SETTINGS)
         val rules =

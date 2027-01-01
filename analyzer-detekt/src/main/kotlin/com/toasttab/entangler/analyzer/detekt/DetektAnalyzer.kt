@@ -61,6 +61,7 @@ import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.detekt.settings.UNRESOLVED_REFERENCE
 import java.io.InputStream
 import java.lang.ref.WeakReference
 import java.nio.file.Files
@@ -925,21 +926,22 @@ internal class DetektAnalyzer(
     }
 
     private fun ungenerated(inputs: Inputs, errors: List<CompileError>, sourced: List<Path>): Pair<String, String>? {
-        val classpath = inputs.classpath
-        val set = classpath?.generates ?: return null
-        val target = inputs.target
-        if (set.sources.none(target.checkout.root.resolve(target.relPath)::startsWith)) {
-            return null
-        }
-        val content = target.content
+        val classpath = inputs.classpath ?: return null
+        val set = generating(inputs) ?: return null
+        val content = inputs.target.content
         val own = { error: CompileError, name: String ->
             !filed(content, classpath.sources, setOf(name)) &&
                 sourced.none { name in host.files.names(it, ::topLevelNames) } &&
                 ownName(content, classpath.sources, name, error.line, error.column)
         }
         return errors
-            .firstNotNullOfOrNull { error -> UNRESOLVED.find(error.message)?.groupValues?.get(1)?.takeIf { own(error, it) } }
+            .firstNotNullOfOrNull { error -> UNRESOLVED.find(error.message)?.groupValues?.get(1)?.takeIf { !error.library && own(error, it) } }
             ?.let { it to ungenerated(it, set) }
+    }
+
+    private fun generating(inputs: Inputs): Unbuilt? {
+        val target = inputs.target
+        return inputs.classpath?.generates?.takeIf { it.sources.any(target.checkout.root.resolve(target.relPath)::startsWith) }
     }
 
     private fun sourced(inputs: Inputs, errors: List<CompileError>): List<Path> {
@@ -1011,6 +1013,7 @@ internal class DetektAnalyzer(
                 inputs.baseline?.let {
                     host.baselines.slice(it, target.relPath.substringAfterLast('/'), ::detektBaseline).toString()
                 },
+                sought = full && generating(inputs) != null,
             )
         val request =
             ToolRequest(
@@ -1029,7 +1032,7 @@ internal fun changedUnder(planned: String, now: String, whole: Boolean, wholeNow
     now != planned || (whole && !wholeNow)
 
 private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.rule }, { it.message })
-internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
+internal val UNRESOLVED = Regex(UNRESOLVED_REFERENCE)
 private const val ERRORS_SHOWN = 3
 private const val JAVA = ".java"
 private const val UNWRITTEN = "no sync read which task writes"

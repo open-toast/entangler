@@ -34,6 +34,8 @@ package com.toasttab.entangler.analyzer.detekt.settings
  * @property compiler additional compiler settings for the file's source set. Only requests with type resolution use these
  *     settings.
  * @property baseline the baseline of findings to exclude, or null for no exclusions
+ * @property sought whether to check each unresolved name for a declaration visible to the file in a library on
+ *     [classpath]. Requires type resolution.
  */
 class DetektSettings(
     val full: Boolean,
@@ -49,7 +51,39 @@ class DetektSettings(
     val jvmTarget: String?,
     val compiler: DetektCompiler,
     val baseline: String?,
-)
+    val sought: Boolean,
+) {
+    constructor(
+        full: Boolean,
+        errorsOnly: Boolean,
+        own: List<DetektSource>,
+        beside: List<DetektSource>,
+        configs: List<String>,
+        buildUponDefaultConfig: Boolean,
+        plugins: List<String>,
+        pluginsName: String,
+        classpath: List<String>,
+        friends: List<String>,
+        jvmTarget: String?,
+        compiler: DetektCompiler,
+        baseline: String?,
+    ) : this(
+        full,
+        errorsOnly,
+        own,
+        beside,
+        configs,
+        buildUponDefaultConfig,
+        plugins,
+        pluginsName,
+        classpath,
+        friends,
+        jvmTarget,
+        compiler,
+        baseline,
+        false,
+    )
+}
 
 /**
  * Compiler settings from a source set's Kotlin compile task, excluding the classpath and JVM
@@ -76,6 +110,13 @@ class DetektCompiler(
         val PLAIN = DetektCompiler(null, null, emptyList(), emptyList(), emptyList(), true)
     }
 }
+
+/**
+ * The pattern for the compiler's unresolved reference message. The first capture group holds the unresolved name. The
+ * analyzer and the tool each compile the pattern because their class loaders load separate copies of Kotlin's `Regex`
+ * class.
+ */
+const val UNRESOLVED_REFERENCE = """Unresolved reference:? '?(\w+)"""
 
 /** A file's [content] and its checkout-relative path [relPath]. */
 class DetektSource(
