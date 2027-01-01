@@ -111,7 +111,7 @@ class DetektAnalyzerTest {
             listOf(false, true).map { DetektAnalyzer(it, host, Loaders(DetektSettings::class.java)).plan(target) }
         }
         val current = SyncedEngine(ROOT_PROJECT, app(""))
-        val engine = SyncedEngine(ROOT_PROJECT, stale)
+        val engine = SyncedEngine(ROOT_PROJECT, stale, runner = SyncedOnce())
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
         val added = "app/src/suite/kotlin/A.kt"
         val read =

@@ -345,7 +345,7 @@ class SpotlessAnalyzerTest {
             "a build script changed since the build was synced: whether a Spotless format covers the file is known once it is " +
                 "synced again"
         val current = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""")
-        val engine = SyncedEngine(rootProject, stale)
+        val engine = SyncedEngine(rootProject, stale, runner = SyncedOnce())
         engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
         val read =
             object : Build by engine.host.build {
