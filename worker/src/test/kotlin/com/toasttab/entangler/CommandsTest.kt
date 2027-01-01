@@ -41,7 +41,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val STARTS =
-    "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
+    "entangler works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
         "checkout, its Gradle builds are synced in the background, which takes a minute or two.\n"
 
 class CommandsTest {
