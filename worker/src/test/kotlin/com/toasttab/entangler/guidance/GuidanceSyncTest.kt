@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -211,6 +213,86 @@ internal class GuidanceSyncTest : GuidanceSetup() {
 
         assertThat(stopped).isEqualTo(naming(SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns"))
         assertThat(guidance.left("s").map { "${it.relPath} ${it.finding.line} ${it.finding.rule}" }).containsExactly("$SOURCE 3 Ignored")
+    }
+
+    @Test
+    fun `turn end requests and waits for sync after an external edit to the module's build script`() {
+        synced.report(synced.main, ROOT_PROJECT, TYPED_PROJECT, emptyMap())
+        sync()
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        hook("PostToolUse", EDIT)
+        settle()
+        glance()
+        go.deleteExisting()
+        synced.main.resolve("app/build.gradle").writeText("// app, with another dependency\n")
+
+        val held = holding(hook("Stop", guidance = brief(mapOf("ENTANGLER_STOP_WAIT_MS" to "0"))))
+        val asked = wirings.syncing(synced.worktree, SOURCE) != null
+        letSync()
+
+        assertThat(held).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
+        assertThat(held).doesNotContain("Ignored")
+        assertThat(asked).isTrue()
+    }
+
+    @Test
+    fun `turn end reports failed sync backoff once after a build change and suppresses stale type findings`() {
+        synced.report(synced.main, ROOT_PROJECT, TYPED_PROJECT, emptyMap())
+        sync()
+        typed.on = true
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        hook("PostToolUse", EDIT)
+        settle()
+        glance()
+        synced.main.resolve("app/build.gradle").writeText("// app, with another dependency\n")
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+        wirings.need(synced.worktree, SOURCE)
+        wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        val runs = synced.runs(synced.main)
+
+        val ended = holding(hook("Stop"))
+        val again = hook("Stop")
+
+        assertThat(ended)
+            .startsWith(
+                "entangler: static analysis did not run here on $SOURCE: a build script changed since the build was synced, and the " +
+                    "sync of it failed at "
+            )
+        assertThat(ended).contains(" and is tried again at ")
+        assertThat(ended).contains(": what $SOURCE compiles against is known once a sync goes through. ")
+        assertThat(ended).doesNotContain("Ignored")
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(runs)
+        assertThat(again).doesNotContain("static analysis did not run here")
+        assertThat(again).doesNotContain("Ignored")
+    }
+
+    @Test
+    fun `turn end reports an unread source set once after sync and suppresses its type findings`() {
+        val extra = "app/src/extra/E.kt"
+        synced.report(synced.main, ROOT_PROJECT, TYPED_PROJECT.replace(""""script":""", """"sets": ["main"], "script":"""), emptyMap())
+        sync()
+        typed.on = true
+        synced.main.resolve(extra).createParentDirectories().writeText(IGNORING)
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$extra","old_string":"a","new_string":"b"}""")
+        wirings.settle(synced.worktree, extra, SYNC_LIMIT)
+        settle()
+        val runs = synced.runs(synced.main)
+
+        val ended = holding(hook("Stop"))
+        val again = hook("Stop")
+
+        assertThat(ended)
+            .startsWith(
+                "entangler: static analysis did not run here on $extra: what app/src/extra compiles against is not known: " +
+                    "app/src/extra was added since it was synced, which the sync asked for at "
+            )
+        assertThat(ended).contains(" left as it is, so none is asked for until what a sync reads for it changes. ")
+        assertThat(ended).doesNotContain("Ignored")
+        assertThat(guidance.left("s")).isEmpty()
+        assertThat(synced.runs(synced.main)).isEqualTo(runs)
+        assertThat(again).isEqualTo(NOTHING)
     }
 
     @Test

@@ -26,7 +26,10 @@ import com.toasttab.entangler.analyzer.api.COMPILER
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
+import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.sourcesOf
+import com.toasttab.entangler.analyzer.api.unsynced
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.harness.Answer
@@ -558,6 +561,8 @@ internal class Guidance(
         val owned = { ownership.mine(session, actor) }
         val first = wired(session, owned().map { it.worktree }, deadline)
         rewire(session, owned(), first)
+        val unasked = outdated(owned().filter { it.worktree in first })
+        session.away { unasked.forEach { wirings.need(it.worktree, it.relPath) } }
         val rewired = steady()
         stats.record("wiring at stop µs", rewired - looked)
         val read = owned().filter { it.worktree in first }
@@ -957,9 +962,10 @@ internal class Guidance(
 
     private fun unanalyzed(session: Session, state: FileState): Unanalyzed? =
         state.current?.let { current ->
-            val unsynced = { unsynced(state, current) }
-            current.unanalyzed(::resolves, unsynced)
-                ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, !state.untraced, state.shared, unsynced)
+            val syncs = { syncs(state, current) }
+            unasked(state, current)
+                ?: current.unanalyzed(::resolves, syncs)
+                ?: current.unmeasured(state.baseline, alone(session, state), ::resolves, !state.untraced, state.shared, syncs)
         }
 
     private fun unanalyzed(untold: List<Pair<FileState, Unanalyzed>>, event: Event, kinds: MutableList<String>): String {
@@ -1141,7 +1147,41 @@ internal class Guidance(
     }
 
     private fun unsynced(state: FileState, current: Snapshot): Boolean =
+        stale(state, current) || current.wiring !== wirings.of(state.worktree)
+
+    private fun syncs(state: FileState, current: Snapshot): Boolean =
         syncing(state) != null || current.wiring !== wirings.of(state.worktree)
+
+    private fun stale(state: FileState, current: Snapshot): Boolean =
+        current.analyses.keys.any(::resolves) && wirings.outdated(state.worktree, state.relPath).isNotEmpty()
+
+    private fun unasked(state: FileState, current: Snapshot): Unanalyzed? {
+        val answered =
+            current.analyses.filter { (analyzer, analysis) ->
+                resolves(analyzer) &&
+                    analysis.getNow(null)?.verdict?.outcome == Outcome.OK
+            }
+        if (answered.isEmpty() || !stale(state, current) || syncing(state) != null) {
+            return null
+        }
+        val module = state.worktree.moduleOf(state.relPath).orEmpty()
+        val failed = wirings.failed(state.worktree, state.relPath)?.told
+        val standing = wirings.standing(state.worktree, state.relPath)
+        return Unanalyzed(
+            answered.keys.toList(),
+            unsynced(module, sourcesOf(state.relPath, module), failed, standing),
+            false,
+            Why.SKIPPED,
+            emptyList(),
+        )
+    }
+
+    private fun outdated(states: List<FileState>): List<FileState> =
+        states
+            .map { state -> state to wirings.outdated(state.worktree, state.relPath) }
+            .filter { (_, reasons) -> reasons.isNotEmpty() }
+            .distinctBy { (state, reasons) -> Triple(state.worktree.root, state.worktree.moduleOf(state.relPath), reasons) }
+            .map { it.first }
 
     private fun resolves(id: String): Boolean =
         roster.establishes(id, Ground.COMPILES)
