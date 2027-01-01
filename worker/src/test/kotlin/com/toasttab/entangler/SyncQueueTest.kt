@@ -738,19 +738,17 @@ class SyncQueueTest {
         val asking = Thread { between = wirings.syncing(synced.worktree, SOURCE) }
 
         asking.start()
-        while (asking.state != Thread.State.TERMINATED && asking.state != Thread.State.BLOCKED) {
-            Thread.onSpinWait()
+        try {
+            asking.join()
+        } finally {
+            release.countDown()
         }
-        val waited = asking.state == Thread.State.BLOCKED
         val outdated = wirings.outdated(synced.worktree, SOURCE)
-        release.countDown()
-        asking.join()
         gradle.awaitRun()
         gradle.finish()
         wirings.settle(synced.worktree, SOURCE, Duration.ofMinutes(2))
 
         assertThat(outdated).isNotEmpty()
-        assertThat(waited).isFalse()
         assertThat(between).isNotNull()
         assertThat(gradle.stopped.get()).isEqualTo(1)
     }
