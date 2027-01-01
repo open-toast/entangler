@@ -36,6 +36,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.unanswered
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.unlisted
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.spotless.settings.FAILED
 import com.toasttab.entangler.analyzer.spotless.settings.SpotlessSettings
@@ -142,6 +143,7 @@ internal class SpotlessAnalyzer(
     private inline fun prepare(target: Target, otherwise: (Plan) -> Nothing): Setup {
         val checkout = target.checkout
         val disk = host.files
+        host.unlisted(checkout)?.let(otherwise)
         val wiring = host.build.wiring(checkout)
         val (spotless, covering) = wiring.spotless(target.relPath) ?: otherwise(Plan.NotApplicable)
         covering.firstOrNull { it.unable != null }?.let {

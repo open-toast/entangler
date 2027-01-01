@@ -79,6 +79,13 @@ private fun format(more: String): String =
 
 class SpotlessAnalyzerTest {
     @Test
+    fun `skips any file when git cannot list builds`() {
+        val plans = unlisted(listOf("src/A.kt", "README.md"), ::SpotlessAnalyzer)
+
+        assertThat(plans).containsExactly(UNLISTED, UNLISTED).inOrder()
+    }
+
+    @Test
     fun `cannot check a format when git lacks its ratchet commit, just like the Spotless task`() {
         val reason = skipReason("lib.jar", format(""""ratchet": "origin/gone", "steps": [{"name": "ktlint", "state": "held"}]"""), NO_FILES)
 
