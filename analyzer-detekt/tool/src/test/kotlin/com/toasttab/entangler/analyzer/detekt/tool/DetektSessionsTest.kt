@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.shared.Leftovers
+import com.toasttab.entangler.analyzer.shared.Superseded
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files

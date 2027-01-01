@@ -13,31 +13,26 @@
  * limitations under the License.
  */
 
-package com.toasttab.entangler.analyzer.detekt.tool
+package com.toasttab.entangler.analyzer.shared
 
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.GlobalSearchScope
-import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
-import org.jetbrains.kotlin.load.kotlin.PackagePartClassUtils
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlin.io.path.isDirectory
 
 /**
- * When a top-level Kotlin function changes signature, the compiler can treat the source and compiled versions as overloads
- * and resolve calls to the stale one.
+ * When a source function's signature changes, the compiler treats its compiled copy as an overload. A call can still
+ * resolve to the old signature unless the compiled facade is hidden in every directory on [classpath].
  */
 internal class Superseded(
     libraries: List<Any>,
     classpath: List<String>
 ) {
     private val directories = classpath.filter { Path.of(it).isDirectory() }.map { "${it.trimEnd('/')}/" }
-    private val known = Collections.synchronizedMap(WeakHashMap<DetektSource, String>())
 
     @Volatile
     private var facades = emptySet<String>()
@@ -73,11 +68,11 @@ internal class Superseded(
     }
 
     /**
-     * Rebuild the setup on a false return. Changing the filter alone can leave cached lookups that reflect the old
-     * classpath visibility.
+     * Rebuild the setup if this returns false. Changing which classes are visible won't invalidate lookups the compiler
+     * has already cached.
      */
-    fun read(sources: List<DetektSource>, copies: Set<String>): Boolean {
-        val next = sources.mapNotNullTo(HashSet()) { source -> known.getOrPut(source) { facade(source) }.takeIf { it.isNotEmpty() } }
+    fun read(tops: Set<String>, copies: Set<String>): Boolean {
+        val next = tops
         if (next != facades || copies != this.copies) {
             val differing = next - facades + (facades - next)
             if (read && (copies != this.copies || differing.any { facade -> directories.any { Files.exists(Path.of("$it$facade.class")) } })) {
@@ -124,19 +119,6 @@ internal class Superseded(
     }
 }
 
-private fun facade(source: DetektSource): String {
-    if (MULTIFILE.containsMatchIn(source.content)) {
-        return ""
-    }
-    val named = FILE_NAME.find(source.content)?.groupValues?.get(1)
-    val name = named ?: PackagePartClassUtils.getFilePartShortName(source.relPath.substringAfterLast('/'))
-    val directory = PACKAGE.find(source.content)?.groupValues?.get(1)?.replace("`", "")?.replace('.', '/')
-    return if (directory == null) name else "$directory/$name"
-}
-
 private const val CLASS = "class"
 private const val JAR_ROOT = "!/"
 private const val TOLD = "entangler.superseded.told."
-private val PACKAGE = Regex("""^\s*package\s+([\w.`]+)""", RegexOption.MULTILINE)
-private val FILE_NAME = Regex("""@file\s*:[^\n]*?JvmName\s*\(\s*(?:name\s*=\s*)?"([^"]+)"""")
-private val MULTIFILE = Regex("""@file\s*:[^\n]*?JvmMultifileClass""")

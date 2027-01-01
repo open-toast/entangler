@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-package com.toasttab.entangler.analyzer.detekt.tool
+package com.toasttab.entangler.analyzer.shared
 
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
@@ -38,6 +38,17 @@ internal data class Copy(
     val source: String,
     val held: String
 )
+
+internal class Learned {
+    private val copies = HashMap<String, MutableSet<String>>()
+
+    fun learn(won: Set<Copy>) {
+        won.forEach { copies.getOrPut(it.source) { HashSet() } += it.held }
+    }
+
+    fun of(paths: List<String>): Set<String> =
+        paths.flatMapTo(HashSet()) { copies[it].orEmpty() }
+}
 
 /**
  * An import can resolve to both a compiled copy and a declaration in [sources]. Only a use in [target] shows which one

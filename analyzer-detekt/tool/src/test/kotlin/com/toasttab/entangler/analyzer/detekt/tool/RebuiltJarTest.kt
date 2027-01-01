@@ -25,6 +25,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
+import com.toasttab.entangler.analyzer.shared.Superseded
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files

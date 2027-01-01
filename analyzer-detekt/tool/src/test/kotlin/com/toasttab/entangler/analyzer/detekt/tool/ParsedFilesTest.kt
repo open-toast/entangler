@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
+import com.toasttab.entangler.analyzer.shared.Superseded
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.time.Duration

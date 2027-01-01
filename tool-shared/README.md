@@ -9,6 +9,8 @@ The tool halves of [detekt](../analyzer-detekt/README.md) and [lint](../analyzer
 | `Leftovers` | Clear compiler caches between requests while analysis is idle in the project, and report whether everything was cleared |
 | `RebuiltJars` | Invalidate cached jar listings when classpath jar timestamps change, or when a tool half says an environment was built that did not hold a jar as it is |
 | `unread` | Say why a compiler environment that has just been built cannot answer for its classpath: the first jar it does not hold as the jar file system has it now |
+| `copies`, `Learned` | Say which references of a file resolved to the compiled copy of a file read as source with it, from the compiler's own record of the class it read each declaration from, and keep the copies found by the source file each is a copy of |
+| `Superseded` | Keep classes from what a compiler environment's libraries are searched through: the classes a caller names in the class directories, and the copies a reference was seen to resolve to wherever the classpath has them. Say when an environment that has resolved against a class it is now to hide must be built again, and when the compiler keeps its libraries' search scope where it is not found |
 | `EventThread` | Register a retired thread as IntelliJ's dispatch thread |
 | `PlatformEnd` | Shut down the IntelliJ platform's scheduler threads and low-memory listener when a class loader's last tool half closes, so the JVM can unload the class loader |
 

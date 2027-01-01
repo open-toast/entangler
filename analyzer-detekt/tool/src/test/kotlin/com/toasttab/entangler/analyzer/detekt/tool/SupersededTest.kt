@@ -23,6 +23,7 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.testFramework.LightVirtualFile
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
+import com.toasttab.entangler.analyzer.shared.Superseded
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
@@ -48,6 +49,7 @@ class SupersededTest {
     private val classes = Files.createTempDirectory("superseded")
     private val library = Library(EverythingGlobalScope())
     private val superseded = Superseded(listOf(library), listOf(classes.toString(), "$classes/absent.jar"))
+    private val facades = Facades()
 
     private fun seen(file: String): Boolean =
         library.searched.contains(Placed("$classes/$file"))
@@ -67,7 +69,7 @@ class SupersededTest {
                 DetektSource("src/app/Part.kt", "@file:JvmName(\"Whole\")\n@file:JvmMultifileClass\n\npackage app.deep\n"),
             )
 
-        val taken = superseded.read(sources, emptySet())
+        val taken = superseded.read(facades.of(sources), emptySet())
 
         val files = listOf("app/deep/StepsKt.class", "app/deep/Others.class", "BareKt.class", "app/deep/Whole.class", "app/deep/NamedKt.class")
         assertThat(taken).isTrue()
@@ -76,7 +78,7 @@ class SupersededTest {
 
     @Test
     fun `keeps other packages, unrelated classes, sources, jar entries and files outside class directories`() {
-        superseded.read(listOf(DetektSource("src/app/Steps.kt", "package app\n")), emptySet())
+        superseded.read(facades.of(listOf(DetektSource("src/app/Steps.kt", "package app\n"))), emptySet())
 
         val files = listOf("lib/StepsKt.class", "app/Steps.class", "app/StepsKt.kt", "bundled.jar!/app/StepsKt.class", "app/StepsKt\$1.class")
         assertThat(files.filter(::seen)).containsExactlyElementsIn(files)
@@ -89,21 +91,21 @@ class SupersededTest {
         compiled("app/StepsKt.class")
         val steps = DetektSource("src/app/Steps.kt", "package app\n")
         val added = DetektSource("src/app/Added.kt", "package app\n")
-        val first = superseded.read(listOf(added), emptySet())
+        val first = superseded.read(facades.of(listOf(added)), emptySet())
 
-        val hiding = superseded.read(listOf(added, steps), emptySet())
+        val hiding = superseded.read(facades.of(listOf(added, steps)), emptySet())
         val kept = seen("app/StepsKt.class")
         val fresh = Superseded(listOf(library), listOf(classes.toString()))
-        val all = fresh.read(listOf(added, steps), emptySet())
-        val fewer = fresh.read(listOf(steps), emptySet())
-        val showing = fresh.read(emptyList(), emptySet())
+        val all = fresh.read(facades.of(listOf(added, steps)), emptySet())
+        val fewer = fresh.read(facades.of(listOf(steps)), emptySet())
+        val showing = fresh.read(facades.of(emptyList()), emptySet())
 
         assertThat(listOf(first, hiding, kept, all, fewer, showing)).containsExactly(true, false, true, true, true, false).inOrder()
     }
 
     @Test
     fun `hides all copies of a class and its nested classes and rebuilds if the set to hide changes`() {
-        val taken = superseded.read(emptyList(), setOf("app/StepsKt"))
+        val taken = superseded.read(facades.of(emptyList()), setOf("app/StepsKt"))
 
         val hidden = listOf("app/StepsKt.class", "absent.jar!/app/StepsKt.class", "app/StepsKt\$1.class")
         val shown = listOf("app/Steps.class", "lib/StepsKt.class", "absent.jar!/app/Steps.class", "app/StepsKt.kt")
@@ -111,9 +113,9 @@ class SupersededTest {
         assertThat(hidden.filter(::seen)).isEmpty()
         assertThat(shown.filter(::seen)).containsExactlyElementsIn(shown)
         assertThat(library.searched.contains(Placed("/elsewhere/app/StepsKt.class"))).isTrue()
-        assertThat(superseded.read(emptyList(), setOf("app/StepsKt"))).isTrue()
-        assertThat(superseded.read(emptyList(), emptySet())).isFalse()
-        assertThat(superseded.read(emptyList(), setOf("app/StepsKt", "app/Other"))).isFalse()
+        assertThat(superseded.read(facades.of(emptyList()), setOf("app/StepsKt"))).isTrue()
+        assertThat(superseded.read(facades.of(emptyList()), emptySet())).isFalse()
+        assertThat(superseded.read(facades.of(emptyList()), setOf("app/StepsKt", "app/Other"))).isFalse()
     }
 
     @Test

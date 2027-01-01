@@ -28,13 +28,18 @@ import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.detekt.settings.UNRESOLVED_REFERENCE
+import com.toasttab.entangler.analyzer.shared.Copy
 import com.toasttab.entangler.analyzer.shared.EventThread
+import com.toasttab.entangler.analyzer.shared.Learned
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.ParsedFiles
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
+import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.TELLING
+import com.toasttab.entangler.analyzer.shared.copies
 import com.toasttab.entangler.analyzer.shared.kotlinFile
 import com.toasttab.entangler.analyzer.shared.unread
 import dev.detekt.api.Config
@@ -216,7 +221,7 @@ class DetektTool internal constructor(
         }
         val sources = settings.own + DetektSource(relPath, request.content)
         val setup = created()
-        val kept = slot.copies((sources + beside).map { setup.path(it.relPath) }) + settings.withheld
+        val kept = slot.learned.of((sources + beside).map { setup.path(it.relPath) }) + settings.withheld
         if (!setup.reads(sources, kept)) {
             dispose(slot)
             return null
@@ -230,7 +235,7 @@ class DetektTool internal constructor(
             won.isEmpty() &&
                 errors.isNotEmpty() &&
                 beside.isNotEmpty() &&
-                slot.copies(sources.map { setup.path(it.relPath) }) + settings.withheld != kept
+                slot.learned.of(sources.map { setup.path(it.relPath) }) + settings.withheld != kept
         if (won.isEmpty() && errors.isNotEmpty() && beside.isNotEmpty() && !elsewhere) {
             val alone = mutableListOf<CompileError>()
             val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings, won)
@@ -245,7 +250,7 @@ class DetektTool internal constructor(
             if (last || setup.unhidden != null) {
                 return Read(ToolReply(ToolOutcome.UNSURE, copied(setup, won), emptyList(), emptyList(), null, reused), false)
             }
-            slot.learn(won)
+            slot.learned.learn(won)
             return null
         }
         val unbaselined = settings.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
@@ -402,15 +407,7 @@ private class Slot(
      */
     var unplugged: String? = null
 
-    /** Hold [turn] for both reads and writes. Requests share this map across setup rebuilds. */
-    private val copies = HashMap<String, MutableSet<String>>()
-
-    fun learn(won: Set<Copy>) {
-        won.forEach { copies.getOrPut(it.source) { HashSet() } += it.held }
-    }
-
-    fun copies(paths: List<String>): Set<String> =
-        paths.flatMapTo(HashSet()) { copies[it].orEmpty() }
+    val learned = Learned()
 
     fun setup(create: () -> Setup): Setup =
         changing.withLock { setup ?: create().also { setup = it } }
@@ -442,6 +439,7 @@ private class Setup(
     private val module: KaSourceModule
     private val compilerPlugins: CompilerPlugins?
     private val superseded: Superseded?
+    private val facades = Facades()
     private val parsed = ParsedFiles(parsed)
 
     val unhidden: String?
@@ -521,7 +519,7 @@ private class Setup(
         kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content }, parsed)
 
     fun reads(sources: List<DetektSource>, copies: Set<String>): Boolean =
-        superseded?.read(sources, copies) != false
+        superseded?.read(facades.of(sources), copies) != false
 
     fun path(relPath: String): String =
         base.resolve(relPath).toString()
