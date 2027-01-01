@@ -16,17 +16,25 @@
 package com.toasttab.entangler.analyzer.detekt.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
+import com.toasttab.entangler.analyzer.shared.Leftovers
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.InstantSource
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import kotlin.io.path.createDirectories
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.outputStream
+import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
 
 private val directory = Files.createTempDirectory("source-origin")
@@ -81,6 +89,10 @@ private const val STEPPED_COMPILED = "package app\n\ninternal fun <R> stepped(st
 private const val STEPPED = "package app\n\ninternal fun <R> stepped(start: String = \"1\", steps: (Int) -> R): R = steps(start.toInt())\n"
 private const val NAMED_COMPILED = "@file:JvmName(\"Steps\")\n\npackage app\n\nfun <R> named(steps: (Int) -> R): R = steps(1)\n"
 private const val NAMED = "@file:JvmName(\"Steps\")\n\npackage app\n\nfun <R> named(start: Int = 1, steps: (Int) -> R): R = steps(start)\n"
+private const val PART_HEADER = "@file:JvmName(\"Steps\")\n@file:JvmMultifileClass\n\npackage app\n\n"
+private const val PART_COMPILED = PART_HEADER + "fun <R> named(steps: (Int) -> R): R = steps(1)\n"
+private const val PART = PART_HEADER + "fun <R> named(start: Int = 1, steps: (Int) -> R): R = steps(start)\n"
+private const val OTHER = "package app\n\nfun other(): Int = stepped { it + 1 }\n"
 private const val SELF_STEPPING = "$STEPPED\nfun stepping(): Int = stepped { it + 1 }\n"
 
 private fun compiled(work: Path, classes: Path, classpath: String, vararg files: Pair<String, String>): Path {
@@ -122,6 +134,28 @@ private val earlierClasses: Path by lazy {
         "app/Named.kt" to NAMED_COMPILED
     )
 }
+private val partClasses: Path by lazy {
+    compiled(
+        directory.resolve("part-src"),
+        directory.resolve("part"),
+        stdlib,
+        "app/Stepped.kt" to STEPPED_COMPILED,
+        "app/Named.kt" to PART_COMPILED
+    )
+}
+private val earlierJar: Path by lazy {
+    val jar = directory.resolve("earlier.jar")
+    JarOutputStream(jar.outputStream()).use { out ->
+        Files.walk(earlierClasses).use { files ->
+            files.filter { it.isRegularFile() }.forEach { file ->
+                out.putNextEntry(JarEntry(earlierClasses.relativize(file).joinToString("/")))
+                out.write(file.readBytes())
+                out.closeEntry()
+            }
+        }
+    }
+    jar
+}
 private val dependency: Path by lazy {
     compiled(directory.resolve("dep-src"), directory.resolve("dep"), stdlib, "lib/Dependency.kt" to DEPENDENCY)
 }
@@ -132,12 +166,13 @@ private fun asked(
     beside: List<DetektSource> = emptyList(),
     classes: Path = ownClasses,
     name: String = "Caller.kt",
+    environment: String = "origins",
 ): ToolRequest<DetektSettings> =
     ToolRequest(
         path = directory.resolve("src/main/kotlin/app/$name").toString(),
         content = content,
         checkout = directory.toString(),
-        environment = "origins",
+        environment = environment,
         limit = 4,
         settings =
         DetektSettings(
@@ -193,6 +228,96 @@ class SourceOriginTest {
             assertThat(told(again)).isEmpty()
             assertThat(again.reused).isTrue()
         }
+    }
+
+    @Test
+    fun `rules see the task's source function even when a jar has a different compiled signature`() {
+        val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
+        DetektTool().use { tool ->
+            val together = tool.analyze(asked(STEPPING, task, classes = earlierJar))
+            val again = tool.analyze(asked(STEPPING, task, classes = earlierJar))
+
+            assertThat(told(together)).isEmpty()
+            assertThat(together.reused).isFalse()
+            assertThat(told(again)).isEmpty()
+            assertThat(again.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `rules see a sibling source function even when a class directory has a different compiled signature`() {
+        val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", NAMED))
+        DetektTool().use { tool ->
+            val together = tool.analyze(asked(STEPPING, emptyList(), beside, classes = earlierClasses))
+
+            assertThat(told(together)).isEmpty()
+            assertThat(together.outcome).isEqualTo(ToolOutcome.TOLD)
+        }
+    }
+
+    @Test
+    fun `rules see a multifile class function in source even when its compiled signature differs`() {
+        val task = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED), DetektSource("src/main/kotlin/app/Named.kt", PART))
+        DetektTool().use { tool ->
+            val together = tool.analyze(asked(STEPPING, task, classes = partClasses))
+
+            assertThat(told(together)).isEmpty()
+            assertThat(together.outcome).isEqualTo(ToolOutcome.TOLD)
+        }
+    }
+
+    @Test
+    fun `hides a compiled copy only for files analyzed with its source as requests alternate`() {
+        val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED))
+        DetektTool().use { tool ->
+            val first = tool.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
+            val without = tool.analyze(asked(OTHER, emptyList(), classes = earlierClasses, name = "Other.kt"))
+            val again = tool.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
+
+            assertThat(told(first)).isEmpty()
+            assertThat(told(without)).containsExactly("3 stepped { it + 1 } is declared in LIBRARY")
+            assertThat(without.reused).isFalse()
+            assertThat(told(again)).isEmpty()
+            assertThat(again.reused).isFalse()
+        }
+    }
+
+    @Test
+    fun `returns UNSURE and names the compiled copy if it overrides source and cannot be hidden`() {
+        val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED))
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+
+        val reply = blind.use { it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt")) }
+
+        assertThat(reply.outcome).isEqualTo(ToolOutcome.UNSURE)
+        assertThat(reply.note)
+            .isEqualTo(
+                "the compiler read app/SteppedKt, a compiled copy of src/main/kotlin/app/Stepped.kt, in place of the file, " +
+                    "and it could not be kept from the classpath"
+            )
+        assertThat(reply.findings).isEmpty()
+        assertThat(reply.errors).isEmpty()
+    }
+
+    @Test
+    fun `returns UNSURE and names the compiled copy if it overrides source in all three setup attempts`() {
+        val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED))
+        var built = 0
+        val showing = { _: List<Any>, classpath: List<String> ->
+            built++
+            Superseded(emptyList(), classpath)
+        }
+
+        val reply =
+            DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, showing).use {
+                it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
+            }
+
+        assertThat(reply.outcome).isEqualTo(ToolOutcome.UNSURE)
+        assertThat(
+            reply.note
+        ).startsWith("the compiler read app/SteppedKt, a compiled copy of src/main/kotlin/app/Stepped.kt, in place of the file")
+        assertThat(built).isEqualTo(3)
     }
 
     @Test

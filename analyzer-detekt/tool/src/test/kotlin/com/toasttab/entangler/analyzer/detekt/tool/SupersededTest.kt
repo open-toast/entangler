@@ -67,7 +67,7 @@ class SupersededTest {
                 DetektSource("src/app/Part.kt", "@file:JvmName(\"Whole\")\n@file:JvmMultifileClass\n\npackage app.deep\n"),
             )
 
-        val taken = superseded.read(sources)
+        val taken = superseded.read(sources, emptySet())
 
         val files = listOf("app/deep/StepsKt.class", "app/deep/Others.class", "BareKt.class", "app/deep/Whole.class", "app/deep/NamedKt.class")
         assertThat(taken).isTrue()
@@ -76,7 +76,7 @@ class SupersededTest {
 
     @Test
     fun `keeps other packages, unrelated classes, sources, jar entries and files outside class directories`() {
-        superseded.read(listOf(DetektSource("src/app/Steps.kt", "package app\n")))
+        superseded.read(listOf(DetektSource("src/app/Steps.kt", "package app\n")), emptySet())
 
         val files = listOf("lib/StepsKt.class", "app/Steps.class", "app/StepsKt.kt", "bundled.jar!/app/StepsKt.class", "app/StepsKt\$1.class")
         assertThat(files.filter(::seen)).containsExactlyElementsIn(files)
@@ -89,16 +89,31 @@ class SupersededTest {
         compiled("app/StepsKt.class")
         val steps = DetektSource("src/app/Steps.kt", "package app\n")
         val added = DetektSource("src/app/Added.kt", "package app\n")
-        val first = superseded.read(listOf(added))
+        val first = superseded.read(listOf(added), emptySet())
 
-        val hiding = superseded.read(listOf(added, steps))
+        val hiding = superseded.read(listOf(added, steps), emptySet())
         val kept = seen("app/StepsKt.class")
         val fresh = Superseded(listOf(library), listOf(classes.toString()))
-        val all = fresh.read(listOf(added, steps))
-        val fewer = fresh.read(listOf(steps))
-        val showing = fresh.read(emptyList())
+        val all = fresh.read(listOf(added, steps), emptySet())
+        val fewer = fresh.read(listOf(steps), emptySet())
+        val showing = fresh.read(emptyList(), emptySet())
 
         assertThat(listOf(first, hiding, kept, all, fewer, showing)).containsExactly(true, false, true, true, true, false).inOrder()
+    }
+
+    @Test
+    fun `hides all copies of a class and its nested classes and rebuilds if the set to hide changes`() {
+        val taken = superseded.read(emptyList(), setOf("app/StepsKt"))
+
+        val hidden = listOf("app/StepsKt.class", "absent.jar!/app/StepsKt.class", "app/StepsKt\$1.class")
+        val shown = listOf("app/Steps.class", "lib/StepsKt.class", "absent.jar!/app/Steps.class", "app/StepsKt.kt")
+        assertThat(taken).isTrue()
+        assertThat(hidden.filter(::seen)).isEmpty()
+        assertThat(shown.filter(::seen)).containsExactlyElementsIn(shown)
+        assertThat(library.searched.contains(Placed("/elsewhere/app/StepsKt.class"))).isTrue()
+        assertThat(superseded.read(emptyList(), setOf("app/StepsKt"))).isTrue()
+        assertThat(superseded.read(emptyList(), emptySet())).isFalse()
+        assertThat(superseded.read(emptyList(), setOf("app/StepsKt", "app/Other"))).isFalse()
     }
 
     @Test
@@ -141,6 +156,7 @@ class SupersededTest {
     fun `warns once that nothing is hidden when the library search scope cannot be found`() {
         val said = ByteArrayOutputStream()
         val usual = System.err
+        System.clearProperty("entangler.superseded.told.${KotlinCompilerVersion.VERSION}")
         System.setErr(PrintStream(said))
         try {
             Superseded(listOf(Any()), emptyList())

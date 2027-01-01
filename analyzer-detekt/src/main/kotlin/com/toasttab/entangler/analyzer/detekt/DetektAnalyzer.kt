@@ -52,6 +52,7 @@ import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.steady
 import com.toasttab.entangler.analyzer.api.tasked
 import com.toasttab.entangler.analyzer.api.tool.CompileError
+import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
@@ -764,6 +765,9 @@ internal class DetektAnalyzer(
                 throw failure
             }
         others.firstNotNullOfOrNull { rewritten(inputs.target, checkNotNull(it.inputs.classpath)) }?.let { return rebuilding(it) }
+        elsewhere.firstOrNull { (_, reply) -> reply.outcome == ToolOutcome.UNSURE }?.let { (other, reply) ->
+            return Verdict(Outcome.FAILED, emptyList(), "for ${other.name}, ${reply.note}", !reply.reused)
+        }
         val failing =
             elsewhere
                 .filter { (other, reply) ->
@@ -814,6 +818,9 @@ internal class DetektAnalyzer(
         val target = inputs.target
         val classpath = inputs.classpath
         classpath?.let { rewritten(target, it) }?.let { return rebuilding(it) }
+        if (reply.outcome == ToolOutcome.UNSURE) {
+            return Verdict(Outcome.FAILED, emptyList(), reply.note, !reply.reused)
+        }
         val findings = reply.findings.map { Finding(id, it.rule, it.message, it.line, it.column) }.sortedWith(FINDING_ORDER)
         if (inputs.java.isNotEmpty()) {
             return outpaced(inputs, findings, !reply.reused)

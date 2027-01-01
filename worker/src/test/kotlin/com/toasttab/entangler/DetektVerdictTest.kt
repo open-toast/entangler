@@ -1590,6 +1590,24 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `gives no verdict for either variant if bytecode overrides source and the tool returns UNSURE`() {
+        val copied = "the compiler read app/SteppedKt, a compiled copy of app/Stepped.kt, in place of the file"
+        val unsure = ToolReply(ToolOutcome.UNSURE, copied, emptyList(), emptyList(), null, false)
+        val usual = TypedDetekt()
+        usual.tools.reply = { unsure }
+        val other = TypedDetekt()
+        other.onlyForDebug()
+        other.tools.reply = { request -> if (request.settings.errorsOnly) unsure else told() }
+
+        val verdicts = listOf(usual.run(), other.run())
+
+        assertThat(verdicts.map { it.outcome }).containsExactly(Outcome.FAILED, Outcome.FAILED)
+        assertThat(verdicts.map { it.note }).containsExactly(copied, "for release, $copied").inOrder()
+        assertThat(verdicts.flatMap { it.findings + it.errors + it.compiler }).isEmpty()
+        assertThat(verdicts.map { it.unsettled }).containsExactly(false, false)
+    }
+
+    @Test
     fun `reports skipped checks and the reason even when the file has no findings`() {
         val detekt = TypedDetekt()
         val copies = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"

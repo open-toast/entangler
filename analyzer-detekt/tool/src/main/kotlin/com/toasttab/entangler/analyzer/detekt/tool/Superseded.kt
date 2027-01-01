@@ -44,6 +44,9 @@ internal class Superseded(
 
     @Volatile
     private var names = emptySet<String>()
+
+    @Volatile
+    private var copies = emptySet<String>()
     private var read = false
 
     val blind: Boolean
@@ -73,24 +76,39 @@ internal class Superseded(
      * Rebuild the setup on a false return. Changing the filter alone can leave cached lookups that reflect the old
      * classpath visibility.
      */
-    fun read(sources: List<DetektSource>): Boolean {
+    fun read(sources: List<DetektSource>, copies: Set<String>): Boolean {
         val next = sources.mapNotNullTo(HashSet()) { source -> known.getOrPut(source) { facade(source) }.takeIf { it.isNotEmpty() } }
-        if (next != facades) {
+        if (next != facades || copies != this.copies) {
             val differing = next - facades + (facades - next)
-            if (read && differing.any { facade -> directories.any { Files.exists(Path.of("$it$facade.class")) } }) {
+            if (read && (copies != this.copies || differing.any { facade -> directories.any { Files.exists(Path.of("$it$facade.class")) } })) {
                 return false
             }
             names = next.mapTo(HashSet()) { it.substringAfterLast('/') }
             facades = next
+            this.copies = copies
         }
         read = true
         return true
     }
 
-    private fun hides(file: VirtualFile): Boolean =
-        file.extension == CLASS &&
-            file.nameWithoutExtension in names &&
-            directories.any { file.path.startsWith(it) && file.path.substring(it.length).removeSuffix(".$CLASS") in facades }
+    private fun hides(file: VirtualFile): Boolean {
+        if (file.extension != CLASS) {
+            return false
+        }
+        val path = file.path
+        if (file.nameWithoutExtension in names &&
+            directories.any { path.startsWith(it) && path.substring(it.length).removeSuffix(".$CLASS") in facades }
+        ) {
+            return true
+        }
+        val held = copies
+        if (held.isEmpty()) {
+            return false
+        }
+        val inside = path.substringAfter(JAR_ROOT, "").ifEmpty { directories.firstOrNull(path::startsWith)?.let { path.substring(it.length) } }
+        val named = inside?.removeSuffix(".$CLASS") ?: return false
+        return named in held || named.substringBefore('$') in held
+    }
 
     private inner class Without(
         private val all: GlobalSearchScope
@@ -117,6 +135,7 @@ private fun facade(source: DetektSource): String {
 }
 
 private const val CLASS = "class"
+private const val JAR_ROOT = "!/"
 private const val TOLD = "entangler.superseded.told."
 private val PACKAGE = Regex("""^\s*package\s+([\w.`]+)""", RegexOption.MULTILINE)
 private val FILE_NAME = Regex("""@file\s*:[^\n]*?JvmName\s*\(\s*(?:name\s*=\s*)?"([^"]+)"""")

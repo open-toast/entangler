@@ -51,13 +51,17 @@ import dev.detekt.core.tooling.loadConfiguration
 import dev.detekt.core.util.PerformanceMonitor
 import dev.detekt.tooling.api.AnalysisMode
 import dev.detekt.tooling.api.spec.ProcessingSpec
+import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
+import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.components.collectDiagnostics
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinCompilerPluginsProvider
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaLibraryModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
+import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
@@ -167,11 +171,17 @@ class DetektTool internal constructor(
      * Keep jar reloads out of setup creation. A lookup that sees two different lists of entries for the same jar can miss
      * a class.
      */
-    private fun answer(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply =
-        (if (slot.holds()) reply(slot, request) else null)
-            ?: RebuiltJars.fresh(request.settings.classpath) { checkNotNull(reply(slot, request)) }
+    private fun answer(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply {
+        if (slot.holds()) {
+            reply(slot, request, false)?.let { return it }
+        }
+        repeat(BUILDS - 1) {
+            RebuiltJars.fresh(request.settings.classpath) { reply(slot, request, false) }?.let { built -> return built }
+        }
+        return RebuiltJars.fresh(request.settings.classpath) { checkNotNull(reply(slot, request, true)) }
+    }
 
-    private fun reply(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply? {
+    private fun reply(slot: Slot, request: ToolRequest<DetektSettings>, last: Boolean): ToolReply? {
         val settings = request.settings
         val relPath = Path.of(request.checkout).relativize(Path.of(request.path)).toString()
         var reused = true
@@ -183,20 +193,30 @@ class DetektTool internal constructor(
         }
         val sources = settings.own + DetektSource(relPath, request.content)
         val setup = created()
-        if (!setup.reads(sources)) {
+        val read = (sources + settings.beside).map { setup.path(it.relPath) }
+        if (!setup.reads(sources, slot.copies(read))) {
             dispose(slot)
             return null
         }
         val target = setup.file(relPath, request.content, settings.own + settings.beside)
         val errors = mutableListOf<CompileError>()
-        var issues = if (settings.full) typed(setup, target, errors, settings) else setup.run(target)
-        if (errors.isNotEmpty() && settings.beside.isNotEmpty()) {
+        val won = mutableSetOf<Copy>()
+        var issues = if (settings.full) typed(setup, target, errors, settings, won) else setup.run(target)
+        if (won.isEmpty() && errors.isNotEmpty() && settings.beside.isNotEmpty()) {
             val alone = mutableListOf<CompileError>()
-            val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings)
+            val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings, won)
             if (alone.isEmpty()) {
                 errors.clear()
                 issues = against
             }
+        }
+        if (won.isNotEmpty()) {
+            dispose(slot)
+            if (last || setup.unhidden != null) {
+                return ToolReply(ToolOutcome.UNSURE, copied(setup, won), emptyList(), emptyList(), null, reused)
+            }
+            slot.learn(won)
+            return null
         }
         val kept = settings.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
         val findings = kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map { describe(it, request.path) }
@@ -207,7 +227,13 @@ class DetektTool internal constructor(
         return ToolReply(ToolOutcome.TOLD, unhidden, findings, errors, null, reused, listOfNotNull(COPIES.takeIf { unhidden != null }))
     }
 
-    private fun typed(setup: Setup, target: KtFile, errors: MutableList<CompileError>, settings: DetektSettings): List<Issue> {
+    private fun typed(
+        setup: Setup,
+        target: KtFile,
+        errors: MutableList<CompileError>,
+        settings: DetektSettings,
+        won: MutableSet<Copy>,
+    ): List<Issue> {
         PsiTreeUtil.findChildOfType(target, PsiErrorElement::class.java)?.let {
             errors += error(it, it.errorDescription, CompileError.SYNTAX, false)
             return emptyList()
@@ -225,11 +251,18 @@ class DetektTool internal constructor(
                             !setup.excuses(it.factoryName)
                     }
                     .forEach { errors += error(it.psi, it.defaultMessage, it.factoryName, library(it.defaultMessage)) }
-                if (errors.isEmpty() && !settings.errorsOnly) setup.run(target) else emptyList()
+                won += copies(contextOf<KaSession>(), target, setup.sources(target))
+                if (won.isEmpty() && errors.isEmpty() && !settings.errorsOnly) setup.run(target) else emptyList()
             }
         } finally {
             setup.forget()
         }
+    }
+
+    private fun copied(setup: Setup, won: Set<Copy>): String {
+        val first = won.minWith(compareBy({ it.source }, { it.held }))
+        return "the compiler read ${first.held}, a compiled copy of ${setup.shown(first.source)}, in place of the file, " +
+            "and it could not be kept from the classpath"
     }
 
     private fun error(element: PsiElement, message: String, kind: String, library: Boolean): CompileError {
@@ -317,6 +350,16 @@ private class Slot(
 
     /** Hold [turn] when reading or changing this flag. A plugin failure affects later requests that rebuild the same setup. */
     var unplugged = false
+
+    /** Hold [turn] for both reads and writes. Requests share this map across setup rebuilds. */
+    private val copies = HashMap<String, MutableSet<String>>()
+
+    fun learn(won: Set<Copy>) {
+        won.forEach { copies.getOrPut(it.source) { HashSet() } += it.held }
+    }
+
+    fun copies(paths: List<String>): Set<String> =
+        paths.flatMapTo(HashSet()) { copies[it].orEmpty() }
 
     fun setup(create: () -> Setup): Setup =
         changing.withLock { setup ?: create().also { setup = it } }
@@ -411,7 +454,7 @@ private class Setup(
                 RebuiltJars.reread()
                 error(it)
             }
-            unhidden = UNHIDDEN.takeIf { superseded?.blind == true }
+            unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !TELLING) }
             compilerPlugins?.let { (module.project as MockProject).registerService(KotlinCompilerPluginsProvider::class.java, it) }
         } catch (failure: Throwable) {
             settings.close()
@@ -422,8 +465,18 @@ private class Setup(
     fun file(relPath: String, content: String, beside: List<DetektSource>): KtFile =
         kotlinFile(module, base.resolve(relPath), content, beside.associate { base.resolve(it.relPath) to it.content }, parsed)
 
-    fun reads(sources: List<DetektSource>): Boolean =
-        superseded?.read(sources) != false
+    fun reads(sources: List<DetektSource>, copies: Set<String>): Boolean =
+        superseded?.read(sources, copies) != false
+
+    fun path(relPath: String): String =
+        base.resolve(relPath).toString()
+
+    fun shown(path: String): String =
+        base.relativize(Path.of(path)).toString()
+
+    @OptIn(KaExperimentalApi::class)
+    fun sources(target: KtFile): List<KtFile> =
+        (target.explicitModule as? KaDanglingFileModule)?.files ?: listOf(target)
 
     fun forget() {
         released = leftovers.clear(module.project) && released
@@ -458,6 +511,8 @@ private val ONE_FILE_ERRORS = setOf("SEALED_INHERITOR_IN_DIFFERENT_MODULE")
 
 private val UNRESOLVED = Regex(UNRESOLVED_REFERENCE)
 private const val ERROR = "Error"
+
+private const val BUILDS = 3
 private const val COPIES = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
 private val UNHIDDEN =
     "the Kotlin compiler ${KotlinCompilerVersion.VERSION} keeps what its libraries are searched through in a way that is not known here"
