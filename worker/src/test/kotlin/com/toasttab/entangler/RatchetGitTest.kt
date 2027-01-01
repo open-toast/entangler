@@ -29,6 +29,7 @@ import com.toasttab.entangler.analyzer.spotless.SpotlessAnalyzer
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.createDirectories
@@ -36,6 +37,8 @@ import kotlin.io.path.writeText
 
 private const val HELD = "src/Held.kt"
 private const val ADDED_SINCE = "src/Added.kt"
+
+private const val CHANGED_BY_GIT = "src/told/Held.kt"
 private const val AS_HELD = "class Held\n"
 private const val RATCHETING =
     """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["src/**/*.kt"]}], """ +
@@ -53,7 +56,9 @@ private enum class Question(
     FILE("ls-tree", "", HELD),
     TRACKED("ls-files", "", ADDED_SINCE),
     IGNORED("check-ignore", "", ADDED_SINCE),
-    CONTENT("hash-object", "", HELD);
+    NAMING("config", "", HELD),
+    ATTRIBUTES("check-attr", "", HELD),
+    CONTENT("hash-object", "", CHANGED_BY_GIT);
 
     fun asks(command: List<String>): Boolean =
         command[GIT_COMMAND] == this.command && command.any { it.endsWith(naming) }
@@ -61,7 +66,11 @@ private enum class Question(
 
 private const val GIT_COMMAND = 4
 
-private class Ratcheting {
+private class Ratcheting(
+    held: String = AS_HELD,
+    format: String? = null,
+    before: Ratcheting.() -> Unit = {}
+) {
     val scripted = mutableMapOf<Question, () -> Printed>()
 
     val ran = mutableListOf<String>()
@@ -85,12 +94,23 @@ private class Ratcheting {
     private val analyzer = SpotlessAnalyzer(host)
 
     init {
-        val file = engine.synced.main.resolve(HELD)
-        file.parent.createDirectories()
-        file.writeText(AS_HELD)
-        engine.synced.git("add", HELD)
+        if (format != null) {
+            engine.synced.main.resolve(".git").toFile().deleteRecursively()
+            engine.synced.git("init", "--quiet", "--object-format=$format")
+        }
+        write(HELD, held)
+        write(CHANGED_BY_GIT)
+        write(".git/info/attributes", "/src/told/*.kt text\n")
+        before()
+        engine.synced.git("add", ".")
         engine.synced.git("commit", "--quiet", "-m", "held")
         engine.synced.git("tag", "base")
+    }
+
+    fun asCommitted(relPath: String, content: String): Boolean {
+        val written = engine.synced.base.resolve("named").also { it.writeText(content) }
+        val name = gitOutput(engine.synced.main, listOf("hash-object", "--path", relPath, written.toString()))
+        return name != null && name == gitOutput(engine.synced.main, listOf("rev-parse", "base:$relPath"))
     }
 
     fun write(relPath: String, content: String = AS_HELD) {
@@ -98,6 +118,9 @@ private class Ratcheting {
         file.parent.createDirectories()
         file.writeText(content)
     }
+
+    val root: Path
+        get() = engine.synced.main
 
     fun git(vararg arguments: String) {
         engine.synced.git(*arguments)
@@ -117,6 +140,61 @@ private class Ratcheting {
         return assertInstanceOf(Plan.Run::class.java, plan, question.name).body()
     }
 }
+
+private class Converting(
+    val name: String,
+    val named: String,
+    val held: String = AS_HELD,
+    val format: String? = null,
+    val more: List<String> = emptyList(),
+    val before: Ratcheting.() -> Unit = {}
+)
+
+private const val HERE = "the worker"
+private const val GIT = "git"
+private const val WITH_CARRIAGE_RETURNS = "class Held\r\n"
+private const val IDENTIFIED = "// \$Id\$\nclass Held\n"
+private val ASKED_ABOUT = listOf(AS_HELD, WITH_CARRIAGE_RETURNS, "class Changed\n", "")
+
+private fun attributed(file: String, line: String): Converting =
+    Converting("$file: $line", GIT) { write(file, "$line\n") }
+
+private fun configured(setting: String, value: String, named: String): Converting =
+    Converting("$setting=$value", named) { git("config", setting, value) }
+
+private val CONVERTINGS =
+    listOf(
+        Converting("nothing set", HERE),
+        Converting("names of 64 characters", HERE, format = "sha256"),
+        Converting("an attribute of another file", HERE) { write(".gitattributes", "/src/Other.kt text\n*.java text eol=crlf\n") },
+        attributed(".gitattributes", "*.kt text"),
+        attributed(".gitattributes", "* text=auto"),
+        attributed(".gitattributes", "*.kt -text"),
+        attributed(".gitattributes", "*.kt eol=crlf"),
+        attributed(".gitattributes", "*.kt eol=lf"),
+        attributed(".gitattributes", "*.kt crlf"),
+        attributed(".gitattributes", "*.kt working-tree-encoding=UTF-8"),
+        attributed(".gitattributes", "*.kt filter=unknown"),
+        attributed("src/.gitattributes", "Held.kt text"),
+        attributed(".git/info/attributes", "/src/*.kt text"),
+        Converting("a filter that changes content", GIT, more = listOf("CLASS HELD\n")) {
+            git("config", "filter.upper.clean", "tr a-z A-Z")
+            write(".gitattributes", "*.kt filter=upper\n")
+        },
+        Converting("ident", GIT, held = IDENTIFIED, more = listOf(IDENTIFIED, "// \$Id: 0123abcd \$\nclass Held\n")) {
+            write(".gitattributes", "*.kt ident\n")
+        },
+        configured("core.autocrlf", "true", GIT),
+        configured("core.autocrlf", "input", GIT),
+        configured("core.autocrlf", "false", HERE),
+        configured("core.autocrlf", "off", HERE),
+        configured("core.eol", "crlf", HERE),
+        configured("core.safecrlf", "true", HERE),
+        Converting("core.autocrlf without a value", GIT) {
+            val config = Files.readString(root.resolve(".git/config"))
+            write(".git/config", "$config[core]\n\tautocrlf\n")
+        },
+    )
 
 private fun ended(exit: Int, errors: String = ""): Printed =
     Printed(exit, ByteArray(0), errors)
@@ -151,19 +229,37 @@ class RatchetGitTest {
     }
 
     @Test
-    fun `queries git once per directory per span and reads each file present in the ratchet commit`() {
+    fun `ratchet decisions match git and the worker hashes only files git stores unchanged`() {
+        val asked =
+            CONVERTINGS.map { converting ->
+                val ratcheting = Ratcheting(converting.held, converting.format, converting.before)
+                val contents = ASKED_ABOUT + converting.more
+                val read = contents.map { read(ratcheting.plan(HELD, it)) }
+                val namedByGit = ratcheting.ran.count { it == "hash-object" }
+                val asGitNames = contents.map { if (ratcheting.asCommitted(HELD, it)) "left alone" else "checked" }
+                Triple("${converting.name}: $read, $namedByGit named by git", asGitNames, if (converting.named == GIT) contents.size else 0)
+            }
+
+        assertThat(asked.map { it.first }).isEqualTo(asked.map { "${it.first.substringBefore(": [")}: ${it.second}, ${it.third} named by git" })
+        assertThat(asked.filter { "left alone" !in it.second }).isEmpty()
+    }
+
+    @Test
+    fun `each batch queries git once per directory and once for the hash format and lets git hash each converted file`() {
         val ratcheting = Ratcheting()
         val added = listOf("src/Added.kt", "src/More.kt", "src/Ignored.kt", "src/other/Added.kt")
         added.forEach(ratcheting::write)
         ratcheting.write(".git/info/exclude", "src/Ignored.kt\n")
         ratcheting.write("src/Staged.kt")
         ratcheting.git("add", "src/Staged.kt")
-        val files = listOf(HELD, HELD, "src/Staged.kt") + added + added
+        val files = listOf(HELD, HELD, CHANGED_BY_GIT, CHANGED_BY_GIT, "src/Staged.kt") + added + added
 
         val read = Span().use { span -> span.during { files.map { read(ratcheting.plan(it)) } } }
 
         assertThat(read)
             .containsExactly(
+                "left alone",
+                "left alone",
                 "left alone",
                 "left alone",
                 "checked",
@@ -178,7 +274,24 @@ class RatchetGitTest {
             )
             .inOrder()
         assertThat(ratcheting.ran.groupingBy { it }.eachCount())
-            .containsExactly("rev-parse", 1, "merge-base", 1, "ls-tree", 2, "ls-files", 2, "check-ignore", 2, "hash-object", 2)
+            .containsExactly(
+                "rev-parse",
+                1,
+                "merge-base",
+                1,
+                "ls-tree",
+                3,
+                "ls-files",
+                2,
+                "check-ignore",
+                2,
+                "config",
+                1,
+                "check-attr",
+                2,
+                "hash-object",
+                2,
+            )
     }
 
     @Test
@@ -247,13 +360,7 @@ class RatchetGitTest {
             val _ = ratcheting.unanswered(question) { ended(TIMED_OUT) }
 
             assertWithMessage(question.name).that(read(ratcheting.plan(question.file))).isEqualTo(
-                if (question.file ==
-                    HELD
-                ) {
-                    "left alone"
-                } else {
-                    "checked"
-                }
+                if (question.file == ADDED_SINCE) "checked" else "left alone"
             )
         }
     }

@@ -20,6 +20,8 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.answered
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 
@@ -31,6 +33,8 @@ internal class Ratchet(
     private val tracked = host.spanned<Pair<Path, String>, Set<String>>(RATCHET_ASKED)
     private val ignored = host.spanned<Pair<Path, String>, Ignored>(RATCHET_ASKED)
     private val ignoredAlone = host.spanned<Pair<Path, String>, Boolean>(RATCHET_ASKED)
+    private val namings = host.spanned<Path, Naming>(RATCHET_ASKED)
+    private val stored = host.spanned<Triple<Path, String, String>, Set<String>>(RATCHET_ASKED)
 
     private class Ignored(
         val asked: Set<String>,
@@ -53,8 +57,29 @@ internal class Ratchet(
             val known = tracked.get(root to directory) { tracks(root, directory) }
             return path in known || !ignores(root, directory, path, known)
         }
-        val arguments = listOf("hash-object", "--stdin", "--path", path)
-        return host.processes.answered(root, arguments, target.content.toByteArray())?.trim() != commit
+        val content = target.content.toByteArray()
+        val digest = namings.get(root) { naming(root) }.digest
+        val asWritten = digest != null && path in stored.get(Triple(root, base, directory)) { storedAsWritten(root, directory, base) }
+        val here = if (digest != null && asWritten) blob(digest, content).takeIf { it.length == commit.length } else null
+        return (here ?: host.processes.answered(root, listOf("hash-object", "--stdin", "--path", path), content)?.trim()) != commit
+    }
+
+    private fun naming(root: Path): Naming {
+        val set =
+            listed(root, listOf("config", "-z", "--get-regexp", CONVERTING), NO).associate { entry ->
+                entry.substringBefore(LINE) to entry.substringAfter(LINE, SET)
+            }
+        val unchanged = set[LINE_ENDS]?.lowercase().let { it == null || it in OFF }
+        return Naming(DIGESTS[set[OBJECT_FORMAT] ?: SHA1].takeIf { unchanged })
+    }
+
+    private fun storedAsWritten(root: Path, directory: String, base: String): Set<String> {
+        val paths = held.get(Triple(root, base, directory)) { holds(root, base, directory) }.keys
+        val input = paths.joinToString("") { "$it$NUL" }.toByteArray()
+        val said = host.processes.answered(root, listOf("check-attr", "-z", "--stdin") + CONVERTING_ATTRIBUTES, input).orEmpty()
+        val unspecified = said.split(NUL).chunked(ATTRIBUTE_FIELDS).filter { it.size == ATTRIBUTE_FIELDS && it.last() == UNSPECIFIED }
+        val silent = unspecified.groupingBy { it.first() }.eachCount()
+        return paths.filterTo(mutableSetOf()) { silent[it] == CONVERTING_ATTRIBUTES.size }
     }
 
     private fun holds(root: Path, base: String, directory: String): Map<String, String> {
@@ -91,11 +116,21 @@ internal class Ratchet(
         return said.split(NUL).filterTo(mutableSetOf(), String::isNotEmpty)
     }
 
-    private fun listed(root: Path, arguments: List<String>): List<String> =
-        host.processes.answered(root, arguments).orEmpty().split(NUL).filter(String::isNotEmpty)
+    private fun listed(root: Path, arguments: List<String>, no: Int? = null): List<String> =
+        host.processes.answered(root, arguments, no = no).orEmpty().split(NUL).filter(String::isNotEmpty)
 
     private fun git(root: Path, vararg arguments: String): String? =
         host.processes.answered(root, arguments.toList(), no = NO)?.trim()?.ifEmpty { null }
+}
+
+private class Naming(
+    val digest: String?
+)
+
+internal fun blob(digest: String, content: ByteArray): String {
+    val hashing = MessageDigest.getInstance(digest)
+    hashing.update("blob ${content.size}$NUL".toByteArray())
+    return HexFormat.of().formatHex(hashing.digest(content))
 }
 
 /** The counter for Git queries the ratchet makes about a directory's files during a span of work. */
@@ -104,6 +139,21 @@ const val RATCHET_ASKED = "ratchet asked"
 private const val NO = 1
 private const val NUL = '\u0000'
 private const val TAB = '\t'
+private const val LINE = '\n'
+
+private const val CONVERTING = """^(core\.autocrlf|extensions\.objectformat)$"""
+private const val LINE_ENDS = "core.autocrlf"
+private const val OBJECT_FORMAT = "extensions.objectformat"
+
+private const val SET = "true"
+private val OFF = setOf("false", "no", "off", "0")
+private const val SHA1 = "sha1"
+private val DIGESTS = mapOf(SHA1 to "SHA-1", "sha256" to "SHA-256")
+
+private val CONVERTING_ATTRIBUTES = listOf("text", "eol", "crlf", "ident", "filter", "working-tree-encoding")
+
+private const val ATTRIBUTE_FIELDS = 3
+private const val UNSPECIFIED = "unspecified"
 
 private const val LITERAL = ":(literal)"
 

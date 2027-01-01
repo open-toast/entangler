@@ -197,7 +197,16 @@ internal class Wirings(
         val needed = ConcurrentHashMap<String, String>()
 
         val looking = AtomicInteger()
+
+        val looks = AtomicInteger()
     }
+
+    private data class Listing(
+        val worktree: Worktree,
+        val look: Int,
+        val build: String,
+        val included: List<String>
+    )
 
     private class Logic(
         val builds: Set<Path>,
@@ -219,6 +228,8 @@ internal class Wirings(
     private val watched = ConcurrentHashMap<Worktree, Watched>()
 
     private val relooked = Fresh<Pair<Worktree, Path?>, Unit>(Duration.ZERO)
+
+    private val listings = Fresh<Listing, List<String>?>(Duration.ZERO)
 
     private val unanswered = ConcurrentHashMap.newKeySet<Worktree>()
     private val views =
@@ -259,15 +270,27 @@ internal class Wirings(
         views.known(worktree)
 
     fun need(worktree: Worktree, relPath: String) {
-        of(worktree)
         val file = worktree.root.resolve(relPath)
+        val looked = views.known(worktree) != null
+        if (!looked) {
+            disk.changed(file)
+            toolchain.changed(file)
+            views.changed(worktree)
+        }
+        of(worktree)
         val watching = watched[worktree]
         watching?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
         val logic = watching?.logic?.holds(file) == true
         if (watching == null || !watching.whole || logic) {
-            disk.changed(file)
-            toolchain.changed(file)
-            relooked.get(worktree to file.takeIf { logic }) { views.changed(worktree) }
+            relooked.get(worktree to file.takeIf { logic }) {
+                if (looked) {
+                    views.changed(worktree)
+                }
+            }
+            if (looked) {
+                disk.changed(file)
+                toolchain.changed(file)
+            }
         }
         outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
@@ -505,6 +528,7 @@ internal class Wirings(
             return last ?: Wiring(emptyList(), emptyList(), roster, { NO_SCRIPT }) { Instant.EPOCH }
         }
         watch(worktree, builds, last?.models.orEmpty())
+        watched[worktree]?.looks?.incrementAndGet()
         val found = builds.associateWith { find(worktree, it) }
         watch(worktree, builds, found.values.mapNotNull { it.newest })
         val models = found.values.mapNotNull { it.model }
@@ -549,7 +573,7 @@ internal class Wirings(
             used(directory.parent, worktree.repo.main)
         }
         val newest = files.maxByOrNull { it.toFile().lastModified() }?.let { load(it, build) }
-        val logicFiles = lazy { logicFiles(worktree.root, build, newest?.included.orEmpty()) }
+        val logicFiles = lazy { listed(worktree, build, newest?.included.orEmpty()) }
         val logic = lazy { logicFiles.value?.let { logic(worktree.root, it, newest?.follows.orEmpty()) } }
         val stored = lazy { logic.value?.let { directory.resolve("$it.json") }?.takeIf { it in files }?.let { load(it, build) } }
         return Found(newest, if (files.isEmpty()) lazyOf(null) else stored, logic, logicFiles)
@@ -625,6 +649,15 @@ internal class Wirings(
         val specs = LOGIC.map { inBuild(build, it) } + included.filter { !it.startsWith('/') }
         val listed = git(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
         return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
+    }
+
+    private fun listed(worktree: Worktree, build: String, included: List<String>): List<String>? {
+        val listing = Listing(worktree, watched[worktree]?.looks?.get() ?: 0, build, included)
+        val files = listings.get(listing) { logicFiles(worktree.root, build, included) }
+        if (files == null) {
+            listings.forget(listing)
+        }
+        return files
     }
 
     private fun request(worktree: Worktree, build: String, relPath: String, reason: String, retry: Boolean = false) {

@@ -48,6 +48,8 @@ private const val FETCHED_LIB = "/cache/modules-2/files-2.1/com.diffplug.spotles
 private const val SOURCE = "app/src/main/kotlin/A.kt"
 
 private val BUILDS_ASKED = listOf("ls-files", "--")
+
+private const val LOGIC_ASKERS = 8
 private val DROPPED_AFTER = Duration.ofMinutes(25)
 private const val CONFIGURING = "A problem occurred configuring project ':app'.\n> Not allowed here"
 private const val LOCKED = "Timeout waiting to lock build logic queue. It is currently in use by another process.\nOwner PID: 1"
@@ -300,6 +302,82 @@ class WiringsTest {
         }
 
         assertThat(looks.get() - before).isEqualTo(3)
+    }
+
+    @Test
+    fun `the first file checks the worktree just once if a check is due, inside or outside a batch`() {
+        val synced = SyncedRepository()
+        val looks = AtomicInteger()
+        synced.asked = { root, arguments ->
+            if (arguments.take(2) == BUILDS_ASKED) {
+                looks.incrementAndGet()
+            }
+            gitOutput(root, arguments)
+        }
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        val before = looks.get()
+
+        Span().use { span -> span.during { listOf(SOURCE, "app/src/main/kotlin/B.kt").forEach { wirings.need(synced.worktree, it) } } }
+        val within = looks.get() - before
+        wirings.sync(synced.worktree)
+        val between = looks.get()
+        wirings.need(synced.worktree, SOURCE)
+
+        assertThat(listOf(within, looks.get() - between)).containsExactly(1, 1).inOrder()
+    }
+
+    @Test
+    fun `a worktree check reads changed build logic and starts a sync when that file is first after sync`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings()
+        wirings.sync(synced.worktree)
+        synced.main.resolve("gradle.properties").writeText("changed=true\n")
+        synced.report(synced.main, "9.6.0")
+
+        wirings.need(synced.worktree, "gradle.properties")
+        wirings.settle(synced.worktree, "gradle.properties", SYNC_LIMIT)
+
+        assertThat(synced.agp(wirings)).isEqualTo("9.6.0")
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
+    }
+
+    @Test
+    fun `after a worktree check, the batch and the sync it triggers each query git once for mismatched build logic`() {
+        val synced = SyncedRepository()
+        val asking = CopyOnWriteArrayList<Thread>()
+        synced.asked = { root, arguments ->
+            if ("--others" in arguments) {
+                asking += Thread.currentThread()
+            }
+            gitOutput(root, arguments)
+        }
+        val begun = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        val stalled =
+            SyncRunner { command, directory, output, limit, stop ->
+                begun.countDown()
+                ended.await()
+                GradleProcess.run(command, directory, output, limit, stop)
+            }
+        synced.wirings().sync(synced.worktree)
+        val wirings = synced.wirings(stalled, Instant::now) {}
+        wirings.of(synced.worktree)
+        synced.main.resolve("app/build.gradle").writeText("// changed\n")
+        asking.clear()
+        val files = (1..LOGIC_ASKERS).map { "app/src/main/kotlin/File$it.kt" }
+
+        try {
+            Span().use { span -> span.during { files.forEach { wirings.need(synced.worktree, it) } } }
+            begun.await()
+            val asked = asking.partition { it === Thread.currentThread() }
+
+            assertThat(listOf(asked.first.size, asked.second.size)).containsExactly(1, 1).inOrder()
+        } finally {
+            ended.countDown()
+            wirings.settle(synced.worktree, files.first(), SYNC_LIMIT)
+        }
+        assertThat(synced.runs(synced.main)).isEqualTo(2)
     }
 
     @Test

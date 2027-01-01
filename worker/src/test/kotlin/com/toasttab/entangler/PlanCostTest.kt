@@ -43,7 +43,7 @@ private val HOUR: Duration = Duration.ofHours(1)
 
 private const val LOOK_GITS = 2
 
-private const val RATCHET_GITS = 3
+private const val RATCHET_GITS = 5
 
 private class Planned(
     val counts: List<Int>,
@@ -142,7 +142,7 @@ class PlanCostTest {
     }
 
     @Test
-    fun `turn end checks partly watched build logic once and runs git once per query across files`() {
+    fun `turn end checks partially watched build logic once and runs git once per query across files`() {
         val build = wide()
         build.detektBuild.differing = null
         build.wirings.of(build.synced.worktree)
@@ -155,7 +155,7 @@ class PlanCostTest {
             .containsExactly(
                 listOf(LOOK_GITS + 1, 1),
                 listOf(LOOK_GITS, 1),
-                listOf(LOOK_GITS + RATCHET_GITS + 2 * FILES, 1),
+                listOf(LOOK_GITS + RATCHET_GITS, 1),
             )
             .inOrder()
     }
