@@ -971,6 +971,28 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `replans a file blocked on a Java class once its jar is rebuilt`() {
+        val detekt = TypedDetekt()
+        val file = "lib/src/main/java/lib/Legacy.java"
+        detekt.root.resolve(file).also { it.parent.createDirectories() }.writeText("package lib;\n\npublic class Legacy {\n}\n")
+        val lib = detekt.lib.copy(sources = listOf(detekt.root.resolve("lib/src/main/java")))
+        val jar = detekt.root.resolve("lib/build/libs/lib.jar")
+        val target = detekt.engine.target(SOURCE, "package app\n\nimport lib.Legacy\n\nfun legacy(): Legacy = Legacy()\n")
+        val planned = { written: Long ->
+            detekt.build.usual =
+                detekt.compiled.copy(built = listOf(Built(lib, COMPILED, detekt.root, held = listOf(Held(jar, written, ":lib:jar")))))
+            detekt.analyzer.plan(target) as Plan.Run
+        }
+
+        val first = planned(COMPILED)
+        val same = planned(COMPILED)
+        val rewritten = planned(COMPILED + 1_000)
+
+        assertThat(same.fingerprint).isEqualTo(first.fingerprint)
+        assertThat(rewritten.fingerprint).isNotEqualTo(first.fingerprint)
+    }
+
+    @Test
     fun `a stale Java class blocks only files that use it and reports when the producing task is unknown`() {
         val detekt = TypedDetekt()
         val sources = detekt.root.resolve("lib/src/main/java")

@@ -101,7 +101,9 @@ internal class DetektAnalyzer(
         val built: Built,
         val written: Long,
         val entries: List<Held>,
-    )
+    ) {
+        val judged: String = "$file:$written:${built.held.map { "${it.path}@${it.written}" }}:${entries.map { it.path }}"
+    }
 
     private class Stood(
         val task: DetektTask,
@@ -272,11 +274,7 @@ internal class DetektAnalyzer(
         val around = Own(beside) { read(it, tasked = false) }
         val written = sha256(beside.joinToString("|") { "${it.relPath}:${it.hash}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
-        val times =
-            (
-                newer + edited +
-                    java.map { it.file to FileTime.fromMillis(it.written) }
-                ).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
+        val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" } + java.joinToString("") { "|${it.judged}" }
         val read =
             listOf(
                 toolStamp,
