@@ -45,7 +45,8 @@ private fun kinds(reply: ToolReply): List<String> =
 
 class ParsedFilesTest {
     private val parsed = mutableListOf<String>()
-    private val tool = DetektTool(InstantSource.system(), Leftovers.KNOWN, { parsed += directory.relativize(it).toString() }, ::Superseded)
+    private val tool =
+        DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), { parsed += directory.relativize(it).toString() }, ::Superseded)
 
     private fun ask(content: String, own: List<DetektSource>, name: String = "File.kt", setup: String = "kept"): ToolReply =
         tool.analyze(request(setup, directory, jar, content, "src/main/kotlin/app/$name", own = own))

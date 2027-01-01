@@ -56,6 +56,7 @@ import com.toasttab.entangler.analyzer.shared.Copy
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.Warnings
 import com.toasttab.entangler.analyzer.shared.copies
 import com.toasttab.entangler.analyzer.shared.kotlinFile
 import com.toasttab.entangler.analyzer.shared.unread
@@ -81,42 +82,43 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Lint's command-line entry point with a reusable compiler environment for each classpath. The [seat] caches the environment
- * across runs. Lint reads the Kotlin file under analysis from memory, bypassing the source index. It reads resources from disk
- * and resolves the classes they name in the cached environment. Build scripts run from disk in their own environment. Lint
- * handles argument parsing, configuration, detectors, baselines and reporting.
+ * Lint's command-line entry point with a compiler environment cached in [seat] across runs for the same classpath. Lint reads
+ * the Kotlin file from memory, bypassing the source index. It reads resources from disk and resolves the classes they name in
+ * the cached environment. Build scripts run from disk in a separate environment. Lint handles argument parsing,
+ * configuration, detectors, baselines and reporting.
  *
  * As in an editor, lint infers the scope from the project's file list and skips issues whose declared scopes require more
- * files. The standard command line runs every check that can run without a complete set of sources, resources or classes. The
- * scope excludes the manifest if it might differ from the one the build would merge.
+ * files. The standard command line runs every check that can run with incomplete sources, resources or classes. Lint excludes
+ * the manifest from this run's scope if it might differ from the one the build would merge.
  *
- * Each run records whether a check read the merged manifest and which issues collected data for an application-wide decision
- * at the end of the run. Those checks saw only one file.
+ * Each run records whether any check read the merged manifest and which issues collected data for an application-wide
+ * decision at the end of the run. Those checks saw only one file.
  *
- * For test sources and test fixtures, the build analyzes each separately without module resources, then resolves pending
- * findings against the main resources. To do the same, run [Pass.ANALYSIS] (`--analyze-only`) followed by [Pass.REPORT]
- * (`--report-only`). Lint's report pass reads the analysis pass's output from the project's partial results directory.
+ * The build analyzes test sources and test fixtures separately without module resources, then resolves pending findings
+ * against the main resources. To match the build, run [Pass.ANALYSIS] (`--analyze-only`) followed by [Pass.REPORT]
+ * (`--report-only`). The report pass reads the analysis output from the project's partial results directory.
  *
- * As in a build, project queries for the build variant and evaluator lookups of a jar's library use the variant from the
- * build's lint model. Supplying that variant to the lint client would make it reuse the build's directories. The run flags
- * checks it can't evaluate when they query a missing model or ask which library owns a jar discovered by sync after the model
- * was written.
+ * As in a build, lint uses the variant from the build's lint model when a check queries the project for its variant or asks
+ * the evaluator which library owns a jar. Passing that variant to the lint client would make it reuse the build's
+ * directories. The run flags checks it can't evaluate because they query a missing model or ask which library owns a jar that
+ * sync discovered after the build wrote the model.
  *
- * @param seat cache for this classpath's environment, held by the caller throughout the run
- * @param emptyDirectory existing empty directory used as the cached environment's only source root
- * @param file path on disk of the file under analysis, as listed by the lint project
- * @param origin checkout path used to trace a hidden compiled copy back to this file when it is the source
- * @param beside other Kotlin files in the module, keyed by path, whose in-memory sources take precedence over their compiled
- *     classes
+ * @param seat cache for this classpath's environment. The caller must hold it throughout the run.
+ * @param emptyDirectory existing empty directory to use as the cached environment's only source root
+ * @param file path of the file on disk as listed by the lint project
+ * @param origin path in the checkout used to trace a hidden compiled copy back to this file if it was the source
+ * @param beside other Kotlin files in the module, keyed by path. Their in-memory sources take precedence over their compiled
+ *     classes.
  * @param checkTestSources whether to run every check on test sources too
- * @param everyResource whether the project lists every resource file the module's cross-resource checks read
+ * @param everyResource whether the project lists every resource file that the module's cross-resource checks read
  * @param mergedManifest whether the listed manifest matches the one the build would merge for the module
  * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
  * @param pass phase of the lint run
  * @param listing records which checks access the module's files
  * @param asks records which checks request information unavailable from the build's lint model
  * @param leftovers cleans up the cached environment after the run. The environment closes if cleanup fails.
- * @param hiding creates a filter that hides compiled copies given the environment's libraries and classpath
+ * @param warnings prints each warning about this version of lint or the compiler once
+ * @param hiding uses the environment's libraries and classpath to create a filter that hides compiled copies
  */
 class PooledMain internal constructor(
     private val seat: Seat,
@@ -133,6 +135,7 @@ class PooledMain internal constructor(
     private val listing: Listing,
     private val asks: ModelAsks,
     private val leftovers: Leftovers,
+    private val warnings: Warnings,
     private val hiding: (List<Any>, List<String>) -> Superseded,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
@@ -309,7 +312,7 @@ class PooledMain internal constructor(
                     it.setGeneratedSources(emptyList(), emptyList())
                 }
                 try {
-                    RebuiltJars.fresh(libraries) {
+                    RebuiltJars.fresh(libraries, warnings) {
                         super.initializeProjects(driver, knownProjects)
                         seat.superseded = held(libraries, checkNotNull(uastEnvironment)).also { it.read(emptySet(), copies) }
                     }
@@ -441,7 +444,7 @@ class PooledMain internal constructor(
                 val here = file.toPath()
                 val found = analyze(source) { copies(this, source, files) }
                 won += found.map { if (Path.of(it.source) == here) it.copy(source = origin.toString()) else it }
-                classes = InMemoryClasses.of(ideaProject).also { it.files = files }
+                classes = InMemoryClasses.of(ideaProject, warnings).also { it.files = files }
                 return source
             }
 

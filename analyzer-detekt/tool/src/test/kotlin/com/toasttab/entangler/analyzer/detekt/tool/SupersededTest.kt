@@ -132,7 +132,7 @@ class SupersededTest {
         val base = Files.createTempDirectory("unhidden")
         val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
         val source = "package app\n\nfun f(): Int = 1\n"
-        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
 
         val unhidden = blind.use { tool -> List(2) { tool.analyze(request("blind", base, jar, source)) } }
         val hidden = DetektTool().use { it.analyze(request("seeing", base, jar, source)) }

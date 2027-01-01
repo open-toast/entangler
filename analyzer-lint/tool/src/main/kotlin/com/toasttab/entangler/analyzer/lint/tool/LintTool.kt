@@ -40,6 +40,7 @@ import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.Warnings
 import org.w3c.dom.Element
 import java.io.File
 import java.nio.file.Path
@@ -55,10 +56,11 @@ import kotlin.concurrent.withLock
  */
 class LintTool internal constructor(
     private val leftovers: Leftovers,
+    private val warnings: Warnings,
     private val hiding: (List<Any>, List<String>) -> Superseded,
 ) : ToolHalf<LintSettings>,
     AutoCloseable {
-    constructor() : this(Leftovers.KNOWN, ::Superseded)
+    constructor() : this(Leftovers.KNOWN, Warnings(System.err::println), ::Superseded)
 
     private val seats = Places(InstantSource.system(), Seat::dispose)
 
@@ -196,6 +198,7 @@ class LintTool internal constructor(
             listing,
             asks,
             leftovers,
+            warnings,
             hiding,
         )
     }

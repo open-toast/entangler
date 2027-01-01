@@ -23,6 +23,7 @@ import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.settings.LintSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.Warnings
 import java.io.File
 import java.io.InputStream
 import java.net.URL
@@ -77,14 +78,14 @@ internal class Unknowing(
     private val tool: LintTool
 ) : ToolHalf<LintSettings> by tool,
     AutoCloseable by tool {
-    constructor() : this(LintTool(Leftovers(listOf("absent.SessionCache"), emptyList()), ::Superseded))
+    constructor() : this(LintTool(Leftovers(listOf("absent.SessionCache"), emptyList()), Warnings(System.err::println), ::Superseded))
 }
 
 internal class Blind(
     private val tool: LintTool
 ) : ToolHalf<LintSettings> by tool,
     AutoCloseable by tool {
-    constructor() : this(LintTool(Leftovers.KNOWN) { _, classpath -> Superseded(listOf(Any()), classpath) })
+    constructor() : this(LintTool(Leftovers.KNOWN, Warnings(System.err::println)) { _, classpath -> Superseded(listOf(Any()), classpath) })
 }
 
 internal class Unhiding(
@@ -92,7 +93,7 @@ internal class Unhiding(
 ) : ToolHalf<LintSettings> by tool,
     AutoCloseable by tool {
     constructor() : this(
-        LintTool(Leftovers.KNOWN) { _, classpath ->
+        LintTool(Leftovers.KNOWN, Warnings(System.err::println)) { _, classpath ->
             System.setProperty(UNHIDING_BUILT, (Integer.getInteger(UNHIDING_BUILT, 0) + 1).toString())
             Superseded(emptyList(), classpath)
         }
@@ -106,7 +107,7 @@ internal class Counting(
 ) : ToolHalf<LintSettings> by tool,
     AutoCloseable by tool {
     constructor() : this(
-        LintTool(Leftovers.KNOWN) { libraries, classpath ->
+        LintTool(Leftovers.KNOWN, Warnings(System.err::println)) { libraries, classpath ->
             System.setProperty(COUNTING_BUILT, (Integer.getInteger(COUNTING_BUILT, 0) + 1).toString())
             Superseded(libraries, classpath)
         }

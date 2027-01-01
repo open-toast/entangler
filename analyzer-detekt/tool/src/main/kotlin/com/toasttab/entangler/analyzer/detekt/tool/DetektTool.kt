@@ -39,6 +39,7 @@ import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.TELLING
+import com.toasttab.entangler.analyzer.shared.Warnings
 import com.toasttab.entangler.analyzer.shared.copies
 import com.toasttab.entangler.analyzer.shared.kotlinFile
 import com.toasttab.entangler.analyzer.shared.unread
@@ -87,23 +88,27 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
- * requests concurrently without type resolution and serially with it.
+ * A detekt analyzer that checks files in memory and reuses analysis sessions across requests. Calls can overlap. Each setup
+ * handles requests concurrently without type resolution and one at a time with type resolution.
  *
- * Source files from another source set can compile differently here than in their own compile task. If a file fails to compile
- * alongside all supplied sources, the analyzer retries with only its detekt task's sources and the classes from the last build.
- * If that succeeds, the reply uses the retry result and includes the original errors separately so the caller can account for
- * stale classes. Both attempts read the task's own files as source and exclude compiled copies of their top-level declarations.
+ * Files from other source sets can compile differently here than in their own compile tasks. If a file fails to compile with
+ * all the supplied sources, the analyzer retries with only the detekt task's sources and the classes from the last build. Both
+ * attempts read the task's own files as source and hide compiled copies of their top-level declarations.
  *
- * @param clock supplies the timestamp recorded each time a setup is used
- * @param leftovers cleans up after requests with type resolution. The setup closes if cleanup fails.
+ * If the retry succeeds, the reply contains the retry result and lists the original errors separately so the caller can
+ * account for stale classes.
+ *
+ * @param clock supplies the timestamp for each use of a setup
+ * @param leftovers cleans up after requests that use type resolution. The setup closes if cleanup fails.
+ * @param warnings prints each compiler warning once
  * @param parsed receives the path of each file parsed alongside the requested file
- * @param hiding creates a filter that hides compiled copies given the setup's libraries and classpath
- * @param unused IDs of compile task plugins that the analyzer never loads
+ * @param hiding uses the setup's libraries and classpath to create a filter that hides compiled copies
+ * @param unused IDs of plugins from the compile task that the analyzer never loads
  */
 class DetektTool internal constructor(
     clock: InstantSource,
     private val leftovers: Leftovers,
+    private val warnings: Warnings,
     private val parsed: (Path) -> Unit,
     private val hiding: (List<Any>, List<String>) -> Superseded,
     private val unused: Set<String>,
@@ -112,11 +117,12 @@ class DetektTool internal constructor(
     internal constructor(
         clock: InstantSource,
         leftovers: Leftovers,
+        warnings: Warnings,
         parsed: (Path) -> Unit,
         hiding: (List<Any>, List<String>) -> Superseded,
-    ) : this(clock, leftovers, parsed, hiding, UNUSED)
+    ) : this(clock, leftovers, warnings, parsed, hiding, UNUSED)
 
-    constructor() : this(InstantSource.system(), Leftovers.KNOWN, {}, ::Superseded)
+    constructor() : this(InstantSource.system(), Leftovers.KNOWN, Warnings(System.err::println), {}, ::Superseded)
 
     private companion object {
         init {
@@ -212,9 +218,9 @@ class DetektTool internal constructor(
             reply(slot, request, beside, false)?.let { return it }
         }
         repeat(BUILDS - 1) {
-            RebuiltJars.fresh(request.settings.classpath) { reply(slot, request, beside, false) }?.let { built -> return built }
+            RebuiltJars.fresh(request.settings.classpath, warnings) { reply(slot, request, beside, false) }?.let { built -> return built }
         }
-        return RebuiltJars.fresh(request.settings.classpath) { checkNotNull(reply(slot, request, beside, true)) }
+        return RebuiltJars.fresh(request.settings.classpath, warnings) { checkNotNull(reply(slot, request, beside, true)) }
     }
 
     private fun reply(slot: Slot, request: ToolRequest<DetektSettings>, beside: List<DetektSource>, last: Boolean): Read? {

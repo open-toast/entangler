@@ -26,6 +26,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.Warnings
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -128,7 +129,7 @@ class RebuiltJarTest {
             }
             Superseded(libraries, classpath)
         }
-        DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, across).use { tool ->
+        DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, across).use { tool ->
             val split = runCatching { tool.analyze(request("split", directory, jar, source)) }
             reading = false
             val whole = tool.analyze(request("split", directory, jar, source))
@@ -165,7 +166,7 @@ class RebuiltJarTest {
                 thread {
                     while (!done.get()) {
                         Files.setLastModifiedTime(rebuilt, FileTime.from(Files.getLastModifiedTime(rebuilt).toInstant() + Duration.ofSeconds(2)))
-                        RebuiltJars.fresh(listOf(rebuilt.toString())) {}
+                        RebuiltJars.fresh(listOf(rebuilt.toString()), printing()) {}
                     }
                 }
             val replies =
@@ -188,6 +189,9 @@ class RebuiltJarTest {
 private const val ROUNDS = 12
 
 private val stdlib = Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toString()
+
+internal fun printing(): Warnings =
+    Warnings(System.err::println)
 
 internal fun request(
     setup: String,

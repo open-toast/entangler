@@ -29,14 +29,13 @@ internal object RebuiltJars {
     private val checking = ReentrantLock()
     private val building = ReentrantReadWriteLock()
     private val opened = mutableMapOf<String, Long>()
-    private var reported = false
     private val unread = AtomicBoolean()
 
     /**
      * Do not call this from [build]. Clearing the shared jar cache waits for all active builds to finish, including
      * the caller.
      */
-    fun <T> fresh(classpath: Collection<String>, build: () -> T): T {
+    fun <T> fresh(classpath: Collection<String>, warnings: Warnings, build: () -> T): T {
         checking.withLock {
             var rebuilt = unread.getAndSet(false)
             for (entry in classpath) {
@@ -48,7 +47,7 @@ internal object RebuiltJars {
                 rebuilt = rebuilt || (before != null && before != modified)
             }
             if (rebuilt) {
-                building.writeLock().withLock(::drop)
+                building.writeLock().withLock { drop(warnings) }
             }
         }
         return building.readLock().withLock(build)
@@ -58,16 +57,13 @@ internal object RebuiltJars {
         unread.set(true)
     }
 
-    private fun drop() {
+    private fun drop(warnings: Warnings) {
         try {
             if (ApplicationManager.getApplication() != null) {
                 (VirtualFileManager.getInstance().getFileSystem(StandardFileSystems.JAR_PROTOCOL) as CoreJarFileSystem).clearHandlersCache()
             }
         } catch (failure: Throwable) {
-            if (!reported) {
-                reported = true
-                System.err.println("entangler: a rebuilt jar keeps its old list of classes: $failure")
-            }
+            warnings.once("a rebuilt jar keeps its old list of classes", failure)
         }
     }
 }

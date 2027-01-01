@@ -22,6 +22,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElementFinder
 import com.intellij.psi.PsiPackage
 import com.intellij.psi.search.GlobalSearchScope
+import com.toasttab.entangler.analyzer.shared.Warnings
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.platform.declarations.KotlinDeclarationProviderFactory
 import org.jetbrains.kotlin.asJava.findFacadeClass
@@ -33,14 +34,14 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.resolve.jvm.KotlinFinderMarker
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Set [files] before each run and clear them afterwards, both while no analysis is running. The project shares one finder
  * across runs. The Kotlin finder marker keeps the compiler from using this finder for Java lookups.
  */
 internal class InMemoryClasses private constructor(
-    private val project: Project
+    private val project: Project,
+    private val warnings: Warnings,
 ) : PsiElementFinder(),
     KotlinFinderMarker {
     private var declared: Map<String, KtClassOrObject> = emptyMap()
@@ -105,9 +106,7 @@ internal class InMemoryClasses private constructor(
                 found.keys.removeIf { it is String && (it in names || it.substringBeforeLast('.', "") in names) }
             }
         } catch (failure: Exception) {
-            if (reported.compareAndSet(false, true)) {
-                System.err.println("entangler: classes found by name stay cached between requests: $failure")
-            }
+            warnings.once("classes found by name stay cached between requests", failure)
         }
     }
 
@@ -130,20 +129,15 @@ internal class InMemoryClasses private constructor(
             listed.forEach { byPackage.getOrPut(it.packageFqName) { mutableSetOf() } += it }
             parts = listed
         } catch (failure: Exception) {
-            if (unlisted.compareAndSet(false, true)) {
-                System.err.println("entangler: lint is given no top-level declaration of a file of a class several files make up: $failure")
-            }
+            warnings.once("lint is given no top-level declaration of a file of a class several files make up", failure)
         }
     }
 
     companion object {
-        private val reported = AtomicBoolean()
-        private val unlisted = AtomicBoolean()
-
-        fun of(project: Project): InMemoryClasses {
+        fun of(project: Project, warnings: Warnings): InMemoryClasses {
             val point = EP.getPoint(project)
             return point.extensionList.filterIsInstance<InMemoryClasses>().firstOrNull()
-                ?: InMemoryClasses(project).also { point.registerExtension(it, LoadingOrder.FIRST, project) }
+                ?: InMemoryClasses(project, warnings).also { point.registerExtension(it, LoadingOrder.FIRST, project) }
         }
     }
 }

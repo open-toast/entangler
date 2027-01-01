@@ -86,7 +86,7 @@ private val copiesJar: Path by lazy {
 }
 
 private fun loading(hiding: (List<Any>, List<String>) -> Superseded = ::Superseded): DetektTool =
-    DetektTool(InstantSource.system(), Leftovers.KNOWN, {}, hiding)
+    DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, hiding)
 
 private fun DetektTool.ask(
     setup: String,
