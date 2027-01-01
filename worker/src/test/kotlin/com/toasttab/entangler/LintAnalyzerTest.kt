@@ -59,6 +59,25 @@ class LintAnalyzerTest {
         assertThat(plans).containsExactly(UNLISTED, UNLISTED, UNLISTED, "NotApplicable").inOrder()
     }
 
+    @Test
+    fun `skips the manifest and names the lint task if the module runs lint, otherwise leaves it uncovered`() {
+        val tasks = """"tasks": {"lintDebug": ["lint"], "lint": ["lint"], "check": ["lint", "detekt"]}"""
+        val linted = """{"path": ":app", "dir": "app", "script": "app/build.gradle", $tasks, "sections": {"lint": {"agp": "9.5.1"}}}"""
+        val plain = """{"path": ":app", "dir": "app", "script": "app/build.gradle", $tasks}"""
+        val manifest = "app/src/main/AndroidManifest.xml"
+
+        val plans =
+            listOf(linted, plain).map { app ->
+                val engine = SyncedEngine(ROOT_PROJECT, app)
+                val plan = LintAnalyzer(engine.host).plan(engine.target(manifest, "<manifest/>\n"))
+                (plan as? Plan.Skip)?.reason ?: plan.toString()
+            }
+
+        assertThat(plans)
+            .containsExactly("a manifest is not a file lint is run on here: :app:lint reads it, so run that with Gradle", "NotApplicable")
+            .inOrder()
+    }
+
     @TempDir
     lateinit var root: Path
 

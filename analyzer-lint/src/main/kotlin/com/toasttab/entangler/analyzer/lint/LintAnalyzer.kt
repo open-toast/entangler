@@ -108,6 +108,7 @@ internal class LintAnalyzer(
         KOTLIN,
         SCRIPT,
         RESOURCE,
+        MANIFEST,
     }
 
     private val tools = host.tools.pool(LintSettings::class.java)
@@ -126,6 +127,7 @@ internal class LintAnalyzer(
                 target.relPath.endsWith(KOTLIN) -> Kind.KOTLIN
                 target.relPath.substringAfterLast('/') in PROJECT_SCRIPTS -> Kind.SCRIPT
                 isResource(target.relPath) -> Kind.RESOURCE
+                target.relPath.substringAfterLast('/') == MANIFEST -> Kind.MANIFEST
                 else -> return Plan.NotApplicable
             }
         host.unlisted(checkout)?.let { return it }
@@ -135,6 +137,13 @@ internal class LintAnalyzer(
             return Plan.NotApplicable
         }
         val lint = owner.lint ?: return Plan.NotApplicable
+        if (kind == Kind.MANIFEST) {
+            val task = owner.tasks.filterValues { it == setOf(LINT) }.keys.minOrNull()?.let(owner::named)
+            return Plan.Skip(
+                "manifest",
+                "a manifest is not a file lint is run on here" + task?.let { ": $it reads it, so run that with Gradle" }.orEmpty()
+            )
+        }
         if (lint.classpath.isEmpty()) {
             return Plan.Skip("tool", lint.unable?.let { "Gradle could not resolve lint's jars: $it" } ?: UNREPORTED, sync = lint.unable == null)
         }
@@ -232,12 +241,16 @@ internal class LintAnalyzer(
         val root = checkout.root
         val kotlin = target.relPath.endsWith(KOTLIN)
         val script = target.relPath.substringAfterLast('/') in PROJECT_SCRIPTS
-        if (!kotlin && !script && !isResource(target.relPath)) {
+        val manifest = target.relPath.substringAfterLast('/') == MANIFEST
+        if (!kotlin && !script && !manifest && !isResource(target.relPath)) {
             return false
         }
         val wiring = host.build.wiring(checkout)
         if (wiring.reads(target.relPath, changed)) {
             return true
+        }
+        if (manifest) {
+            return false
         }
         val owner = wiring.owner(target.relPath) ?: return false
         if (script && owner.dir != target.relPath.substringBeforeLast('/', "")) {
@@ -622,6 +635,7 @@ private val SOURCE_DIRECTORIES = listOf("java", "kotlin")
 private val SOURCE_KINDS = listOf(KOTLIN, ".java")
 
 internal const val LINT = "lint"
+private const val MANIFEST = "AndroidManifest.xml"
 
 /** The counter for directories lint plans list for Kotlin files or resources during a span of work. */
 const val LINT_LISTED = "directories listed for lint"

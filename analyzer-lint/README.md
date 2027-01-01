@@ -37,6 +37,8 @@ The planning half converts replies to verdicts:
 
 ### The manifest lint reads
 
+A manifest itself is not analyzed: what lint reports in one is left to the build. An `AndroidManifest.xml` of a module that runs lint is skipped, and the note names the module's task that does nothing but run lint, the first by name, as the one that reads it.
+
 A lint task reads the manifest its build has just merged. entangler does not run a build, so the planning half supplies a manifest based on the module type:
 
 | Module | Manifest | Validity |
