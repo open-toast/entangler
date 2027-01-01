@@ -774,4 +774,19 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         assertThat(told).contains("cannot check ListsFiles, WalksFiles in app")
         assertThat(again).doesNotContain("cannot check")
     }
+
+    @Test
+    fun `reports analyzer findings once per agent requesting the corresponding Gradle tasks`() {
+        sync()
+        branchFromHere()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+
+        val subagent = said(hook("PreToolUse", GRADLE + BY_A))
+        val own = said(hook("PreToolUse", GRADLE))
+        val again = hook("PreToolUse", GRADLE + BY_A) + hook("PreToolUse", GRADLE)
+
+        assertThat(subagent).contains("$SOURCE\n  3:1 detekt Marked")
+        assertThat(own).contains("$SOURCE\n  3:1 detekt Marked")
+        assertThat(again).doesNotContain("3:1 detekt Marked")
+    }
 }
