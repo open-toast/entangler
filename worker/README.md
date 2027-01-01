@@ -48,7 +48,7 @@ The worker holds an installation lock, binds HTTP before the socket, and exits w
 | Before a shell command | Report findings from earlier changes and ask `GradleAdvice` about analyzer tasks. Before one that [commits or pushes](#a-commit-or-push), name the files that are not analyzed yet |
 | Prompt | Report late findings and give standing advice if it was not available earlier |
 | Stop | Finish any needed checkout scans, read changed files again, wait for analysis and hold the turn once if findings remain or something is not known yet |
-| Subagent stop | The same for the subagent's files, scanning only a checkout its own shell command may have changed |
+| Subagent stop | The same for the subagent's files, scanning only a checkout in its [scope](#the-checkouts-an-agent-works-in) that its own shell command may have changed |
 
 A reply waits only for its agent's files in the checkouts relevant to the event: those affected by a shell command, the checkout that sent the event, and the checkouts containing any named files. At the end of a turn or subagent run, it waits for all of that agent's files.
 
@@ -131,17 +131,29 @@ entangler: static analysis of <files> is not finished, so what it finds is not k
 - The command is read as the shell would run it, as far as its own words say: `git`, by name or path, after variable assignments, `time`, `nohup`, `exec`, `command`, `env` or a shell keyword, with `commit` or `push` as its first word that is no option, in any command of the line or in a command substitution. A commit made by a script, an alias, a function, `eval` or a command passed as a string is not seen, nor is one in a command that leaves a quote, a substitution or a here-document open.
 - The entry's `notices` names the line `committing`.
 
+### The checkouts an agent works in
+
+Each agent of a session, its own agent and each subagent, has a scope: the checkouts it works in. An agent is told of, held for and waits on only its own files in its scope, and a stop reads only the checkouts in its agent's scope. A checkout enters an agent's scope when:
+
+- a shell command of the agent runs in it: the command's starting directory, or where each `cd` the worker can resolve goes,
+- the agent edits a file in it with a tool, or
+- a scan finds a file in it that was written while a shell command of the agent that names the checkout ran.
+
+A checkout a command only names by path is scanned after the command, since the command may write there, and stays outside the scope until that scan gives the agent a file. Until then a stop does not read it, and nothing is said when git is slow or cannot report on it. A file changed there outside the session's commands is not the session's.
+
+A command whose `cd` only the shell can resolve may have run in any checkout of its agent's scope, so a file written in one of them while it ran is its agent's, and each is scanned after it.
+
 ### Subagents
 
 Claude Code sends a subagent's tool calls with the session's id and an `agent_id`. The actor key is the session plus subagent id, or the session alone. What is told once is told once to each actor: what a build Gradle cannot configure said, that files wait on a sync, the rules an analyzer cannot check, and the findings a Gradle command's review listed. A subagent's reply is not one the session's own agent reads, so each is told for its own files, and what a subagent was told is forgotten when it stops. A reply that is not read puts back what its own actor was told once by that reply and nothing else: events can overlap, those of two actors and those of one actor's parallel tool calls, and what another event told meanwhile stays told, also of a file an actor took from the other during the event. An event notes what its actor was told once so far only when it has waited for all it waits for, and handles no other event of the session from then until its reply is decided. The one thing a stop sets before it waits, the syncs its actor's stops have waited for, is put back only while no later stop has replaced it.
 
-- A file belongs to the actor that last edited it. A checkout scan assigns a changed file to the subagent with the most recently started shell command, provided that subagent is still running and no scan has been processed for that checkout since the command ended. A command claims the checkouts it names and the session's other checkouts that no other subagent's command has claimed. Without a qualifying subagent, new files belong to the session's own agent and existing files keep their owners.
+- A file belongs to the actor that last edited it. A checkout scan assigns a changed file to the running subagent whose shell command was running there when the file was last modified: the one with the most recently started command, or the only one. A command runs in the checkouts it names or changes directory to, and in no other checkout of the session. Without such a subagent, new files belong to the session's own agent and existing files keep their owners.
 - A file an agent edits is taken in at the edit with the time it was last modified, so a scan finds it changed only once it is modified again: a subagent's command that leaves the file alone does not take it from the agent that edited it. A scan also reads the session's files it does not list, and those it lists with a time no later than the one they were taken in at since it began, and takes in one whose content differs from what it was taken in with, which covers a file rewritten within the same tick of the file system's clock. A file the session gave back, holding again what it held before the session changed it, is no longer one it took in at a time: a scan finds it changed as it finds a file the session never changed, whatever time a command leaves it with.
 - The worker reports findings to the file's owner on that actor's later tool calls.
 - The worker holds a subagent's stop once for its own files. It considers the subagent stopped when it allows the stop, or when the session's stop lists background tasks without that subagent among the running tasks.
 - Files owned by a running subagent do not hold the session's stop. Their findings are that subagent's to fix: it is told of them at its own tool calls and held for them at its own stop. The session's own agent is told once for each such subagent, with the first reply it reads during a turn while a file of that subagent holds findings, which files they are, that the subagent is still running and that they are not its own to fix. No finding of them is listed to it, and the entry's `notices` names the line `subagents`.
 - A subagent that has stopped is at work again when it sends another event, or when the session's stop lists it as running while a file it left is still as it left it. It then answers again for the files it left that nobody has changed since, and what the session's own agent was told of them is forgotten. A file the session's own agent edited since, or that a scan found changed since, stays where it is.
-- A file a scan finds changed while subagents run, with no subagent's command to assign it to, is the session's own agent's only if a shell command of that agent was running when the file was last modified. Otherwise it is some running subagent's: it does not hold the session's stop, the only running subagent answers for it at its stop, and the session's own agent inherits it once no subagent runs.
+- A file a scan finds changed while subagents run, with no subagent's command to assign it to, is the session's own agent's if a shell command of that agent was running in that checkout when the file was last modified, or if no running subagent works in that checkout. Otherwise it is some running subagent's: it does not hold the session's stop, the only running subagent that works in the checkout answers for it at its stop, and the session's own agent inherits it once no subagent runs.
 - When a subagent stops, the session's own agent inherits its files. The worker clears the record of findings reported to the subagent. It reports remaining findings at the session agent's next tool call or holds its stop.
 
 Codex's hooks carry no subagent id, so every file is the session's.
@@ -156,7 +168,7 @@ A checkout scan detects changes but cannot identify who made them. The worker re
 |---|---|
 | While only one session's shell command ran in the checkout | That session, whichever session's scan finds it |
 | While several sessions' commands ran | No session: it cannot be told whose change it is |
-| While no session's command ran | The session a scan gave it to last, if that session sent an event in the last five minutes. Otherwise the session whose scan finds it, if no other session has run a command in the checkout and sent an event in the last five minutes, and else no session |
+| While no session's command ran | The session a scan gave it to last, if that session sent an event in the last five minutes. Otherwise the session whose scan finds it, if it works in the checkout and no other session that works there has run a command in it and sent an event in the last five minutes, and else no session |
 
 - Direct edits take priority over scan assignments. The file belongs to the editing session as long as that session has sent an event in the last five minutes.
 - The worker stops reporting a file to a session after another session takes ownership.

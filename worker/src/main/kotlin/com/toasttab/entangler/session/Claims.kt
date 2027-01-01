@@ -55,8 +55,11 @@ internal class Claims(
             when {
                 ran.isNotEmpty() -> ran
                 held != null -> listOf(held)
-                else -> sessions().filter { it === session || works(it, root) }
+                else -> sessions().filter { it.scopes.within(root) && (it === session || works(it, root)) }
             }
+        if (near.isEmpty()) {
+            return Claim.OTHERS
+        }
         if (near.size == 1) {
             holders[file] = near.single()
             return if (near.single() === session) Claim.MINE else Claim.OTHERS

@@ -340,7 +340,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
     fun `turn end times out on slow git queries, names the checkouts and processes them later`() {
         sync()
         hook("SessionStart")
-        val slow = listOf(visited(), visited())
+        val slow = listOf(worked(), worked())
         glance()
         slow.first().resolve(OTHER).writeText(MARKED)
         val gate = CountDownLatch(1)
@@ -362,7 +362,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
     fun `the next prompt names a checkout still unreadable after the second Stop`() {
         sync()
         hook("SessionStart")
-        val there = visited()
+        val there = worked()
         glance()
         val gate = CountDownLatch(1)
         reading = {
@@ -387,7 +387,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
     fun `turn end names checkouts whose wiring timed out and processes them later`() {
         sync()
         hook("SessionStart")
-        val there = visited()
+        val there = worked()
         glance()
         there.resolve(OTHER).writeText(MARKED)
         logic.changed(there)
@@ -413,7 +413,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
         settle()
-        val there = visited()
+        val there = worked()
         glance()
         val gate = CountDownLatch(1)
         reading = {

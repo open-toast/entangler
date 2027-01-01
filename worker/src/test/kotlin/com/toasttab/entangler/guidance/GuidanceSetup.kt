@@ -593,9 +593,10 @@ internal abstract class GuidanceSetup {
         more: String = "",
         harness: Harness = CLAUDE,
         session: String = "s",
-        guidance: Guidance = this.guidance
+        guidance: Guidance = this.guidance,
+        cwd: Path = synced.main,
     ): String {
-        val event = harness.event(HookPayload.read("""{"hook_event_name":"$name","session_id":"$session","cwd":"${synced.main}"$more}""")!!)!!
+        val event = harness.event(HookPayload.read("""{"hook_event_name":"$name","session_id":"$session","cwd":"$cwd"$more}""")!!)!!
         val reply = harness.reply(event, guidance.handle(event))
         if (entering === unheld) {
             guidance.entered(session)
@@ -708,6 +709,14 @@ internal abstract class GuidanceSetup {
     protected fun visited(): Path {
         val there = linkedTo(synced.main).root
         hook("PostToolUse", shell("git -C $there status"))
+        looked()
+        hook("PostToolUse", SEARCH)
+        return there
+    }
+
+    protected fun worked(): Path {
+        val there = linkedTo(synced.main).root
+        hook("PostToolUse", shell("cd $there && git status"))
         looked()
         hook("PostToolUse", SEARCH)
         return there

@@ -129,6 +129,7 @@ internal class Guidance(
             val actor = event.agent
             val before = Before(actor)
             val concerned = enter(session, event)
+            val claimed = scope(session, event, concerned)
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
             val roots = (concerned.map { it.worktree } + named).map { it.root }
             val near = { ownership.mine(session, actor).filter { it.worktree.root in roots } }
@@ -146,7 +147,7 @@ internal class Guidance(
                     before(session, event)
                     if (event.command != null) {
                         found(session, concerned)
-                        ownership.began(session, concerned, actor, at)
+                        ownership.began(session, concerned, claimed, actor, at)
                     }
                     if (event.command != null && heard) {
                         val deadline = steady() + settings.editWait
@@ -157,7 +158,8 @@ internal class Guidance(
                         record.tasks = advised?.record
                         advice = advised?.note?.let { SAID_TASKS to it }
                         fresh += found.filterNot { it in advised?.told.orEmpty() }
-                        committing = event.command?.takeIf(::commits)?.let { uncommitted(session, roots, event) }
+                        val committed = roots.filter { session.scopes.holds(actor, it) }
+                        committing = event.command?.takeIf(::commits)?.let { uncommitted(session, committed, event) }
                     }
                 }
 
@@ -178,8 +180,8 @@ internal class Guidance(
                         session.checkouts.values.forEach { it.looked = false }
                     }
                     if (event.command != null) {
-                        ownership.ended(session, concerned, actor, at, steady())
-                        concerned.forEach { look(session, it, AFTER_COMMAND) }
+                        ownership.ended(session, concerned, claimed, actor, at, steady())
+                        claimed.forEach { look(session, it, AFTER_COMMAND) }
                     }
                 }
 
@@ -301,6 +303,17 @@ internal class Guidance(
         )
     }
 
+    private fun scope(session: Session, event: Event, concerned: List<Checkout>): List<Checkout> {
+        val actor = event.agent
+        val ran = event.command?.let { command -> event.cwd?.let { worktrees.ran(command, it) } }
+        val edited = event.edited.mapNotNull { worktrees.find(it)?.first }
+        (ran.orEmpty() + edited).forEach { session.scopes.add(actor, it.root) }
+        if (event.command == null || ran != null) {
+            return concerned
+        }
+        return (concerned + session.checkouts.values.filter { session.scopes.holds(actor, it.worktree.root) }).distinct()
+    }
+
     private fun wake(session: Session) {
         session.resting = false
         for (state in session.files.values.filter { it.edited }) {
@@ -313,7 +326,10 @@ internal class Guidance(
     private fun others(session: Session, event: Event, record: Record): String? {
         val theirs =
             ownership
-                .others(session) { state -> unresolved(state, alone(session, state)).values.any { it.isNotEmpty() } }
+                .others(session) { state ->
+                    session.scopes.holds(null, state.worktree.root) &&
+                        unresolved(state, alone(session, state)).values.any { it.isNotEmpty() }
+                }
                 .filterKeys { session.told.first(null, Once.OTHERS, it) }
         record.once += theirs.keys.map { Once.OTHERS to it }
         val told = { agent: String, states: List<FileState> ->
@@ -427,9 +443,10 @@ internal class Guidance(
         return due.takeIf { it.isNotEmpty() }?.joinToString("") { (analyzer, unchecked, said) -> wording.unchecked(analyzer, unchecked, said) }
     }
 
-    private fun unchecked(session: Session, actor: String?, analyzer: String, analysis: Analysis) {
+    private fun unchecked(session: Session, state: FileState, analyzer: String, analysis: Analysis) {
         val unchecked = analysis.verdict.unchecked ?: return
-        val key = "$analyzer|${unchecked.module}|${unchecked.rules.joinToString(",")}"
+        val actor = ownership.answering(session, state)
+        val key = "$analyzer|${state.worktree.root}|${unchecked.module}|${unchecked.rules.joinToString(",")}"
         if (session.told.first(actor, Once.UNCHECKED, key)) {
             session.untoldUnchecked[actor to key] = Triple(analyzer, unchecked, analysis.verdict.note)
         }
@@ -630,7 +647,7 @@ internal class Guidance(
         val deadline = asked + settings.stopWait
         val actor = event.agent
         var looks =
-            session.checkouts.values.filter { actor == null || it.commander == actor }.mapNotNull { checkout ->
+            session.checkouts.values.filter { looks(session, actor, it) }.mapNotNull { checkout ->
                 val known = checkout.looked && event.harness.setup.tellsEveryCall
                 val taken = if (known) checkout.taken.takeIf { checkout.survey != null } else look(session, checkout, null)
                 taken?.let { checkout to it }
@@ -761,7 +778,7 @@ internal class Guidance(
         val unread = (unlooked + unwired).distinct()
         val unanswered =
             session.checkouts.values
-                .filter { (actor == null || it.commander == actor) && it.unanswered && !it.saidUnanswered }
+                .filter { looks(session, actor, it) && it.unanswered && !it.saidUnanswered }
                 .map { it.worktree.root }
                 .filter { it !in unread }
         record.unread = unread.size + unanswered.size
@@ -802,6 +819,9 @@ internal class Guidance(
         }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
     }
+
+    private fun looks(session: Session, actor: String?, checkout: Checkout): Boolean =
+        session.scopes.holds(actor, checkout.worktree.root) && (actor == null || checkout.commander == actor)
 
     private fun reread(
         session: Session,
@@ -875,7 +895,11 @@ internal class Guidance(
             (left - undone.toSet())
                 .mapNotNull { state -> unanalyzed(session, state)?.let { state to it } }
                 .partition { it.second.unsettled }
-        val (silent, late) = carried.unread.mapNotNull { session.checkouts[it] }.partition { it.survey == null && it.unanswered }
+        val (silent, late) =
+            carried.unread
+                .filter { session.scopes.holds(null, it) }
+                .mapNotNull { session.checkouts[it] }
+                .partition { it.survey == null && it.unanswered }
         val unread = late.filter { it.survey != null || wirings.known(it.worktree) == null }.map { it.worktree.root }
         val (lost, unanswered) = silent.filter { !it.saidUnanswered }.partition { it.partial }
         (lost + unanswered).forEach { it.saidUnanswered = true }
@@ -1202,7 +1226,7 @@ internal class Guidance(
                 val analysis = current.analyses.getValue(analyzer).join()
                 val retries = state.retry?.takeIf { it.content == current.content && !analysis.verdict.unsettled }?.tries
                 record.note(state.relPath, analyzer, analysis, retries?.takeIf { it > 0 })
-                unchecked(session, ownership.answering(session, state), analyzer, analysis)
+                unchecked(session, state, analyzer, analysis)
             }
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {

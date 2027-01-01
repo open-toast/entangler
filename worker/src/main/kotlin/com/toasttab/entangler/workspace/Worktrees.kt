@@ -124,6 +124,9 @@ internal class Worktrees(
         return (named + visits(expanded, directory).orEmpty().mapNotNull { runCatching { at(it) }.getOrNull() }).distinct()
     }
 
+    fun ran(command: String, directory: Path): List<Worktree>? =
+        visits(expand(command), directory)?.mapNotNull { runCatching { at(it) }.getOrNull() }?.distinct()
+
     fun ranIn(command: String, directory: Path): Worktree? =
         visits(expand(command), directory)?.map { runCatching { at(it) }.getOrNull() }?.distinct()?.singleOrNull()
 

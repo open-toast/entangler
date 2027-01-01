@@ -70,7 +70,9 @@ internal class Session(
 
     val shells = ConcurrentHashMap<Path, Shells>()
 
-    val own = ConcurrentHashMap<Path, Shells>()
+    val commands = ConcurrentHashMap<Pair<String, Path>, Shells>()
+
+    val scopes = Scopes()
 
     val running = mutableSetOf<String>()
 
@@ -101,6 +103,20 @@ internal class Session(
             checkout.looked = false
         }
     }
+}
+
+internal class Scopes {
+    private val roots = ConcurrentHashMap<String, MutableSet<Path>>()
+
+    fun add(actor: String?, root: Path) {
+        roots.computeIfAbsent(actor.orEmpty()) { ConcurrentHashMap.newKeySet() }.add(root)
+    }
+
+    fun holds(actor: String?, root: Path): Boolean =
+        roots[actor.orEmpty()]?.contains(root) == true
+
+    fun within(root: Path): Boolean =
+        roots.values.any { root in it }
 }
 
 internal const val PLANS_AT_ONCE = 4

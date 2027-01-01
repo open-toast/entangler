@@ -45,6 +45,10 @@ class OwnershipTest {
     private val ownership = Ownership(Claims({ BEGAN }) { listOf(session) })
     private val checkout = Checkout(tree, BEGAN).also { session.checkouts[tree.root] = it }
 
+    init {
+        listOf(null, "a", "b").forEach { session.scopes.add(it, tree.root) }
+    }
+
     private fun file(name: String, changed: Boolean, owner: String?): FileState {
         val state = FileState(tree, name, "s")
         state.edited = changed
@@ -99,7 +103,7 @@ class OwnershipTest {
         state.current = snapshot
         state.unplaced += "unplaced"
         session.running += "a"
-        ownership.began(session, listOf(checkout), "a", BEGAN)
+        ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
 
         ownership.release(session, "a")
 
@@ -111,51 +115,46 @@ class OwnershipTest {
 
     @Test
     fun `stops counting a main agent's command as running for both the agent and session when it ends`() {
-        ownership.began(session, listOf(checkout), null, BEGAN)
-        ownership.ended(session, listOf(checkout), null, BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+        ownership.began(session, listOf(checkout), listOf(checkout), null, BEGAN)
+        ownership.ended(session, listOf(checkout), listOf(checkout), null, BEGAN.plusSeconds(5), Duration.ofSeconds(5))
 
         assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(3))).isTrue()
         assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
-        assertThat(session.own.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+        assertThat(session.commands.getValue("" to tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
     }
 
     @Test
     fun `a prompt or Stop ends commands with no completion event`() {
-        ownership.began(session, listOf(checkout), null, BEGAN)
+        ownership.began(session, listOf(checkout), listOf(checkout), null, BEGAN)
         val running = session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))
 
         ownership.rested(session, BEGAN.plusSeconds(5))
 
         assertThat(running).isTrue()
         assertThat(session.shells.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
-        assertThat(session.own.getValue(tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
+        assertThat(session.commands.getValue("" to tree.root).covers(BEGAN.plusSeconds(10))).isFalse()
     }
 
     @Test
-    fun `a subagent's command covers other session checkouts unless another subagent has a command there`() {
+    fun `a subagent's command claims only the checkouts it may change`() {
         val free = Checkout(Worktree(Path.of("/free"), Repo(Path.of("/free"), Unwatched)), BEGAN)
         val taken = Checkout(Worktree(Path.of("/taken"), Repo(Path.of("/taken"), Unwatched)), BEGAN)
         listOf(free, taken).forEach { session.checkouts[it.worktree.root] = it }
         taken.commander = "b"
 
-        ownership.began(session, listOf(checkout), "a", BEGAN)
-        ownership.began(session, listOf(checkout), null, BEGAN)
+        ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
         val began = listOf(checkout, free, taken).map { it.commander }
-        ownership.ended(session, listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+        ownership.ended(session, listOf(checkout), listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
 
-        assertThat(began).containsExactly("a", "a", "b").inOrder()
-        assertThat(
-            listOf(checkout, free, taken).map {
-                it.commandEnded
-            }
-        ).containsExactly(Duration.ofSeconds(5), Duration.ofSeconds(5), null).inOrder()
+        assertThat(began).containsExactly("a", null, "b").inOrder()
+        assertThat(listOf(checkout, free, taken).map { it.commandEnded }).containsExactly(Duration.ofSeconds(5), null, null).inOrder()
     }
 
     @Test
     fun `the last scan attributed to a subagent can start just as its command ends`() {
         session.running += "a"
-        ownership.began(session, listOf(checkout), "a", BEGAN)
-        ownership.ended(session, listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+        ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
+        ownership.ended(session, listOf(checkout), listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
         checkout.lookStarted = Duration.ofSeconds(5)
 
         val first = ownership.commander(session, checkout)
@@ -169,7 +168,10 @@ class OwnershipTest {
         val gone = Session("gone")
         val kept = Session("kept")
         val asking = Session("asking")
-        listOf(gone, kept, asking).forEach { it.lastEvent = BEGAN }
+        listOf(gone, kept, asking).forEach {
+            it.lastEvent = BEGAN
+            it.scopes.add(null, tree.root)
+        }
         val claims = Claims({ BEGAN }) { listOf(gone, kept, asking) }
         val root = tree.root
         claims.edits(gone, root.resolve("GoneEdited.kt"))
@@ -205,6 +207,7 @@ class OwnershipTest {
         val owner = Session("owner")
         val other = Session("other")
         owner.lastEvent = BEGAN
+        owner.scopes.add(null, tree.root)
         var now = BEGAN + Duration.ofMinutes(5)
         val claims = Claims({ now }) { listOf(owner, other) }
         val edited = tree.root.resolve("Edited.kt")
@@ -222,9 +225,9 @@ class OwnershipTest {
     @Test
     fun `credits the last subagent command to start until processing a scan begun after it ended`() {
         session.running += "a"
-        ownership.began(session, listOf(checkout), "a", BEGAN)
+        ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
         val during = ownership.commander(session, checkout)
-        ownership.ended(session, listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
+        ownership.ended(session, listOf(checkout), listOf(checkout), "a", BEGAN.plusSeconds(5), Duration.ofSeconds(5))
         checkout.lookStarted = Duration.ofSeconds(4)
         val early = ownership.commander(session, checkout)
         checkout.lookStarted = Duration.ofSeconds(6)
@@ -237,7 +240,7 @@ class OwnershipTest {
 
     @Test
     fun `ignores commands from stopped subagents when assigning changes`() {
-        ownership.began(session, listOf(checkout), "a", BEGAN)
+        ownership.began(session, listOf(checkout), listOf(checkout), "a", BEGAN)
 
         assertThat(ownership.commander(session, checkout)).isNull()
     }
@@ -245,8 +248,8 @@ class OwnershipTest {
     @Test
     fun `without a subagent command, assigns new files written during a main agent command to the main agent`() {
         session.running += "a"
-        ownership.began(session, listOf(checkout), null, BEGAN)
-        ownership.ended(session, listOf(checkout), null, BEGAN.plusSeconds(10), Duration.ofSeconds(10))
+        ownership.began(session, listOf(checkout), listOf(checkout), null, BEGAN)
+        ownership.ended(session, listOf(checkout), listOf(checkout), null, BEGAN.plusSeconds(10), Duration.ofSeconds(10))
         val during = file("A.kt", changed = false, owner = null)
         val after = file("B.kt", changed = false, owner = null)
         val unstamped = file("C.kt", changed = false, owner = null)
@@ -284,6 +287,7 @@ class OwnershipTest {
         val quiet = Session("quiet")
         val first = Session("first").also { it.lastEvent = BEGAN }
         val second = Session("second").also { it.lastEvent = BEGAN }
+        listOf(quiet, first, second).forEach { it.scopes.add(null, tree.root) }
         val file = tree.root.resolve("A.kt")
         val asked = AtomicBoolean()
         val other = AtomicReference<Thread>()

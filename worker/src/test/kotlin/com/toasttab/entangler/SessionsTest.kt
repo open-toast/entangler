@@ -315,6 +315,7 @@ class SessionsTest {
         val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
+        listOf(first, second).forEach { it.scopes.add(null, checkout.root) }
         first.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
         second.shells.getOrPut(checkout.root, ::Shells).began(START.plusSeconds(20))
 
@@ -357,6 +358,7 @@ class SessionsTest {
         time += Duration.ofMinutes(6)
         val second = sessions.get("second")
         second.shells.getOrPut(checkout.root, ::Shells).began(START)
+        second.scopes.add(null, checkout.root)
 
         assertThat(sessions.claims.takes(second, checkout.root, edited, null)).isEqualTo(Claim.MINE)
     }
@@ -366,6 +368,7 @@ class SessionsTest {
         val sessions = Sessions(Duration.ofHours(1), IDLE, ::monotonic, clock, Never) { 0 }
         val first = sessions.get("first")
         val second = sessions.get("second")
+        listOf(first, second).forEach { it.scopes.add(null, checkout.root) }
         sessions.claims.takes(first, checkout.root, edited, START)
 
         time += Duration.ofMinutes(6)

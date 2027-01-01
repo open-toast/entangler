@@ -558,9 +558,9 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         hook("SessionStart")
         val there = linkedTo(synced.main).root
         hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
-        hook("PreToolUse", SHELL + BY_A)
+        hook("PreToolUse", shell("cd $there && python3 rewrite.py") + BY_A)
         there.resolve(OTHER).writeText(MARKED)
-        hook("PostToolUse", SHELL + BY_A)
+        hook("PostToolUse", shell("cd $there && python3 rewrite.py") + BY_A)
         looked()
 
         val own = hook("Stop")
@@ -568,6 +568,25 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
 
         assertThat(own).isEqualTo(NOTHING)
         assertThat(held).contains(OTHER)
+    }
+
+    @Test
+    fun `the main agent owns edits in its exclusive checkout while a subagent runs a command elsewhere`() {
+        sync()
+        hook("SessionStart")
+        val there = linkedTo(synced.main).root
+        hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"${there.resolve(SOURCE)}","old_string":"a","new_string":"b"}""")
+        hook("PreToolUse", SHELL + BY_A)
+        there.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", SHELL + BY_A)
+        hook("PostToolUse", shell("cd $there && git status"))
+        looked()
+
+        val ended = hook("SubagentStop", BY_A)
+        val own = holding(hook("Stop"))
+
+        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(own).contains(OTHER)
     }
 
     @Test
@@ -616,7 +635,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `main agent owns changes in another checkout during its command even while a subagent runs`() {
+    fun `the main agent skips out-of-scope edits if its command neither ran in nor named that checkout`() {
         sync()
         hook("SessionStart")
         val there = visited()
@@ -624,13 +643,13 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         hook("PreToolUse", SHELL)
         there.resolve(OTHER).writeText(MARKED)
         hook("PostToolUse", SHELL)
+        hook("PostToolUse", shell("git -C $there status"))
         looked()
 
-        val own = holding(hook("Stop"))
+        val own = hook("Stop")
         val ended = hook("SubagentStop", BY_A)
 
-        assertThat(own).isEqualTo(naming(there.resolve(OTHER).toString(), asserted(2)))
-        assertThat(ended).isEqualTo(NOTHING)
+        assertThat(listOf(own, ended)).containsExactly(NOTHING, NOTHING)
     }
 
     @Test

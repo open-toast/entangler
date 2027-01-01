@@ -21,30 +21,25 @@ import java.time.Instant
 internal class Ownership(
     private val claims: Claims
 ) {
-    fun began(session: Session, concerned: List<Checkout>, actor: String?, at: Instant) {
-        commands(session, concerned, actor, ended = null)
+    fun began(session: Session, concerned: List<Checkout>, claimed: List<Checkout>, actor: String?, at: Instant) {
+        commands(claimed, actor, ended = null)
         concerned.forEach { session.shells.getOrPut(it.worktree.root, ::Shells).began(at) }
-        if (actor == null) {
-            concerned.forEach { session.own.getOrPut(it.worktree.root, ::Shells).began(at) }
-        }
+        claimed.forEach { session.commands.getOrPut(actor.orEmpty() to it.worktree.root, ::Shells).began(at) }
     }
 
-    fun ended(session: Session, concerned: List<Checkout>, actor: String?, at: Instant, ended: Duration) {
-        commands(session, concerned, actor, ended)
+    fun ended(session: Session, concerned: List<Checkout>, claimed: List<Checkout>, actor: String?, at: Instant, ended: Duration) {
+        commands(claimed, actor, ended)
         concerned.forEach { session.shells[it.worktree.root]?.ended(at) }
-        if (actor == null) {
-            concerned.forEach { session.own[it.worktree.root]?.ended(at) }
-        }
+        claimed.forEach { session.commands[actor.orEmpty() to it.worktree.root]?.ended(at) }
     }
 
     fun rested(session: Session, at: Instant) {
-        (session.shells.values + session.own.values).forEach { it.rested(at) }
+        (session.shells.values + session.commands.filterKeys { it.first.isEmpty() }.values).forEach { it.rested(at) }
     }
 
-    private fun commands(session: Session, concerned: List<Checkout>, actor: String?, ended: Duration?) {
+    private fun commands(claimed: List<Checkout>, actor: String?, ended: Duration?) {
         if (actor != null) {
-            val unclaimed = session.checkouts.values.filter { it.commander == null || it.commander == actor }
-            (concerned + unclaimed).distinct().forEach {
+            claimed.forEach {
                 it.commander = actor
                 it.commandEnded = ended
             }
@@ -60,9 +55,19 @@ internal class Ownership(
     }
 
     fun assign(session: Session, state: FileState, commander: String?, written: Instant?) {
+        val root = state.worktree.root
+        val during = { actor: String? -> written != null && session.commands[actor.orEmpty() to root]?.covers(written) == true }
+        val wrote = session.running.filter(during)
+        val unseen = commander?.takeIf { written == null && session.scopes.holds(it, root) }
+        val claimed = unseen ?: commander?.takeIf { it in wrote } ?: wrote.singleOrNull()
         state.left = null
-        if (!state.edited || commander != null) {
-            state.owner = commander ?: SOME_SUBAGENT.takeIf { session.running.isNotEmpty() && !own(session, written) }
+        if (!state.edited || claimed != null) {
+            val theirs = !during(null) && (wrote.isNotEmpty() || session.running.any { session.scopes.holds(it, root) })
+            state.owner = claimed ?: SOME_SUBAGENT.takeIf { theirs }
+        }
+        val owner = state.owner
+        if (owner != SOME_SUBAGENT && during(owner)) {
+            session.scopes.add(owner, root)
         }
     }
 
@@ -89,9 +94,6 @@ internal class Ownership(
         state.current?.untold?.clear()
     }
 
-    private fun own(session: Session, written: Instant?): Boolean =
-        written != null && session.own.values.any { it.covers(written) }
-
     fun release(session: Session, agent: String) {
         session.running -= agent
         session.told.forget(agent)
@@ -109,7 +111,10 @@ internal class Ownership(
 
     fun mine(session: Session, actor: String?): List<FileState> =
         session.files.values.filter {
-            it.edited && owns(session, actor, it) && !claims.heldByAnother(session, it.worktree.root.resolve(it.relPath))
+            it.edited &&
+                session.scopes.holds(actor, it.worktree.root) &&
+                owns(session, actor, it) &&
+                !claims.heldByAnother(session, it.worktree.root.resolve(it.relPath))
         }
 
     fun others(session: Session, findings: (FileState) -> Boolean): Map<String, List<FileState>> =
@@ -118,8 +123,12 @@ internal class Ownership(
             .groupBy { answering(session, it) ?: SOME_SUBAGENT }
 
     fun answering(session: Session, state: FileState): String? =
-        if (state.owner == SOME_SUBAGENT) session.running.singleOrNull() else state.owner
+        if (state.owner == SOME_SUBAGENT) {
+            session.running.singleOrNull { session.scopes.holds(it, state.worktree.root) }
+        } else {
+            state.owner
+        }
 
     fun owns(session: Session, actor: String?, state: FileState): Boolean =
-        state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && session.running.singleOrNull() == actor)
+        state.owner == actor || (state.owner == SOME_SUBAGENT && actor != null && answering(session, state) == actor)
 }
