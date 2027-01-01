@@ -48,6 +48,17 @@ private fun skipped(resolved: String): String {
 }
 
 class LintAnalyzerTest {
+    @Test
+    fun `if git cannot list builds, skips only files lint reads`() {
+        val plans =
+            unlisted(
+                listOf("app/src/main/kotlin/A.kt", "app/build.gradle.kts", "app/src/main/res/values/strings.xml", "README.md"),
+                ::LintAnalyzer
+            )
+
+        assertThat(plans).containsExactly(UNLISTED, UNLISTED, UNLISTED, "NotApplicable").inOrder()
+    }
+
     @TempDir
     lateinit var root: Path
 

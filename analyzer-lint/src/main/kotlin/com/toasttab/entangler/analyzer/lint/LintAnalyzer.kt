@@ -51,6 +51,7 @@ import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.api.topLevelNames
 import com.toasttab.entangler.analyzer.api.unbuilt
+import com.toasttab.entangler.analyzer.api.unlisted
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
@@ -126,6 +127,7 @@ internal class LintAnalyzer(
                 isResource(target.relPath) -> Kind.RESOURCE
                 else -> return Plan.NotApplicable
             }
+        host.unlisted(checkout)?.let { return it }
         val wiring = host.build.wiring(checkout)
         val owner = wiring.owner(target.relPath) ?: return Plan.NotApplicable
         if (kind == Kind.SCRIPT && owner.dir != target.relPath.substringBeforeLast('/', "")) {
