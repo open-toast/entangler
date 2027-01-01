@@ -1,0 +1,59 @@
+/*
+ * Copyright (c) 2026 Toast, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.toasttab.entangler.guidance
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import kotlin.io.path.writeText
+
+@Timeout(120)
+internal class GuidancePlanCountTest : GuidanceSetup() {
+    @Test
+    fun `editing 5 files once each takes 30 analyzer plans by the last edit and 40 by turn end`() {
+        assertThat(edits(5)).isEqualTo(30 to 40)
+    }
+
+    @Test
+    fun `editing 10 files once each takes 110 analyzer plans by the last edit and 130 by turn end`() {
+        assertThat(edits(10)).isEqualTo(110 to 130)
+    }
+
+    @Test
+    fun `editing 20 files once each takes 420 analyzer plans by the last edit and 460 by turn end`() {
+        assertThat(edits(20)).isEqualTo(420 to 460)
+    }
+
+    private fun edits(count: Int): Pair<Int, Int> {
+        val files = (1..count).map { "app/src/F$it.kt" }
+        files.forEach { synced.main.resolve(it).writeText(CLEAN) }
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "files")
+        sync()
+        hook("SessionStart")
+        settle()
+        marked.plans.clear()
+        for (file in files) {
+            synced.main.resolve(file).writeText(MARKED)
+            hook("PostToolUse", ""","tool_name":"Edit","tool_input":{"file_path":"$file","old_string":"a","new_string":"b"}""")
+            settle()
+        }
+        val edited = marked.plans.size
+        hook("Stop")
+        settle()
+        return edited to marked.plans.size
+    }
+}
