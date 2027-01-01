@@ -77,6 +77,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -477,7 +478,10 @@ internal abstract class GuidanceSetup {
 
     @Volatile
     protected var ahead = Duration.ZERO
-    protected val steady = { monotonic() + ahead }
+
+    @Volatile
+    protected var frozen: Duration? = null
+    protected val steady = { frozen ?: (monotonic() + ahead) }
 
     protected var time: Instant? = null
     protected val clock = InstantSource { time ?: Instant.now() }
@@ -613,6 +617,24 @@ internal abstract class GuidanceSetup {
     protected fun glance() {
         hook("PostToolUse", SHELL)
         looked()
+    }
+
+    protected fun peek() {
+        hook("PostToolUse", SHELL)
+        guidance.settle("s")
+    }
+
+    protected fun planned(ending: Guidance, more: String = ""): String {
+        frozen = steady()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val ended = CompletableFuture.supplyAsync { hook("Stop", more, guidance = ending) }
+        marked.held.acquire()
+        marked.planning = null
+        gate.countDown()
+        ending.settle()
+        frozen = null
+        return ended.join()
     }
 
     protected fun brief(more: Map<String, String> = emptyMap()): Guidance =

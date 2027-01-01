@@ -210,7 +210,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         hook("PostToolUse", EDIT)
         marked.waiting.acquire()
 
-        val second = hook("Stop", ENDING_AGAIN, guidance = brief())
+        val second = planned(brief(), ENDING_AGAIN)
         val entry = events.file.readLines().last()
         val prompted = said(hook("UserPromptSubmit"))
         val again = hook("UserPromptSubmit")
@@ -259,9 +259,10 @@ internal class GuidanceStopTest : GuidanceSetup() {
         marked.gate = gate
         hook("PostToolUse", EDIT)
         marked.waiting.acquire()
+        peek()
 
-        val first = holding(hook("Stop", guidance = brief()))
-        val second = hook("Stop", ENDING_AGAIN, guidance = brief())
+        val first = holding(planned(brief()))
+        val second = planned(brief(), ENDING_AGAIN)
         val entry = parseObject(events.file.readLines().last())!!
         gate.countDown()
         settle()
@@ -339,6 +340,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         sync()
         hook("SessionStart")
         val slow = listOf(visited(), visited())
+        glance()
         slow.first().resolve(OTHER).writeText(MARKED)
         val gate = CountDownLatch(1)
         reading = {
@@ -360,6 +362,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         sync()
         hook("SessionStart")
         val there = visited()
+        glance()
         val gate = CountDownLatch(1)
         reading = {
             if (it == there) {
@@ -384,6 +387,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         sync()
         hook("SessionStart")
         val there = visited()
+        glance()
         there.resolve(OTHER).writeText(MARKED)
         logic.changed(there)
         val gate = CountDownLatch(1)
@@ -409,6 +413,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         hook("PostToolUse", EDIT)
         settle()
         val there = visited()
+        glance()
         val gate = CountDownLatch(1)
         reading = {
             if (it == there) {
@@ -444,6 +449,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
         hook("PostToolUse", EDIT)
         settle()
+        glance()
         val gate = CountDownLatch(1)
         marked.planning = gate
 
@@ -466,6 +472,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
         settle()
+        glance()
         marked.strict = true
         val planning = CountDownLatch(1)
         marked.planning = planning
@@ -504,6 +511,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT)
         settle()
+        glance()
         marked.strict = true
         val gate = CountDownLatch(1)
         marked.gate = gate
@@ -621,6 +629,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
         synced.main.resolve(SOURCE).writeText("$BEFORE// more\n")
         hook("PostToolUse", EDIT)
         marked.waiting.acquire()
+        peek()
 
         val first = holding(hook("Stop", guidance = brief()))
         val second = runCatching { assertTimeoutPreemptively(Duration.ofSeconds(60)) { hook("Stop") } }
