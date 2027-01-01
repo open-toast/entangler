@@ -237,6 +237,38 @@ class ReadsTest {
     }
 
     @Test
+    fun `ratcheted Spotless tracks every plan input and ignores unrelated files in the same directory`() {
+        val lib = Files.createTempFile("spotless-lib", ".jar").toString()
+        val format =
+            """{"name": "kotlin", "ending": "UNIX", "encoding": "UTF-8", "targets": [{"path": "", "includes": ["**/*.kt"]}],
+                "ratchet": "HEAD", "steps": [{"name": "ktlint", "state": "held"}]}"""
+        val spotless = """{"spotless": {"lib": ["$lib"], "formats": [$format]}}"""
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": $spotless}"""
+        val engine =
+            SyncedEngine(
+                rootProject,
+                """{"path": ":app", "dir": "app"}""",
+                mapOf("held" to """{"bytes": "", "local": [], "fetched": []}""")
+            )
+        val root = engine.synced.main
+        root.resolve("app/src").createDirectories().resolve("B.kt").writeText("class B\n")
+        root.resolve("app/src/A.kt").writeText("class A\n")
+        root.resolve("build.gradle").writeText("// root\n")
+        engine.synced.git("add", ".")
+        engine.synced.git("commit", "--quiet", "-m", "sources")
+        val analyzer = SpotlessAnalyzer(engine.host)
+        val kept = engine.target("app/src/A.kt", "class A\n\nclass More\n")
+        val new = engine.target("app/src/New.kt", "class New\n")
+        val added = ADDED + listOf("app/src/Added.kt", "app/src/.gitignore", "app/src/notes.txt")
+
+        val unsaid = listOf(kept, new).flatMap { tried(analyzer, it, added).unsaid }
+
+        assertThat(unsaid).isEmpty()
+        assertThat(unsaid(analyzer, kept, "app/src/.gitignore", ".gitignore", ".git/index", ".git/info/exclude")).isEmpty()
+        assertThat(listOf(kept, new).map { analyzer.reads(it, "app/src/B.kt") }).containsExactly(false, false)
+    }
+
+    @Test
     fun `buf tracks every plan input and ignores non-protobuf files`() {
         val exe = Files.createTempFile("buf", ".exe")
         val app = """{"path": ":app", "dir": "app", "sections": {"buf": {"dir": "app", "exe": "$exe", "config": "config/buf.yaml"}}}"""
