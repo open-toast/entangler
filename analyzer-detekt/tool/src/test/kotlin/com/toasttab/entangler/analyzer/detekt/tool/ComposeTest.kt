@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.junit.jupiter.api.Test
@@ -86,7 +87,7 @@ private val copiesJar: Path by lazy {
 }
 
 private fun loading(hiding: (List<Any>, List<String>) -> Superseded = ::Superseded): DetektTool =
-    DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, hiding)
+    DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, hiding)
 
 private fun DetektTool.ask(
     setup: String,

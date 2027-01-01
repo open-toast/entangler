@@ -27,6 +27,7 @@ import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.Superseded
 import com.toasttab.entangler.analyzer.shared.Warnings
+import com.toasttab.entangler.analyzer.shared.telling
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -129,7 +130,7 @@ class RebuiltJarTest {
             }
             Superseded(libraries, classpath)
         }
-        DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, across).use { tool ->
+        DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, across).use { tool ->
             val split = runCatching { tool.analyze(request("split", directory, jar, source)) }
             reading = false
             val whole = tool.analyze(request("split", directory, jar, source))

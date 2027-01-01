@@ -38,10 +38,10 @@ import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.Superseded
-import com.toasttab.entangler.analyzer.shared.TELLING
 import com.toasttab.entangler.analyzer.shared.Warnings
 import com.toasttab.entangler.analyzer.shared.copies
 import com.toasttab.entangler.analyzer.shared.kotlinFile
+import com.toasttab.entangler.analyzer.shared.telling
 import com.toasttab.entangler.analyzer.shared.unread
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
@@ -101,6 +101,7 @@ import kotlin.concurrent.withLock
  * @param clock supplies the timestamp for each use of a setup
  * @param leftovers cleans up after requests that use type resolution. The setup closes if cleanup fails.
  * @param warnings prints each compiler warning once
+ * @param telling whether the compiler can identify which copy of a declaration a call resolved to
  * @param parsed receives the path of each file parsed alongside the requested file
  * @param hiding uses the setup's libraries and classpath to create a filter that hides compiled copies
  * @param unused IDs of plugins from the compile task that the analyzer never loads
@@ -109,6 +110,7 @@ class DetektTool internal constructor(
     clock: InstantSource,
     private val leftovers: Leftovers,
     private val warnings: Warnings,
+    private val telling: Boolean,
     private val parsed: (Path) -> Unit,
     private val hiding: (List<Any>, List<String>) -> Superseded,
     private val unused: Set<String>,
@@ -118,11 +120,12 @@ class DetektTool internal constructor(
         clock: InstantSource,
         leftovers: Leftovers,
         warnings: Warnings,
+        telling: Boolean,
         parsed: (Path) -> Unit,
         hiding: (List<Any>, List<String>) -> Superseded,
-    ) : this(clock, leftovers, warnings, parsed, hiding, UNUSED)
+    ) : this(clock, leftovers, warnings, telling, parsed, hiding, UNUSED)
 
-    constructor() : this(InstantSource.system(), Leftovers.KNOWN, Warnings(System.err::println), {}, ::Superseded)
+    constructor() : this(InstantSource.system(), Leftovers.KNOWN, Warnings(System.err::println), telling(), {}, ::Superseded)
 
     private companion object {
         init {
@@ -351,7 +354,7 @@ class DetektTool internal constructor(
     private fun create(request: ToolRequest<DetektSettings>, unplugged: String?): Setup {
         val plugins = plugins(request.settings)
         try {
-            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, parsed, hiding, unused)
+            return Setup(request.settings, request.checkout, plugins, unplugged, leftovers, telling, parsed, hiding, unused)
         } catch (failure: Throwable) {
             forget(plugins)
             throw failure
@@ -456,6 +459,7 @@ private class Setup(
     val plugins: PluginLoader?,
     unplugged: String?,
     private val leftovers: Leftovers,
+    telling: Boolean,
     parsed: (Path) -> Unit,
     hiding: (List<Any>, List<String>) -> Superseded,
     unused: Set<String>,
@@ -524,7 +528,7 @@ private class Setup(
                 RebuiltJars.reread()
                 error(it)
             }
-            unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !TELLING) }
+            unhidden = UNHIDDEN.takeIf { superseded != null && (superseded.blind || !telling) }
             compilerPlugins =
                 if (request.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
                     val configuration = environment.javaClass.getDeclaredField("configuration").apply { isAccessible = true }.get(environment)

@@ -92,7 +92,7 @@ internal fun copies(session: KaSession, target: KtFile, sources: List<KtFile>): 
     return found
 }
 
-internal val TELLING: Boolean =
+internal fun telling(): Boolean =
     runCatching { Class.forName(SYMBOL).getMethod(FIR_SYMBOL) }.isSuccess
 
 @OptIn(SymbolInternals::class)

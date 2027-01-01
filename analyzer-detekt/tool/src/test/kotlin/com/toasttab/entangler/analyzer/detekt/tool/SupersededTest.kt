@@ -24,6 +24,7 @@ import com.intellij.testFramework.LightVirtualFile
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
@@ -128,11 +129,31 @@ class SupersededTest {
     }
 
     @Test
+    fun `each reply explains skipped checks only if the compiler can't tell which declaration won`() {
+        val base = Files.createTempDirectory("untelling")
+        val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
+        val source = "package app\n\nfun f(): Int = 1\n"
+
+        val replies =
+            listOf(false, true).map { telling ->
+                DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling, {}, ::Superseded).use {
+                    it.analyze(request("telling $telling", base, jar, source))
+                }
+            }
+
+        val rule = "findings that depend on a call resolving to a file its detekt task reads and not to the file's compiled copy"
+        assertThat(replies.map { it.unchecked }).containsExactly(listOf(rule), emptyList<String>()).inOrder()
+        assertThat(replies.map { it.note == null }).containsExactly(false, true).inOrder()
+        assertThat(telling()).isTrue()
+    }
+
+    @Test
     fun `each reply explains skipped checks only if the library search scope is inaccessible`() {
         val base = Files.createTempDirectory("unhidden")
         val jar = base.resolve("lib.jar").also { write(it, base.resolve("work"), "Open" to "public @interface Open {}") }
         val source = "package app\n\nfun f(): Int = 1\n"
-        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+        val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, unseeing)
 
         val unhidden = blind.use { tool -> List(2) { tool.analyze(request("blind", base, jar, source)) } }
         val hidden = DetektTool().use { it.analyze(request("seeing", base, jar, source)) }

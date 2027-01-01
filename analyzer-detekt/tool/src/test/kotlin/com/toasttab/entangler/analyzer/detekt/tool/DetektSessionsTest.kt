@@ -21,6 +21,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.telling
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -247,7 +248,7 @@ class DetektSessionsTest {
 
     @Test
     fun `trimming closes only setups idle longer than the limit`() {
-        DetektTool({ now }, Leftovers.KNOWN, printing(), {}, ::Superseded).use { tool ->
+        DetektTool({ now }, Leftovers.KNOWN, printing(), telling(), {}, ::Superseded).use { tool ->
             tool.analyze(planted("old"))
             tool.analyze(planted("old typed", full = true))
             now += Duration.ofMinutes(10)
@@ -268,11 +269,11 @@ class DetektSessionsTest {
     @Test
     fun `reuses the type resolution setup after successful cleanup and closes it if cleanup fails`() {
         val known =
-            DetektTool({ now }, Leftovers.KNOWN, printing(), {}, ::Superseded).use { tool ->
+            DetektTool({ now }, Leftovers.KNOWN, printing(), telling(), {}, ::Superseded).use { tool ->
                 listOf(tool.analyze(planted("typed", full = true)).reused, tool.count())
             }
         val unknown =
-            DetektTool({ now }, Leftovers(listOf("absent.SessionCache"), emptyList()), printing(), {}, ::Superseded).use { tool ->
+            DetektTool({ now }, Leftovers(listOf("absent.SessionCache"), emptyList()), printing(), telling(), {}, ::Superseded).use { tool ->
                 tool.analyze(planted("typed", full = true))
                 listOf(tool.analyze(planted("typed", full = true)).reused, tool.count())
             }

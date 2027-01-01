@@ -24,6 +24,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.telling
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.junit.jupiter.api.Test
@@ -314,7 +315,8 @@ class SourceOriginTest {
     @Test
     fun `returns UNSURE and names the compiled copy if it overrides source and cannot be hidden`() {
         val beside = listOf(DetektSource("src/main/kotlin/app/Stepped.kt", STEPPED))
-        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+        val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, unseeing)
 
         val reply = blind.use { it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt")) }
 
@@ -338,7 +340,7 @@ class SourceOriginTest {
         }
 
         val reply =
-            DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, showing).use {
+            DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, showing).use {
                 it.analyze(asked(OTHER, emptyList(), beside, classes = earlierClasses, name = "Other.kt"))
             }
 
@@ -396,7 +398,7 @@ class SourceOriginTest {
         }
         val beside = listOf(DetektSource("lib/src/main/kotlin/lib/Several.kt", SEVERAL))
         val replies =
-            DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}, counting).use { tool ->
+            DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, counting).use { tool ->
                 listOf(
                     tool.analyze(asked(IMPORTING, emptyList(), beside, severalClasses, "Importing.kt", "several")),
                     tool.analyze(asked(QUALIFYING, emptyList(), emptyList(), severalClasses, "Qualifying.kt", "several")),
@@ -427,7 +429,8 @@ class SourceOriginTest {
     @Test
     fun `a nested class removed from task source stays unresolved whether or not its compiled copy is hidden`() {
         val task = listOf(DetektSource("src/main/kotlin/app/Holder.kt", HOLDER))
-        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), {}) { _, classpath -> Superseded(listOf(Any()), classpath) }
+        val unseeing = { _: List<Any>, classpath: List<String> -> Superseded(listOf(Any()), classpath) }
+        val blind = DetektTool(InstantSource.system(), Leftovers.KNOWN, printing(), telling(), {}, unseeing)
 
         val unhidden = blind.use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt", environment = "blind")) }
         val hidden = DetektTool().use { it.analyze(asked(NESTING, task, classes = holderClasses, name = "Nesting.kt")) }
