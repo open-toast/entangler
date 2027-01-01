@@ -55,11 +55,13 @@ import com.toasttab.entangler.analyzer.lint.tool.Unanswered
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.kotlinFile
+import com.toasttab.entangler.analyzer.shared.unread
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinProjectStructureProvider
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileModule
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaLibraryModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.explicitModule
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.KotlinStaticProjectStructureProvider
@@ -292,7 +294,10 @@ class PooledMain internal constructor(
                     it.setGeneratedSources(emptyList(), emptyList())
                 }
                 try {
-                    RebuiltJars.fresh(libraries) { super.initializeProjects(driver, knownProjects) }
+                    RebuiltJars.fresh(libraries) {
+                        super.initializeProjects(driver, knownProjects)
+                        held(libraries, checkNotNull(uastEnvironment))
+                    }
                 } finally {
                     manual.zip(folders).forEach { (project, original) ->
                         project.setSources(original.main, emptyList())
@@ -314,6 +319,21 @@ class PooledMain internal constructor(
                     it.putClientProperty(TEST_FIXTURES_FOLDERS, surroundings.testFixtures)
                 }
             }
+        }
+
+        @OptIn(KaPlatformInterface::class)
+        private fun held(libraries: List<String>, environment: UastEnvironment) {
+            val structure = KotlinProjectStructureProvider.getInstance(environment.ideaProject) as KotlinStaticProjectStructureProvider
+            val scopes =
+                structure.allModules
+                    .flatMap { it.directRegularDependencies }
+                    .filterIsInstance<KaLibraryModule>()
+                    .map { it.contentScope }
+            val lacking = unread(libraries, scopes) ?: return
+            RebuiltJars.reread()
+            uastEnvironment = null
+            environment.dispose()
+            error(lacking)
         }
 
         private fun backported(): DesugaredMethodLookup {

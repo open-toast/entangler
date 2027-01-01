@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-package com.toasttab.entangler.analyzer.detekt.tool
+package com.toasttab.entangler.analyzer.shared
 
 import com.intellij.openapi.vfs.StandardFileSystems
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -23,8 +23,8 @@ import java.io.IOException
 import java.util.zip.ZipFile
 
 /**
- * The jar file system caches a jar as empty if the first attempt to open it fails. A refresh during setup can also leave
- * [libraries] and the compiler looking at different copies of the jar, so every name in it appears unresolved.
+ * The jar file system caches a jar as empty if the first attempt to open it fails. A refresh during setup can also leave [libraries] and the
+ * compiler looking at different copies of the jar, so every name in it appears unresolved.
  */
 internal fun unread(classpath: List<String>, libraries: List<GlobalSearchScope>): String? {
     val jars = VirtualFileManager.getInstance().getFileSystem(StandardFileSystems.JAR_PROTOCOL)

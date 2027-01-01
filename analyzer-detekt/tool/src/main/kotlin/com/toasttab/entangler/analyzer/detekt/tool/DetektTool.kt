@@ -36,6 +36,7 @@ import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
 import com.toasttab.entangler.analyzer.shared.kotlinFile
+import com.toasttab.entangler.analyzer.shared.unread
 import dev.detekt.api.Config
 import dev.detekt.api.Issue
 import dev.detekt.core.Analyzer

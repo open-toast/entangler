@@ -59,6 +59,8 @@ If the planning half cannot verify the manifest, it excludes the manifest from l
 | A check read the merged manifest, and the request says the manifest may be out of date | `UNSURE`, with the reason |
 | Any other | `TOLD`, with every issue in the report as a finding at lint's severity, except those of a check that listed the module's files or asked for what [the build's lint model](#the-builds-lint-model) does not say here. The note names the ones among them that fail a build |
 
+A run that builds an environment fails when the environment does not hold a jar of its classpath as the jar is: one that could not be opened when it was first read, which is otherwise kept for every environment as a jar that holds nothing, or one read again while the environment was built. Lint reports no compiler errors, so a check that resolved nothing in such a jar would find nothing and the file would be told as in order. The environment is closed and not kept, and the next one built reads every jar again.
+
 Issues from checks that requested partial results have no file or line number, so the planning half leaves them out. Partial results let a check gather findings across an application's modules.
 
 The tool half serves the supplied content from memory in a separate module, alongside any other Kotlin files the request supplies from the same module. Four components make lint handle these files like source files on disk:
