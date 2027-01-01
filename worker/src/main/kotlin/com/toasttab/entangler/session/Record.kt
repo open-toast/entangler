@@ -53,6 +53,8 @@ internal class Record {
 
     val unfinished = mutableSetOf<FileState>()
 
+    val rewritten = mutableSetOf<FileState>()
+
     var steps: StopSteps? = null
 
     val released = mutableListOf<String>()

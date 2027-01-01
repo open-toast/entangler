@@ -592,6 +592,7 @@ internal class Guidance(
         rewire(session, mine(), second)
         val known = { mine().filter { it.worktree in second } }
         fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
+        val rewritten = reread(session, deadline, record, fresh, known)
         val gathered = steady()
         stats.record("gather at stop µs", gathered - synced)
         val edited = known()
@@ -632,7 +633,7 @@ internal class Guidance(
                     told = state.marked(Mark.UNANALYZED),
                 )
             }
-        val ending = conclude(facts, replanning + record.unfinished) { it.passable() }
+        val ending = conclude(facts, replanning + record.unfinished + rewritten) { it.passable() }
         record.unanalyzed = ending.unanalyzed
         val unplaced =
             (edited - gone.toSet())
@@ -696,6 +697,35 @@ internal class Guidance(
             record.hold += SAID_UNANSWERED
         }
         return said.lastOrNull()?.let { last -> said.dropLast(1).joinToString("") { "${it.trimEnd('\n')}\n" } + last }
+    }
+
+    private fun reread(
+        session: Session,
+        deadline: Duration,
+        record: Record,
+        fresh: MutableList<Told>,
+        known: () -> List<FileState>,
+    ): List<FileState> {
+        while (true) {
+            val stale =
+                known().filter { state ->
+                    state.current?.let { readSource(state.worktree.root.resolve(state.relPath)) != it.content } == true
+                }
+            stale.forEach { refreshLater(session, it) }
+            val written = (stale + record.rewritten).distinct()
+            record.rewritten.clear()
+            for (state in written) {
+                val told = record.delivered.filter { it.first === state }
+                state.delivered -= told.map { it.third }.toSet()
+                record.delivered -= told.toSet()
+                record.unfinished -= state
+                fresh.removeAll { it.file == state.worktree.root.resolve(state.relPath) }
+            }
+            if (written.isEmpty() || deadline <= steady()) {
+                return written.filter { it.outstanding().isNotEmpty() }
+            }
+            fresh += gather(session, deadline, record, known) { written }
+        }
     }
 
     private fun carry(
@@ -1066,6 +1096,7 @@ internal class Guidance(
             val room = current.untold.filter { !unsettled || it.first.analyzer != COMPILER }.take(MAX_TOLD - fresh.size)
             if (room.isNotEmpty() && readSource(state.worktree.root.resolve(state.relPath)) != current.content) {
                 refreshLater(session, state)
+                record.rewritten += state
                 continue
             }
             room.forEach { (finding, key) ->

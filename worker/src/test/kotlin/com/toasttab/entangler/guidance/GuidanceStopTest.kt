@@ -863,4 +863,63 @@ internal class GuidanceStopTest : GuidanceSetup() {
         assertThat(hook("Stop")).isEqualTo(NOTHING)
         assertThat(events.file.exists()).isFalse()
     }
+
+    @Test
+    @Timeout(60)
+    fun `turn end blocks on findings introduced while waiting for the file's plan`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val ended = CompletableFuture.supplyAsync { holding(hook("Stop")) }
+        marked.held.acquire()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        marked.planning = null
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    @Timeout(60)
+    fun `turn end ignores findings removed while waiting for the file's plan`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val ended = CompletableFuture.supplyAsync { hook("Stop") }
+        marked.held.acquire()
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        marked.planning = null
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(NOTHING)
+        assertThat(guidance.left("s")).isEmpty()
+    }
+
+    @Test
+    @Timeout(60)
+    fun `turn end reports a file rewritten during planning as unfinished if the wait times out`() {
+        sync()
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val ended = CompletableFuture.supplyAsync { holding(hook("Stop")) }
+        marked.held.acquire()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        ahead = Duration.ofMinutes(3)
+        marked.planning = null
+        gate.countDown()
+
+        assertThat(ended.join()).isEqualTo(
+            "entangler: static analysis of $OTHER is not finished, so what it finds is not known yet. Before you finish, run " +
+                "this, which waits for it and then prints what the analyzers find: ${home.launcher} check $OTHER\n"
+        )
+    }
 }
