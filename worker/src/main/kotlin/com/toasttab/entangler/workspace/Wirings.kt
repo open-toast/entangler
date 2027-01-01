@@ -461,7 +461,14 @@ internal class Wirings(
         if (builds.isEmpty()) {
             return "${worktree.root} has no Gradle wrapper and settings script to sync\n"
         }
-        return builds.joinToString("") { build -> syncing.submit<String> { run(worktree, build, null) }.get() }
+        return builds.joinToString("") { build ->
+            val submitted =
+                synchronized(queue) {
+                    queue += key(worktree, build)
+                    syncing.submit<String> { run(worktree, build, null) }
+                }
+            submitted.get()
+        }
     }
 
     fun describe(worktree: Worktree): List<String> =
@@ -735,8 +742,8 @@ internal class Wirings(
         val running = progress.running
         lines[key]?.let { line ->
             synchronized(line) {
-                if (running == null && relPath != null) {
-                    line.waiting = false
+                if (running == null) {
+                    line.waiting = line.waiting && relPath == null
                     synchronized(queue) { queue -= key }
                 }
                 if (running != null && line.running === running) {
@@ -762,8 +769,8 @@ internal class Wirings(
         val asked = progress.asked ?: Asked(null, "")
         val attempt =
             synchronized(line) {
-                if (running == null && relPath != null) {
-                    line.waiting = false
+                if (running == null) {
+                    line.waiting = line.waiting && relPath == null
                     synchronized(queue) { queue -= key }
                 }
                 if (running != null && line.running === running) {
@@ -811,8 +818,8 @@ internal class Wirings(
             synchronized(line) {
                 if (relPath != null) {
                     line.waiting = false
-                    synchronized(queue) { queue -= key }
                 }
+                synchronized(queue) { queue -= key }
                 line.running = running
                 progress.running = running
                 val last = attempts[key]

@@ -524,6 +524,39 @@ class SyncQueueTest {
     }
 
     @Test
+    fun `counts a queued sync command ahead of a later sync request`() {
+        val queued = Queued()
+        val main = queued.synced.worktree
+        val other = linkedTo(queued.synced.main)
+        val third = linkedTo(queued.synced.main)
+        queued.synced.report(other.root, "9.5.1")
+        queued.synced.report(third.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        third.root.resolve("settings.gradle").writeText("include ':app'\n// a third build logic\n")
+        queued.wirings.need(other, SOURCE)
+        queued.gradle.awaitRun()
+        queued.now = START.plusSeconds(40)
+        val commanded = Thread { queued.wirings.sync(main) }.also { it.start() }
+        while (commanded.state != Thread.State.WAITING) {
+            Thread.onSpinWait()
+        }
+
+        queued.wirings.need(third, SOURCE)
+        val behind = queued.wirings.syncing(third, SOURCE)!!.held
+        queued.gradle.finish()
+        queued.gradle.awaitRun()
+        val next = queued.wirings.syncing(third, SOURCE)!!.held
+        queued.gradle.finish()
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        commanded.join()
+
+        assertThat(behind).isEqualTo("begins after the sync of ${other.root} ., which has run for 40 s, and after 1 more asked for before it")
+        assertThat(next).isEqualTo("begins after the sync of ${main.root} ., which has run for 0 s")
+        assertThat(queued.wirings.syncing(third, SOURCE)).isNull()
+    }
+
+    @Test
     fun `never repeats a successful sync for an unresolved reason until sync inputs change`() {
         val queued = Queued()
         val extra = "app/src/extra/kotlin/E.kt"
