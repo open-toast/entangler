@@ -196,7 +196,7 @@ private const val FIXTURES_JAR = "app/build/fixtures/classes.jar"
 private const val FIXTURES_SOURCES = "app/src/testFixtures/kotlin"
 private const val FIXTURED_APP =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle",
-        "compile": {"models": []},
+        "compile": {"models": [], "resources": {"app/build/R.jar": {"task": "generateDebugRFile", "variant": "debug"}}},
         "compiles": ["compileDebugKotlin", "compileDebugTestFixturesKotlin"],
         "generates": [%4${'$'}s],
         "friends": {"compileDebugKotlin": ["$FIXTURES_JAR"], "compileDebugTestFixturesKotlin": []},
@@ -2603,6 +2603,21 @@ class DetektVerdictTest {
         assertThat(
             request.settings.withheld.joinToString()
         ).isEqualTo("app/CartsKt, app/OrderPage, app/OrdersKt, app/cart, app/order, app/seeTotal")
+    }
+
+    @Test
+    fun `allows an extra resource jar for fixtures unless a changed fixture uses R`() {
+        val resources = """"app/build/R.jar""""
+        val note = { naming: String ->
+            val detekt = fixtured(resources)
+            detekt.root.resolve("app/build").createDirectories().resolve("R.jar").writeText("")
+            detekt.changedFixtures()
+            detekt.root.resolve(ORDERS).writeText(ORDERING + naming)
+            detekt.tools.reply = { apart(emptyList()) }
+            detekt.run(ORDERED).note
+        }
+
+        assertThat(listOf(note(""), note("\nfun title() = R.string.title\n"))).containsExactly(ERRORS_BESIDE, HELD_FOR_FIXTURES).inOrder()
     }
 
     @Test

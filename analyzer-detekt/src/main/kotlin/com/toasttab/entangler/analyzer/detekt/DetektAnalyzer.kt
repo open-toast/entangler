@@ -949,9 +949,10 @@ internal class DetektAnalyzer(
         val following = following(texts, others, host.files::text) ?: return null
         val all = changed + following.files
         val generated = { file: Path -> holding(file)?.let { file.startsWith(root.resolve(it.set.module).resolve(BUILD_DIRECTORY)) } != false }
+        val resourced = following.texts.values.any(RESOURCE_CLASS::containsMatchIn)
         if (
             all.any { !it.toString().endsWith(KOTLIN) || generated(it) } ||
-            all.mapNotNull(holding).distinct().any { !alike(inputs, owner, it, made) }
+            all.mapNotNull(holding).distinct().any { !alike(inputs, owner, it, made, resourced) }
         ) {
             return null
         }
@@ -971,7 +972,7 @@ internal class DetektAnalyzer(
     private fun sameBuild(inputs: Inputs, owner: ProjectWiring, built: Built): Boolean =
         built.root == inputs.target.checkout.root && built.set.module == inputs.classpath?.module && built.set.build == owner.build
 
-    private fun alike(inputs: Inputs, owner: ProjectWiring, built: Built, made: List<Built>): Boolean {
+    private fun alike(inputs: Inputs, owner: ProjectWiring, built: Built, made: List<Built>, resourced: Boolean): Boolean {
         val classpath = inputs.classpath ?: return false
         val root = inputs.target.checkout.root
         val task = built.set.task?.substringAfterLast(':') ?: return false
@@ -983,6 +984,7 @@ internal class DetektAnalyzer(
         val befriended = owner.friends?.get(task)?.map(root::resolve) ?: return false
         val against = owner.classpaths[task]?.map(root::resolve) ?: return false
         val entries = (classpath.boot + classpath.entries).toSet()
+        val resources = if (resourced) emptySet() else owner.compile?.resources.orEmpty().keys.mapTo(mutableSetOf(), root::resolve)
         val here = made.filter { sameBuild(inputs, owner, it) && it.held.isNotEmpty() }
         val written = { sets: List<Built> -> sets.flatMapTo(mutableSetOf()) { written(owner, root, it) } }
         val friendly = written(here.filter { set -> set.held.all { it.path in friends } })
@@ -992,7 +994,7 @@ internal class DetektAnalyzer(
             built.held.isNotEmpty() &&
             built.held.all { it.path in friends } &&
             befriended.all { it in friends || it in friendly || !host.files.exists(it) } &&
-            against.all { it in entries || it in given || !host.files.exists(it) }
+            against.all { it in entries || it in given || it in resources || !host.files.exists(it) }
     }
 
     private fun written(owner: ProjectWiring, root: Path, built: Built): List<Path> {
@@ -1324,6 +1326,7 @@ private const val LATEST_KEPT = 2
 private const val MAX_FOLLOWED = 1_000
 private const val KAPT = "kapt"
 private const val BUILD_DIRECTORY = "build"
+private val RESOURCE_CLASS = Regex("""\bR\b""")
 private val MERGED = listOf("REDECLARATION", "CONFLICTING", "AMBIGUITY")
 
 private const val SOURCES_DIRECTORY = "src"
