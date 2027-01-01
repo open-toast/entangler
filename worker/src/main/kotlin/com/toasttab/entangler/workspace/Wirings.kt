@@ -175,6 +175,7 @@ internal class Wirings(
         val own: MutableMap<String, String> = ConcurrentHashMap(),
         var seen: Map<String, String> = emptyMap(),
         var recent: Map<String, Pair<String, String>> = emptyMap(),
+        var properties: Map<String, String> = emptyMap(),
         val done: CompletableFuture<Unit> = CompletableFuture(),
     )
 
@@ -523,6 +524,13 @@ internal class Wirings(
         running.recent = recent
     }
 
+    private fun properties(root: Path, directories: List<String>): Map<String, String> =
+        directories
+            .map { inBuild(it, MODULE_PROPERTIES) }
+            .distinct()
+            .mapNotNull { file -> disk.settled(root.resolve(file))?.let { file to it } }
+            .toMap()
+
     private fun altered(root: Path, file: String, running: Running): Boolean {
         val path = root.resolve(file)
         val seen = running.seen[file]
@@ -651,15 +659,14 @@ internal class Wirings(
     }
 
     private fun rewritten(root: Path, build: String, found: Found, running: Running): Set<String>? {
-        val since = running.started.toEpochMilli()
         val projects = found.model?.latest() ?: return null
         val files = logicFiles(root, build, found.newest?.included.orEmpty()) ?: return null
-        val others = files + catalogs(build) + projects.map { inBuild(it.dir, MODULE_PROPERTIES) }
-        if (files != running.before || others.any { root.resolve(it).toFile().lastModified() >= since }) {
+        val kept = projects.map { inBuild(it.dir, MODULE_PROPERTIES) }.all { running.properties[it] == disk.held(root.resolve(it)) }
+        if (files != running.before || !kept || (files + catalogs(build)).any { altered(root, it, running) }) {
             return null
         }
         return projects
-            .filter { project -> project.script?.let { root.resolve(it).toFile().lastModified() }?.let { it == 0L || it >= since } == true }
+            .filter { project -> project.script?.let { altered(root, it, running) || !root.resolve(it).exists() } == true }
             .mapTo(sortedSetOf()) { it.path }
             .takeIf { it.isNotEmpty() }
     }
@@ -1217,6 +1224,7 @@ internal class Wirings(
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
         note(root, build, running)
+        running.properties = properties(root, found.model?.latest().orEmpty().map { it.dir })
         val prior =
             synchronized(line) {
                 if (relPath != null || followUp) {

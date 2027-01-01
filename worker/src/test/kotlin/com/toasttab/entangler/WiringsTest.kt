@@ -1256,6 +1256,38 @@ class WiringsTest {
     }
 
     @Test
+    fun `reports the module for a backdated script replacement but no modules if properties change too`() {
+        val synced = SyncedRepository()
+        val rootProject = """{"path": ":", "dir": "", "script": "build.gradle", "sections": {}}"""
+        synced.report(synced.main, rootProject, """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {}}""", emptyMap())
+        synced.main.resolve("app/gradle.properties").writeText("kept=1\n")
+        synced.stamped = { Instant.now().plus(SETTLED) }
+        val told = mutableListOf<Set<String>?>()
+        val runner =
+            object : SyncRunner {
+                override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int =
+                    GradleProcess.run(command, directory, output, limit, stop)
+
+                override fun interrupted(build: Path, rewritten: Set<String>?) {
+                    told.add(rewritten)
+                }
+            }
+        val wirings = synced.wirings(runner, Instant::now) {}
+        val replaces = { replaced: String, written: String ->
+            val edits = "echo '# replaced' >> \"\$here/$replaced\"\ntouch -t 200001010000 \"\$here/$replaced\"\n$written"
+            synced.main.resolve("gradlew").writeText("${GRADLE_STAND_IN}sleep 0.05\n$edits")
+        }
+        wirings.sync(synced.worktree)
+
+        replaces("app/build.gradle", "")
+        wirings.sync(synced.worktree)
+        replaces("app/gradle.properties", "echo '// written' >> \"\$here/app/build.gradle\"\n")
+        wirings.sync(synced.worktree)
+
+        assertThat(told).containsExactly(setOf(":app"), null).inOrder()
+    }
+
+    @Test
     fun `discards a sync if a build script changes mid-sync and retries on the next relevant file`() {
         val synced = SyncedRepository()
         val logged = CopyOnWriteArrayList<String>()
