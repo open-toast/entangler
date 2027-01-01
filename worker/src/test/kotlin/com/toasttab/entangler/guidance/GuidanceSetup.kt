@@ -68,6 +68,7 @@ import com.toasttab.entangler.workspace.readCommitted
 import com.toasttab.entangler.workspace.readDiffering
 import com.toasttab.entangler.workspace.readSurvey
 import org.junit.jupiter.api.AfterEach
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -190,6 +191,9 @@ internal class Marked(
     val waiting = Semaphore(0)
 
     @Volatile
+    var crash: Error? = null
+
+    @Volatile
     var planning: CountDownLatch? = null
 
     val held = Semaphore(0)
@@ -215,6 +219,7 @@ internal class Marked(
             held.release()
             it.await()
         }
+        crash?.let { throw it }
         spans += Span.current()
         shared.get("rules") { reads.incrementAndGet() }
         val wiring = wirings.of(target.checkout as Worktree)
@@ -368,6 +373,20 @@ internal class Paused : Watching {
     }
 }
 
+internal class Refusing(
+    directory: Path
+) : Journal(directory, "events") {
+    @Volatile
+    var full = false
+
+    override fun append(line: String) {
+        if (full) {
+            throw IOException("Too many open files")
+        }
+        super.append(line)
+    }
+}
+
 internal class Ticks : Deadlines {
     private val tasks = CopyOnWriteArrayList<() -> Unit>()
 
@@ -422,7 +441,10 @@ internal abstract class GuidanceSetup {
             ended = {},
             onError = { _, _ -> },
         )
-    protected val events = Journal(home.logs, "events")
+    protected val events = Refusing(home.logs)
+
+    protected val failures = CopyOnWriteArrayList<String>()
+    protected val failed: (String, Throwable) -> Unit = { where, failure -> failures += "$where: $failure" }
 
     @Volatile
     protected var ahead = Duration.ZERO
@@ -481,6 +503,7 @@ internal abstract class GuidanceSetup {
             read,
             steady,
             ticks,
+            failed,
         )
 
     init {
@@ -569,6 +592,7 @@ internal abstract class GuidanceSetup {
             read,
             steady,
             ticks,
+            failed,
         )
 
     protected fun late(long: Duration): Guidance {
@@ -589,6 +613,7 @@ internal abstract class GuidanceSetup {
             read,
             { steady() + if (readings.incrementAndGet() > 2) long else Duration.ZERO },
             ticks,
+            failed,
         )
     }
 

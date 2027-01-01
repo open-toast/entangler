@@ -80,6 +80,7 @@ internal class Guidance(
     private val read: Looking,
     private val steady: () -> Duration,
     private val deadlines: Deadlines,
+    private val failed: (String, Throwable) -> Unit,
 ) {
     private val wording = Wording(launcher)
     private val ownership = Ownership(sessions.claims)
@@ -228,7 +229,11 @@ internal class Guidance(
                 }
                 fresh.clear()
             }
-            log.append(record.entry(event, at, took, fresh, blocked != null).line())
+            try {
+                log.append(record.entry(event, at, took, fresh, blocked != null).line())
+            } catch (failure: Exception) {
+                failed("writing an event of session ${session.id} to the event log", failure)
+            }
             val byAnalyzer = fresh.groupingBy { it.finding.analyzer }.eachCount()
             byAnalyzer.forEach { (analyzer, count) -> stats.record("findings told|$analyzer", count.toLong()) }
             if (blocked != null) {
@@ -931,7 +936,7 @@ internal class Guidance(
         session.files.values.filter { it.edited }.mapTo(mutableSetOf()) { it.worktree.root }
 
     private fun wired(checkout: Checkout, look: CompletableFuture<Survey?>, answered: Set<Path>): Boolean =
-        checkout.worktree.root in answered || look.getNow(null)?.changed?.isNotEmpty() == true
+        checkout.worktree.root in answered || runCatching { look.getNow(null) }.getOrNull()?.changed?.isNotEmpty() == true
 
     private fun settled(session: Session, untold: List<Pair<FileState, Unanalyzed>>): List<Pair<FileState, Unanalyzed>> {
         val candidates = untold.filter { (state, _) -> !state.marked(Mark.SPARED) }
@@ -1075,7 +1080,7 @@ internal class Guidance(
         session.turn.withLock {
             for (checkout in session.checkouts.values.toList()) {
                 checkout.survey?.let { look ->
-                    look.join()
+                    look.handle { _, _ -> }.join()
                     fold(session, checkout, look)
                 }
             }
@@ -1185,8 +1190,8 @@ internal class Guidance(
         val look = survey(checkout)
         checkout.survey = look
         val taken =
-            look.thenApplyAsync(
-                { _ ->
+            look.handleAsync(
+                { _, _ ->
                     series?.let { stats.record(it, steady() - asked) }
                     within(span) {
                         if (wired(checkout, look, answered)) {
@@ -1213,7 +1218,17 @@ internal class Guidance(
     private fun fold(session: Session, checkout: Checkout, look: CompletableFuture<Survey?>) {
         if (checkout.survey === look) {
             checkout.survey = null
-            adopt(session, checkout, look.join())
+            val seen = checkout.seen.toMap()
+            try {
+                adopt(session, checkout, look.join())
+            } catch (failure: Exception) {
+                checkout.seen.clear()
+                checkout.seen += seen
+                checkout.looked = false
+                checkout.more = false
+                checkout.unanswered = true
+                failed("taking in what a look at ${checkout.worktree.root} found", failure)
+            }
         }
     }
 
@@ -1321,6 +1336,9 @@ internal class Guidance(
     private fun kept(session: Session, state: FileState, span: Span?, batch: Batch?) {
         try {
             within(span) { keepUp(session, state) }
+        } catch (failure: Throwable) {
+            failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
+            throw failure
         } finally {
             if (batch != null && batch.left.decrementAndGet() == 0) {
                 batch.span.close()

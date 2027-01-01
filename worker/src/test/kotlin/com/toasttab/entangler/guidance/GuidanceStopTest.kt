@@ -841,6 +841,7 @@ internal class GuidanceStopTest : GuidanceSetup() {
                 read,
                 steady,
                 ticks,
+                failed,
             )
         synced.main.resolve(SOURCE).writeText(AFTER)
         hook("PostToolUse", EDIT, guidance = late)

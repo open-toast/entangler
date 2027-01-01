@@ -413,6 +413,7 @@ internal class GuidanceLookTest : GuidanceSetup() {
                 read,
                 steady,
                 ticks,
+                failed,
             )
         sync()
         hook("SessionStart", guidance = patient)

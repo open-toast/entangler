@@ -162,6 +162,7 @@ internal class Worker(
             Looking(::readDiffering, ::readSurvey, ::readCommitted),
             now,
             deadlines,
+            log::failure,
         )
     private val updates =
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {

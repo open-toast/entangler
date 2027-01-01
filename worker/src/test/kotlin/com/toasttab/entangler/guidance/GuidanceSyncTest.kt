@@ -118,6 +118,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 read,
                 steady,
                 ticks,
+                failed,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -154,6 +155,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 read,
                 steady,
                 ticks,
+                failed,
             )
         hook("PostToolUse", EDIT)
         settle()
@@ -185,6 +187,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
                 read,
                 steady,
                 ticks,
+                failed,
             )
         hook("PostToolUse", EDIT)
         settle()

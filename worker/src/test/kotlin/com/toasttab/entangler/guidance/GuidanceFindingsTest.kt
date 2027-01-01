@@ -351,6 +351,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
                 read,
                 { steady() + if (readings.incrementAndGet() > 2) Duration.ofSeconds(6) else Duration.ZERO },
                 ticks,
+                failed,
             )
 
         val late = said(hook("PostToolUse", SEARCH, guidance = slow))
@@ -391,6 +392,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
                 read,
                 { steady() + if (readings.incrementAndGet() > 2) Duration.ofSeconds(6) else Duration.ZERO },
                 ticks,
+                failed,
             )
 
         val late = said(hook("PostToolUse", SEARCH, guidance = slow))

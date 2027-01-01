@@ -79,6 +79,7 @@ Planning during a stop reads each fact that plans share once: the one-second reu
 A stop does not pass with something unknown. It is held once, with one line for each of these that applies, after the line for findings or a sync:
 
 - A checkout git could not report on, with no merge, rebase, cherry-pick or revert unfinished in it, is listed once, with the `check` command for the files the agent names: which files a shell command changed in it is not known. It is listed again only after a look that git answered.
+- A look that fails, or whose findings cannot be taken in, counts as one git could not report on, and the worker's log holds what failed. The checkout is looked at again at the next stop or shell command, which finds the same files changed.
 - A checkout whose scan or wiring was not read by the deadline is listed with the `check` command for it. The session's files in a checkout whose wiring was not read are left as they are until its next event.
 - A file whose planning or analyses are not finished is listed with the `check` command that waits for it, once for the content it has and the analyses that are unfinished. A later stop that finds the same analyses of the same content still unfinished does not wait for them and does not list the file: the stop passes, and its entry in the event log counts the file under `unfinished`. What its analyses find reaches the agent at its next event. Analyses planned anew since the file was listed, as after another file of the session or an analyzer's rules changed, are not the ones that stop found: a later stop waits for them and lists the file again if they are unfinished. A later stop waits for the file's planning too, unless the planning the earlier stop found unfinished is still under way: then it passes the file. Once that planning has ended, the analyses it started are not ones the earlier stop found, so a later stop waits for them and lists the file once more if they are unfinished. A file that waits on a sync is covered by the sync's line.
 - Findings that cannot be placed before or after the session, as [Findings](#findings) says, are listed once each, whether or not the stop is also held for findings.
@@ -99,6 +100,8 @@ With `ENTANGLER_STOP_WAIT_MS` at 0, a stop that needs a scan is always held this
 Three kinds of unfinished file pass a later stop, each having been listed once with the `check` command that waits for it: one whose same analyses are still running, one whose planning is still the planning the earlier stop found under way, and one the worker is [planning again by itself](#a-build-rewriting-a-files-classes) after a build rewrote its classes. What their analyses find reaches the agent with its next reply, or holds the next stop that finds them finished.
 
 The stop's entry in the event log counts the checkouts that were not read or that git could not report on as `unread`, the files whose planning had started as `replanned`, the files it passed unfinished as `unfinished`, and each unfinished analysis or planning as `pending`.
+
+An event whose entry cannot be written to the event log is answered as it would have been, and the worker's log holds what failed. So does a file's planning off the events' threads that breaks off: the file stays unplanned until the next stop plans it again.
 
 Every entry says what its reply was:
 
