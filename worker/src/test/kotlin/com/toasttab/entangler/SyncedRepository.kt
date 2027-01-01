@@ -28,6 +28,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
@@ -168,7 +169,7 @@ internal class SyncedRepository {
 
     var asked: (Path, List<String>) -> String? = ::gitOutput
 
-    val synced = mutableListOf<SyncEntry>()
+    val synced = CopyOnWriteArrayList<SyncEntry>()
 
     fun wirings(): Wirings =
         wirings(GradleProcess, Instant::now) {}

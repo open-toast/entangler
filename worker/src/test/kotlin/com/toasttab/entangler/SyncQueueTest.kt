@@ -143,6 +143,14 @@ private class Refusing : Scheduler {
     }
 }
 
+private class Unretrying : Scheduler {
+    override fun schedule(executor: Executor, command: Runnable, delay: Long, unit: TimeUnit): Future<*> {
+        val after = Duration.of(delay, unit.toChronoUnit())
+        check(after <= QUIET || after >= WITHIN) { "no retry can be scheduled" }
+        return CompletableFuture.completedFuture(Unit)
+    }
+}
+
 private class Queued {
     val synced = SyncedRepository()
     val gradle = Held()
@@ -329,6 +337,9 @@ class SyncQueueTest {
                 ".: broke off: java.lang.LinkageError: no such class, and what is kept of it could not be settled: " +
                     "java.lang.IllegalStateException: the clock cannot be read"
             )
+        assertThat(fragile.synced.synced.first().outcome).isEqualTo("failed")
+        assertThat(fragile.synced.synced.first().failure).isEqualTo("java.lang.LinkageError: no such class")
+        assertThat(fragile.synced.synced.first().started).isEqualTo("$START")
         assertThat(fragile.gradle.runs.get()).isEqualTo(2)
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
     }
@@ -712,7 +723,63 @@ class SyncQueueTest {
         commanded.get()
 
         assertThat(waited).isFalse()
-        assertThat(fragile.synced.synced.map { it.trigger to it.queueSeconds }).containsExactly("the sync command asked for it" to 0.0)
+        assertThat(fragile.synced.synced.map { it.trigger to it.queueSeconds })
+            .containsExactly("its build logic has no synced model" to 0.0, "the sync command asked for it" to 0.0)
+            .inOrder()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `logs the failure, exception and original trigger when a sync aborts`() {
+        val fragile = Fragile()
+        val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
+        fragile.gradle.thrown = LinkageError("no such class")
+
+        fragile.need()
+        fragile.gradle.awaitRun()
+        val waited = fragile.waited()
+        val entry = fragile.synced.synced.single()
+
+        assertThat(waited).isFalse()
+        assertThat(entry.outcome).isEqualTo("failed")
+        assertThat(entry.failure).isEqualTo("java.lang.LinkageError: no such class")
+        assertThat(entry.trigger).isEqualTo(reason)
+        assertThat(entry.triggerPath).isEqualTo(SOURCE)
+        assertThat(entry.checkout).isEqualTo("${fragile.synced.main}")
+        assertThat(entry.started).isEqualTo("$START")
+    }
+
+    @Test
+    @Timeout(120)
+    fun `logs the failure and trigger when a sync fails before it starts`() {
+        val fragile = Fragile()
+        val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
+        fragile.gitless = true
+
+        fragile.need()
+        val waited = fragile.waited()
+        val entry = fragile.synced.synced.single()
+
+        assertThat(waited).isFalse()
+        assertThat(entry.outcome).isEqualTo("failed")
+        assertThat(entry.failure).isEqualTo("java.lang.IllegalStateException: git cannot run")
+        assertThat(entry.trigger).isEqualTo(reason)
+        assertThat(entry.triggerPath).isEqualTo(SOURCE)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `keeps just the original log entry if scheduling a sync retry fails`() {
+        val synced = SyncedRepository()
+        val wirings = synced.wirings(GradleProcess, { START }, Unretrying()) {}
+        synced.main.resolve("gradlew").writeText(FAILING_GRADLE)
+
+        wirings.need(synced.worktree, SOURCE)
+        await { wirings.failed().isNotEmpty() && wirings.underWay() == 0 }
+        val failed = wirings.failed().single()
+
+        assertThat(failed.why).isEqualTo("java.lang.IllegalStateException: no retry can be scheduled")
+        assertThat(synced.synced.map { it.outcome to it.failure }).containsExactly("failed" to "A problem occurred configuring project ':app'.")
     }
 
     @Test

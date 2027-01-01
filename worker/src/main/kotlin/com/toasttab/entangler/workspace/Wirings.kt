@@ -947,6 +947,7 @@ internal class Wirings(
         var prior: Attempt? = null,
         var passed: String? = null,
         var ask: Pair<String, Instant>? = null,
+        var logged: Boolean = false,
     )
 
     private fun run(worktree: Worktree, build: String, relPath: String?, followUp: Boolean): String =
@@ -991,6 +992,7 @@ internal class Wirings(
             synchronized(line) {
                 if (running == null) {
                     if (waited) {
+                        progress.ask = progress.ask ?: line.ask
                         line.ask = null
                         line.waiting = false
                         line.wanted.clear()
@@ -1009,6 +1011,7 @@ internal class Wirings(
                 }
             }
         }
+        lost(worktree, build, relPath, progress, failure, null)
         val summary = "${shown(build)}: broke off: $failure, and what is kept of it could not be settled: $unsettled"
         quietly { log("sync of ${worktree.root} $summary") }
         return "$summary\n"
@@ -1025,6 +1028,7 @@ internal class Wirings(
                 val waited = relPath != null || followUp
                 if (running == null) {
                     if (waited) {
+                        progress.ask = progress.ask ?: line.ask
                         line.ask = null
                         progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
                         line.waiting = false
@@ -1054,9 +1058,37 @@ internal class Wirings(
             }
         }
         quietly { views.changed() }
+        lost(worktree, build, relPath, progress, failure, now)
         val summary = "${shown(build)}: broke off: $failure"
         quietly { log("sync of ${worktree.root} $summary") }
         return "$summary\n"
+    }
+
+    private fun lost(worktree: Worktree, build: String, relPath: String?, progress: Progress, failure: Throwable, ended: Instant?) {
+        if (progress.logged) {
+            return
+        }
+        progress.logged = true
+        val ask = progress.ask
+        val started = progress.running?.started ?: ended
+        val asked = ask?.second ?: started
+        quietly {
+            synced(
+                SyncEntry(
+                    asked = asked?.toString().orEmpty(),
+                    started = started?.toString().orEmpty(),
+                    queueSeconds = if (asked != null && started != null) Duration.between(asked, started).toMillis() / MILLIS else 0.0,
+                    checkout = worktree.root.toString(),
+                    build = shown(build),
+                    trigger = ask?.first ?: COMMANDED,
+                    triggerPath = relPath,
+                    outcome = FAILED_OUTCOME,
+                    failure = failure.toString().lineSequence().first().take(FAILURE_NOTED),
+                    seconds = if (started != null && ended != null) Duration.between(started, ended).toMillis() / MILLIS else 0.0,
+                    routed = progress.running?.let { runCatching { runner.report(worktree.root.resolve(build)) }.getOrNull() },
+                )
+            )
+        }
     }
 
     private fun quietly(block: () -> Unit) {
@@ -1188,6 +1220,7 @@ internal class Wirings(
                 routed = runner.report(root.resolve(build)),
             )
         )
+        progress.logged = true
         val failures = if (failed) (prior?.failuresFor(asked) ?: 0) + 1 else 0
         val attempt =
             if (followUp && failed && prior != null) {
@@ -1242,6 +1275,7 @@ internal class Wirings(
                 outcome = UNNEEDED,
             )
         )
+        progress.logged = true
         return "$summary\n"
     }
 
