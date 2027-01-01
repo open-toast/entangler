@@ -183,15 +183,20 @@ class DetektSessionsTest {
     }
 
     @Test
-    fun `each tool loads its own copy of the same rule jars`() {
+    fun `tools in one class loader share rule jars until all close, then the next tool reloads them`() {
         DetektTool().use { first ->
             DetektTool().use { second ->
                 first.analyze(planted("one"))
                 second.analyze(planted("one"))
-
-                assertThat(loads()).isEqualTo(2)
             }
+            first.analyze(planted("two"))
         }
+        val shared = loads()
+
+        DetektTool().use { it.analyze(planted("one")) }
+
+        assertThat(shared).isEqualTo(1)
+        assertThat(loads()).isEqualTo(2)
     }
 
     @Test

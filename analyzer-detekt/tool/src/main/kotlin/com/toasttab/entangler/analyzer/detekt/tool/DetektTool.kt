@@ -83,8 +83,6 @@ import java.net.URLClassLoader
 import java.nio.file.Path
 import java.time.Duration
 import java.time.InstantSource
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -92,20 +90,21 @@ import kotlin.concurrent.withLock
  * A detekt analyzer that checks files in memory and reuses analysis sessions across requests. Calls can overlap. Each setup
  * handles requests concurrently without type resolution and one at a time with type resolution.
  *
- * Files from other source sets can compile differently here than in their own compile tasks. If a file fails to compile with
- * all the supplied sources, the analyzer retries with only the detekt task's sources and the classes from the last build. Both
+ * Files from other source sets can compile differently here than in their own compile tasks. If compilation fails with all
+ * supplied sources, the analyzer retries with only the detekt task's sources and the classes from the last build. Both
  * attempts read the task's own files as source and hide compiled copies of their top-level declarations.
  *
- * If the retry succeeds, the reply contains the retry result and lists the original errors separately so the caller can
- * account for stale classes.
+ * If the retry succeeds, the reply lists the original errors separately from the retry result so the caller can account for
+ * stale classes.
  *
- * @param clock supplies the timestamp for each use of a setup
+ * @param clock supplies a timestamp each time a setup is used
  * @param leftovers cleans up after requests that use type resolution. The setup closes if cleanup fails.
  * @param warnings prints each compiler warning once
  * @param telling whether the compiler can identify which copy of a declaration a call resolved to
  * @param parsed receives the path of each file parsed alongside the requested file
- * @param hiding uses the setup's libraries and classpath to create a filter that hides compiled copies
- * @param unused IDs of plugins from the compile task that the analyzer never loads
+ * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies
+ * @param unused IDs of compile task plugins the analyzer never loads
+ * @param ruleLoaders class loaders for rule jars shared by all tools given the same instance
  */
 class DetektTool internal constructor(
     clock: InstantSource,
@@ -115,6 +114,7 @@ class DetektTool internal constructor(
     private val parsed: (Path) -> Unit,
     private val hiding: (List<Any>, List<String>) -> Superseded,
     private val unused: Set<String>,
+    private val ruleLoaders: PluginLoaders,
 ) : ToolHalf<DetektSettings>,
     AutoCloseable {
     internal constructor(
@@ -124,9 +124,18 @@ class DetektTool internal constructor(
         telling: Boolean,
         parsed: (Path) -> Unit,
         hiding: (List<Any>, List<String>) -> Superseded,
-    ) : this(clock, leftovers, warnings, telling, parsed, hiding, UNUSED)
+    ) : this(clock, leftovers, warnings, telling, parsed, hiding, UNUSED, PluginLoaders())
 
-    constructor() : this(InstantSource.system(), Leftovers.KNOWN, Warnings(System.err::println), telling(), {}, ::Superseded)
+    constructor() : this(
+        InstantSource.system(),
+        Leftovers.KNOWN,
+        Warnings(System.err::println),
+        telling(),
+        {},
+        ::Superseded,
+        UNUSED,
+        PluginLoaders.OF_CLASS_LOADER,
+    )
 
     private companion object {
         init {
@@ -134,8 +143,7 @@ class DetektTool internal constructor(
         }
     }
 
-    private val pluginLoaders = ConcurrentHashMap<String, PluginLoader>()
-    private val compilerLoaders = ConcurrentHashMap<String, PluginLoader>()
+    private val compilerLoaders = PluginLoaders()
     private val lightSlots = Places(clock, ::dispose)
     private val fullSlots = Places(clock, ::dispose)
 
@@ -360,21 +368,21 @@ class DetektTool internal constructor(
             if (settings.plugins.isEmpty()) {
                 null
             } else {
-                shared(pluginLoaders, settings.pluginsName) {
+                ruleLoaders.shared(settings.pluginsName) {
                     URLClassLoader(settings.plugins.map { Path.of(it).toUri().toURL() }.toTypedArray(), javaClass.classLoader)
                 }
             }
         val compiling =
             if (settings.full && (compiler.plugins.isNotEmpty() || !compiler.pluginsWhole)) {
-                shared(compilerLoaders, compiler.plugins.joinToString("|", transform = ::written)) { CompilerPluginLoader(compiler.plugins) }
+                compilerLoaders.shared(compiler.plugins.joinToString("|", transform = ::written)) { CompilerPluginLoader(compiler.plugins) }
             } else {
                 null
             }
         try {
             return Setup(settings, request.checkout, plugins, compiling, unplugged, leftovers, telling, parsed, hiding, unused)
         } catch (failure: Throwable) {
-            forget(pluginLoaders, plugins)
-            forget(compilerLoaders, compiling)
+            ruleLoaders.forget(plugins)
+            compilerLoaders.forget(compiling)
             throw failure
         }
     }
@@ -384,46 +392,18 @@ class DetektTool internal constructor(
         return "$jar:${file.length()}:${file.lastModified()}"
     }
 
-    private fun shared(loaders: ConcurrentHashMap<String, PluginLoader>, name: String, load: () -> URLClassLoader): PluginLoader? =
-        loaders.compute(name) { _, loader -> (loader ?: PluginLoader(name, load())).also { it.users.incrementAndGet() } }
-
     private fun dispose(slot: Slot) {
         val setup = slot.take() ?: return
         try {
             setup.close()
         } finally {
-            forget(pluginLoaders, setup.plugins)
-            forget(compilerLoaders, setup.compiling)
-        }
-    }
-
-    private fun forget(loaders: ConcurrentHashMap<String, PluginLoader>, plugins: PluginLoader?) {
-        if (plugins == null) {
-            return
-        }
-        var unused = false
-        loaders.computeIfPresent(plugins.name) { _, loader ->
-            unused = loader.users.decrementAndGet() == 0
-            loader.takeUnless { unused }
-        }
-        if (unused) {
-            plugins.loader.close()
+            ruleLoaders.forget(setup.plugins)
+            compilerLoaders.forget(setup.compiling)
         }
     }
 
     private fun describe(issue: Issue, file: String): ToolFinding =
         ToolFinding(issue.ruleInstance.id, issue.message, file, issue.location.source.line, issue.location.source.column, ERROR)
-}
-
-/**
- * Change [users] only inside the map's `compute` or `computeIfPresent` for [name]. Otherwise the last user can
- * remove the loader while another setup acquires it.
- */
-private class PluginLoader(
-    val name: String,
-    val loader: URLClassLoader
-) {
-    val users = AtomicInteger()
 }
 
 private class Read(
