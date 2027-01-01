@@ -43,6 +43,7 @@ private const val UNIMPLEMENTED = "package app\n\ninterface Stored {\n    fun st
 private const val CLEAN = "package app\n\nfun f() {\n}\n"
 
 private const val REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
+private const val FORMER_REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar"
 private const val PROCESSOR = "org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor"
 private const val PARCELIZE = "org.jetbrains.kotlin.parcelize"
 private const val OTHER_COMPILER = "throw new NoSuchMethodError(\"made for another compiler\");"
@@ -286,6 +287,23 @@ class CompilerPluginsTest {
             assertThat(unimplemented.errors).isEmpty()
             assertThat(unimplemented.findings.map { it.rule }).contains("EmptyFunctionBlock")
             assertThat(unimplemented.reused).isTrue()
+        }
+    }
+
+    @Test
+    fun `reports a plugin as unloaded if its jar lists only an unsupported registrar`() {
+        val former = plugin("former", "app.former", "", processes = "app.former", service = FORMER_REGISTRAR)
+        DetektTool().use { tool ->
+            val reply = tool.analyze(request("former", UNRESOLVED, compiler(listOf(former))))
+            val clean = tool.analyze(request("former", CLEAN, compiler(listOf(former))))
+
+            assertThat(reply.errors.map { it.kind }).containsExactly("UNRESOLVED_REFERENCE")
+            assertThat(
+                reply.doubt
+            ).startsWith("the compiler plugin app.former was not loaded (its jar lists no registrar that the Kotlin compiler ")
+            assertThat(reply.doubt).endsWith(" calls), $UNKNOWN")
+            assertThat(clean.findings.map { it.rule }).contains("EmptyFunctionBlock")
+            assertThat(clean.unchecked).containsExactly("compiler errors of the compiler plugin app.former")
         }
     }
 

@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor
 import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.extensions.ExtensionPointDescriptor
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter
 import org.jetbrains.org.objectweb.asm.ClassReader
@@ -93,7 +94,7 @@ internal class CompilerPlugins(
     private fun plugin(jar: Path, options: List<String>, settings: CompilerConfiguration, unable: String?) {
         val registrars = services(jar, CompilerPluginRegistrar::class.java)
         val processors = services(jar, CommandLineProcessor::class.java)
-        if (registrars.isEmpty()) {
+        if (registrars.isEmpty() && processors.isEmpty() && listed(jar, FORMER_REGISTRAR).none(::held)) {
             return
         }
         val id =
@@ -105,6 +106,7 @@ internal class CompilerPlugins(
         val named = id?.let { "the compiler plugin $it" } ?: "the compiler plugin of ${jar.fileName}"
         val why =
             unable
+                ?: UNCALLED.takeIf { registrars.isEmpty() }
                 ?: registered(id, registrars, processors, options, settings)?.let(::said)
                 ?: return
         left += Absent(named, why, NEEDED_AGAINST[id])
@@ -200,6 +202,9 @@ private const val OPTION = "plugin:"
 private const val SAID_LENGTH = 160
 private const val GONE = "it is not there"
 private const val PARTIAL = "not every jar of the compile task's compiler plugins is there"
+
+private const val FORMER_REGISTRAR = "org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar"
+private val UNCALLED = "its jar lists no registrar that the Kotlin compiler ${KotlinCompilerVersion.VERSION} calls"
 
 /**
  * Loading Compose makes the compiler treat a composable function in source and its compiled copy on the classpath as separate
