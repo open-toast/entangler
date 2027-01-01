@@ -27,6 +27,7 @@ import com.toasttab.entangler.session.Guidance
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -957,5 +958,16 @@ internal class GuidanceStopTest : GuidanceSetup() {
         gate.countDown()
 
         assertThat(ended.join()).isEqualTo(NOTHING)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `planned throws if turn end plans no files`() {
+        sync()
+        hook("SessionStart")
+
+        val failure = assertThrows<IllegalStateException> { planned(brief()) }
+
+        assertThat(failure).hasMessageThat().contains("planned no file")
     }
 }

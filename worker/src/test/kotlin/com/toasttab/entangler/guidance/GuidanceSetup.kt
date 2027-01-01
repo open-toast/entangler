@@ -633,11 +633,18 @@ internal abstract class GuidanceSetup {
         val gate = CountDownLatch(1)
         marked.planning = gate
         val ended = CompletableFuture.supplyAsync { hook("Stop", more, guidance = ending) }
-        marked.held.acquire()
+        val planning = CompletableFuture.runAsync { marked.held.acquire() }
+        CompletableFuture.anyOf(planning, ended.handle { _, _ -> }).join()
+        val began = planning.isDone
         marked.planning = null
         gate.countDown()
+        if (!began) {
+            marked.held.release()
+            planning.join()
+        }
         ending.settle()
         frozen = null
+        check(began) { "the turn's end planned no file, so its wait began when it did" }
         return ended.join()
     }
 
