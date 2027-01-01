@@ -60,6 +60,34 @@ class RebuiltJarTest {
     }
 
     @Test
+    fun `rebuilding setup to hide a compiled copy picks up a jar rebuilt since the first setup`() {
+        val directory = Files.createTempDirectory("rebuilt-hidden")
+        val jar = directory.resolve("lib.jar")
+        val beside = directory.resolve("beside.jar")
+        write(beside, directory.resolve("copies"), "StepsKt" to "public class StepsKt { public static int steps() { return 1; } }")
+        val classes = listOf(directory.resolve("copies/classes").toString())
+        val steps = DetektSource("src/main/kotlin/lib/Steps.kt", "package lib\n\nfun steps(): Int = 1\n")
+        write(jar, directory.resolve("first"), "Api" to "public class Api { public static int one() { return 1; } }")
+        DetektTool().use { tool ->
+            tool.analyze(request("beside", directory, beside, "package app\n\nfun kept(): Int = 1\n"))
+            val first = tool.analyze(request("hiding", directory, jar, "package app\n\nfun one(): Int = lib.Api.one()\n", more = classes))
+            write(
+                jar,
+                directory.resolve("second"),
+                "Api" to "public class Api { public static int one() { return 1; } }",
+                "Added" to "public class Added { public static int three() { return 3; } }",
+            )
+            Files.setLastModifiedTime(jar, FileTime.from(Files.getLastModifiedTime(jar).toInstant() + Duration.ofSeconds(2)))
+            val content = "package app\n\nfun two(): Int = lib.Added.three()\n"
+            val second = tool.analyze(request("hiding", directory, jar, content, more = classes, own = listOf(steps)))
+
+            assertThat(first.errors).isEmpty()
+            assertThat(second.errors).isEmpty()
+            assertThat(second.reused).isFalse()
+        }
+    }
+
+    @Test
     fun `a setup resolves its own classpath during and after a rebuild of another setup's jar`() {
         val directory = Files.createTempDirectory("rebuilt-beside")
         val steady = directory.resolve("steady.jar")
