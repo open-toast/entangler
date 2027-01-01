@@ -43,6 +43,7 @@ private const val FIXED_CLOCK = "clock/src/testFixtures/kotlin/com/example/todo/
 private const val STRINGS = "notes/src/main/res/values/strings.xml"
 private const val SCRIPT = "notes/build.gradle.kts"
 private const val FIXTURES_MODEL = "notes/build/intermediates/test_fixtures_lint_model"
+private const val MAIN_MODEL = "notes/build/intermediates/lint_model"
 private const val TALLY = "tally/src/main/kotlin/com/example/todo/tally/Tally.kt"
 private const val STREAK = "tally/src/main/kotlin/com/example/todo/tally/Streak.kt"
 private const val FORMATTER = "app/src/main/kotlin/com/example/todo/TaskFormatter.kt"
@@ -506,6 +507,27 @@ class ShapesTest {
         assertThat(said.findings).isEmpty()
         assertThat(resolved).containsAtLeastElementsIn(compiled)
         assertThat((resolved - compiled.toSet()).filterNot { it.startsWith(own) }).isEmpty()
+    }
+
+    @Test
+    @Order(30)
+    fun `uses the test suite's compile classpath without a main lint model and lists checks that need it`() {
+        val file = "$SUITE/FirstNote.kt"
+        val model = shapes.worktree.resolve(MAIN_MODEL)
+        val aside = Files.createTempDirectory(shapes.worktree.resolve("notes/build"), "aside").resolve("model")
+        Files.move(model, aside)
+        try {
+            val said = shapes.check(file).getValue(file).getValue(LINT)
+
+            assertThat(said.outcome).isEqualTo(OK)
+            assertThat(
+                said.note
+            ).startsWith("lint here has no lint model of the build for what these sources compile against now, so it could not check ")
+            assertThat(said.note).endsWith(", whose checks ask for one; :notes:lintDebug checks them")
+            assertThat(said.findings).isEmpty()
+        } finally {
+            Files.move(aside, model)
+        }
     }
 
     companion object {
