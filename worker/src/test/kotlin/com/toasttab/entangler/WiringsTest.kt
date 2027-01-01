@@ -1353,6 +1353,23 @@ class WiringsTest {
     }
 
     @Test
+    fun `saves the model even if a tool file disappears from a hidden buildSrc directory during sync`() {
+        val synced = SyncedRepository()
+        val kept = synced.main.resolve("buildSrc/.kotlin/sessions/kotlin-compiler-1.salive")
+        kept.parent.createDirectories()
+        kept.writeText("")
+        val wirings = synced.wirings()
+        val before = wirings.outdated(synced.worktree, SOURCE)
+        synced.main.resolve("gradlew").writeText("${GRADLE_STAND_IN}rm \"\$here/buildSrc/.kotlin/sessions/kotlin-compiler-1.salive\"\n")
+
+        val said = wirings.sync(synced.worktree)
+
+        assertThat(before.map { it.second }).containsExactly("its build logic has no synced model")
+        assertThat(said).startsWith(".: 2 projects in ")
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
     fun `saves the model when the filesystem confirms a future-dated version catalog is unchanged`() {
         val synced = SyncedRepository()
         synced.stamped = { Instant.now().plus(SETTLED) }

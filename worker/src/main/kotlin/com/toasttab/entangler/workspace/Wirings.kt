@@ -871,7 +871,18 @@ internal class Wirings(
     private fun logicFiles(root: Path, build: String, included: List<String>): List<String>? {
         val specs = LOGIC.map { inBuild(build, it) } + included.filter { !it.startsWith('/') }
         val listed = git(root, listOf("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--") + specs) ?: return null
-        return listed.split(NUL).filter { it.isNotEmpty() && root.resolve(it).isRegularFile() }.distinct().sorted()
+        val trees = listOf(inBuild(build, BUILD_SOURCES)) + included.filter { !it.startsWith('/') }
+        return listed
+            .split(NUL)
+            .filter { it.isNotEmpty() && !aside(root, it, trees) && root.resolve(it).isRegularFile() }
+            .distinct()
+            .sorted()
+    }
+
+    private fun aside(root: Path, file: String, trees: List<String>): Boolean {
+        val tree = trees.firstOrNull { file.startsWith("$it/") } ?: return false
+        val below = file.removePrefix("$tree/").split('/').dropLast(1)
+        return below.indices.any { passedOver(root.resolve(tree).resolve(below.take(it + 1).joinToString("/"))) }
     }
 
     private fun listed(worktree: Worktree, build: String, included: List<String>): List<String>? {
