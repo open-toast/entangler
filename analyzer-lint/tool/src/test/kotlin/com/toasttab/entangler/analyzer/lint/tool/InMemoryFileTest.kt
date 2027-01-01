@@ -165,10 +165,8 @@ class InMemoryFileTest {
         val file = root.resolve("app/src/main/kotlin/Part.kt")
 
         val (inMemory, onDisk) =
-            apart {
-                withLint { half ->
-                    told(half.lintMain(root, checks, file, PART), "ResolvesNames") to onDisk(half, root, checks, file, PART, "ResolvesNames")
-                }
+            withLint { half ->
+                told(half.lintMain(root, checks, file, PART), "ResolvesNames") to onDisk(half, root, checks, file, PART, "ResolvesNames")
             }
 
         assertThat(inMemory).containsExactly("6 probedTop() is a method")
@@ -183,11 +181,9 @@ class InMemoryFileTest {
         val part = root.resolve("app/src/main/kotlin/Part.kt")
 
         val (beside, again) =
-            apart {
-                withLint { half ->
-                    told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames") to
-                        told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames")
-                }
+            withLint { half ->
+                told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames") to
+                    told(half.lintMain(root, checks, file, CALLER, beside = mapOf(part to PART)), "ResolvesNames")
             }
 
         assertThat(beside).containsExactly("2 probedTop() is a method")

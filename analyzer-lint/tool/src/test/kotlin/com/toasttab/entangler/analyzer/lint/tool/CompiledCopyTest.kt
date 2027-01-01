@@ -136,7 +136,7 @@ private fun jar(jar: Path): Path {
 }
 
 private fun <T> lint(half: String? = null, block: (ToolHalf<LintSettings>) -> T): T =
-    apart { withLint(half = half, block = block) }
+    withLint(half = half, block = block)
 
 class CompiledCopyTest {
     @TempDir

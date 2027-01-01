@@ -107,11 +107,9 @@ internal fun <T> withLint(
     block: (ToolHalf<LintSettings>) -> T
 ): T {
     val classpath = System.getProperty("java.class.path").split(File.pathSeparator).map { File(it).toURI().toURL() }
-    val thread = Thread.currentThread()
-    val previous = thread.contextClassLoader
-    return loading(classpath.toTypedArray()).use { loader ->
-        thread.contextClassLoader = loader
-        try {
+    return apart {
+        loading(classpath.toTypedArray()).use { loader ->
+            Thread.currentThread().contextClassLoader = loader
             @Suppress("UNCHECKED_CAST")
             val made =
                 (half?.let { loader.loadClass(it).getConstructor().newInstance() } ?: ServiceLoader.load(ToolHalf::class.java, loader).first())
@@ -121,16 +119,12 @@ internal fun <T> withLint(
             } finally {
                 (made as AutoCloseable).close()
             }
-        } finally {
-            thread.contextClassLoader = previous
         }
     }
 }
 
-/**
- * Run [block] on its own thread so any references the thread holds to the tool's class loader die with it.
- */
-internal fun <T> apart(block: () -> T): T {
+/** Run [block] on a fresh thread because the compiler's thread locals can keep the tool's class loader alive after it closes. */
+private fun <T> apart(block: () -> T): T {
     val results = mutableListOf<Result<T>>()
     Thread.ofVirtual().start { results += runCatching(block) }.join()
     return results.single().getOrThrow()
