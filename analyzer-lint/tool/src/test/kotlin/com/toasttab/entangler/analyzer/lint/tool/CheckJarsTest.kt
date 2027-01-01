@@ -28,8 +28,10 @@ import java.lang.ref.SoftReference
 import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 
 private const val SOURCE = "class Probe\n"
+private const val FRAMES = 12
 private const val REGISTRIES = "com.android.tools.lint.client.api.JarFileIssueRegistry"
 
 private fun kept(lint: ToolHalf<LintSettings>): List<SoftReference<*>> {
@@ -37,8 +39,30 @@ private fun kept(lint: ToolHalf<LintSettings>): List<SoftReference<*>> {
     return (kept as Map<*, *>).values.map { it as SoftReference<*> }
 }
 
-private fun forget(lint: ToolHalf<LintSettings>) {
-    kept(lint).filter { held(listOf(watched(it))).isEmpty() }.forEach { it.clear() }
+private fun forget(lint: ToolHalf<LintSettings>, reading: (() -> List<String>) -> List<String>) {
+    kept(lint).filter { softly -> reading { held(listOf(watched(softly))) }.isEmpty() }.forEach { it.clear() }
+}
+
+/**
+ * Parks the current thread before running `work`. When a virtual thread parks, it stores the stack frames below the park call on the
+ * heap, so heap dumps list no stack roots for those frames.
+ */
+private fun <T> parked(frames: Int, work: () -> T): T {
+    if (frames == 0) {
+        val waiting = Thread.currentThread()
+        val gate = CountDownLatch(1)
+        val opening =
+            Thread.ofPlatform().start {
+                while (waiting.state != Thread.State.WAITING) {
+                    Thread.onSpinWait()
+                }
+                gate.countDown()
+            }
+        gate.await()
+        opening.join()
+        return work()
+    }
+    return parked(frames - 1, work).also { check(frames > 0) }
 }
 
 private fun watched(softly: SoftReference<*>): Watched =
@@ -68,12 +92,31 @@ class CheckJarsTest {
                 val first = Integer.getInteger(LOADS)
                 lint.lintMain(root, checks, file, SOURCE, environment = "other")
                 val second = Integer.getInteger(LOADS)
-                forget(lint)
+                forget(lint) { it() }
                 lint.lintMain(root, checks, file, SOURCE)
                 listOf(first, second, Integer.getInteger(LOADS))
             }
 
         assertThat(loads).containsExactly(1, 1, 1).inOrder()
+    }
+
+    @Test
+    fun `reuses checks if the tool thread parks before the heap dump`() {
+        val root = temporary.toRealPath()
+        val checks = checksJar(root.resolve("checks.jar"), CountedChecks::class.java)
+        val file = root.resolve("app/src/main/kotlin/Probe.kt")
+        System.clearProperty(LOADS)
+
+        val loads =
+            withLint(::Without) { lint ->
+                lint.lintMain(root, checks, file, SOURCE)
+                val first = Integer.getInteger(LOADS)
+                forget(lint) { read -> parked(FRAMES, read) }
+                lint.lintMain(root, checks, file, SOURCE)
+                listOf(first, Integer.getInteger(LOADS))
+            }
+
+        assertThat(loads).containsExactly(1, 1).inOrder()
     }
 
     @Test

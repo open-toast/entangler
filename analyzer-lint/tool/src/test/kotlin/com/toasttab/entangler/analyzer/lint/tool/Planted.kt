@@ -138,10 +138,16 @@ internal fun <T> withLint(
     }
 }
 
-/** Run [block] on a fresh thread because the compiler's thread locals can keep the tool's class loader alive after it closes. */
+/**
+ * Runs [block] on a fresh platform thread because the compiler's thread locals can keep the tool's class loader alive after
+ * it closes.
+ *
+ * When a virtual thread parks, it stores stack frames on the heap, so heap dumps list no stack roots for those frames. A
+ * tool held only by the test could then appear unreachable.
+ */
 private fun <T> apart(block: () -> T): T {
     val results = mutableListOf<Result<T>>()
-    Thread.ofVirtual().start { results += runCatching(block) }.join()
+    Thread.ofPlatform().start { results += runCatching(block) }.join()
     return results.single().getOrThrow()
 }
 
