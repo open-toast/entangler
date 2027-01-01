@@ -52,8 +52,11 @@ import com.toasttab.entangler.analyzer.lint.tool.Pass
 import com.toasttab.entangler.analyzer.lint.tool.Seat
 import com.toasttab.entangler.analyzer.lint.tool.Surroundings
 import com.toasttab.entangler.analyzer.lint.tool.Unanswered
+import com.toasttab.entangler.analyzer.shared.Copy
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.RebuiltJars
+import com.toasttab.entangler.analyzer.shared.Superseded
+import com.toasttab.entangler.analyzer.shared.copies
 import com.toasttab.entangler.analyzer.shared.kotlinFile
 import com.toasttab.entangler.analyzer.shared.unread
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
@@ -77,42 +80,41 @@ import java.lang.reflect.Method
 import java.nio.file.Path
 
 /**
- * Lint's command-line entry point with a compiler environment cached in [seat] for each classpath. Runs read the Kotlin file
- * under analysis from memory instead of the environment's source index. They read resources from disk and resolve the classes
- * they name in the cached environment. As in command-line lint, build scripts run in a separate environment and come from
- * disk. Lint handles argument parsing, configuration, detectors, baselines and reporting.
+ * Lint's command-line entry point with a reusable compiler environment for each classpath. The [seat] caches the environment
+ * across runs. Lint reads the Kotlin file under analysis from memory, bypassing the source index. It reads resources from disk
+ * and resolves the classes they name in the cached environment. Build scripts run from disk in their own environment. Lint
+ * handles argument parsing, configuration, detectors, baselines and reporting.
  *
- * Lint infers the scope of the run from the files listed in the project, as it does for an open file in an editor. It skips
- * issues whose declared scopes require more files. The standard command-line entry point runs every check that doesn't require
- * all of a project's sources, resources or classes. The scope excludes the manifest if it might differ from the one the build
- * would merge.
+ * As in an editor, lint infers the scope from the project's file list and skips issues whose declared scopes require more
+ * files. The standard command line runs every check that can run without a complete set of sources, resources or classes. The
+ * scope excludes the manifest if it might differ from the one the build would merge.
  *
- * Each run records whether a check read the merged manifest and which issues rely on checks that collect data for an
- * application-wide decision at the end of the run. Those checks have data from only one file.
+ * Each run records whether a check read the merged manifest and which issues collected data for an application-wide decision
+ * at the end of the run. Those checks saw only one file.
  *
- * For test sources and test fixtures, the build's lint task analyzes each separately without the module's resources. It saves
- * unresolved findings for checks to evaluate against the main resources when generating the report. To reproduce this
- * behavior, run [Pass.ANALYSIS] (`--analyze-only`) followed by [Pass.REPORT] (`--report-only`). Lint runs both passes and
- * reads the first pass's partial results from the directory specified by the lint project.
+ * For test sources and test fixtures, the build analyzes each separately without module resources, then resolves pending
+ * findings against the main resources. To do the same, run [Pass.ANALYSIS] (`--analyze-only`) followed by [Pass.REPORT]
+ * (`--report-only`). Lint's report pass reads the analysis pass's output from the project's partial results directory.
  *
- * Checks that query the project for its build variant and the evaluator that maps jars to libraries use the variant from the
- * build's lint model, as they do in the build. The lint client gets no variant because it would reuse the build's directories.
- * The run records which checks it can't evaluate because the model is missing or a check asked about a jar discovered by sync
- * after the model was written.
+ * As in a build, project queries for the build variant and evaluator lookups of a jar's library use the variant from the
+ * build's lint model. Supplying that variant to the lint client would make it reuse the build's directories. The run flags
+ * checks it can't evaluate when they query a missing model or ask which library owns a jar discovered by sync after the model
+ * was written.
  *
  * @param seat cache for this classpath's environment, held by the caller throughout the run
- * @param emptyDirectory existing empty directory to use as the cached environment's only source root
- * @param file path on disk of the file under analysis, as listed in the lint project
- * @param beside other Kotlin files in the module, keyed by path and served from memory so references resolve to source instead
- *     of the last compiled classes
+ * @param emptyDirectory existing empty directory used as the cached environment's only source root
+ * @param file path on disk of the file under analysis, as listed by the lint project
+ * @param beside other Kotlin files in the module, keyed by path, whose in-memory sources take precedence over their compiled
+ *     classes
  * @param checkTestSources whether to run every check on test sources too
- * @param everyResource whether the project lists every file the module's cross-resource checks read
+ * @param everyResource whether the project lists every resource file the module's cross-resource checks read
  * @param mergedManifest whether the listed manifest matches the one the build would merge for the module
- * @param surroundings other inputs the build's lint task supplies for a Kotlin file
- * @param pass phase of the lint run to execute
- * @param listing record of checks that access the module's files
- * @param asks record of checks that request information unavailable from the build's lint model
- * @param leftovers cleanup for state left in the cached environment by this run. If cleanup fails, the environment closes.
+ * @param surroundings additional inputs the build's lint task supplies for a Kotlin file
+ * @param pass phase of the lint run
+ * @param listing records which checks access the module's files
+ * @param asks records which checks request information unavailable from the build's lint model
+ * @param leftovers cleans up the cached environment after the run. The environment closes if cleanup fails.
+ * @param hiding creates a filter that hides compiled copies given the environment's libraries and classpath
  */
 class PooledMain internal constructor(
     private val seat: Seat,
@@ -128,6 +130,7 @@ class PooledMain internal constructor(
     private val listing: Listing,
     private val asks: ModelAsks,
     private val leftovers: Leftovers,
+    private val hiding: (List<Any>, List<String>) -> Superseded,
 ) : Main() {
     /** Whether this run reused a compiler environment from an earlier run. */
     var reused = false
@@ -140,6 +143,8 @@ class PooledMain internal constructor(
     /** Whether any check read the module's merged manifest. */
     var readManifest = false
         private set
+
+    internal val won: MutableSet<Copy> = mutableSetOf()
 
     /** The IDs of issues whose checks collected partial results for analysis across files. */
     val gathered: MutableSet<String> = mutableSetOf()
@@ -276,6 +281,10 @@ class PooledMain internal constructor(
             }
             val projects = knownProjects.flatMap { listOf(it) + it.allLibraries }.distinct()
             val manual = projects.filterIsInstance<ManualProject>()
+            val copies = seat.learned.of((listOf(file.toPath()) + beside.keys).map { it.toString() })
+            if (kotlin && seat.superseded?.read(emptySet(), copies) == false) {
+                seat.dispose()
+            }
             val kept = seat.environment
             if (manual.size != projects.size || (driver?.mode == DriverMode.MERGE && kept == null)) {
                 super.initializeProjects(driver, knownProjects)
@@ -296,7 +305,7 @@ class PooledMain internal constructor(
                 try {
                     RebuiltJars.fresh(libraries) {
                         super.initializeProjects(driver, knownProjects)
-                        held(libraries, checkNotNull(uastEnvironment))
+                        seat.superseded = held(libraries, checkNotNull(uastEnvironment)).also { it.read(emptySet(), copies) }
                     }
                 } finally {
                     manual.zip(folders).forEach { (project, original) ->
@@ -322,14 +331,11 @@ class PooledMain internal constructor(
         }
 
         @OptIn(KaPlatformInterface::class)
-        private fun held(libraries: List<String>, environment: UastEnvironment) {
+        private fun held(libraries: List<String>, environment: UastEnvironment): Superseded {
             val structure = KotlinProjectStructureProvider.getInstance(environment.ideaProject) as KotlinStaticProjectStructureProvider
-            val scopes =
-                structure.allModules
-                    .flatMap { it.directRegularDependencies }
-                    .filterIsInstance<KaLibraryModule>()
-                    .map { it.contentScope }
-            val lacking = unread(libraries, scopes) ?: return
+            val modules = structure.allModules.flatMap { it.directRegularDependencies }.filterIsInstance<KaLibraryModule>()
+            val superseded = hiding(modules, libraries)
+            val lacking = unread(libraries, modules.map { it.contentScope }) ?: return superseded
             RebuiltJars.reread()
             uastEnvironment = null
             environment.dispose()
@@ -409,6 +415,9 @@ class PooledMain internal constructor(
                 check(context.file.canonicalFile == canonical) { "lint asked for ${context.file}, which is not the file under analysis" }
                 val source = loaded ?: load().also { loaded = it }
                 served = true
+                if (won.isNotEmpty()) {
+                    return null
+                }
                 val skipped = context.driver.skipAnnotations
                 if (skipped != null && isAnnotatedWithSkipAnnotation(source, skipped)) {
                     return null
@@ -420,8 +429,10 @@ class PooledMain internal constructor(
             private fun load(): KtFile {
                 val structure = KotlinProjectStructureProvider.getInstance(ideaProject) as KotlinStaticProjectStructureProvider
                 val source = kotlinFile(structure.allModules.filterIsInstance<KaSourceModule>().single(), file.toPath(), content, beside, null)
+                val files = (checkNotNull(source.explicitModule) as KaDanglingFileModule).files
                 pin = analyze(source) { this }
-                classes = InMemoryClasses.of(ideaProject).also { it.files = (checkNotNull(source.explicitModule) as KaDanglingFileModule).files }
+                won += analyze(source) { copies(this, source, files) }
+                classes = InMemoryClasses.of(ideaProject).also { it.files = files }
                 return source
             }
         }

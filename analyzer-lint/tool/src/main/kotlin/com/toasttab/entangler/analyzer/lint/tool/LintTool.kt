@@ -32,11 +32,14 @@ import com.toasttab.entangler.analyzer.api.tool.ToolOutcome
 import com.toasttab.entangler.analyzer.api.tool.ToolReply
 import com.toasttab.entangler.analyzer.api.tool.ToolRequest
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
+import com.toasttab.entangler.analyzer.shared.Copy
 import com.toasttab.entangler.analyzer.shared.EventThread
+import com.toasttab.entangler.analyzer.shared.Learned
 import com.toasttab.entangler.analyzer.shared.Leftovers
 import com.toasttab.entangler.analyzer.shared.Place
 import com.toasttab.entangler.analyzer.shared.Places
 import com.toasttab.entangler.analyzer.shared.PlatformEnd
+import com.toasttab.entangler.analyzer.shared.Superseded
 import org.w3c.dom.Element
 import java.io.File
 import java.nio.file.Path
@@ -51,10 +54,11 @@ import kotlin.concurrent.withLock
  * environment for each classpath across requests. Requests for different environments can run concurrently.
  */
 class LintTool internal constructor(
-    private val leftovers: Leftovers
+    private val leftovers: Leftovers,
+    private val hiding: (List<Any>, List<String>) -> Superseded,
 ) : ToolHalf<LintSettings>,
     AutoCloseable {
-    constructor() : this(Leftovers.KNOWN)
+    constructor() : this(Leftovers.KNOWN, ::Superseded)
 
     private val seats = Places(InstantSource.system(), Seat::dispose)
 
@@ -81,50 +85,77 @@ class LintTool internal constructor(
     }
 
     override fun analyze(request: ToolRequest<LintSettings>): ToolReply {
-        val settings = request.settings
         if (!AnsweredVariant.telling) {
             return ToolReply(ToolOutcome.UNABLE, UNTELLING, emptyList(), emptyList(), null, false)
         }
         val seat = seats.enter(request.environment) { Seat(request.environment) }
         try {
             return seat.turn.withLock {
-                val report = File(settings.report)
-                val partial = settings.partial?.let(::File)
-                partial?.deleteRecursively()
-                partial?.mkdirs()
-                val runs = mutableListOf<PooledMain>()
-                val listing = Listing()
-                val asks = ModelAsks()
-                var exit = 0
-                for (pass in if (partial == null) listOf(Pass.WHOLE) else listOf(Pass.ANALYSIS, Pass.REPORT)) {
-                    val main = main(seat, request, pass, listing, asks)
-                    runs += main
-                    exit = main.run((settings.args + pass.arguments).toTypedArray())
-                    check(main.served) { "lint did not analyze the in-memory content" }
-                    if (pass == Pass.ANALYSIS && exit != LintCliFlags.ERRNO_SUCCESS && exit != LintCliFlags.ERRNO_ERRORS) {
-                        break
-                    }
+                var reply: ToolReply? = null
+                var runs = 0
+                while (reply == null) {
+                    runs++
+                    reply = answer(seat, request, runs == RUNS)
                 }
-                val reused = runs.first().reused
-                if (!report.exists()) {
-                    return@withLock ToolReply(ToolOutcome.UNABLE, "lint exit $exit without a report", emptyList(), emptyList(), null, reused)
-                }
-                val gathered = runs.flatMap { it.gathered }
-                val untold = listing.untold + asks.untold
-                val told = issues(report).filter { it.rule !in untold }
-                val findings = told.map { if (it.rule in gathered) it.copy(file = "", line = 0, column = 0) else it }
-                if (runs.any { it.readManifest } && settings.manifestUnsure != null) {
-                    val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
-                    return@withLock ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, reused)
-                }
-                val unlisted = listing.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
-                val unmodeled = asks.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNMODELED${it.joinToString(", ")}$ASKING" }
-                val note = listOfNotNull(unlisted, unmodeled).takeIf { it.isNotEmpty() }?.joinToString("; ")
-                ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, reused, listing.unchecked + asks.unchecked)
+                reply
             }
         } finally {
             seats.leave(seat, request.limit)
         }
+    }
+
+    private fun answer(seat: Seat, request: ToolRequest<LintSettings>, last: Boolean): ToolReply? {
+        val settings = request.settings
+        val report = File(settings.report)
+        val partial = settings.partial?.let(::File)
+        partial?.deleteRecursively()
+        partial?.mkdirs()
+        val runs = mutableListOf<PooledMain>()
+        val listing = Listing()
+        val asks = ModelAsks()
+        var exit = 0
+        for (pass in if (partial == null) listOf(Pass.WHOLE) else listOf(Pass.ANALYSIS, Pass.REPORT)) {
+            val main = main(seat, request, pass, listing, asks)
+            runs += main
+            exit = main.run((settings.args + pass.arguments).toTypedArray())
+            check(main.served) { "lint did not analyze the in-memory content" }
+            if (main.won.isNotEmpty() || (pass == Pass.ANALYSIS && exit != LintCliFlags.ERRNO_SUCCESS && exit != LintCliFlags.ERRNO_ERRORS)) {
+                break
+            }
+        }
+        val reused = runs.first().reused
+        val won = runs.last().won
+        if (won.isNotEmpty()) {
+            val hides = seat.superseded?.blind == false
+            seat.dispose()
+            if (last || !hides) {
+                return ToolReply(ToolOutcome.UNABLE, copied(request, won), emptyList(), emptyList(), null, reused)
+            }
+            seat.learned.learn(won)
+            return null
+        }
+        if (!report.exists()) {
+            return ToolReply(ToolOutcome.UNABLE, "lint exit $exit without a report", emptyList(), emptyList(), null, reused)
+        }
+        val gathered = runs.flatMap { it.gathered }
+        val untold = listing.untold + asks.untold
+        val told = issues(report).filter { it.rule !in untold }
+        val findings = told.map { if (it.rule in gathered) it.copy(file = "", line = 0, column = 0) else it }
+        if (runs.any { it.readManifest } && settings.manifestUnsure != null) {
+            val note = "a check reads the merged manifest, and ${settings.manifestUnsure}"
+            return ToolReply(ToolOutcome.UNSURE, note, findings, emptyList(), null, reused)
+        }
+        val unlisted = listing.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNCHECKED${it.joinToString(", ")}$LISTING" }
+        val unmodeled = asks.unchecked.takeIf { it.isNotEmpty() }?.let { "$UNMODELED${it.joinToString(", ")}$ASKING" }
+        val note = listOfNotNull(unlisted, unmodeled).takeIf { it.isNotEmpty() }?.joinToString("; ")
+        return ToolReply(ToolOutcome.TOLD, note, findings, emptyList(), null, reused, listing.unchecked + asks.unchecked)
+    }
+
+    private fun copied(request: ToolRequest<LintSettings>, won: Set<Copy>): String {
+        val first = won.minWith(compareBy({ it.source }, { it.held }))
+        val source = Path.of(first.source)
+        val shown = if (source.startsWith(request.checkout)) Path.of(request.checkout).relativize(source) else source.fileName
+        return "lint read ${first.held}, a compiled copy of $shown, in place of the file, and it could not be kept from the classpath"
     }
 
     private fun main(seat: Seat, request: ToolRequest<LintSettings>, pass: Pass, listing: Listing, asks: ModelAsks): PooledMain {
@@ -153,6 +184,7 @@ class LintTool internal constructor(
             listing,
             asks,
             leftovers,
+            hiding,
         )
     }
 
@@ -178,6 +210,8 @@ private const val UNCHECKED = "lint here has one of the module's files, so it co
 private const val LISTING = ", whose checks list them"
 private const val UNMODELED = "lint here has no lint model of the build for what these sources compile against now, so it could not check "
 private const val ASKING = ", whose checks ask for one"
+
+private const val RUNS = 3
 private const val UNTELLING = "this lint's project cannot tell which checks ask for the build's lint model"
 
 /**
@@ -217,6 +251,11 @@ class Seat internal constructor(
     @Volatile
     internal var model: Pair<File, LintModelVariant>? = null
 
+    internal val learned = Learned()
+
+    @Volatile
+    internal var superseded: Superseded? = null
+
     /**
      * Keep a strong reference to each registry. Lint caches it through a soft reference, so under memory pressure GC can
      * clear it and cause lint to load the same jar in a new class loader.
@@ -239,6 +278,7 @@ class Seat internal constructor(
     fun dispose() {
         environment?.dispose()
         environment = null
+        superseded = null
         checks = emptyList()
         resources = null
         backported = null

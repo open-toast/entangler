@@ -65,6 +65,13 @@ If the planning half cannot verify the manifest, it excludes the manifest from l
 
 A run that builds an environment fails when the environment does not hold a jar of its classpath as the jar is: one that could not be opened when it was first read, which is otherwise kept for every environment as a jar that holds nothing, or one read again while the environment was built. Lint reports no compiler errors, so a check that resolved nothing in such a jar would find nothing and the file would be told as in order. The environment is closed and not kept, and the next one built reads every jar again.
 
+The Kotlin files a request supplies are read as source while the classpath can hold the classes the last build compiled of them. A call that fits both a function of a supplied file and its compiled copy, as after a parameter with a default value was added, resolves to the compiled one. A check then reads the copy's annotations and parameters, and reports what a build would not or misses what a build reports. Once the file is read, the tool half looks at what each of its references resolved to, with the helper [typed detekt uses](../analyzer-detekt/README.md#tool-half). When one resolved to the compiled copy of a supplied file, lint is given nothing of the file to check, the environment is closed, and the file is linted again in an environment that keeps that class from its libraries, in a class directory or a jar.
+
+- Lint runs at most three times for a request. When a copy still wins in the third run, or the environment can keep nothing from its libraries, the reply is `UNABLE` and names the copy and the file, and the result is `FAILED` with that note.
+- The classes found are kept for the environments built after it, by the source file each is a copy of, and are hidden only for a Kotlin file's request that reads that file as source. A request that does not read it has the environment built again with the copy back.
+- No class is hidden before one has won. The files read beside a file differ from file to file, and an environment that is to hide another set of classes has to be built again.
+- A class a supplied file declares is not read from its copy: `InMemoryClasses` finds it by name first, also when a compiled class names it as a return type.
+
 Issues from checks that requested partial results have no file or line number, so the planning half leaves them out. Partial results let a check gather findings across an application's modules.
 
 The tool half serves the supplied content from memory in a separate module, alongside any other Kotlin files the request supplies from the same module. Four components make lint handle these files like source files on disk:

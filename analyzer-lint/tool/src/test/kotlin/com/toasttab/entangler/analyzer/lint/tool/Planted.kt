@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.lint.settings.LintFolders
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.settings.LintSource
 import com.toasttab.entangler.analyzer.shared.Leftovers
+import com.toasttab.entangler.analyzer.shared.Superseded
 import java.io.File
 import java.io.InputStream
 import java.net.URL
@@ -76,8 +77,29 @@ internal class Unknowing(
     private val tool: LintTool
 ) : ToolHalf<LintSettings> by tool,
     AutoCloseable by tool {
-    constructor() : this(LintTool(Leftovers(listOf("absent.SessionCache"), emptyList())))
+    constructor() : this(LintTool(Leftovers(listOf("absent.SessionCache"), emptyList()), ::Superseded))
 }
+
+internal class Blind(
+    private val tool: LintTool
+) : ToolHalf<LintSettings> by tool,
+    AutoCloseable by tool {
+    constructor() : this(LintTool(Leftovers.KNOWN) { _, classpath -> Superseded(listOf(Any()), classpath) })
+}
+
+internal class Unhiding(
+    private val tool: LintTool
+) : ToolHalf<LintSettings> by tool,
+    AutoCloseable by tool {
+    constructor() : this(
+        LintTool(Leftovers.KNOWN) { _, classpath ->
+            System.setProperty(UNHIDING_BUILT, (Integer.getInteger(UNHIDING_BUILT, 0) + 1).toString())
+            Superseded(emptyList(), classpath)
+        }
+    )
+}
+
+internal const val UNHIDING_BUILT = "entangler.test.unhiding.built"
 
 internal fun <T> withLint(
     loading: (Array<URL>) -> URLClassLoader = { URLClassLoader(it, SharedParent()) },
