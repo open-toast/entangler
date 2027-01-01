@@ -164,6 +164,7 @@ internal class Wirings(
         val stop: CompletableFuture<Unit> = CompletableFuture(),
         val own: MutableMap<String, String> = ConcurrentHashMap(),
         var seen: Map<String, String> = emptyMap(),
+        val done: CompletableFuture<Unit> = CompletableFuture(),
     )
 
     /**
@@ -185,6 +186,8 @@ internal class Wirings(
         var before: Attempt? = null
 
         var ask: Pair<String, Instant>? = null
+
+        var moved: String? = null
     }
 
     class Syncing(
@@ -949,7 +952,11 @@ internal class Wirings(
         if (quiet.isZero || Duration.between(asked, now) >= quiet.multipliedBy(QUIET_LIMIT)) {
             return Duration.ZERO
         }
-        val files = find(worktree, build).files.orEmpty() + catalogs(build) + line.wanted.keys.flatMap { own(build, it.ifEmpty { null }) }
+        val files =
+            find(worktree, build).files.orEmpty() +
+                catalogs(build) +
+                line.wanted.keys.flatMap { own(build, it.ifEmpty { null }) } +
+                listOfNotNull(line.moved)
         val written = files.maxOfOrNull { worktree.root.resolve(it).toFile().lastModified() } ?: 0
         return quiet.minus(Duration.between(Instant.ofEpochMilli(written), now)).coerceIn(Duration.ZERO, quiet)
     }
@@ -1167,6 +1174,7 @@ internal class Wirings(
                 if (relPath != null || followUp) {
                     progress.ask = line.ask
                     line.ask = null
+                    line.moved = null
                     progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
                     line.waiting = false
                     line.wanted.clear()
@@ -1186,6 +1194,7 @@ internal class Wirings(
         val out = home.scratch.resolve("sync/${sha256(key).take(NAME_LENGTH)}")
         val result =
             try {
+                watch(worktree, build, relPath, line, running)
                 out.deleteRecursively()
                 out.createDirectories()
                 val offline = gradle(root, build, out, offline = true, running.stop)
@@ -1207,6 +1216,7 @@ internal class Wirings(
             } catch (failure: Exception) {
                 "failed: $failure"
             } finally {
+                running.done.complete(Unit)
                 try {
                     out.deleteRecursively()
                 } catch (_: IOException) {
@@ -1285,6 +1295,39 @@ internal class Wirings(
         progress.passed?.let { synchronized(line) { line.follow = line.follow ?: it } }
         end(worktree, build, result != null || followUp, attempt, !followUp && !failed && result != null && key in unreadOnline)
         return "$summary\n"
+    }
+
+    private fun watch(worktree: Worktree, build: String, relPath: String?, line: Line, running: Running) {
+        if (quiet.isZero) {
+            return
+        }
+        val ended = CompletableFuture.anyOf(running.done, running.stop)
+        Thread.ofVirtual().name("sync watch").start {
+            var moved: String? = null
+            while (moved == null && !ended.isDone) {
+                try {
+                    ended.get(quiet.toMillis(), TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    moved = runCatching { moved(worktree.root, build, running) }.getOrNull()
+                }
+            }
+            if (moved != null) {
+                synchronized(line) {
+                    if (line.running === running && running.stop.complete(Unit)) {
+                        line.follow = line.follow ?: relPath
+                        line.moved = moved
+                        quietly { log("sync of ${worktree.root} ${shown(build)} is stopped: $moved was changed while it ran") }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun moved(root: Path, build: String, running: Running): String? {
+        val seen = running.seen
+        val others = (running.before + catalogs(build) + running.own.keys.flatMap { own(build, it.ifEmpty { null }) }).filter { it !in seen }
+        return seen.entries.firstOrNull { (file, was) -> disk.held(root.resolve(file)) != was }?.key
+            ?: others.firstOrNull { written(root, listOf(it), running.started) }
     }
 
     private fun unneeded(worktree: Worktree, build: String, relPath: String, at: Instant, progress: Progress): String {

@@ -43,8 +43,10 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.name
@@ -1403,6 +1405,61 @@ class SyncQueueTest {
         assertThat(outdated).isNotEmpty()
         assertThat(between).isNotNull()
         assertThat(gradle.stopped.get()).isEqualTo(1)
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a script edit in any module stops sync and retries the original file without a new request`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        val log = CopyOnWriteArrayList<String>()
+        synced.main.resolve("lib").createDirectories()
+        synced.main.resolve("lib/build.gradle").writeText("// lib\n")
+        synced.git("add", "-A")
+        synced.git("commit", "-q", "-m", "lib")
+        synced.quiet = QUIET
+        synced.stamped = { Instant.now().plus(WITHIN) }
+        val wirings = synced.wirings(gradle, { START }, log::add)
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+
+        synced.main.resolve("lib/build.gradle").writeText("// lib, changed while the sync ran\n")
+        gradle.awaitRun()
+        val stopped = gradle.stopped.get()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+
+        assertThat(stopped).isEqualTo(1)
+        assertThat(
+            log.single {
+                " is stopped: " in it
+            }
+        ).isEqualTo("sync of ${synced.main} . is stopped: lib/build.gradle was changed while it ran")
+        assertThat(synced.synced.map { it.outcome to it.triggerPath }).containsExactly("stopped" to SOURCE, "stored" to SOURCE).inOrder()
+        assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `stops sync without a new request if an unverified input has an mtime after sync started`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        synced.quiet = QUIET
+        synced.stamped = { Instant.EPOCH }
+        val now = AtomicReference(START)
+        val wirings = synced.wirings(gradle, now::get) {}
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+
+        Files.setLastModifiedTime(synced.main.resolve("gradle/libs.versions.toml"), FileTime.from(START.plusSeconds(1)))
+        now.set(START.plus(QUIET).plusSeconds(1))
+        gradle.awaitRun()
+        val stopped = gradle.stopped.get()
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+
+        assertThat(stopped).isEqualTo(1)
+        assertThat(synced.synced.map { it.outcome }).containsExactly("stopped", "stored").inOrder()
     }
 
     @Test
