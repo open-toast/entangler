@@ -1694,7 +1694,8 @@ class WiringsTest {
 
         val late = Thread.ofPlatform().name("late").start { wirings.need(synced.worktree, SOURCE) }
         val reached = reading.await(2, TimeUnit.MINUTES)
-        wirings.sync(synced.worktree)
+        wirings.need(synced.worktree, SOURCE)
+        await { wirings.underWay() == 0 }
         read.countDown()
         late.join()
         val settled = wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
