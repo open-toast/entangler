@@ -851,4 +851,17 @@ internal class GuidanceLookTest : GuidanceSetup() {
         assertThat(marked.spans).hasSize(20)
         assertThat((first + marked.spans).distinct().map { it?.open }).containsExactly(false, false)
     }
+
+    @Test
+    fun `a shell edit makes an Android manifest part of the session and its findings block the turn`() {
+        val manifest = "app/src/main/AndroidManifest.xml"
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(manifest).also { it.parent.createDirectories() }.writeText(MARKED)
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(manifest, asserted(2)))
+    }
 }

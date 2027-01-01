@@ -64,6 +64,9 @@ internal class Survey(
 internal fun isSource(relPath: String): Boolean =
     SOURCE_SUFFIXES.any(relPath::endsWith) || isResource(relPath)
 
+internal fun isTaken(relPath: String): Boolean =
+    isSource(relPath) || relPath.substringAfterLast('/') == MANIFEST_NAME
+
 internal fun readSource(file: Path): String? =
     runCatching { file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_FILE_BYTES }?.readText() }.getOrNull()
 
@@ -144,7 +147,7 @@ internal class Looking(
 internal fun readDiffering(root: Path): Differing? =
     runCatching {
         readTreeState(root)?.let { tree ->
-            val stamps = tree.present.filter(::isSource).associateWith { Files.getLastModifiedTime(root.resolve(it)) }
+            val stamps = tree.present.filter(::isTaken).associateWith { Files.getLastModifiedTime(root.resolve(it)) }
             var kept = 0L
             val contents =
                 stamps.entries.mapNotNull { (relPath, stamp) ->
@@ -178,7 +181,7 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
             var passed = true
             for ((files, revision, present) in commits.map { Triple(it.files, "${it.id}^", false) } + Triple(tree.present, "HEAD", true)) {
                 val fresh =
-                    files.filter { isSource(it) && it !in changed }.mapNotNull { relPath ->
+                    files.filter { isTaken(it) && it !in changed }.mapNotNull { relPath ->
                         val written = runCatching { Files.getLastModifiedTime(root.resolve(relPath)) }.getOrNull()
                         val after = seen[relPath]
                         val counts =
@@ -442,6 +445,7 @@ private const val MAX_DISCOVERED = 40
 
 private const val KEPT_CHARACTERS = 8_000_000L
 private const val MAX_FILE_BYTES = 1_000_000L
+private const val MANIFEST_NAME = "AndroidManifest.xml"
 private val SOURCE_SUFFIXES = listOf(KOTLIN, ".kts", ".java", ".proto", ".toml", ".gradle")
 private const val UNTRACKED = '?'
 private const val COMMIT_HEADER = "# branch.oid "

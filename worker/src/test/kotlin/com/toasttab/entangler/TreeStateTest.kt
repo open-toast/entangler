@@ -175,6 +175,22 @@ class TreeStateTest {
     }
 
     @Test
+    fun `tracks command edits to Android manifests like source edits and ignores other non-source files`() {
+        val root = repository()
+        val differed = readDiffering(root)!!
+        val entered = FileTime.from(Instant.now())
+        root.resolve("src/main").createDirectories()
+        root.resolve("src/main/AndroidManifest.xml").writeText("<manifest/>\n")
+        root.resolve("src/main/notes.xml").writeText("<notes/>\n")
+
+        val looked = readSurvey(root, null, entered, differed, emptyMap())!!
+        val found = readDiffering(root)!!
+
+        assertThat(looked.changed.keys).containsExactly("src/main/AndroidManifest.xml")
+        assertThat(found.stamps.keys).containsExactly("src/main/AndroidManifest.xml")
+    }
+
+    @Test
     fun `an initially clean file counts as changed regardless of its timestamp`() {
         val root = repository()
         val differed = readDiffering(root)!!
