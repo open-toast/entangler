@@ -55,6 +55,12 @@ private const val SHOWN =
 private const val SHOWN_FIRST =
     "package com.example.todo\n\nimport com.example.todo.core.TodoList\n\n/** Shows the first task. */\nclass ShownFirst {\n" +
         "    /** The title of the first task of [list]. */\n    fun shown(list: TodoList): String = list.all().first().rawTitle()\n}\n"
+private const val CORE_LABELS = "core/src/main/kotlin/com/example/todo/core/Labels.kt"
+private const val LABELS = "package com.example.todo.core\n\n/** What a task with no title is shown as. */\nfun label(): String = \"untitled\"\n"
+private const val LABELLED =
+    "package com.example.todo\n\nimport com.example.todo.core.label\n\n/** Shows a label. */\nclass Labelled {\n" +
+        "    /** The label of a task with no title. */\n    fun shown(): String = label()\n}\n"
+private const val UNPASSED = "8:27 No value passed for parameter 'prefix'."
 private const val MISMATCHED_FIRST = "8:41 Return type mismatch: expected 'String', actual 'Int'."
 private const val EXTRAS = 100
 private const val EXTRA = "core/src/main/kotlin/com/example/todo/core/extra"
@@ -691,6 +697,42 @@ class ShapesTest {
         } finally {
             task.writeText(held)
             deleteTree(extra)
+        }
+    }
+
+    @Test
+    @Order(35)
+    fun `defers calls to changed top-level JVM functions just like member calls while the jar is stale`() {
+        val file = "app/src/main/kotlin/com/example/todo/Labelled.kt"
+        val labels = shapes.worktree.resolve(CORE_LABELS)
+        val build = listOf(":core:jar", "--offline")
+        labels.writeText(LABELS)
+        try {
+            shapes.gradle(build)
+            labels.writeText(LABELS.replace("fun label(): String = \"untitled\"", "fun label(prefix: String): String = prefix"))
+            scratch(file, LABELLED) {
+                shapes.assembled(file)
+                val behind = shapes.check(file).getValue(file).getValue(TYPED)
+                shapes.gradle(build)
+                shapes.assembled(file)
+                val built = shapes.check(file).getValue(file).getValue(TYPED)
+
+                assertThat(listOf(behind.outcome, behind.note))
+                    .containsExactly(
+                        "DEGRADED",
+                        "not analyzed yet: the classes of core are behind $CORE_LABELS, in core/build/libs/core.jar (:core:jar writes it). " +
+                            "Read as source, $CORE_LABELS gives the file 1 compiler errors that it does not have against those classes, " +
+                            "first at $UNPASSED Check again once they are compiled."
+                    )
+                    .inOrder()
+                assertThat(behind.findings).isEmpty()
+                assertThat(
+                    listOf(built.outcome, built.note.substringBefore(" A build"))
+                ).containsExactly("DEGRADED", "1 compiler errors, first at $UNPASSED").inOrder()
+            }
+        } finally {
+            labels.deleteIfExists()
+            shapes.gradle(build)
         }
     }
 }

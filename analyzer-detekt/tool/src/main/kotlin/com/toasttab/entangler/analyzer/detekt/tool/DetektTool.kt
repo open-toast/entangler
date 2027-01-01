@@ -78,20 +78,22 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles requests
- * concurrently without type resolution and one at a time with type resolution.
+ * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
+ * requests concurrently without type resolution and one at a time with type resolution.
  *
- * Compiling files from another source set alongside the target can give different results from that source set's own compile task. If the target
- * fails to compile, the analyzer retries with only the sources from the target's detekt task and uses the retry result if the target compiles.
- * The reply keeps the original errors separate so callers can check whether the retry used stale classes.
+ * Compiling files from another source set alongside the target can give different results from that source set's own compile
+ * task. If the target fails to compile, the analyzer retries against the classes left by the build with only the sources from
+ * the target's detekt task and uses the retry result if the target compiles. The reply keeps the original errors separate so
+ * callers can check whether the retry used stale classes.
  *
- * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their top-level
- * declarations.
+ * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their
+ * top-level declarations.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
  * @param parsed receives the path of each file parsed alongside the requested file
- * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in those libraries
+ * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in
+ *     those libraries
  */
 class DetektTool internal constructor(
     clock: InstantSource,
@@ -166,21 +168,43 @@ class DetektTool internal constructor(
         }
     }
 
-    /**
-     * Keep jar reloads out of setup creation. A lookup that sees two different lists of entries for the same jar can miss
-     * a class.
-     */
     private fun answer(slot: Slot, request: ToolRequest<DetektSettings>): ToolReply {
-        if (slot.holds()) {
-            reply(slot, request, false)?.let { return it }
+        val read = built(slot, request, request.settings.beside)
+        if (!read.elsewhere) {
+            return read.reply
         }
-        repeat(BUILDS - 1) {
-            RebuiltJars.fresh(request.settings.classpath) { reply(slot, request, false) }?.let { built -> return built }
+        val alone = built(slot, request, emptyList()).reply
+        if (alone.outcome == ToolOutcome.TOLD && alone.errors.isNotEmpty()) {
+            return read.reply
         }
-        return RebuiltJars.fresh(request.settings.classpath) { checkNotNull(reply(slot, request, true)) }
+        return ToolReply(
+            alone.outcome,
+            alone.note,
+            alone.findings,
+            alone.errors,
+            alone.rewrite,
+            false,
+            alone.unchecked,
+            alone.doubt,
+            read.reply.errors,
+        )
     }
 
-    private fun reply(slot: Slot, request: ToolRequest<DetektSettings>, last: Boolean): ToolReply? {
+    /**
+     * Keep every setup build inside `RebuiltJars.fresh`, including the first. Otherwise another thread can clear the shared
+     * jar cache during setup.
+     */
+    private fun built(slot: Slot, request: ToolRequest<DetektSettings>, beside: List<DetektSource>): Read {
+        if (slot.holds()) {
+            reply(slot, request, beside, false)?.let { return it }
+        }
+        repeat(BUILDS - 1) {
+            RebuiltJars.fresh(request.settings.classpath) { reply(slot, request, beside, false) }?.let { built -> return built }
+        }
+        return RebuiltJars.fresh(request.settings.classpath) { checkNotNull(reply(slot, request, beside, true)) }
+    }
+
+    private fun reply(slot: Slot, request: ToolRequest<DetektSettings>, beside: List<DetektSource>, last: Boolean): Read? {
         val settings = request.settings
         val relPath = Path.of(request.checkout).relativize(Path.of(request.path)).toString()
         var reused = true
@@ -192,17 +216,22 @@ class DetektTool internal constructor(
         }
         val sources = settings.own + DetektSource(relPath, request.content)
         val setup = created()
-        val read = (sources + settings.beside).map { setup.path(it.relPath) }
-        if (!setup.reads(sources, slot.copies(read) + settings.withheld)) {
+        val kept = slot.copies((sources + beside).map { setup.path(it.relPath) }) + settings.withheld
+        if (!setup.reads(sources, kept)) {
             dispose(slot)
             return null
         }
-        val target = setup.file(relPath, request.content, settings.own + settings.beside)
+        val target = setup.file(relPath, request.content, settings.own + beside)
         val errors = mutableListOf<CompileError>()
         val won = mutableSetOf<Copy>()
         var issues = if (settings.full) typed(setup, target, errors, settings, won) else setup.run(target)
         val apart = mutableListOf<CompileError>()
-        if (won.isEmpty() && errors.isNotEmpty() && settings.beside.isNotEmpty()) {
+        val elsewhere =
+            won.isEmpty() &&
+                errors.isNotEmpty() &&
+                beside.isNotEmpty() &&
+                slot.copies(sources.map { setup.path(it.relPath) }) + settings.withheld != kept
+        if (won.isEmpty() && errors.isNotEmpty() && beside.isNotEmpty() && !elsewhere) {
             val alone = mutableListOf<CompileError>()
             val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings, won)
             if (alone.isEmpty()) {
@@ -214,29 +243,31 @@ class DetektTool internal constructor(
         if (won.isNotEmpty()) {
             dispose(slot)
             if (last || setup.unhidden != null) {
-                return ToolReply(ToolOutcome.UNSURE, copied(setup, won), emptyList(), emptyList(), null, reused)
+                return Read(ToolReply(ToolOutcome.UNSURE, copied(setup, won), emptyList(), emptyList(), null, reused), false)
             }
             slot.learn(won)
             return null
         }
-        val kept = settings.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
-        val findings = kept.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map { describe(it, request.path) }
+        val unbaselined = settings.baseline?.let { BaselineResultMapping().filterByBaseline(Path.of(it), issues) } ?: issues
+        val findings = unbaselined.filter { it.severity.name == ERROR && it.suppressReasons.isEmpty() }.map { describe(it, request.path) }
         if (!setup.released) {
             dispose(slot)
         }
         val unhidden = setup.unhidden
         val absent = setup.absent
-        return ToolReply(
-            ToolOutcome.TOLD,
-            (listOfNotNull(unhidden) + absent.map { it.said }).joinToString("; ").ifEmpty { null },
-            findings,
-            errors,
-            null,
-            reused,
-            listOfNotNull(COPIES.takeIf { unhidden != null }) + absent.map { "compiler errors of ${it.plugin}" },
-            absent.filter { it.kinds == null }.joinToString("; ") { it.said }.ifEmpty { null },
-            apart,
-        )
+        val told =
+            ToolReply(
+                ToolOutcome.TOLD,
+                (listOfNotNull(unhidden) + absent.map { it.said }).joinToString("; ").ifEmpty { null },
+                findings,
+                errors,
+                null,
+                reused,
+                listOfNotNull(COPIES.takeIf { unhidden != null }) + absent.map { "compiler errors of ${it.plugin}" },
+                absent.filter { it.kinds == null }.joinToString("; ") { it.said }.ifEmpty { null },
+                apart,
+            )
+        return Read(told, elsewhere)
     }
 
     private fun typed(
@@ -352,6 +383,11 @@ private class PluginLoader(
 ) {
     val users = AtomicInteger()
 }
+
+private class Read(
+    val reply: ToolReply,
+    val elsewhere: Boolean,
+)
 
 private class Slot(
     key: String

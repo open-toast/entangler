@@ -96,6 +96,9 @@ private const val OTHER = "package app\n\nfun other(): Int = stepped { it + 1 }\
 private const val TITLED_COMPILED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): String = title\n}\n"
 private const val TITLED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): Int = title.length\n}\n"
 private const val TITLING = "package app\n\nimport lib.Titled\n\nfun titling(titled: Titled): String = titled.shown()\n"
+private const val LABELLED_COMPILED = "package lib\n\nfun label(): String = \"a\"\n"
+private const val LABELLED = "package lib\n\nfun label(prefix: String): String = prefix\n"
+private const val LABELLING = "package app\n\nimport lib.label\n\nfun labelling(): String = label()\n"
 private const val SELF_STEPPING = "$STEPPED\nfun stepping(): Int = stepped { it + 1 }\n"
 
 private fun compiled(work: Path, classes: Path, classpath: String, vararg files: Pair<String, String>): Path {
@@ -165,6 +168,10 @@ private val dependency: Path by lazy {
 
 private val titledClasses: Path by lazy {
     compiled(directory.resolve("titled-src"), directory.resolve("titled"), stdlib, "lib/Titled.kt" to TITLED_COMPILED)
+}
+
+private val labelledClasses: Path by lazy {
+    compiled(directory.resolve("labelled-src"), directory.resolve("labelled"), stdlib, "lib/Labelled.kt" to LABELLED_COMPILED)
 }
 
 private fun asked(
@@ -348,6 +355,20 @@ class SourceOriginTest {
 
             assertThat(alone.errors + alone.apart + together.errors + agreeing.errors + agreeing.apart).isEmpty()
             assertThat(together.apart.map { "${it.line}:${it.column} ${it.kind}" }).containsExactly("5:39 RETURN_TYPE_MISMATCH")
+        }
+    }
+
+    @Test
+    fun `separates errors caused by a changed source function when the compiled function still works`() {
+        val changed = listOf(DetektSource("lib/src/main/kotlin/lib/Labelled.kt", LABELLED))
+        DetektTool().use { tool ->
+            val together = tool.analyze(asked(LABELLING, emptyList(), changed, labelledClasses, "Labelling.kt"))
+            val again = tool.analyze(asked(LABELLING, emptyList(), changed, labelledClasses, "Labelling.kt"))
+
+            assertThat(together.errors + again.errors).isEmpty()
+            assertThat(together.apart.map { "${it.line}:${it.column} ${it.kind}" }).containsExactly("5:27 NO_VALUE_FOR_PARAMETER")
+            assertThat(again.apart.map { it.kind }).containsExactly("NO_VALUE_FOR_PARAMETER")
+            assertThat(told(together)).containsExactly("5 label() is declared in LIBRARY")
         }
     }
 
