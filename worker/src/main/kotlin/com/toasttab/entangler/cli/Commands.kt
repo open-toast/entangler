@@ -122,6 +122,9 @@ internal class Reply(
 internal fun outside(path: Path): String =
     "$path: not in a git checkout with a Gradle wrapper\n"
 
+internal fun unplaced(path: Path): String =
+    "$path: not an absolute path, and the worker does not know the directory it was typed in\n"
+
 private const val STARTS =
     "entangler now works in every git checkout with a Gradle wrapper at its root. The first time a session changes a file in a " +
         "checkout, its Gradle builds are synced in the background, which takes a minute or two."

@@ -52,6 +52,9 @@ internal class Check(
     }
 
     private fun print(path: Path, tally: Tally): String {
+        if (!path.isAbsolute) {
+            return tally.unchecked(unplaced(path))
+        }
         if (!path.exists()) {
             return tally.unchecked("$path: no such file\n")
         }

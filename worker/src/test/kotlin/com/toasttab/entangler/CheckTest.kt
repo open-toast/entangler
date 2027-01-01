@@ -188,6 +188,17 @@ class CheckTest {
     }
 
     @Test
+    fun `rejects relative check paths without resolving them against the worker's working directory`() {
+        val relative = Path.of("").toAbsolutePath().relativize(source("B.kt", ASSERTING))
+
+        assertThat(check.print(listOf(relative)))
+            .isEqualTo(
+                "$relative: not an absolute path, and the worker does not know the directory it was typed in\n" +
+                    "entangler: check failed: 0 files, 0 findings, 0 files not analyzed, 1 path not checked. $NAMED\n"
+            )
+    }
+
+    @Test
     fun `checks a file once even if listed twice or alongside its directory`() {
         branchFromHere()
         val file = source("A.kt", TIDY)
