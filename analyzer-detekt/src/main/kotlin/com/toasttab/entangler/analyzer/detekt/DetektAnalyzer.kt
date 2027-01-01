@@ -277,10 +277,9 @@ internal class DetektAnalyzer(
                 stood.unrun,
                 java.filter { it.held },
             )
-        val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
+        val known = classpath?.takeIf { generating != null }?.let { settled(target, wiring, it) } ?: Others(emptyList(), null, null, "", null)
         val recent = known.checked.firstOrNull { (_, other) -> other.classes.unsettled != null }?.second
         if (recent != null) {
-            host.reread(target, recent)
             return unsettled(checkNotNull(recent.classes.unsettled), recent.classes.settles)
         }
         val others =
@@ -318,6 +317,16 @@ internal class DetektAnalyzer(
         }
         host.reread(target, classpath)
         return host.again(target, classpath, otherwise)
+    }
+
+    private fun settled(target: Target, wiring: Synced, usual: ModuleClasspath): Others {
+        val found = others(target, wiring, usual)
+        val recent = found.checked.map { it.second }.filter { it.classes.unsettled != null }
+        if (recent.isEmpty()) {
+            return found
+        }
+        recent.forEach { host.reread(target, it) }
+        return others(target, wiring, usual)
     }
 
     /**

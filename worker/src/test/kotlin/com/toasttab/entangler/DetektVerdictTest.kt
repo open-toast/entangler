@@ -288,6 +288,26 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `refreshes a listing taken too soon after a class change before compiling another variant`() {
+        val detekt = TypedDetekt()
+        detekt.onlyForDebug()
+        val other = detekt.root.resolve("app/build/release").createDirectories()
+        val release = { listed: Instant ->
+            detekt.compiled
+                .of("release", listOf(other), ClassListing.of(listOf(other), listed))
+                .copy(task = "compileReleaseKotlin", inputs = detekt.compiled.sources)
+        }
+        detekt.build.variants = mapOf("release" to release(Instant.now()))
+        detekt.build.reread = { detekt.build.variants = mapOf("release" to release(LONG_AFTER)) }
+
+        val verdict = detekt.run()
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.map { it.settings.errorsOnly }).containsExactly(false, true).inOrder()
+        assertThat(detekt.build.rereads).containsExactly("compileReleaseKotlin")
+    }
+
+    @Test
     fun `skips analysis if even another variant's classes changed less than 2 s before listing`() {
         val detekt = TypedDetekt()
         detekt.onlyForDebug()
