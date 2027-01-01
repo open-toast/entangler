@@ -102,10 +102,12 @@ internal class DetektAnalyzer(
         val setup: String,
         val stands: String?,
         val unrun: Unchecked?,
+        val task: DetektTask,
         val java: List<Outpaced> = emptyList(),
         val outrun: List<Path> = emptyList(),
         val withheld: List<String> = emptyList(),
         val unfit: Int = 0,
+        val asBuilt: Boolean = false,
     )
 
     private class Kept(
@@ -288,6 +290,7 @@ internal class DetektAnalyzer(
                 setup,
                 stood.note,
                 stood.unrun,
+                task,
                 java.filter { it.held },
                 (lent + newer.map { (file, _) -> file }).distinct(),
             )
@@ -877,7 +880,7 @@ internal class DetektAnalyzer(
     private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
         val whole = inputs.classpath?.entries?.all(host.files::exists) == true
         val kept = kept(inputs)
-        val start = kept?.let { beside(inputs, it, emptyList()) } ?: inputs
+        val start = kept?.let { beside(inputs, it, emptyList()) } ?: asBuilt(inputs) ?: inputs
         if (start.unfit > 0) {
             return rested(start, emptyList(), cold = false) to start.beside
         }
@@ -924,6 +927,120 @@ internal class DetektAnalyzer(
         )
     }
 
+    private fun asBuilt(inputs: Inputs): Inputs? {
+        val classpath = inputs.classpath ?: return null
+        val root = inputs.target.checkout.root
+        val tasked = inputs.own.named.mapTo(mutableSetOf()) { it.file }
+        val changed = inputs.outrun.filter { it !in tasked }
+        if (changed.isEmpty()) {
+            return null
+        }
+        val wiring = host.build.wiring(inputs.target.checkout)
+        val owner = wiring.owner(inputs.target.relPath) ?: return null
+        val made = classpath.built + listOfNotNull(classpath.itself)
+        val holding = { file: Path -> made.firstOrNull { built -> built.inputs?.any(file::startsWith) == true } }
+        val sets = changed.map { holding(it) ?: return null }.distinct()
+        if (owner.generates.any { it.startsWith(KAPT) } || sets.any { !sameBuild(inputs, owner, it) }) {
+            return null
+        }
+        val read = changed + tasked + listOf(root.resolve(inputs.target.relPath))
+        val others = unchanged(inputs, downstream(wiring, root, made, sets), read) ?: return null
+        val texts = changed.associateWith { host.files.text(it) ?: return null }
+        val following = following(texts, others, host.files::text) ?: return null
+        val all = changed + following.files
+        val generated = { file: Path -> holding(file)?.let { file.startsWith(root.resolve(it.set.module).resolve(BUILD_DIRECTORY)) } != false }
+        if (
+            all.any { !it.toString().endsWith(KOTLIN) || generated(it) } ||
+            all.mapNotNull(holding).distinct().any { !alike(inputs, owner, it, made) }
+        ) {
+            return null
+        }
+        val declared = following.texts.mapValues { (_, text) -> declaredAnywhere(text).orEmpty() }
+        val mine = inputs.own.named.flatMapTo(topLevelNames(inputs.target.content).toMutableSet()) { host.files.names(it.file, ::topLevelNames) }
+        if (declared.values.any { names -> names.any(mine::contains) }) {
+            return null
+        }
+        val beside = (inputs.beside + following.files.map { source(root, it) ?: return null }).distinctBy { it.relPath }
+        if (beside.size > MAX_SOURCES_BESIDE) {
+            return null
+        }
+        val classes = all.flatMap { compiledAs(root.relativize(it).toString(), following.texts.getValue(it), declared.getValue(it)) }
+        return inputs.copy(beside = beside.sortedBy { it.relPath }, withheld = classes.distinct().sorted(), asBuilt = true)
+    }
+
+    private fun sameBuild(inputs: Inputs, owner: ProjectWiring, built: Built): Boolean =
+        built.root == inputs.target.checkout.root && built.set.module == inputs.classpath?.module && built.set.build == owner.build
+
+    private fun alike(inputs: Inputs, owner: ProjectWiring, built: Built, made: List<Built>): Boolean {
+        val classpath = inputs.classpath ?: return false
+        val root = inputs.target.checkout.root
+        val task = built.set.task?.substringAfterLast(':') ?: return false
+        if (task == classpath.task) {
+            return sameBuild(inputs, owner, built)
+        }
+        val mine = inputs.task.compiler?.takeIf { it.unable == null } ?: return false
+        val friends = classpath.friends.toSet()
+        val befriended = owner.friends?.get(task)?.map(root::resolve) ?: return false
+        val against = owner.classpaths[task]?.map(root::resolve) ?: return false
+        val entries = (classpath.boot + classpath.entries).toSet()
+        val here = made.filter { sameBuild(inputs, owner, it) && it.held.isNotEmpty() }
+        val written = { sets: List<Built> -> sets.flatMapTo(mutableSetOf()) { written(owner, root, it) } }
+        val friendly = written(here.filter { set -> set.held.all { it.path in friends } })
+        val given = written(here)
+        return sameBuild(inputs, owner, built) &&
+            owner.detekt?.compiled(task) == mine to inputs.task.jvmTarget &&
+            built.held.isNotEmpty() &&
+            built.held.all { it.path in friends } &&
+            befriended.all { it in friends || it in friendly || !host.files.exists(it) } &&
+            against.all { it in entries || it in given || !host.files.exists(it) }
+    }
+
+    private fun written(owner: ProjectWiring, root: Path, built: Built): List<Path> {
+        val task = built.set.task?.substringAfterLast(':') ?: return emptyList()
+        val tasks = listOf(task) + JAVA_COMPILERS.map { task.removeSuffix(KOTLIN_COMPILER) + it }
+        return tasks.mapNotNull { owner.outputs[it] }.map(root::resolve)
+    }
+
+    private fun downstream(wiring: Synced, root: Path, made: List<Built>, sets: List<Built>): List<Built> {
+        val found = sets.toMutableList()
+        do {
+            val held = found.flatMapTo(mutableSetOf()) { built -> built.held.flatMap { listOf("${it.path}", "${root.relativize(it.path)}") } }
+            val next = made.filter { it !in found && against(wiring, root, it)?.none(held::contains) != true }
+            found += next
+        } while (next.isNotEmpty())
+        return found
+    }
+
+    private fun against(wiring: Synced, root: Path, built: Built): List<String>? {
+        val task = built.set.task?.substringAfterLast(':') ?: return null
+        val sources = built.set.sources.firstOrNull()?.takeIf { it.startsWith(root) } ?: return null
+        return wiring.owner(root.relativize(sources).toString())?.classpaths?.get(task)
+    }
+
+    private fun unchanged(inputs: Inputs, sets: List<Built>, read: List<Path>): List<Path>? {
+        val classpath = inputs.classpath ?: return null
+        val root = inputs.target.checkout.root
+        val known = read.toSet()
+        val trees = sets.flatMap { it.inputs ?: return null }.distinct()
+        val walked = walked(root, classpath.uses + classpath.module, trees)
+        val others =
+            sets.flatMap { built ->
+                val made = root.resolve(built.set.module).resolve(BUILD_DIRECTORY)
+                built.inputs
+                    .orEmpty()
+                    .flatMap(walked::getValue)
+                    .filter { (file, _) -> file !in known && (file.toString().endsWith(KOTLIN) || file.toString().endsWith(JAVA)) }
+                    .filter { (file, written) ->
+                        if (written >= built.oldest) {
+                            return null
+                        }
+                        file.toString().endsWith(KOTLIN) || file.startsWith(made)
+                    }
+                    .map { it.first }
+            }
+        return others.distinct().takeIf { it.size <= MAX_FOLLOWED }
+    }
+
     private inline fun asked(inputs: Inputs, whole: Boolean, rebuilt: (Rewritten) -> Nothing): ToolReply =
         try {
             ask(inputs, errorsOnly = false)
@@ -943,7 +1060,20 @@ internal class DetektAnalyzer(
         return declarers(errors.map { it.message }, files, host.files::source).take(MAX_SOURCES_BESIDE).mapNotNull { source(root, it) }
     }
 
-    private fun told(inputs: Inputs, reply: ToolReply, whole: Boolean, sourced: List<Path>): Verdict {
+    private fun told(inputs: Inputs, answered: ToolReply, whole: Boolean, declaring: List<Path>): Verdict {
+        val exact =
+            inputs.asBuilt &&
+                answered.doubt == null &&
+                answered.unchecked.isEmpty() &&
+                (answered.errors + answered.apart).none { error -> MERGED.any(error.kind::contains) }
+        val own = exact && answered.errors.isEmpty() && answered.apart.isNotEmpty()
+        val reply =
+            if (own) {
+                ToolReply(answered.outcome, answered.note, emptyList(), answered.apart, null, answered.reused, emptyList(), null, emptyList())
+            } else {
+                answered
+            }
+        val sourced = if (own) sourced(inputs, reply.errors) else declaring
         val target = inputs.target
         val classpath = inputs.classpath
         classpath?.let { rewritten(target, it) }?.let { return rebuilding(it) }
@@ -1020,7 +1150,7 @@ internal class DetektAnalyzer(
                 against = against,
             )
         }
-        if (inputs.withheld.isNotEmpty()) {
+        if (inputs.withheld.isNotEmpty() && !exact) {
             return rested(inputs, reply.errors, !reply.reused)
         }
         val steady = classpath != null && host.steady(target, classpath)
@@ -1191,6 +1321,10 @@ private val JAVA_COMPILERS = listOf("JavaWithJavac", "Java")
 private const val CLASS = ".class"
 private const val JAR = ".jar"
 private const val LATEST_KEPT = 2
+private const val MAX_FOLLOWED = 1_000
+private const val KAPT = "kapt"
+private const val BUILD_DIRECTORY = "build"
+private val MERGED = listOf("REDECLARATION", "CONFLICTING", "AMBIGUITY")
 
 private const val SOURCES_DIRECTORY = "src"
 private const val UNREAD = "the sync read no classpath of the file's compile task"

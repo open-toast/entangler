@@ -65,6 +65,17 @@ private const val MISMATCHED_FIRST = "8:41 Return type mismatch: expected 'Strin
 private const val EXTRAS = 100
 private const val EXTRA = "core/src/main/kotlin/com/example/todo/core/extra"
 private const val MISMATCHED = "8:37 Return type mismatch: expected 'String', actual 'Int'."
+private const val AGENDA = "agenda/src/main/kotlin/com/example/todo/agenda/Agenda.kt"
+private const val TODAY_USE = "agenda/src/test/kotlin/com/example/todo/agenda/TodayUse.kt"
+private const val TODAY_USED =
+    "package com.example.todo.agenda\n\nclass TodayUse {\n    fun due(agenda: Agenda): List<String> = agenda.today()\n}\n"
+private const val MISMATCHED_TODAY =
+    "1 compiler errors, first at 4:45 Return type mismatch: expected 'List<String>', actual 'Set<String>'."
+private const val CLOCK_USE = "clock/src/test/kotlin/com/example/todo/clock/ClockUse.kt"
+private const val CLOCK_USED = "package com.example.todo.clock\n\nclass ClockUse {\n    fun day(): Long = FixedClock.day\n}\n"
+private const val MISMATCHED_DAY = "1 compiler errors, first at 4:23 Return type mismatch: expected 'Long', actual 'Int'."
+private const val SAMPLE_NOTES = "notes/src/testFixtures/kotlin/com/example/todo/notes/SampleNotes.kt"
+private const val UNINVOKED_SHORT = "24:37 Function invocation 'short()' expected."
 private const val UNBUILT_CORE = "not built here: the classes of core (:core:compileKotlin builds them)."
 private const val UNCHECKED_RELEASE =
     "not checked for release: the release classes of app are not built here (:app:compileReleaseKotlin builds them)"
@@ -733,6 +744,90 @@ class ShapesTest {
         } finally {
             labels.deleteIfExists()
             shapes.gradle(build)
+        }
+    }
+
+    private fun told(file: String): List<Any> {
+        shapes.assembled(file)
+        val said = shapes.check(file).getValue(file).getValue(TYPED)
+        return listOf(said.outcome, said.note, said.findings)
+    }
+
+    @Test
+    @Order(36)
+    fun `reports the same unit test errors before and after rebuilding the module's changed main source`() {
+        val agenda = shapes.worktree.resolve(AGENDA)
+        val held = agenda.readText()
+        val build = listOf(":agenda:compileKotlin", "--offline")
+        shapes.gradle(build)
+        agenda.writeText(
+            held.replace(
+                "fun today(): List<String> =\n        due[clock.today()].orEmpty()",
+                "fun today(): Set<String> =\n        due[clock.today()].orEmpty().toSet()"
+            )
+        )
+        try {
+            scratch(TODAY_USE, TODAY_USED) {
+                val beside = told(TODAY_USE)
+                shapes.gradle(build)
+                val built = told(TODAY_USE)
+
+                assertThat(beside).containsExactly("DEGRADED", MISMATCHED_TODAY, listOf("RETURN_TYPE_MISMATCH")).inOrder()
+                assertThat(built).isEqualTo(beside)
+            }
+        } finally {
+            agenda.writeText(held)
+            shapes.gradle(build)
+        }
+    }
+
+    @Test
+    @Order(37)
+    fun `reports the same unit test errors before and after rebuilding the module's changed test fixture`() {
+        val fixture = shapes.worktree.resolve(FIXED_CLOCK)
+        val held = fixture.readText()
+        val build = listOf(":clock:compileTestFixturesKotlin", ":clock:testFixturesJar", "--offline")
+        shapes.worktree.resolve(CLOCK_USE).parent.createDirectories()
+        try {
+            scratch(CLOCK_USE, CLOCK_USED) {
+                shapes.gradle(build)
+                shapes.sync()
+                val clean = told(CLOCK_USE)
+                fixture.writeText(held.replace("var day: Long = 0", "var day: Int = 0").replace("        day\n", "        day.toLong()\n"))
+                val beside = told(CLOCK_USE)
+                shapes.gradle(build)
+                val built = told(CLOCK_USE)
+
+                assertThat(clean).containsExactly(OK, "", emptyList<String>()).inOrder()
+                assertThat(beside).containsExactly("DEGRADED", MISMATCHED_DAY, listOf("RETURN_TYPE_MISMATCH")).inOrder()
+                assertThat(built).isEqualTo(beside)
+            }
+        } finally {
+            fixture.writeText(held)
+            deleteTree(shapes.worktree.resolve("clock/src/test"))
+            shapes.gradle(build)
+            shapes.sync()
+        }
+    }
+
+    @Test
+    @Order(38)
+    fun `defers a unit test if a changed fixture compiles against a jar missing from the test`() {
+        val fixture = shapes.worktree.resolve(SAMPLE_NOTES)
+        val held = fixture.readText()
+        fixture.writeText(held.replace("val short = Note(\"buy more milk\")", "fun short(): Note = Note(\"buy more milk\")"))
+        try {
+            val beside = told(NOTE_TEST)
+
+            assertThat(beside[0]).isEqualTo("DEGRADED")
+            assertThat(beside[1] as String).startsWith("not analyzed yet: the debug test fixtures of notes are behind $SAMPLE_NOTES, in ")
+            assertThat(beside[1] as String)
+                .endsWith(
+                    "Read as source, $SAMPLE_NOTES gives the file 1 compiler errors that it does not have against those classes, " +
+                        "first at $UNINVOKED_SHORT Check again once they are compiled."
+                )
+        } finally {
+            fixture.writeText(held)
         }
     }
 }

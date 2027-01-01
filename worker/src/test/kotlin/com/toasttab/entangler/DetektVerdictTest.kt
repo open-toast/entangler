@@ -192,6 +192,32 @@ private const val UNLOADED =
 private const val UNLOADED_ERRORS = "compiler errors of the compiler plugin app.broken"
 private val MISMATCH = CompileError(5, 1, "Return type mismatch:\n    expected 'Int'.", "RETURN_TYPE_MISMATCH")
 
+private const val FIXTURES_JAR = "app/build/fixtures/classes.jar"
+private const val FIXTURES_SOURCES = "app/src/testFixtures/kotlin"
+private const val FIXTURED_APP =
+    """{"path": ":app", "dir": "app", "script": "app/build.gradle",
+        "compile": {"models": []},
+        "compiles": ["compileDebugKotlin", "compileDebugTestFixturesKotlin"],
+        "generates": [%4${'$'}s],
+        "friends": {"compileDebugKotlin": ["$FIXTURES_JAR"], "compileDebugTestFixturesKotlin": []},
+        "sources": {"compileDebugKotlin": ["app/src/main/kotlin"], "compileDebugTestFixturesKotlin": ["$FIXTURES_SOURCES"]},
+        "classpaths": {"compileDebugKotlin": [], "compileDebugTestFixturesKotlin": [%2${'$'}s]},
+        "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["%1${'$'}s"], "tasks": [
+            {"name": "detektMain", "typed": true, "checked": true, "compile": "compileDebugKotlin", "compiler": {},
+                "sources": [{"path": "app/src/main/kotlin"}]},
+            {"name": "detektFixtures", "typed": true, "checked": true, "compile": "compileDebugTestFixturesKotlin", "compiler": {%3${'$'}s},
+                "sources": [{"path": "$FIXTURES_SOURCES"}]}
+        ]}}}"""
+private const val ORDERS_CLASSES = "app/OrderPage, app/OrdersKt, app/order, app/seeTotal"
+private const val HELD_FOR_FIXTURES =
+    "not analyzed yet: the debug test fixtures of app are behind $ORDERS, in $FIXTURES_JAR (:app:jarFixtures writes it). " +
+        "Read as source, $ORDERS gives the file 2 compiler errors that it does not have against those classes, " +
+        "first at 5:1 Return type mismatch: expected 'Int'. Check again once they are compiled."
+private const val ERRORS_BESIDE = "2 compiler errors, first at 5:1 Return type mismatch: expected 'Int'.; 9:18 Unresolved reference 'Api'."
+
+private fun fixtured(against: String = "", compiler: String = "", generates: String = ""): TypedDetekt =
+    TypedDetekt(FIXTURED_APP.format(CLI, against, compiler, generates))
+
 private fun ModuleClasspath.release(entries: List<Path>): ModuleClasspath =
     of("release", entries, ClassListing.of(entries, LONG_AFTER)).copy(task = "compileReleaseKotlin", inputs = sources)
 
@@ -265,6 +291,24 @@ private class TypedDetekt(
 
     fun run(content: String = CONTENT): Verdict =
         (analyzer.plan(engine.target(SOURCE, content)) as Plan.Run).body()
+
+    fun changedFixtures(friend: Boolean = true): Unbuilt {
+        val sources = root.resolve(FIXTURES_SOURCES)
+        root.resolve(ORDERS).also { it.parent.createDirectories() }.writeText(ORDERING)
+        val jar = root.resolve(FIXTURES_JAR).also { it.parent.createDirectories() }
+        jar.writeText("")
+        val set = Unbuilt("app", "debug test fixtures", listOf(sources), FIXTURES_TASK, "")
+        val built = Built(set, COMPILED, root, listOf(sources), held = listOf(Held(jar, COMPILED, ":app:jarFixtures")))
+        build.usual =
+            compiled.copy(entries = compiled.entries + listOf(jar), friends = listOfNotNull(jar.takeIf { friend }), built = listOf(built))
+        return set
+    }
+
+    fun unchangedFixture(relPath: String, content: String) {
+        val file = root.resolve(relPath).also { it.parent.createDirectories() }
+        file.writeText(content)
+        Files.setLastModifiedTime(file, FileTime.fromMillis(COMPILED - 60_000))
+    }
 
     fun fixtures(compiled: Long = COMPILED): Unbuilt {
         val sources = root.resolve("app/src/testFixtures/kotlin")
@@ -2425,6 +2469,143 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `reports errors immediately when the changed fixture and file have compatible compile tasks`() {
+        val detekt = fixtured(""""app/build/generated/ksp/classes"""")
+        detekt.changedFixtures()
+        detekt.tools.reply = { apart(emptyList()) }
+
+        val beside = detekt.run(ORDERED)
+        detekt.tools.reply = { erring(MISMATCH, UNRESOLVED.copy(line = 9)) }
+        val both = detekt.run("$ORDERED\n")
+        detekt.tools.reply = { told() }
+        val compiling = detekt.run("$ORDERED\n\n")
+
+        assertThat(listOf(beside.outcome, beside.note)).containsExactly(Outcome.DEGRADED, ERRORS_BESIDE).inOrder()
+        assertThat(beside.errors.map { "${it.analyzer} ${it.rule} ${it.line}" })
+            .containsExactly("kotlin RETURN_TYPE_MISMATCH 5", "kotlin UNRESOLVED_REFERENCE 9")
+            .inOrder()
+        assertThat(beside.unbuilt).isEmpty()
+        assertThat(listOf(both.outcome, both.note)).containsExactly(Outcome.DEGRADED, ERRORS_BESIDE).inOrder()
+        assertThat(listOf(compiling.outcome, compiling.note)).containsExactly(Outcome.OK, null).inOrder()
+        assertThat(
+            detekt.tools.requests.map {
+                it.settings.withheld.joinToString()
+            }
+        ).containsExactly(ORDERS_CLASSES, ORDERS_CLASSES, ORDERS_CLASSES)
+        assertThat(
+            detekt.tools.requests.map { request ->
+                request.settings.beside.map { it.relPath }
+            }.distinct()
+        ).containsExactly(listOf(ORDERS))
+    }
+
+    @Test
+    fun `defers errors when a changed fixture has an incompatible compile task`() {
+        val library = fetched.resolve("clock.jar").also { it.writeText("") }
+        val held = { detekt: TypedDetekt, friend: Boolean ->
+            detekt.changedFixtures(friend)
+            detekt.tools.reply = { apart(emptyList()) }
+            detekt.run(ORDERED).note to detekt.tools.requests.flatMap { it.settings.withheld }
+        }
+
+        val unlike =
+            listOf(
+                held(fixtured(compiler = """"languageVersion": "2.1""""), true),
+                held(fixtured(compiler = """"unable": "no plugins""""), true),
+                held(fixtured(against = """"$library""""), true),
+                held(fixtured(generates = """"kaptDebugKotlin""""), true),
+                held(fixtured(), false),
+                held(TypedDetekt(), true),
+            )
+
+        assertThat(unlike.distinct()).containsExactly(HELD_FOR_FIXTURES to emptyList<String>())
+    }
+
+    @Test
+    fun `defers analysis if the file might use a changed fixture implicitly`() {
+        val held = { content: String, prepare: (TypedDetekt) -> Unit ->
+            val detekt = fixtured()
+            detekt.changedFixtures()
+            prepare(detekt)
+            detekt.tools.reply = { apart(emptyList()) }
+            detekt.run(content).note to detekt.tools.requests.flatMap { it.settings.withheld }
+        }
+        val generated = "app/build/generated/ksp/debugTestFixtures/kotlin/app/Made.kt"
+        val sources = { detekt: TypedDetekt -> detekt.root.resolve(FIXTURES_SOURCES) }
+        val withGenerated = { detekt: TypedDetekt ->
+            val built = checkNotNull(detekt.build.usual).built.single()
+            val made = detekt.root.resolve("app/build/generated/ksp/debugTestFixtures/kotlin")
+            detekt.build.usual = checkNotNull(detekt.build.usual).copy(built = listOf(built.copy(inputs = listOf(sources(detekt), made))))
+        }
+
+        val unsure =
+            listOf(
+                held(ORDERED) { it.root.resolve(ORDERS).writeText("$ORDERING\noperator fun OrderPage.not() = this\n") },
+                held("$ORDERED\nclass OrderPage\n") {},
+                held(ORDERED) {
+                    it.unchangedFixture(generated, "package app\n\nfun made() = OrderPage()\n")
+                    withGenerated(it)
+                },
+                held(ORDERED) {
+                    val java = sources(it).resolve("app/Late.java")
+                    java.writeText("package app;\n\nclass Late {}\n")
+                },
+                held(ORDERED) { detekt ->
+                    repeat(MAX_SOURCES_BESIDE) {
+                        detekt.unchangedFixture("$FIXTURES_SOURCES/app/Page$it.kt", "package app\n\nfun page$it() = OrderPage()\n")
+                    }
+                },
+            )
+
+        assertThat(unsure.distinct()).containsExactly(HELD_FOR_FIXTURES to emptyList<String>())
+    }
+
+    @Test
+    fun `defers errors that the build might not reproduce`() {
+        val detekt = fixtured()
+        detekt.changedFixtures()
+        val redeclared = CompileError(3, 1, "Conflicting overloads: fun checks(): Unit", "CONFLICTING_OVERLOADS")
+        val unloaded =
+            ToolReply(ToolOutcome.TOLD, null, emptyList(), emptyList(), null, true, listOf(UNLOADED_ERRORS), UNLOADED, listOf(MISMATCH))
+
+        detekt.tools.reply = { ToolReply(ToolOutcome.TOLD, null, emptyList(), emptyList(), null, true, emptyList(), null, listOf(redeclared)) }
+        val merged = detekt.run(ORDERED)
+        detekt.tools.reply = { unloaded }
+        val doubted = detekt.run("$ORDERED\n")
+        detekt.tools.reply = { ToolReply(ToolOutcome.TOLD, null, emptyList(), listOf(MISMATCH), null, true, listOf(UNLOADED_ERRORS), UNLOADED) }
+        val erring = detekt.run("$ORDERED\n\n")
+
+        assertThat(merged.note).contains("Read as source, $ORDERS gives the file 1 compiler errors that it does not have against those classes")
+        assertThat(doubted.note).contains("Read as source, $ORDERS gives the file 1 compiler errors that it does not have against those classes")
+        assertThat(erring.note)
+            .endsWith(
+                "1 files were written since the classes the file compiles against were compiled: kept from their classes and read beside " +
+                    "1 of them as source, the file has 1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'. " +
+                    "Check again once they are compiled."
+            )
+        assertThat(merged.errors + doubted.errors + erring.errors).isEmpty()
+    }
+
+    @Test
+    fun `loads source and hides classes for an unchanged fixture that uses a changed name`() {
+        val detekt = fixtured()
+        detekt.changedFixtures()
+        val carts = "$FIXTURES_SOURCES/app/Carts.kt"
+        detekt.unchangedFixture(carts, "package app\n\nfun cart() = OrderPage()\n")
+        detekt.unchangedFixture("$FIXTURES_SOURCES/app/Clocks.kt", "package app\n\nfun clock() = 0L\n")
+        detekt.tools.reply = { apart(emptyList()) }
+
+        val verdict = detekt.run(ORDERED)
+
+        val request = detekt.tools.requests.single()
+        assertThat(verdict.note).isEqualTo(ERRORS_BESIDE)
+        assertThat(request.settings.beside.map { it.relPath }).containsExactly(carts, ORDERS).inOrder()
+        assertThat(
+            request.settings.withheld.joinToString()
+        ).isEqualTo("app/CartsKt, app/OrderPage, app/OrdersKt, app/cart, app/order, app/seeTotal")
+    }
+
+    @Test
     fun `keeps the result from compiled classes if the extra source is no newer than the classes`() {
         val detekt = TypedDetekt()
         val beside = "app/src/debug/kotlin/app/Beside.kt"
@@ -2440,5 +2621,22 @@ class DetektVerdictTest {
         assertThat(detekt.tools.requests.single().settings.beside.map { it.relPath }).containsExactly(beside)
         assertThat(listOf(verdict.outcome, verdict.note)).containsExactly(Outcome.OK, null).inOrder()
         assertThat(verdict.findings.map { it.rule }).containsExactly("MagicNumber")
+    }
+
+    @Test
+    fun `reports errors when the same compile task includes a changed file outside the detekt task`() {
+        val detekt = fixtured()
+        val sources = detekt.root.resolve("app/src/debug/kotlin")
+        val beside = "app/src/debug/kotlin/app/Beside.kt"
+        detekt.root.resolve(beside).also { it.parent.createDirectories() }.writeText("package app\n\nfun beside(): Long = 2\n")
+        val set = Unbuilt("app", "debug classes", listOf(sources), ":app:compileDebugKotlin", "")
+        val itself = Built(set, COMPILED, detekt.root, listOf(sources))
+        detekt.build.usual = detekt.compiled.copy(sources = detekt.compiled.sources + listOf(sources), compiled = COMPILED, itself = itself)
+        detekt.tools.reply = { apart(emptyList()) }
+
+        val verdict = detekt.run("package app\n\nfun two(): Int = beside()\n")
+
+        assertThat(verdict.note).isEqualTo(ERRORS_BESIDE)
+        assertThat(detekt.tools.requests.single().settings.withheld).containsExactly("app/BesideKt", "app/beside").inOrder()
     }
 }

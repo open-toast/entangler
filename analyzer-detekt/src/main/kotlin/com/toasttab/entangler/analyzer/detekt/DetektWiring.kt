@@ -147,6 +147,16 @@ class DetektWiring(
     /** Whether the build listed inputs for any of these tasks at configuration time. */
     val lists: Boolean = tasks.any { it.lists }
 
+    private val compiling = tasks.filter { it.typed && it.compile != null }.groupBy { it.compile }
+
+    /**
+     * Returns the compiler settings for the Kotlin compile task named [compile] and the JVM target detekt uses for type
+     * resolution. Returns null unless exactly one detekt task uses that classpath for type resolution, the sync reported
+     * the compiler settings and Gradle resolved the compiler plugins.
+     */
+    fun compiled(compile: String): Pair<CompilerSettings, String?>? =
+        compiling[compile]?.singleOrNull()?.let { task -> task.compiler?.takeIf { it.unable == null }?.let { it to task.jvmTarget } }
+
     /** Returns the first of the [tasks] that read [relPath], or null if none do. */
     fun task(relPath: String, typed: Boolean): DetektTask? =
         tasks(relPath, typed).firstOrNull()

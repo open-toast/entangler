@@ -36,7 +36,7 @@ internal fun declared(text: String): Declared {
     val headers = ArrayDeque<Boolean>()
     var type = false
     var parentheses = 0
-    for (line in text.replace(UNREAD) { match -> match.value.filter { it == '\n' } }.lineSequence()) {
+    for (line in text.replace(LITERALS) { match -> match.value.filter { it == '\n' } }.lineSequence()) {
         val code = line.trim()
         val leading = if (parentheses == 0) LEADING.find(code)?.groupValues?.get(1) else null
         if (leading != null) {
@@ -204,7 +204,7 @@ private const val ASKED = 2
 private val WORD = Regex("""[A-Za-z_]\w*""")
 private val IMPORTED_PATH = Regex("""(?m)^import\s+([\w.]+?)(\.\*)?(?:\s+as\s+\w+)?\s*$""")
 private val TYPES = setOf("class", "interface", "object")
-private val UNREAD = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])+'|/\\*[\\s\\S]*?\\*/|//[^\\n]*")
+internal val LITERALS = Regex("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])+'|/\\*[\\s\\S]*?\\*/|//[^\\n]*")
 private val LEADING =
     Regex(
         """^(?:@[\w.]+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*?(class|interface|object|typealias|fun|val|var|init|constructor|get|set)\b(?!\s+interface\b)"""

@@ -4,7 +4,7 @@ Runs detekt on one Kotlin file using the settings from the project’s detekt ta
 
 | Half | Sources | Runs in |
 |---|---|---|
-| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `Behind`, `Resources`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
+| Planning: `DetektAnalyzer`, `Variants`, `Unbuilt`, `Behind`, `Following`, `Resources`, `CompilerErrors`, `DetektBaseline` | `src` | The worker's class loader |
 | Settings: `DetektSettings` | `src`, package `settings` | The worker's class loader, shared with the tool half |
 | Tool: `DetektTool`, `CompilerPlugins` | `tool`, built as `analyzer-detekt-tool.jar` | A class loader over the detekt jars the build resolved |
 
@@ -67,6 +67,25 @@ A changed declaration that still resolves is the other case: a member or a top-l
 - The verdict holds none of the compiler errors. Errors on other lines can follow from the unresolved name, and no rule here tells those apart from the file's own, so the file's own errors are reported once the classes are compiled and the file is checked again.
 - Candidate files are found by reading only the directories along the packages the analyzed file names, and only when the compiler reports an unresolved name. The files git says have changed are part of the result cache key, so a later edit to one of them analyzes the file again.
 - The first error of the declaring file is asked of the tool half with that file as the one analyzed, beside the same sources.
+
+### Changed sources compiled as the file is
+
+Errors a file has only beside a changed source are the file's own when a build compiles that source the way it is read here. The compiler is then kept from the classes of the changed files from the start, as [below](#more-files-written-since-the-classes-than-are-read), and what it says is the result: the errors as the file's compiler errors, or `OK`. A test that calls a function of its module's main sources or test fixtures whose signature changed is told so at once, and the same once they are built. Every condition must hold, and the result is the `not analyzed yet` above otherwise.
+
+| Condition | What differs otherwise |
+|---|---|
+| Each changed file is a Kotlin file a person wrote, in a source set of the file's own module that this checkout compiled | The build writes a generated file again. Read here, another module's `internal` declarations are visible to the file |
+| The source set is compiled by the file's own compile task, or by one with the same compiler settings and JVM target: language and API versions, arguments, plugins and plugin options, as one typed detekt task of the project reports them for each | A plugin may declare what the source names, and an argument changes what the compiler accepts |
+| The set's classes on the file's classpath are friends of the file's compile task, and so is each friend of the set's own task. The class directories a friend's tasks write count for its jar | The changed file is read as part of the file's module |
+| Each entry of the set's compile classpath that is there is on the file's classpath. The class directories of a source set on the file's classpath count for its jar | An inferred type of the changed file may not resolve, or resolve to another class |
+| The project has no kapt task, and no Java file of those source sets is newer than their classes | Generated Java and a changed Java file are not read as source |
+| No file that is not read may follow the change. A Kotlin file of the set, or of a source set compiled against it, that uses a name a file read declares is read as source too and its classes withheld, and so on from it, up to the 96 files. A generated file that uses such a name, such a file in a source set that fails a condition above, more than 1,000 files to look through, and a file read that declares an `operator` function or a name this reading of the text cannot tell all keep the hold | A function with an inferred return type compiles to another signature when what it calls changes, and generated code follows the source |
+| The file and the other files of its detekt task declare no top-level name a file read declares, and no error is a redeclaration, a conflict or an ambiguity | Two source sets may each declare a name, which one module may not |
+| Every compiler plugin was loaded, and the setup can hide compiled copies | The compiled class has what the plugin generated, and the source read without it does not |
+
+- The names a file declares are read from its text wherever a declaration starts, past comments and string literals, so a declaration that does not start its line counts.
+- The classes withheld are the same for every file of a detekt task while the same files are changed, so the files share a setup, and it is built again when another file of those source sets changes.
+- A run reads each Kotlin and generated file of those source sets once while it stays as it is.
 
 ### More files written since the classes than are read
 
@@ -159,7 +178,8 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 - A resource class is only known to be behind a file written after its jar. After a checkout that keeps older file times, or for a class a sync named no task of, an unresolved resource name is reported as a compiler error of the file.
 - A resource declared only in a directory the build generates resources into is not looked for.
 - A declaration is read from the file's text a line at a time: one that does not start its line is not seen.
-- A class is read from the classes, old as they are, when its own file was not written since they were compiled, though what it compiles to follows another file that was: a function whose return type is inferred from one that file declares, a sealed class that gained a subclass there, or a type alias it names. Its callers are then judged from the old class.
+- A class is read from the classes, old as they are, when its own file was not written since they were compiled, though what it compiles to follows another file that was: a function whose return type is inferred from one that file declares, a sealed class that gained a subclass there, or a type alias it names. Its callers are then judged from the old class, except where the changed file is [compiled as the analyzed file is](#changed-sources-compiled-as-the-file-is).
+- Errors beside a changed source stay `not analyzed yet` for a module that another module's file uses, for a source set with other compiler settings or a classpath entry the file lacks, and where generated code or kapt is in reach of the change.
 - A class that a file written since the classes no longer declares, or whose file is gone, is still read from them.
 - The compile check for other variants relies on package references in the file. It misses dependencies on the usual variant that do not reference one of its packages, such as a member of a type accessed through another library. It covers only variants built by lint-only tasks. For dependency modules, every variant uses the classes built for the dependency’s usual variant.
 
