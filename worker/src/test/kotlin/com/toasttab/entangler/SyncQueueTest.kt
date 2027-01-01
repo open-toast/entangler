@@ -717,6 +717,28 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
+    fun `logs command and file triggers separately when a command sync arrives while a file sync waits`() {
+        val later = Deferred()
+        val fragile = Fragile(QUIET, later)
+        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
+        fragile.need()
+
+        val commanded = CompletableFuture.supplyAsync { fragile.wirings.sync(fragile.synced.worktree) }
+        fragile.gradle.awaitRun()
+        fragile.gradle.finish()
+        commanded.get()
+        fragile.now = START.plus(QUIET)
+        later.runNext()
+        await { fragile.wirings.underWay() == 0 }
+
+        assertThat(fragile.synced.synced.map { Triple(it.trigger, it.triggerPath, it.outcome) })
+            .containsExactly(Triple("the sync command asked for it", null, "stored"), Triple(reason, SOURCE, "unneeded"))
+            .inOrder()
+    }
+
+    @Test
+    @Timeout(120)
     fun `failure to report the route fails the sync, releases waiters and allows a new sync`() {
         val fragile = Fragile()
         fragile.gradle.untold = IllegalStateException("no route is known")
