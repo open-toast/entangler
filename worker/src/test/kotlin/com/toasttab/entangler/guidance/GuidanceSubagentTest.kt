@@ -403,7 +403,7 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `a resumed subagent's dependency edit rechecks its earlier file and blocks the session's turn`() {
+    fun `a resumed subagent's dependency edit rechecks its old file and blocks that subagent from stopping`() {
         typed.on = true
         typed.beside = synced.main.resolve(OTHER)
         synced.main.resolve(OTHER).writeText("// lenient\n")
@@ -423,10 +423,42 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         synced.main.resolve(OTHER).writeText(CLEAN)
         hook("PostToolUse", SHELL + BY_A)
         looked()
-        val after = holding(hook("Stop"))
+        val turn = hook("Stop")
+        val after = holding(hook("SubagentStop", BY_A))
 
-        assertThat(listOf(stopped, before)).containsExactly(NOTHING, NOTHING)
+        assertThat(listOf(stopped, before, turn)).containsExactly(NOTHING, NOTHING, NOTHING)
         assertThat(after).isEqualTo(unplaced(1, SOURCE, "3:1 detekt-tr Ignored: ignores what the call returns"))
+    }
+
+    @Test
+    fun `a resumed subagent takes back its files so they no longer block the session's turn`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        hook("PostToolUse", SEARCH + BY_A)
+        val turn = hook("Stop", ""","background_tasks":[{"id":"a","type":"subagent","status":"running"}]""")
+        val own = holding(hook("SubagentStop", BY_A))
+
+        assertThat(turn).isEqualTo(NOTHING)
+        assertThat(own).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    fun `a subagent reported running again takes back its files except those the main agent edited since`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT + BY_A)
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+        synced.main.resolve(OTHER).writeText("$MARKED\n")
+        hook("PostToolUse", CALLER_EDIT)
+
+        val turn = holding(hook("Stop", ""","background_tasks":[{"id":"a","type":"subagent","status":"running"}]"""))
+
+        assertThat(turn).isEqualTo(naming(OTHER, asserted(2)))
     }
 
     @Test

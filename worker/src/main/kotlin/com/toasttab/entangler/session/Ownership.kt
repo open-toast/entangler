@@ -60,9 +60,33 @@ internal class Ownership(
     }
 
     fun assign(session: Session, state: FileState, commander: String?, written: Instant?) {
+        state.left = null
         if (!state.edited || commander != null) {
             state.owner = commander ?: SOME_SUBAGENT.takeIf { session.running.isNotEmpty() && !own(session, written) }
         }
+    }
+
+    fun edits(state: FileState, actor: String?) {
+        state.owner = actor
+        state.left = null
+    }
+
+    fun working(session: Session, agent: String) {
+        if (!session.running.add(agent)) {
+            return
+        }
+        for (state in session.files.values.filter { it.left == agent && it.owner == null }) {
+            state.owner = agent
+            state.left = null
+            forget(state)
+        }
+    }
+
+    private fun forget(state: FileState) {
+        state.delivered.clear()
+        state.unplaced.clear()
+        state.current?.folded?.clear()
+        state.current?.untold?.clear()
     }
 
     private fun own(session: Session, written: Instant?): Boolean =
@@ -77,11 +101,9 @@ internal class Ownership(
         session.checkouts.values.filter { it.commander == agent }.forEach { it.commander = null }
         val unknown = SOME_SUBAGENT.takeIf { session.running.isEmpty() }
         for (state in session.files.values.filter { it.owner == agent || (unknown != null && it.owner == unknown) }) {
+            state.left = agent.takeIf { state.owner == it }
             state.owner = null
-            state.delivered.clear()
-            state.unplaced.clear()
-            state.current?.folded?.clear()
-            state.current?.untold?.clear()
+            forget(state)
         }
     }
 

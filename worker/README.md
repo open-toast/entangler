@@ -127,6 +127,7 @@ Claude Code sends a subagent's tool calls with the session's id and an `agent_id
 - The worker reports findings to the file's owner on that actor's later tool calls.
 - The worker holds a subagent's stop once for its own files. It considers the subagent stopped when it allows the stop, or when the session's stop lists background tasks without that subagent among the running tasks.
 - Files owned by a running subagent do not hold the session's stop.
+- A subagent that has stopped is at work again when it sends another event, or when the session's stop lists it as running while a file it left is still as it left it. It then answers again for the files it left that nobody has changed since, and what the session's own agent was told of them is forgotten. A file the session's own agent edited since, or that a scan found changed since, stays where it is.
 - A file a scan finds changed while subagents run, with no subagent's command to assign it to, is the session's own agent's only if a shell command of that agent was running when the file was last modified. Otherwise it is some running subagent's: it does not hold the session's stop, the only running subagent answers for it at its stop, and the session's own agent inherits it once no subagent runs.
 - When a subagent stops, the session's own agent inherits its files. The worker clears the record of findings reported to the subagent. It reports remaining findings at the session agent's next tool call or holds its stop.
 

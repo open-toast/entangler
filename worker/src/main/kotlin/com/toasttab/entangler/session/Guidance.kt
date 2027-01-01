@@ -136,7 +136,7 @@ internal class Guidance(
             }
             revisit(session)
             if (actor != null && event.moment != Moment.SUBAGENT_STOP) {
-                session.running += actor
+                ownership.working(session, actor)
             }
             when (event.moment) {
                 Moment.SESSION_START -> advice = greet(session, concerned)?.let { SAID_STANDING to it }
@@ -197,6 +197,7 @@ internal class Guidance(
                     event.running?.let { listed ->
                         record.released += session.running - listed
                         record.released.forEach { ownership.release(session, it) }
+                        listed.filter { agent -> session.files.values.any { it.left == agent } }.forEach { ownership.working(session, it) }
                     }
                     if (heard) {
                         blocked = stop(session, event, record, fresh, before)
@@ -492,7 +493,7 @@ internal class Guidance(
                 state.untraced = true
             }
             state.edited = true
-            state.owner = event.agent
+            ownership.edits(state, event.agent)
             stamped?.let { session.checkouts[state.worktree.root]?.seen?.put(state.relPath, it) }
             sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
             hold(state, disk)
