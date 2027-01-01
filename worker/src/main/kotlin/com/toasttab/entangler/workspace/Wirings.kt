@@ -174,6 +174,7 @@ internal class Wirings(
         val stop: CompletableFuture<Unit> = CompletableFuture(),
         val own: MutableMap<String, String> = ConcurrentHashMap(),
         var seen: Map<String, String> = emptyMap(),
+        var recent: Map<String, Pair<String, String>> = emptyMap(),
         val done: CompletableFuture<Unit> = CompletableFuture(),
     )
 
@@ -499,11 +500,38 @@ internal class Wirings(
                     own(build, module).all { script -> attempt.seen[script]?.let { it == disk.held(root.resolve(script)) } == true }
                 )
 
-    private fun scripts(root: Path, build: String, logic: List<String>): Map<String, String> {
+    private fun note(root: Path, build: String, running: Running) {
         val listed = git(root, listOf("ls-files", "-z", "--") + BUILD_SCRIPTS.flatMap { listOf(it, "*/$it") }).orEmpty()
-        val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") }.distinct()
-        val scripts = modules.flatMap { module -> own(build, module.ifEmpty { null }) } + own(build, null) + logic + catalogs(build)
-        return scripts.distinct().mapNotNull { script -> disk.settled(root.resolve(script))?.let { script to it } }.toMap()
+        val modules = listed.split(NUL).filter(String::isNotEmpty).map { it.substringBeforeLast('/', "") } + running.own.keys
+        val scripts = modules.distinct().flatMap { own(build, it.ifEmpty { null }) } + own(build, null) + running.before + catalogs(build)
+        val seen = mutableMapOf<String, String>()
+        val recent = mutableMapOf<String, Pair<String, String>>()
+        for (script in scripts.distinct()) {
+            val file = root.resolve(script)
+            val settled = disk.settled(file)
+            if (settled != null) {
+                seen[script] = settled
+            } else {
+                val held = disk.held(file)
+                val named = runCatching { sha256(file) }.getOrNull()
+                if (held != null && named != null) {
+                    recent[script] = held to named
+                }
+            }
+        }
+        running.seen = seen
+        running.recent = recent
+    }
+
+    private fun altered(root: Path, file: String, running: Running): Boolean {
+        val path = root.resolve(file)
+        val seen = running.seen[file]
+        val recent = running.recent[file]
+        return when {
+            seen != null -> seen != disk.held(path)
+            recent != null -> recent.first != disk.held(path) || recent.second != runCatching { sha256(path) }.getOrNull()
+            else -> written(root, listOf(file), running.started)
+        }
     }
 
     fun failed(): List<Failed> =
@@ -603,7 +631,7 @@ internal class Wirings(
         val files = found.files.orEmpty()
         return (named != null && named != asked.own) ||
             running.before.any { it !in files } ||
-            written(root, files + catalogs(build) + own(build, module), running.started)
+            (files + catalogs(build) + own(build, module)).any { altered(root, it, running) }
     }
 
     private fun behind(root: Path, build: String, reported: List<ProjectReport>, started: Instant): Boolean {
@@ -1188,7 +1216,7 @@ internal class Wirings(
             running.own[module.orEmpty()] = asked.own
             wanted.keys.forEach { running.own.putIfAbsent(it, asked(worktree, found, build, it.ifEmpty { null }).own) }
         }
-        running.seen = scripts(root, build, running.before)
+        note(root, build, running)
         val prior =
             synchronized(line) {
                 if (relPath != null || followUp) {
@@ -1341,10 +1369,10 @@ internal class Wirings(
     }
 
     private fun moved(root: Path, build: String, running: Running): String? {
-        val seen = running.seen
-        val others = (running.before + catalogs(build) + running.own.keys.flatMap { own(build, it.ifEmpty { null }) }).filter { it !in seen }
-        return seen.entries.firstOrNull { (file, was) -> disk.held(root.resolve(file)) != was }?.key
-            ?: others.firstOrNull { written(root, listOf(it), running.started) }
+        val read =
+            running.seen.keys + running.recent.keys + running.before + catalogs(build) +
+                running.own.keys.flatMap { own(build, it.ifEmpty { null }) }
+        return read.firstOrNull { altered(root, it, running) }
     }
 
     private fun unneeded(worktree: Worktree, build: String, relPath: String, at: Instant, progress: Progress): String {
@@ -1513,7 +1541,8 @@ internal class Wirings(
         val files = checkNotNull(logicFiles(root, build, included)) { "git could not list the build logic" }
         val read = files + reported.mapNotNull { it.script } + catalogs(build)
         val gone = before.firstOrNull { it !in files }
-        val later = read.firstOrNull { root.resolve(it).toFile().lastModified() > started.toEpochMilli() }
+        val noted = running.seen.keys + running.recent.keys
+        val later = read.firstOrNull { it !in noted && root.resolve(it).toFile().lastModified() > started.toEpochMilli() }
         if (gone != null) {
             log("sync of $root ${shown(build)} began at $started and stores nothing: $gone is no longer among the build logic")
             return null
@@ -1523,12 +1552,11 @@ internal class Wirings(
             log("sync of $root ${shown(build)} began at $started and stores nothing: $later was written at $written")
             return null
         }
-        val moved = read.firstOrNull { file -> running.seen[file]?.let { it != disk.held(root.resolve(file)) } == true }
+        val moved = read.firstOrNull { it in noted && altered(root, it, running) }
         if (moved != null) {
             log(
-                "sync of $root ${shown(
-                    build
-                )} began at $started and stores nothing: $moved was changed since, by what the file system says of it"
+                "sync of $root ${shown(build)} began at $started and stores nothing: " +
+                    "$moved was changed since, by what the file system says of it or by what it holds"
             )
             return null
         }

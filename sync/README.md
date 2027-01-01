@@ -157,7 +157,7 @@ Every 10th Tooling API sync of a build that stored models is audited:
 
 - Background refresh follows the [sync triggers and retry limits](#when-a-sync-runs).
 - The worker reports each configuration failure once to sessions that changed an affected file.
-- A sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). So does the worker itself, which looks at the files a running sync reads every `ENTANGLER_SYNC_QUIET_MILLIS`: every build script git has, the settings scripts, the build logic and the version catalogs. The sync it was asked for a file then follows once the changed file has gone unwritten for that long. Otherwise, the sync detects it when Gradle ends: a file it reads was modified after the sync began, or is no longer the file the file system showed as the sync began (the same file, size and times of last modification and last change), which also tells a file replaced by one with an earlier date. The second holds for a file last changed two seconds or more before the sync began, on a file system that tells those times.
+- A sync stores nothing if build logic, a project's build script or a version catalog changes while Gradle runs, or if someone deletes build logic. If a request for the build detects the change, it [stops the sync](#when-a-sync-runs). So does the worker itself, which looks at the files a running sync reads every `ENTANGLER_SYNC_QUIET_MILLIS`: every build script git has, the settings scripts, the build logic and the version catalogs. The sync it was asked for a file then follows once the changed file has gone unwritten for that long. Otherwise, the sync detects it when Gradle ends: a file it reads is no longer the file the file system showed as the sync began (the same file, size and times of last modification and last change). That tells a file replaced by one with an earlier date, and leaves alone a file that is only dated after the worker's clock. A file changed less than two seconds before the sync began, whose times a change right after could share, is compared by what it holds as well. Only on a file system that tells no such times does a file count as changed when it was modified after the sync began.
 - The first sync cannot detect deletions from an included build because it did not know about that build when it started.
 
 ## Readers
@@ -311,7 +311,7 @@ For each build in a worktree, at most one sync runs and one waits:
 A running sync's inputs have changed if any of these conditions apply:
 
 - A build-logic file has been deleted.
-- A build-logic file, version catalog, settings script or build script for the requested module has been written since the sync started.
+- A build-logic file, version catalog, settings script or build script for the requested module is no longer what it was when the sync started, told as a sync tells it when Gradle ends.
 - The requested module's scripts or source sets differ from the sync's requested inputs.
 
 Requests waiting for a build also wait for the sync that replaces a stopped one.

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -1264,7 +1265,8 @@ class WiringsTest {
 
         assertThat(wirings.sync(synced.worktree)).startsWith(".: a build file changed during the sync, so nothing was stored in ")
         assertThat(logged.single { " stores nothing: " in it }).contains(" began at ")
-        assertThat(logged.single { " stores nothing: " in it }).contains(" stores nothing: app/build.gradle was written at ")
+        assertThat(logged.single { " stores nothing: " in it })
+            .endsWith(" stores nothing: app/build.gradle was changed since, by what the file system says of it or by what it holds")
         assertThat(synced.models()).isEmpty()
 
         standIn(synced.main)
@@ -1289,9 +1291,43 @@ class WiringsTest {
 
         assertThat(said).startsWith(".: a build file changed during the sync, so nothing was stored in ")
         assertThat(logged.single { " stores nothing: " in it })
-            .endsWith(" stores nothing: app/build.gradle was changed since, by what the file system says of it")
+            .endsWith(" stores nothing: app/build.gradle was changed since, by what the file system says of it or by what it holds")
         assertThat(synced.models()).isEmpty()
         assertThat(wirings.outdated(synced.worktree, SOURCE)).isNotEmpty()
+    }
+
+    @Test
+    fun `discards the model if a recently edited script is replaced mid-sync with the same mtime`() {
+        val synced = SyncedRepository()
+        synced.stamped = { Instant.EPOCH }
+        val wirings = synced.wirings(GradleProcess, Instant::now) {}
+        val edits =
+            """
+            dated=${'$'}(mktemp)
+            touch -r "${'$'}here/app/build.gradle" "${'$'}dated"
+            echo '// written while Gradle ran' >> "${'$'}here/app/build.gradle"
+            touch -r "${'$'}dated" "${'$'}here/app/build.gradle"
+            rm "${'$'}dated"
+            """.trimIndent()
+        synced.main.resolve("gradlew").writeText(GRADLE_STAND_IN + edits + "\n")
+
+        val said = wirings.sync(synced.worktree)
+
+        assertThat(said).startsWith(".: a build file changed during the sync, so nothing was stored in ")
+        assertThat(synced.models()).isEmpty()
+    }
+
+    @Test
+    fun `saves the model when the filesystem confirms a future-dated version catalog is unchanged`() {
+        val synced = SyncedRepository()
+        synced.stamped = { Instant.now().plus(SETTLED) }
+        val wirings = synced.wirings(GradleProcess, Instant::now) {}
+        Files.setLastModifiedTime(synced.main.resolve("gradle/libs.versions.toml"), FileTime.from(Instant.now().plus(SETTLED)))
+
+        val said = wirings.sync(synced.worktree)
+
+        assertThat(said).startsWith(".: 2 projects in ")
+        assertThat(synced.models()).hasSize(1)
     }
 
     @Test

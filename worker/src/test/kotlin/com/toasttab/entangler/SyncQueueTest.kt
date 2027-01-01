@@ -1527,6 +1527,31 @@ class SyncQueueTest {
     }
 
     @Test
+    @Timeout(120)
+    fun `requesting a file again stops the sync if a replacement catalog predates the sync`() {
+        val synced = SyncedRepository()
+        val gradle = Held()
+        val log = CopyOnWriteArrayList<String>()
+        val catalog = synced.main.resolve("gradle/libs.versions.toml")
+        synced.stamped = { Instant.now().plus(WITHIN) }
+        val wirings = synced.wirings(gradle, { START }, log::add)
+        wirings.need(synced.worktree, SOURCE)
+        gradle.awaitRun()
+
+        catalog.writeText(catalog.readText() + "# replaced while the sync ran\n")
+        Files.setLastModifiedTime(catalog, FileTime.from(Instant.EPOCH))
+        wirings.need(synced.worktree, SOURCE)
+        val stops = log.count { " is stopped: " in it }
+        gradle.finish()
+        await { wirings.underWay() == 0 || gradle.runs.get() == 2 }
+        gradle.finish()
+        await { wirings.underWay() == 0 }
+
+        assertThat(stops).isEqualTo(1)
+        assertThat(synced.synced.first().outcome).isEqualTo("stopped")
+    }
+
+    @Test
     fun `cancelling the replacement sync starts one more sync`() {
         val queued = Queued()
         val script = queued.synced.main.resolve("app/build.gradle")
