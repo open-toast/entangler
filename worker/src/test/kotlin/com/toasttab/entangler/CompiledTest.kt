@@ -155,6 +155,15 @@ class CompiledTest {
     }
 
     @Test
+    fun `rejects relative paths without resolving them against the worker's directory`() {
+        model()
+        val relative = Path.of("").toAbsolutePath().relativize(file)
+
+        assertThat(compiled.print(relative, lint = false))
+            .isEqualTo("$relative: not an absolute path, and the worker does not know the directory it was typed in\n")
+    }
+
+    @Test
     fun `reports files outside a checkout without requesting a sync`() {
         val outside = Files.createTempDirectory("outside").toRealPath().resolve("A.kt")
 

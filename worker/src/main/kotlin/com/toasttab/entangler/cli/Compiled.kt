@@ -35,6 +35,9 @@ internal class Compiled(
     private val analyzers: List<Analyzer>,
 ) {
     fun print(path: Path, lint: Boolean): String {
+        if (!path.isAbsolute) {
+            return "$path: not an absolute path, and the worker does not know the directory it was typed in\n"
+        }
         val (worktree, relPath) = worktrees.find(path) ?: return outside(path)
         wirings.settle(worktree, relPath, WAIT)
         val target = Target(worktree, relPath, "", read = true)
