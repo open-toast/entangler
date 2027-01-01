@@ -495,10 +495,8 @@ internal class Guidance(
             state.owner = event.agent
             stamped?.let { session.checkouts[state.worktree.root]?.seen?.put(state.relPath, it) }
             sessions.claims.edits(session, state.worktree.root.resolve(state.relPath))
+            hold(state, disk)
             try {
-                if (state.current?.content != disk) {
-                    state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
-                }
                 planHere(session, state, traced, stamped)
             } catch (failure: Exception) {
                 failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
@@ -514,10 +512,7 @@ internal class Guidance(
         apart {
             session.turn.withLock {
                 try {
-                    val disk = readSource(state.worktree.root.resolve(state.relPath))
-                    if (disk != null && state.current?.content != disk) {
-                        state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
-                    }
+                    readSource(state.worktree.root.resolve(state.relPath))?.let { hold(state, it) }
                     planHere(session, state, traced, stamped)
                 } catch (failure: Exception) {
                     failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
@@ -527,6 +522,15 @@ internal class Guidance(
             }
         }
     }
+
+    private fun hold(state: FileState, content: String) {
+        if (state.current?.content != content) {
+            state.current = unplanned(state, content)
+        }
+    }
+
+    private fun unplanned(state: FileState, content: String): Snapshot =
+        Snapshot(content, wirings.known(state.worktree), null, roster)
 
     /**
      * The caller must hold the session lock. Both the baseline read and planning temporarily release it.
@@ -544,7 +548,7 @@ internal class Guidance(
                         state.tracing = false
                     }
                 state.untraced = committed == null
-                state.baseline = committed?.get(state.relPath)?.let { Snapshot(it, wirings.of(state.worktree), null, roster) }
+                state.baseline = committed?.get(state.relPath)?.let { unplanned(state, it) }
             }
             wirings.need(state.worktree, state.relPath)
             for (snapshot in listOfNotNull(state.baseline, state.current)) {
@@ -1624,7 +1628,7 @@ private class Batch {
 private class Planned(
     val snapshot: Snapshot,
     val analyses: Map<String, CompletableFuture<Analysis>>?,
-    val wiring: Wiring,
+    val wiring: Wiring?,
 )
 
 private const val PLANNED = "planned"

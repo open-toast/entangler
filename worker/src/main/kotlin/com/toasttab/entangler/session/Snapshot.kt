@@ -41,7 +41,7 @@ internal sealed interface Reading {
 
 internal class Snapshot(
     val content: String,
-    wiring: Wiring,
+    wiring: Wiring?,
     analyses: Map<String, CompletableFuture<Analysis>>?,
     private val roster: Roster,
 ) {
@@ -59,7 +59,7 @@ internal class Snapshot(
         planned = true
     }
 
-    fun stands(wired: Wiring) {
+    fun stands(wired: Wiring?) {
         wiring = wired
     }
 

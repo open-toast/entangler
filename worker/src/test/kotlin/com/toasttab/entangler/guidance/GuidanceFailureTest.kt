@@ -16,8 +16,10 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.gitOutput
 import com.toasttab.entangler.harness.NOTHING
+import com.toasttab.entangler.parseObject
 import com.toasttab.entangler.workspace.readCommitted
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -26,6 +28,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteExisting
+import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
 @Timeout(120)
@@ -269,6 +272,69 @@ internal class GuidanceFailureTest : GuidanceSetup() {
                 "planning the analyses of $SOURCE in ${synced.main}: java.io.IOException: Too many open files",
             )
         assertThat(ended).isEqualTo(untraced(SOURCE))
+    }
+
+    @Test
+    fun `wiring failures on both threads leave current contents pending for planning and a later reply`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        synced.main.resolve(OTHER).writeText(MARKED)
+        unread(2)
+        events.appending = {
+            events.appending = {}
+            unread(1)
+        }
+
+        val edited = hook("PostToolUse", CALLER_EDIT)
+        val pending = parseObject(events.file.readLines().last())!!.int("pending")
+        settle()
+        val searched = hook("PostToolUse", SEARCH)
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(pending).isEqualTo(1)
+        assertThat(searched).contains("2:1 detekt Marked")
+        assertThat(failures)
+            .containsExactly(
+                "reading the wiring of ${synced.main} as an event begins: java.lang.IllegalStateException: git could not be started",
+                "planning the analyses of $OTHER in ${synced.main}: java.lang.IllegalStateException: git could not be started",
+                "planning the analyses of $OTHER in ${synced.main}: java.lang.IllegalStateException: git could not be started",
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `wiring failures on both threads after the original read preserve the edit baseline`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val arming = AtomicInteger(2)
+        committed = { root, revision, paths ->
+            if (arming.getAndDecrement() > 0) {
+                unread(1)
+            }
+            readCommitted(root, revision, paths)
+        }
+
+        val edited = hook("PostToolUse", EDIT)
+        settle()
+        val ended = holding(hook("Stop"))
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(failures)
+            .containsExactly(
+                "planning the analyses of $SOURCE in ${synced.main}: java.lang.IllegalStateException: git could not be started",
+                "planning the analyses of $SOURCE in ${synced.main}: java.lang.IllegalStateException: git could not be started",
+            )
+        assertThat(ended).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    private fun unread(times: Int) {
+        git = { _, _ -> null }
+        logic.changed(synced.main)
+        git = once(times)
     }
 
     private fun once(times: Int = 1): (Path, List<String>) -> String? {

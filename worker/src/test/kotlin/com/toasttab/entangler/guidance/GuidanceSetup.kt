@@ -401,7 +401,11 @@ internal class Refusing(
     @Volatile
     var full = false
 
+    @Volatile
+    var appending: () -> Unit = {}
+
     override fun append(line: String) {
+        appending()
         if (full) {
             throw IOException("Too many open files")
         }
