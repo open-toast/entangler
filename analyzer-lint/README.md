@@ -14,6 +14,7 @@ See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) 
 
 The planning half creates a one-module project for the file in a directory tree cached by classpath. Only one run uses that tree at a time. The module's lint options, classpath and SDK come from the [lint model](../worker/README.md#workspace-workspace) the build wrote.
 
+- A Kotlin file, a module's build script, an XML resource or a manifest that no synced project runs lint on is not covered, unless its build is [not synced as the checkout is](../sync/README.md#when-a-sync-runs): it is then skipped with `a build script changed since the build was synced: whether lint is run on the file is known once it is synced again`, and the sync is asked for.
 - Lint checks a Kotlin file once per variant requested by the checkout’s commands, or for the usual variant if none was requested. It skips sources excluded by the lint options.
 - The planning half supplies each resource file alongside the other XML resource files from its source set and `main`.
 - The planning half also supplies up to 96 Kotlin source files referenced by the file from the same module: those its imports name, then those of its own package, then those of the packages it imports whole. It does not put the files the classes may be behind first, as [detekt with type resolution](../analyzer-detekt/README.md#planning) does.

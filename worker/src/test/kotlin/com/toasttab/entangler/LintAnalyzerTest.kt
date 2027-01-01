@@ -16,6 +16,9 @@
 package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Checkout
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.configurations
@@ -76,6 +79,43 @@ class LintAnalyzerTest {
         assertThat(plans)
             .containsExactly("a manifest is not a file lint is run on here: :app:lint reads it, so run that with Gradle", "NotApplicable")
             .inOrder()
+    }
+
+    @Test
+    fun `a file outside synced lint projects waits for a stale build to sync and is uncovered otherwise`() {
+        val stale = """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0"}"""
+        val waits = "a build script changed since the build was synced: whether lint is run on the file is known once it is synced again true"
+        val files =
+            listOf(
+                "app/src/main/kotlin/A.kt",
+                "app/build.gradle.kts",
+                "app/src/main/res/values/strings.xml",
+                "app/src/main/AndroidManifest.xml",
+                "app/tools/build.gradle.kts",
+                "app/notes.md",
+            )
+        val told = { plan: Plan -> (plan as? Plan.Skip)?.run { "$reason $sync" } ?: plan.toString() }
+        val plans = { host: Host, engine: SyncedEngine -> files.map { told(LintAnalyzer(host).plan(engine.target(it, ""))) } }
+        val current = SyncedEngine(ROOT_PROJECT, """{"path": ":app", "dir": "app", "script": "app/build.gradle"}""")
+        val engine = SyncedEngine(ROOT_PROJECT, stale, runner = SyncedOnce())
+        engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
+        val read =
+            object : Build by engine.host.build {
+                override fun standingSync(checkout: Checkout, relPath: String): String =
+                    "left as it is"
+            }
+        val settled =
+            object : Host by engine.host {
+                override val build = read
+            }
+
+        val synced = plans(current.host, current)
+        val waiting = plans(engine.host, engine)
+        val left = plans(settled, engine)
+
+        assertThat(synced.distinct()).containsExactly("NotApplicable")
+        assertThat(waiting).containsExactly(waits, waits, waits, waits, waits, "NotApplicable").inOrder()
+        assertThat(left.distinct()).containsExactly("NotApplicable")
     }
 
     @TempDir

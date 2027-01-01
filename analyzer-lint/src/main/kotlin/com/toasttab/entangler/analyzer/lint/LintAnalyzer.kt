@@ -34,6 +34,7 @@ import com.toasttab.entangler.analyzer.api.TestFolders
 import com.toasttab.entangler.analyzer.api.UNCOMPARED_FINDINGS
 import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.awaiting
 import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.holds
 import com.toasttab.entangler.analyzer.api.isResource
@@ -132,11 +133,11 @@ internal class LintAnalyzer(
             }
         host.unlisted(checkout)?.let { return it }
         val wiring = host.build.wiring(checkout)
-        val owner = wiring.owner(target.relPath) ?: return Plan.NotApplicable
+        val owner = wiring.owner(target.relPath) ?: return uncovered(target)
         if (kind == Kind.SCRIPT && owner.dir != target.relPath.substringBeforeLast('/', "")) {
-            return Plan.NotApplicable
+            return uncovered(target)
         }
-        val lint = owner.lint ?: return Plan.NotApplicable
+        val lint = owner.lint ?: return uncovered(target)
         if (kind == Kind.MANIFEST) {
             val task = owner.tasks.filterValues { it == setOf(LINT) }.keys.minOrNull()?.let(owner::named)
             return Plan.Skip(
@@ -236,6 +237,9 @@ internal class LintAnalyzer(
         return Plan.Run(runs.joinToString("+") { it.second }, kept) { together(runs.map { analyze(it.first) }) }
     }
 
+    private fun uncovered(target: Target): Plan =
+        host.awaiting(target, "whether lint is run on the file is known once") ?: Plan.NotApplicable
+
     override fun reads(target: Target, changed: String): Boolean {
         val checkout = target.checkout
         val root = checkout.root
@@ -249,14 +253,15 @@ internal class LintAnalyzer(
         if (wiring.reads(target.relPath, changed)) {
             return true
         }
+        val resyncs = { host.build.resyncs(checkout, target.relPath, changed) }
+        val owner = wiring.owner(target.relPath) ?: return resyncs()
+        if (script && owner.dir != target.relPath.substringBeforeLast('/', "")) {
+            return resyncs()
+        }
+        val lint = owner.lint ?: return resyncs()
         if (manifest) {
             return false
         }
-        val owner = wiring.owner(target.relPath) ?: return false
-        if (script && owner.dir != target.relPath.substringBeforeLast('/', "")) {
-            return false
-        }
-        val lint = owner.lint ?: return false
         val settings =
             lint.classpath + lint.checks + lint.groovy + listOfNotNull(lint.baseline, lint.config) + directoryConfigs(target) + CATALOG
         if (

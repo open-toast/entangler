@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.TIMED_OUT
 import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.BaselineSlices
@@ -34,7 +35,9 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
@@ -99,7 +102,8 @@ internal fun hostOf(worktree: Worktree): AnalyzerHost {
 internal class SyncedEngine(
     rootProject: String,
     app: String,
-    states: Map<String, String> = emptyMap()
+    states: Map<String, String> = emptyMap(),
+    runner: SyncRunner = GradleProcess,
 ) {
     val synced = SyncedRepository()
     val host: AnalyzerHost
@@ -111,11 +115,23 @@ internal class SyncedEngine(
 
     init {
         synced.report(synced.main, rootProject, app, states)
-        host = hostOver(synced.home, synced.worktree, clock = { Instant.now() + ahead }) { wirings = it }
+        host = hostOver(synced.home, synced.worktree, runner, clock = { Instant.now() + ahead }) { wirings = it }
     }
 
     fun target(relPath: String, content: String): Target =
         Target(synced.worktree, relPath, content)
+}
+
+internal class SyncedOnce : SyncRunner {
+    private val synced = AtomicBoolean()
+
+    override fun run(command: List<String>, directory: Path, output: Path, limit: Duration, stop: CompletableFuture<Unit>): Int {
+        if (synced.compareAndSet(false, true)) {
+            return GradleProcess.run(command, directory, output, limit, stop)
+        }
+        stop.join()
+        return TIMED_OUT
+    }
 }
 
 internal fun unlisted(files: List<String>, made: (Host) -> Analyzer): List<String> {

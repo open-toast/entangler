@@ -397,7 +397,7 @@ class ReadsTest {
     }
 
     @Test
-    fun `plans for root project files, skipped projects or unsupported file types read no other sources`() {
+    fun `root and unsupported files need no other sources except unlinted scripts that depend on sync inputs`() {
         val tool = Files.createTempFile("detekt-cli", ".jar")
         val jar = Files.createTempFile("lint-gradle", ".jar")
         val task = """{"name": "detektMain", "typed": true, "checked": true, "sources": [{"path": "src"}]}"""
@@ -428,7 +428,7 @@ class ReadsTest {
         val reading = asked.map { (analyzer, target) -> analyzer.reads(target, other) }
         val unsaid = asked.flatMap { (analyzer, target) -> tried(analyzer, target, ADDED).unsaid.map { "${analyzer.id} ${target.relPath} $it" } }
 
-        assertThat(reading).containsExactly(false, false, false, false, false)
+        assertThat(reading).containsExactly(false, false, false, true, false).inOrder()
         assertThat(unsaid).isEmpty()
     }
 }
