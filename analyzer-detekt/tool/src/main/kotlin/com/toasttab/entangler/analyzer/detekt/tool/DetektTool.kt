@@ -78,21 +78,20 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles
- * requests concurrently without type resolution and one at a time with type resolution.
+ * A detekt analyzer for in-memory files that reuses analysis sessions across requests. Calls can overlap. Each setup handles requests
+ * concurrently without type resolution and one at a time with type resolution.
  *
- * Compiling files from another source set alongside the target can give different results from that source set's own compile
- * task. If the target fails to compile, the analyzer retries with only the sources from the target's detekt task and uses the
- * retry result if the target compiles.
+ * Compiling files from another source set alongside the target can give different results from that source set's own compile task. If the target
+ * fails to compile, the analyzer retries with only the sources from the target's detekt task and uses the retry result if the target compiles.
+ * The reply keeps the original errors separate so callers can check whether the retry used stale classes.
  *
- * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their
- * top-level declarations.
+ * The analyzer always reads the files in the target's detekt task as source, as detekt does. It ignores compiled copies of their top-level
+ * declarations.
  *
  * @param clock supplies the timestamp recorded each time a setup is used
  * @param leftovers clears compiler state left by requests with type resolution. If cleanup fails, the setup closes.
  * @param parsed receives the path of each file parsed alongside the requested file
- * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in
- *     those libraries
+ * @param hiding creates a filter from the setup's libraries and classpath to hide compiled copies of source declarations in those libraries
  */
 class DetektTool internal constructor(
     clock: InstantSource,
@@ -202,10 +201,12 @@ class DetektTool internal constructor(
         val errors = mutableListOf<CompileError>()
         val won = mutableSetOf<Copy>()
         var issues = if (settings.full) typed(setup, target, errors, settings, won) else setup.run(target)
+        val apart = mutableListOf<CompileError>()
         if (won.isEmpty() && errors.isNotEmpty() && settings.beside.isNotEmpty()) {
             val alone = mutableListOf<CompileError>()
             val against = typed(setup, setup.file(relPath, request.content, settings.own), alone, settings, won)
             if (alone.isEmpty()) {
+                apart += errors
                 errors.clear()
                 issues = against
             }
@@ -234,6 +235,7 @@ class DetektTool internal constructor(
             reused,
             listOfNotNull(COPIES.takeIf { unhidden != null }) + absent.map { "compiler errors of ${it.plugin}" },
             absent.filter { it.kinds == null }.joinToString("; ") { it.said }.ifEmpty { null },
+            apart,
         )
     }
 

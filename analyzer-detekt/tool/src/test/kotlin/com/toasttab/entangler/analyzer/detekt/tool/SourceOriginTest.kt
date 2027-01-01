@@ -93,6 +93,9 @@ private const val PART_HEADER = "@file:JvmName(\"Steps\")\n@file:JvmMultifileCla
 private const val PART_COMPILED = PART_HEADER + "fun <R> named(steps: (Int) -> R): R = steps(1)\n"
 private const val PART = PART_HEADER + "fun <R> named(start: Int = 1, steps: (Int) -> R): R = steps(start)\n"
 private const val OTHER = "package app\n\nfun other(): Int = stepped { it + 1 }\n"
+private const val TITLED_COMPILED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): String = title\n}\n"
+private const val TITLED = "package lib\n\nclass Titled(val title: String) {\n    fun shown(): Int = title.length\n}\n"
+private const val TITLING = "package app\n\nimport lib.Titled\n\nfun titling(titled: Titled): String = titled.shown()\n"
 private const val SELF_STEPPING = "$STEPPED\nfun stepping(): Int = stepped { it + 1 }\n"
 
 private fun compiled(work: Path, classes: Path, classpath: String, vararg files: Pair<String, String>): Path {
@@ -158,6 +161,10 @@ private val earlierJar: Path by lazy {
 }
 private val dependency: Path by lazy {
     compiled(directory.resolve("dep-src"), directory.resolve("dep"), stdlib, "lib/Dependency.kt" to DEPENDENCY)
+}
+
+private val titledClasses: Path by lazy {
+    compiled(directory.resolve("titled-src"), directory.resolve("titled"), stdlib, "lib/Titled.kt" to TITLED_COMPILED)
 }
 
 private fun asked(
@@ -327,6 +334,20 @@ class SourceOriginTest {
 
             assertThat(told(reply).filter { it.startsWith("5 ") }).isEmpty()
             assertThat(reply.errors).isEmpty()
+        }
+    }
+
+    @Test
+    fun `separates errors that occur with a dependency's source but disappear with its compiled copy`() {
+        val changed = listOf(DetektSource("lib/src/main/kotlin/lib/Titled.kt", TITLED))
+        val same = listOf(DetektSource("lib/src/main/kotlin/lib/Titled.kt", TITLED_COMPILED))
+        DetektTool().use { tool ->
+            val alone = tool.analyze(asked(TITLING, emptyList(), classes = titledClasses, name = "Titling.kt"))
+            val together = tool.analyze(asked(TITLING, emptyList(), changed, titledClasses, "Titling.kt"))
+            val agreeing = tool.analyze(asked(TITLING, emptyList(), same, titledClasses, "Titling.kt"))
+
+            assertThat(alone.errors + alone.apart + together.errors + agreeing.errors + agreeing.apart).isEmpty()
+            assertThat(together.apart.map { "${it.line}:${it.column} ${it.kind}" }).containsExactly("5:39 RETURN_TYPE_MISMATCH")
         }
     }
 
