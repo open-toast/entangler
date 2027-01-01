@@ -135,6 +135,7 @@ entangler: static analysis of <files> is not finished, so what it finds is not k
 
 Each agent of a session, its own agent and each subagent, has a scope: the checkouts it works in. An agent is told of, held for and waits on only its own files in its scope, and a stop reads only the checkouts in its agent's scope. A checkout enters an agent's scope when:
 
+- an event of the agent is sent from it, whatever the event is,
 - a shell command of the agent runs in it: the command's starting directory, or where each `cd` the worker can resolve goes,
 - the agent edits a file in it with a tool, or
 - a scan finds a file in it that was written while a shell command of the agent that names the checkout ran.

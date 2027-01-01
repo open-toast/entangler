@@ -150,6 +150,15 @@ internal class GuidanceScopeTest : GuidanceSetup() {
     }
 
     @Test
+    fun `a change blocks Stop even if the agent only sent events from the checkout`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(MARKED)
+
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
     fun `ignores slow checkouts mentioned only in a command at turn end`() {
         sync()
         hook("SessionStart")

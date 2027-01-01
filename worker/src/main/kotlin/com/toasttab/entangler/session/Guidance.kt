@@ -307,7 +307,8 @@ internal class Guidance(
         val actor = event.agent
         val ran = event.command?.let { command -> event.cwd?.let { worktrees.ran(command, it) } }
         val edited = event.edited.mapNotNull { worktrees.find(it)?.first }
-        (ran.orEmpty() + edited).forEach { session.scopes.add(actor, it.root) }
+        val sent = listOfNotNull(event.cwd?.let(worktrees::at))
+        (sent + ran.orEmpty() + edited).forEach { session.scopes.add(actor, it.root) }
         if (event.command == null || ran != null) {
             return concerned
         }
