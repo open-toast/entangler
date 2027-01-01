@@ -12,7 +12,7 @@ See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) 
 
 ## Planning
 
-The nearest project with a matching format supplies the formats. The worker skips Spotless and reports the reason if the last sync could not read a format’s steps, a format uses an encoding other than UTF-8, or a required jar is missing.
+The nearest project with a matching format supplies the formats. The worker skips Spotless and reports the reason if the last sync could not read a format’s steps, a format uses an encoding other than UTF-8, or a required jar is missing. A file no synced format covers is not covered, unless its build is [not synced as the checkout is](../sync/README.md#when-a-sync-runs): it is then skipped with `a build script changed since the build was synced: whether a Spotless format covers the file is known once it is synced again`, the sync is asked for, and `format` says the same.
 
 A run’s identity includes its steps, referenced files and every possible `.editorconfig` location from the file’s directory to the filesystem root, including missing files. The tool half makes its formatters [read them again](#settings-files) while keeping its class loader loaded.
 

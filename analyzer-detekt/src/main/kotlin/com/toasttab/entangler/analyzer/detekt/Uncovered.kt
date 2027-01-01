@@ -20,6 +20,7 @@ import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.awaiting
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -32,12 +33,7 @@ internal fun Host.uncovered(target: Target, wiring: Synced, typed: Boolean): Pla
     if (!relPath.endsWith(KOTLIN) && !relPath.endsWith(SCRIPT)) {
         return Plan.NotApplicable
     }
-    if (build.outdated(target) && build.standingSync(target.checkout, relPath) == null) {
-        val reads = "whether a detekt task${if (typed) " with type resolution" else ""} reads the file is known once"
-        val failed = build.failedSync(target.checkout, relPath)
-        val waits = if (failed == null) ": $reads it is synced again" else ", and the sync of it $failed: $reads a sync goes through"
-        return Plan.Skip("sync", "a build script changed since the build was synced$waits", sync = true)
-    }
+    awaiting(target, "whether a detekt task${if (typed) " with type resolution" else ""} reads the file is known once")?.let { return it }
     val (task, began) =
         wiring.nearest(relPath) { project -> project.detekt?.listing(relPath, typed)?.let { project.named(it.name) to project.began } }
             ?: return Plan.NotApplicable

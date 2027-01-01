@@ -108,6 +108,23 @@ fun unsynced(module: String, sources: String, failed: String?, standing: String?
     }
 
 /**
+ * Requests a sync and returns a skip plan when no synced task for the analyzer covers the file and its build is stale. The plan
+ * reports any sync failure. Returns null if the build is current or a sync already read the current checkout and left the build
+ * unchanged.
+ *
+ * @param known Message prefix describing what the next sync will establish, ending before the sync clause, as in `whether a detekt
+ *     task reads the file is known once`.
+ */
+fun Host.awaiting(target: Target, known: String): Plan.Skip? {
+    if (!build.outdated(target) || build.standingSync(target.checkout, target.relPath) != null) {
+        return null
+    }
+    val failed = build.failedSync(target.checkout, target.relPath)
+    val waits = if (failed == null) ": $known it is synced again" else ", and the sync of it $failed: $known a sync goes through"
+    return Plan.Skip("sync", "a build script changed since the build was synced$waits", sync = true)
+}
+
+/**
  * The result of [Host.tasked] for a target whose Kotlin compile task was read during sync.
  *
  * @property classpath the task's classpath, or null if unavailable

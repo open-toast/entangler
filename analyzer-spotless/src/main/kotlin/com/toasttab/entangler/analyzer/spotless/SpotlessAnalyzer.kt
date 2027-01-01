@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.api.UNFORMATTED
 import com.toasttab.entangler.analyzer.api.Unanswered
 import com.toasttab.entangler.analyzer.api.Verdict
+import com.toasttab.entangler.analyzer.api.awaiting
 import com.toasttab.entangler.analyzer.api.formatting
 import com.toasttab.entangler.analyzer.api.gitReads
 import com.toasttab.entangler.analyzer.api.partial
@@ -97,7 +98,7 @@ internal class SpotlessAnalyzer(
         if (wiring.reads(target.relPath, changed)) {
             return true
         }
-        val (spotless, covering) = wiring.spotless(target.relPath) ?: return false
+        val (spotless, covering) = wiring.spotless(target.relPath) ?: return host.build.resyncs(target.checkout, target.relPath, changed)
         val root = target.checkout.root
         val file = root.resolve(changed).normalize()
         val states = covering.flatMap { it.steps }.mapNotNull { wiring.state(it.state) }
@@ -145,7 +146,7 @@ internal class SpotlessAnalyzer(
         val disk = host.files
         host.unlisted(checkout)?.let(otherwise)
         val wiring = host.build.wiring(checkout)
-        val (spotless, covering) = wiring.spotless(target.relPath) ?: otherwise(Plan.NotApplicable)
+        val (spotless, covering) = wiring.spotless(target.relPath) ?: otherwise(host.awaiting(target, UNSYNCED) ?: Plan.NotApplicable)
         covering.firstOrNull { it.unable != null }?.let {
             otherwise(Plan.Skip("steps", "the last sync could not read the steps of Spotless's ${it.name} format: ${it.unable}"))
         }
@@ -284,6 +285,7 @@ internal const val SPOTLESS = "spotless"
 
 private val UNCHECKED: Plan = Plan.Run("unchecked", null) { Verdict(Outcome.OK, emptyList()) }
 
+private const val UNSYNCED = "whether a Spotless format covers the file is known once"
 private const val UNANSWERED = "git did not say whether Spotless checks the file: %s"
 private const val COST = 10
 private const val TOOL_HALF = "analyzer-spotless-tool.jar"

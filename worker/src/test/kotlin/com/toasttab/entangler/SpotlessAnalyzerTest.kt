@@ -17,8 +17,11 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.toasttab.entangler.analyzer.api.Build
+import com.toasttab.entangler.analyzer.api.Checkout
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Formatting
+import com.toasttab.entangler.analyzer.api.Host
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.api.tool.Rewrite
@@ -330,5 +333,40 @@ class SpotlessAnalyzerTest {
 
         assertThat(uncovered).isEqualTo(Formatting.NotCovered)
         assertThat(skipped.reason).isEqualTo("the synced model does not hold the Spotless step absent: run bin/entangle sync")
+    }
+
+    @Test
+    fun `a file with no matching format waits for a stale build to sync and is uncovered otherwise`() {
+        val there = Files.createTempFile("spotless-lib", ".jar").toString()
+        val formats = format(""""steps": []""")
+        val rootProject = """{"path": ":", "dir": "", "sections": {"spotless": {"lib": ["$there"], "formats": [$formats]}}}"""
+        val stale = """{"path": ":app", "dir": "app", "script": "app/build.gradle.kts", "scriptHash": "0"}"""
+        val waits =
+            "a build script changed since the build was synced: whether a Spotless format covers the file is known once it is " +
+                "synced again"
+        val current = SyncedEngine(rootProject, """{"path": ":app", "dir": "app"}""")
+        val engine = SyncedEngine(rootProject, stale)
+        engine.synced.main.resolve("app/build.gradle.kts").writeText("plugins {}\n")
+        val read =
+            object : Build by engine.host.build {
+                override fun standingSync(checkout: Checkout, relPath: String): String =
+                    "left as it is"
+            }
+        val settled =
+            object : Host by engine.host {
+                override val build = read
+            }
+        val added = "app/notes/a.md"
+
+        val synced = SpotlessAnalyzer(current.host).plan(current.target(added, ""))
+        val waiting = assertInstanceOf(Plan.Skip::class.java, SpotlessAnalyzer(engine.host).plan(engine.target(added, "")))
+        val formatting = assertInstanceOf(Formatting.Unable::class.java, SpotlessAnalyzer(engine.host).format(engine.target(added, "")))
+        val left = SpotlessAnalyzer(settled).plan(engine.target(added, ""))
+
+        assertThat(synced).isEqualTo(Plan.NotApplicable)
+        assertThat(waiting.reason).isEqualTo(waits)
+        assertThat(waiting.sync).isTrue()
+        assertThat(formatting.reason).isEqualTo(waits)
+        assertThat(left).isEqualTo(Plan.NotApplicable)
     }
 }
