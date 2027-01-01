@@ -46,6 +46,7 @@ import com.toasttab.entangler.engine.Holders
 import com.toasttab.entangler.engine.ResultCache
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
+import com.toasttab.entangler.gitOutput
 import com.toasttab.entangler.harness.Harness
 import com.toasttab.entangler.harness.HookPayload
 import com.toasttab.entangler.harness.antigravity.Antigravity
@@ -409,7 +410,14 @@ private val unheld: (Path) -> Unit = {}
 
 internal abstract class GuidanceSetup {
     protected val logic = Paused()
-    protected val synced = SyncedRepository().also { it.watching = logic }
+
+    @Volatile
+    protected var git: (Path, List<String>) -> String? = ::gitOutput
+    protected val synced =
+        SyncedRepository().also {
+            it.watching = logic
+            it.asked = { root, arguments -> git(root, arguments) }
+        }
     protected val home = synced.home
     protected val go = synced.base.resolve("go")
 

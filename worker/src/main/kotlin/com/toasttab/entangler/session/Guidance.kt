@@ -472,7 +472,13 @@ internal class Guidance(
             if (state.current?.content != disk) {
                 state.current = Snapshot(disk, wirings.of(state.worktree), null, roster)
             }
-            planHere(session, state, traced, stamped)
+            try {
+                planHere(session, state, traced, stamped)
+            } catch (failure: Exception) {
+                failed("planning the analyses of ${state.relPath} in ${state.worktree.root}", failure)
+                state.needed = true
+                later(session, state)
+            }
             edited += state
         }
         replan(session, edited)
@@ -858,7 +864,16 @@ internal class Guidance(
                 sighted -= state
                 settling -= state
             } else {
-                session.turn.withLock { settle(session, state, now) }
+                session.turn.withLock {
+                    try {
+                        settle(session, state, now)
+                    } catch (failure: Exception) {
+                        state.retry = null
+                        sighted -= state
+                        settling -= state
+                        failed("looking again at ${state.relPath} in ${state.worktree.root}, which a build unsettled", failure)
+                    }
+                }
             }
         }
         if (settling.isNotEmpty()) {
@@ -1235,7 +1250,11 @@ internal class Guidance(
                     series?.let { stats.record(it, steady() - asked) }
                     within(span) {
                         if (wired(checkout, look, answered)) {
-                            wirings.of(checkout.worktree)
+                            try {
+                                wirings.of(checkout.worktree)
+                            } catch (failure: Exception) {
+                                failed("reading the wiring of ${checkout.worktree.root} before a look at it is taken in", failure)
+                            }
                         }
                         session.turn.withLock { fold(session, checkout, look) }
                     }
@@ -1396,7 +1415,12 @@ internal class Guidance(
                 listOfNotNull(state.baseline, state.current) to needed
             }
         if (needed) {
-            wirings.need(state.worktree, state.relPath)
+            try {
+                wirings.need(state.worktree, state.relPath)
+            } catch (failure: Throwable) {
+                session.turn.withLock { state.needed = true }
+                throw failure
+            }
         }
         session.planning.acquire()
         try {

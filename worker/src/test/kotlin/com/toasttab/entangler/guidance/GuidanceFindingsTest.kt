@@ -33,6 +33,7 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createParentDirectories
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
@@ -230,6 +231,35 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         settle()
 
         assertThat(edit + hook("UserPromptSubmit")).contains("3:1 detekt-tr Ignored")
+    }
+
+    @Test
+    fun `records but hides type findings from combining one file's old contents with another's external edit`() {
+        typed.on = true
+        typed.beside = synced.main.resolve(OTHER)
+        synced.main.resolve(OTHER).writeText("// lenient\n")
+        synced.git("add", ".")
+        synced.git("commit", "--quiet", "-m", "lenient")
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(CALLER)
+        hook("PostToolUse", EDIT)
+        settle()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+        synced.main.resolve(OTHER).writeText(CLEAN)
+        synced.main.resolve(ELSEWHERE).createParentDirectories().writeText(CLEAN)
+
+        val edited = hook("PostToolUse", ELSEWHERE_EDIT)
+        settle()
+        val searched = hook("PostToolUse", SEARCH)
+        settle()
+        val later = hook("PostToolUse", SEARCH)
+        val ended = hook("Stop")
+        val logged = Regex(""""file":"$SOURCE","analyzer":"detekt-tr","outcome":"OK","micros":\d+,"cached":(true|false),"findings":(\d+)""")
+        val recorded = events.file.readLines().mapNotNull { logged.find(it)?.groupValues?.last() }
+
+        assertThat(listOf(edited, searched, later, ended)).containsExactly(NOTHING, NOTHING, NOTHING, NOTHING)
+        assertThat(recorded).containsExactly("0", "1", "0").inOrder()
     }
 
     @Test

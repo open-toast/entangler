@@ -16,11 +16,15 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.gitOutput
 import com.toasttab.entangler.harness.NOTHING
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 @Timeout(120)
@@ -87,5 +91,106 @@ internal class GuidanceFailureTest : GuidanceSetup() {
         assertThat(failures.toSet())
             .containsExactly("planning the analyses of $OTHER in ${synced.main}: java.lang.NoClassDefFoundError: a class of the analyzer")
         assertThat(ended).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    fun `logs and drops a file if its post-build check fails and rechecks the others at the next interval`() {
+        unsettle(AFTER)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        git = { _, _ -> null }
+        logic.changed(synced.main)
+        git = once()
+
+        ticks.pass()
+        val waiting = ticks.waiting
+        marked.rebuilding = false
+        marked.plans.clear()
+        ticks.pass()
+        settle()
+
+        assertThat(failures).hasSize(1)
+        assertThat(failures.single()).startsWith("looking again at app/src/")
+        assertThat(
+            failures.single()
+        ).endsWith(" in ${synced.main}, which a build unsettled: java.lang.IllegalStateException: git could not be started")
+        assertThat(waiting).isEqualTo(1)
+        assertThat(marked.plans.map { it.first }.distinct()).hasSize(1)
+    }
+
+    @Test
+    fun `logs a wiring read failure during a checkout scan and keeps the changes the scan found`() {
+        sync()
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(OTHER).writeText(MARKED)
+        reading = { root ->
+            git = { _, _ -> null }
+            logic.changed(root)
+            git = once()
+        }
+        hook("PostToolUse", SHELL)
+        looked()
+
+        val ended = holding(hook("Stop"))
+
+        assertThat(failures)
+            .containsExactly(
+                "reading the wiring of ${synced.main} before a look at it is taken in: java.lang.IllegalStateException: git could not be started"
+            )
+        assertThat(ended).isEqualTo(naming(OTHER, asserted(2)))
+    }
+
+    @Test
+    fun `answers the edit, logs the planning failure on the event thread and retries in the background`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        git = once()
+
+        val edited = hook("PostToolUse", EDIT)
+        settle()
+        val ended = holding(hook("Stop"))
+
+        assertThat(edited).isEqualTo(NOTHING)
+        assertThat(failures)
+            .containsExactly("planning the analyses of $SOURCE in ${synced.main}: java.lang.IllegalStateException: git could not be started")
+        assertThat(ended).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
+    fun `retries the sync request on the next plan if background planning could not request it`() {
+        synced.report(synced.main, ROOT_PROJECT, TYPED_PROJECT, emptyMap())
+        sync()
+        typed.on = true
+        go.deleteExisting()
+        synced.main.resolve("app/build.gradle").writeText("// app, with another dependency\n")
+        hook("SessionStart")
+        hook("PreToolUse", SHELL)
+        synced.main.resolve(SOURCE).writeText(IGNORING)
+        reading = { git = once() }
+        hook("PostToolUse", SHELL)
+        looked()
+        val unasked = wirings.syncing(synced.worktree, SOURCE) == null
+        synced.main.resolve(ELSEWHERE).createParentDirectories().writeText(CLEAN)
+
+        hook("PostToolUse", ELSEWHERE_EDIT)
+        settle()
+        val asked = wirings.syncing(synced.worktree, SOURCE) != null
+        letSync()
+
+        assertThat(failures)
+            .containsExactly("planning the analyses of $SOURCE in ${synced.main}: java.lang.IllegalStateException: git could not be started")
+        assertThat(unasked).isTrue()
+        assertThat(asked).isTrue()
+    }
+
+    private fun once(): (Path, List<String>) -> String? {
+        val failing = AtomicInteger(1)
+        return { root, arguments ->
+            check(failing.getAndDecrement() <= 0) { "git could not be started" }
+            gitOutput(root, arguments)
+        }
     }
 }
