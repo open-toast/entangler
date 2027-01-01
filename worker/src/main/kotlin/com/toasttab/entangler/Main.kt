@@ -116,8 +116,11 @@ internal class Worker(
             log::line,
         ) { root, arguments -> git(root, arguments) }
     private val models =
-        ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, InstantSource.system(), wirings::preferred, wirings::of)
-            .also { wirings.tally = it::counted }
+        ModuleModels(FRESH, { Thread.ofVirtual().name("classpaths").start(it) }, now, InstantSource.system(), wirings::preferred, wirings::of)
+            .also {
+                wirings.tally = it::counted
+                wirings.renew = it::synced
+            }
     private val host = AnalyzerHost(home, settings, toolchain, wirings, models, baselines, shadows, disk)
     private val analyzers = roster.analyzers
     private val cache = ResultCache(RESULTS_IN_MEMORY)

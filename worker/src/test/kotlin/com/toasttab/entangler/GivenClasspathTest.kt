@@ -73,7 +73,7 @@ class GivenClasspathTest {
     private val worktree = Worktree(root, Repo(root, Unwatched))
     private val wiring =
         Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(GIVEN)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
-    private val models = ModuleModels(Duration.ZERO, Runnable::run, InstantSource.system(), { emptyList() }) { wiring }
+    private val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
 
     private fun file(relPath: String, modified: Long = WRITTEN): Path =
         root.resolve(relPath).also {

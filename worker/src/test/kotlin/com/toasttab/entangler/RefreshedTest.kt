@@ -185,6 +185,44 @@ class RefreshedTest {
     }
 
     @Test
+    fun `renewed reuses a fresh result and reads from scratch when stale`() {
+        val refreshed = counting(later::add)
+        refreshed.get("a")
+
+        val kept = refreshed.renewed("a") { it != 1 }
+        val read = refreshed.renewed("a") { it == 1 }
+
+        assertThat(listOf(kept, read, refreshed.get("a"))).containsExactly(1, 1, 1).inOrder()
+        assertThat(reads).containsExactly("a" to null, "a" to null)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `renewed waits for an ongoing read of the same key when the cached result is stale`() {
+        val held = CountDownLatch(1)
+        val begun = CountDownLatch(1)
+        val read = AtomicInteger()
+        val refreshed =
+            Refreshed<String, Int>(Duration.ofHours(1), UNUSED, later::add, { now }) { _, _ ->
+                read.incrementAndGet().also {
+                    if (it == 2) {
+                        begun.countDown()
+                        held.await()
+                    }
+                }
+            }
+        refreshed.get("a")
+        val first = CompletableFuture.supplyAsync { refreshed.renewed("a") { it == 1 } }
+        begun.await()
+
+        val second = CompletableFuture.supplyAsync { refreshed.renewed("a") { it == 1 } }
+        held.countDown()
+
+        assertThat(listOf(first.join(), second.join(), refreshed.get("a"))).containsExactly(2, 2, 2).inOrder()
+        assertThat(read.get()).isEqualTo(2)
+    }
+
+    @Test
     fun `a failed first read fails the request and the next request retries`() {
         var failing = true
         val refreshed =

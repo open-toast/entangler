@@ -200,6 +200,32 @@ class HostTest {
     }
 
     @Test
+    fun `reuses the span's source scan to identify code generation inputs`() {
+        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val root = engine.synced.worktree.root
+        val resources = root.resolve("lib/src/main/res").createDirectories()
+        val later = FileTime.fromMillis(System.currentTimeMillis() + Duration.ofDays(1).toMillis())
+        val latest = FileTime.fromMillis(later.toMillis() + Duration.ofDays(1).toMillis())
+        val build = engine.host.build
+
+        val (during, counted) =
+            Span().use { span ->
+                span.during {
+                    build.written(root.resolve("lib/src"))
+                    Files.setLastModifiedTime(resources.resolve("added.xml").also { it.writeText("<a/>") }, later)
+                    build.generatedFrom(root.resolve("lib"))
+                } to span.counted(WALKED)
+            }
+        val other = root.resolve("other/src/main/kotlin").createDirectories()
+        Files.setLastModifiedTime(other.resolve("values.json").also { it.writeText("{}") }, later)
+        Files.setLastModifiedTime(other.resolve("A.kt").also { it.writeText("class A\n") }, latest)
+
+        assertThat(during).isLessThan(later.toMillis())
+        assertThat(counted).isEqualTo(1)
+        assertThat(build.generatedFrom(root.resolve("other"))).isEqualTo(later.toMillis())
+    }
+
+    @Test
     fun `reads analyzer data once per span, counts it by name and rereads it on every request outside a span`() {
         val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
         val kept = engine.host.spanned<String, Int>("readings")

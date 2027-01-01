@@ -79,6 +79,9 @@ internal class Wirings(
     @Volatile
     var tally: () -> String? = { null }
 
+    @Volatile
+    var renew: (Worktree) -> Unit = {}
+
     private class Attempt(
         val at: Instant,
         val running: Boolean,
@@ -863,6 +866,7 @@ internal class Wirings(
         val summary = "${shown(build)}: $told in ${Duration.between(started, ended).toSeconds()} s"
         log("sync of $root $summary")
         tally()?.let { log("before the sync of $root ${shown(build)}, $it") }
+        renew(worktree)
         if (relPath != null && result != null && !failed) {
             stand(worktree, build, relPath, asked, prior?.takeIf { it.running }?.at ?: started)
         }

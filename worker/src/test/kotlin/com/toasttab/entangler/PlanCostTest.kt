@@ -25,6 +25,7 @@ import com.toasttab.entangler.workspace.LISTED
 import com.toasttab.entangler.workspace.LOOKED
 import org.junit.jupiter.api.Test
 import java.time.Duration
+import java.util.concurrent.Executor
 import kotlin.io.path.writeText
 
 private const val JARS = 150
@@ -51,8 +52,8 @@ private fun ended(build: WideBuild, analyzers: List<Analyzer>, files: Int = FILE
         Planned(COUNTED.map(span::counted), plans.map { (it as Plan.Run).fingerprint })
     }
 
-private fun wide(): WideBuild =
-    WideBuild(JARS, MODULES, FILES, classpaths = HOUR).also { build ->
+private fun wide(refresher: Executor = Executor(Runnable::run)): WideBuild =
+    WideBuild(JARS, MODULES, FILES, classpaths = HOUR, refresher = refresher).also { build ->
         build.detektTools.reply = { told() }
         build.lintTools.reply = { told() }
     }
@@ -86,15 +87,17 @@ class PlanCostTest {
     }
 
     @Test
-    fun `first turn end after sync resolves each analyzer's classpath once and shares one class dir scan`() {
-        val build = wide()
+    fun `first turn end reuses classpaths and class directory scans from sync across both analyzers`() {
+        val resolving = Span()
+        val build = wide { task -> resolving.during(task::run) }
         val analyzers = listOf(build.detekt, build.lint)
         val before = ended(build, analyzers)
         build.wirings.sync(build.synced.worktree)
 
         val after = ended(build, analyzers)
 
-        assertThat(after.counts).containsExactly(MODULES + 1, 0, 1, 2, MODULES + 1, 0).inOrder()
+        assertThat(listOf(LOOKED, LISTED).map(resolving::counted)).containsExactly(2, MODULES + 1).inOrder()
+        assertThat(after.counts).containsExactly(MODULES + 1, 0, 1, 0, 0, 0).inOrder()
         assertThat(after.fingerprints).isEqualTo(before.fingerprints)
     }
 }

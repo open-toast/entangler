@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
+import com.toasttab.entangler.workspace.LOOKED
 import com.toasttab.entangler.workspace.ModuleModels
 import com.toasttab.entangler.workspace.NO_SCRIPT
 import com.toasttab.entangler.workspace.Repo
@@ -36,13 +37,17 @@ import com.toasttab.entangler.workspace.Wiring
 import com.toasttab.entangler.workspace.WiringReader
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -89,7 +94,7 @@ private class Checkout(
     val packaged: Path = file("external/packaged/R.jar", COMPILED)
     var preferred = emptyList<String>()
     var time: Instant = Instant.ofEpochMilli(COMPILED)
-    val models = ModuleModels(Duration.ZERO, Runnable::run, { time }, { preferred }) { wiring }
+    val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, { time }, { preferred }) { wiring }
 
     init {
         model(
@@ -166,6 +171,9 @@ private class Checkout(
         return other
     }
 
+    fun rewired(model: String = this.model): Wiring =
+        Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(model)!!)), emptyList(), builtIn, { NO_SCRIPT }) { Instant.EPOCH }
+
     fun find(sources: String): ModuleClasspath? =
         models.find(worktree, "app", sources)
 
@@ -175,6 +183,52 @@ private class Checkout(
     fun entries(): List<String> =
         find().entries.map { root.relativize(it).toString() }
 }
+
+private class Resolving(
+    @Volatile var wiring: Wiring
+) {
+    val span = Span()
+    val begun = CountDownLatch(1)
+    val asked = CountDownLatch(1)
+    val held = CountDownLatch(1)
+    private val resolver = ThreadLocal<AtomicInteger>()
+    private val asker = ThreadLocal<Boolean>()
+
+    fun models(): ModuleModels =
+        ModuleModels(Duration.ofHours(1), ::resolve, ::monotonic, InstantSource.system(), { emptyList() }) {
+            val current = wiring
+            if (asker.get() == true) {
+                asked.countDown()
+            }
+            if (resolver.get()?.incrementAndGet() == HELD_CALL) {
+                begun.countDown()
+                held.await()
+            }
+            current
+        }
+
+    fun <T> asking(block: () -> T): T {
+        asker.set(true)
+        return block()
+    }
+
+    private fun resolve(task: Runnable) {
+        val resolving =
+            Thread {
+                resolver.set(AtomicInteger())
+                span.during(task::run)
+            }
+        resolving.start()
+    }
+}
+
+private const val HELD_CALL = 2
+
+private fun looked(block: () -> Unit): Int =
+    Span().use { span ->
+        span.during(block)
+        span.counted(LOOKED)
+    }
 
 class ModuleModelsTest {
     @Test
@@ -869,7 +923,7 @@ class ModuleModelsTest {
         val before = Checkout()
         val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
         var wiring = before.wiring
-        val models = ModuleModels(Duration.ofHours(1), Runnable::run, InstantSource.system(), { emptyList() }) { wiring }
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
         val unsynced = models.find(before.worktree, "app", "src/main")!!.entries
         wiring =
             Wiring(
@@ -886,6 +940,88 @@ class ModuleModelsTest {
 
         assertThat(unsynced).doesNotContain(before.added)
         assertThat(synced).contains(before.added)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `a request reuses the sync's in-progress classpath resolution`() {
+        val checkout = Checkout()
+        val resolving = Resolving(checkout.wiring)
+        val models = resolving.models()
+        models.find(checkout.worktree, "app", "src/main")
+        resolving.wiring = checkout.rewired()
+
+        models.synced(checkout.worktree)
+        resolving.begun.await()
+        val asked = CompletableFuture.supplyAsync { resolving.asking { looked { models.find(checkout.worktree, "app", "src/main") } } }
+        resolving.asked.await()
+        resolving.held.countDown()
+
+        assertThat(asked.join()).isEqualTo(0)
+        assertThat(resolving.span.counted(LOOKED)).isEqualTo(1)
+    }
+
+    @Test
+    @Timeout(60)
+    fun `resolves the classpath again if sync started resolving it before the worktree's wiring changed`() {
+        val before = Checkout()
+        val after = Checkout(""""libraries": {"main": ["ADDED"], "test": []}, """)
+        val resolving = Resolving(before.wiring)
+        val models = resolving.models()
+        models.find(before.worktree, "app", "src/main")
+        resolving.wiring = before.rewired()
+        models.synced(before.worktree)
+        resolving.begun.await()
+
+        resolving.wiring = before.rewired(after.model.replace(after.added.toString(), before.added.toString()))
+        val asked = CompletableFuture.supplyAsync { resolving.asking { models.find(before.worktree, "app", "src/main")!!.entries } }
+        resolving.asked.await()
+        resolving.held.countDown()
+
+        assertThat(asked.join()).contains(before.added)
+    }
+
+    @Test
+    fun `sync resolves only classpaths requested in the last half hour`() {
+        val checkout = Checkout()
+        var wiring = checkout.wiring
+        var now = Duration.ZERO
+        val later = mutableListOf<Runnable>()
+        val models = ModuleModels(Duration.ofHours(1), later::add, { now }, InstantSource.system(), { emptyList() }) { wiring }
+        models.find(checkout.worktree, "app", "src/main")
+        now += Duration.ofMinutes(31)
+        wiring = checkout.rewired()
+
+        models.synced(checkout.worktree)
+        val unused = looked { later.toList().forEach(Runnable::run) }
+        val first = looked { models.find(checkout.worktree, "app", "src/main") }
+        now += Duration.ofMinutes(29)
+        wiring = checkout.rewired()
+        models.synced(checkout.worktree)
+        val resolved = looked { later.toList().forEach(Runnable::run) }
+        val second = looked { models.find(checkout.worktree, "app", "src/main") }
+
+        assertThat(listOf(unused, first, resolved, second)).containsExactly(0, 1, 1, 0).inOrder()
+    }
+
+    @Test
+    fun `the next classpath read includes classes written after the sync refresh`() {
+        val checkout = Checkout()
+        var wiring = checkout.wiring
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        val before = models.find(checkout.worktree, "app", "src/main")!!
+        wiring = checkout.rewired()
+        models.synced(checkout.worktree)
+        val synced = models.find(checkout.worktree, "app", "src/main")!!
+
+        checkout.file("app/build/classes/app/deep/Added.class", COMPILED)
+        models.reread(checkout.worktree, "app", "src/main", null)
+        val read = models.find(checkout.worktree, "app", "src/main")!!
+
+        assertThat(synced.identity).isEqualTo(before.identity)
+        assertThat(synced.classes.current()).isFalse()
+        assertThat(read.identity).isNotEqualTo(synced.identity)
+        assertThat(read.classes.current()).isTrue()
     }
 
     @Test
@@ -1468,7 +1604,8 @@ private class TypedModule(
 ) {
     val built = Checkout()
     val tools = ScriptedTools<DetektSettings>(kept = 0)
-    private val models = ModuleModels(Duration.ZERO, refresher(mutableListOf()), InstantSource.system(), { emptyList() }) { built.wiring }
+    private val models =
+        ModuleModels(Duration.ZERO, refresher(mutableListOf()), ::monotonic, InstantSource.system(), { emptyList() }) { built.wiring }
     private val cli = Files.createTempFile("detekt-cli", ".jar")
     private val app =
         """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []},

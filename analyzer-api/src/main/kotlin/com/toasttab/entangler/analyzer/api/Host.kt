@@ -226,7 +226,8 @@ interface Build {
     /**
      * Returns the latest modification time of the code generation inputs for the module at [directory], in epoch
      * milliseconds, or 0 if there are no inputs. Inputs include the build scripts and all directories and non-Kotlin files
-     * under `src`.
+     * under `src`. If [written] has already scanned the module's `src` during this span of work, the result uses that
+     * scan.
      */
     fun generatedFrom(directory: Path): Long
 }

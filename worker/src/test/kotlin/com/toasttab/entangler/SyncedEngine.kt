@@ -68,12 +68,14 @@ internal fun hostOver(
         )
     made(wirings)
     wirings.sync(worktree)
+    val models = ModuleModels(classpaths, refresher, ::monotonic, InstantSource.system(), wirings::preferred, wirings::of)
+    wirings.renew = models::synced
     return AnalyzerHost(
         home,
         Settings(home, emptyMap()),
         toolchain,
         wirings,
-        ModuleModels(classpaths, refresher, InstantSource.system(), wirings::preferred, wirings::of),
+        models,
         BaselineSlices(home.scratch, disk),
         Shadows(home.scratch, disk, Duration.ofMinutes(30), ::monotonic),
         disk

@@ -77,7 +77,7 @@ internal class AnalyzerHost(
     private val differing = Fresh<Path, List<String>>(FRESH)
     private val written = Fresh<Path, Long>(FRESH)
     private val reported = Fresh<Pair<Worktree, List<String>>, Jars>(FRESH)
-    private val walked = Fresh<Path, List<Pair<Path, Long>>>(Duration.ZERO)
+    private val walked = Fresh<Path, Walk>(Duration.ZERO)
     private val reread = Fresh<List<Any?>, Unit>(Duration.ZERO)
     private val asked = Fresh<Pair<Path, String?>, Unit>(Duration.ZERO)
     private val whole = WholeJars(disk, home.scratch.resolve("jars"))
@@ -185,19 +185,27 @@ internal class AnalyzerHost(
         differing.get(checkout.root) { readTreeState(it)?.present.orEmpty() }
 
     override fun written(path: Path): List<Pair<Path, Long>> =
+        walk(path).files
+
+    private fun walk(path: Path): Walk =
         walked.get(path) { under ->
             Span.current()?.count(WALKED)
             val found = mutableListOf<Pair<Path, Long>>()
+            var generating = 0L
             val keep = { file: Path, facts: BasicFileAttributes ->
                 if (facts.isRegularFile) {
                     found += file to facts.lastModifiedTime().toMillis()
+                }
+                if (!file.toString().endsWith(KOTLIN)) {
+                    val written = if (facts.isSymbolicLink) file.toFile().lastModified() else facts.lastModifiedTime().toMillis()
+                    generating = maxOf(generating, written)
                 }
                 false
             }
             if (Files.exists(under)) {
                 Files.find(under, Int.MAX_VALUE, keep).use { it.count() }
             }
-            found
+            Walk(found, generating)
         }
 
     override fun written(paths: List<Path>): List<List<Pair<Path, Long>>> {
@@ -216,10 +224,7 @@ internal class AnalyzerHost(
     override fun generatedFrom(directory: Path): Long =
         written.get(directory) { module ->
             val scripts = runCatching { module.listDirectoryEntries("*.gradle*") }.getOrDefault(emptyList())
-            val sources =
-                runCatching { Files.walk(module.resolve("src")).use { walked -> walked.filter { !it.toString().endsWith(KOTLIN) }.toList() } }
-                    .getOrDefault(emptyList())
-            (scripts + sources).maxOfOrNull { it.toFile().lastModified() } ?: 0
+            maxOf(scripts.maxOfOrNull { it.toFile().lastModified() } ?: 0, walk(module.resolve(SOURCES_DIRECTORY)).generating)
         }
 
     override fun <T> copy(relPath: String, content: String, block: (Path) -> T): T =
@@ -243,6 +248,12 @@ internal class AnalyzerHost(
         checkout as Worktree
 }
 
+private class Walk(
+    val files: List<Pair<Path, Long>>,
+    val generating: Long
+)
+
+private const val SOURCES_DIRECTORY = "src"
 private const val WALKS_AT_ONCE = 8
 private const val WALKER_IDLE_SECONDS = 10L
 

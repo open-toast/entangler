@@ -302,6 +302,15 @@ internal class Refreshed<K : Any, V : Any>(
         answers.asMap().compute(key) { _, last -> if (first.changed) last else first.value }
     }
 
+    /**
+     * A read already in progress for [key] can predate the change that made its result stale. Only cached values are checked
+     * against [stale].
+     */
+    fun renewed(key: K, stale: (V) -> Boolean): V {
+        val known = { answers.policy().getIfPresentQuietly(key)?.takeIf { !stale(it) }?.let { kept -> Reads.Read<V>().run { kept } } }
+        return reads.of(key, known, { read(key, null) }) { keep(key, it) }.value
+    }
+
     fun again(key: K): V {
         reads.changed(key)
         answers.invalidate(key)

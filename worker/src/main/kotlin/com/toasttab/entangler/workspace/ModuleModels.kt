@@ -38,7 +38,6 @@ import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.madeFrom
 import com.toasttab.entangler.children
 import com.toasttab.entangler.descendants
-import com.toasttab.entangler.monotonic
 import com.toasttab.entangler.parseXml
 import org.w3c.dom.Element
 import java.nio.file.Files
@@ -55,7 +54,8 @@ import kotlin.io.path.name
 
 internal class ModuleModels(
     fresh: Duration,
-    refresher: Executor,
+    private val refresher: Executor,
+    now: () -> Duration,
     private val clock: InstantSource,
     private val preferred: (Worktree) -> List<String>,
     private val wiring: (Worktree) -> Wiring
@@ -189,7 +189,9 @@ internal class ModuleModels(
         val wiring: Wiring
     )
 
-    private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, ::monotonic, ::look)
+    private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, now, ::look)
+    private val asked =
+        Caffeine.newBuilder().expireAfterWrite(UNUSED).ticker { now().toNanos() }.executor(Runnable::run).build<Sources, Boolean>()
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
     private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
@@ -227,8 +229,39 @@ internal class ModuleModels(
         }
     }
 
-    private fun seen(sources: Sources): Resolved =
-        resolved.get(sources).takeIf { it.classpath != null && it.wiring === wiring(sources.worktree) } ?: resolved.again(sources)
+    private fun seen(sources: Sources): Resolved {
+        asked.put(sources, true)
+        val wired = wiring(sources.worktree)
+        val known = resolved.get(sources)
+        return when {
+            known.wiring !== wired -> resolved.renewed(sources) { it.wiring !== wired }.takeIf { it.wiring === wired } ?: resolved.again(sources)
+            known.classpath == null -> resolved.again(sources)
+            else -> known
+        }
+    }
+
+    fun synced(worktree: Worktree) {
+        val used = asked.asMap().keys.filter { it.worktree == worktree }
+        if (used.isEmpty()) {
+            return
+        }
+        refresher.execute {
+            val wired = wiring(worktree)
+            val renew = {
+                used.forEach { sources ->
+                    try {
+                        resolved.renewed(sources) { it.wiring !== wired }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            if (Span.current() == null) {
+                Span().use { it.during(renew) }
+            } else {
+                renew()
+            }
+        }
+    }
 
     fun asked(worktree: Worktree, module: String, sources: String): List<ModuleClasspath> =
         preferred(worktree).mapNotNull { find(worktree, module, sources, it) }.distinctBy { it.origin }

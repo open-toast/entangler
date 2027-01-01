@@ -137,7 +137,7 @@ internal class DetektAnalyzer(
         val inputs: Inputs
     )
 
-    private val taskSources = host.spanned<Pair<Path, DetektTask>, TaskSources>(TASK_SOURCES)
+    private val taskSources = host.spanned<Triple<Path, DetektTask, String?>, TaskSources>(TASK_SOURCES)
     private val held = ConcurrentHashMap<Path, WeakReference<DetektSource>>()
     private val hashes = Collections.synchronizedMap(WeakHashMap<DetektSource, String>())
 
@@ -204,7 +204,12 @@ internal class DetektAnalyzer(
                 .joinToString("|")
         val setup = sha256("$rest|${classpath?.identity}")
         val own = checkout.root.resolve(target.relPath)
-        val set = if (full) taskSources.get(checkout.root to task) { (root, reading) -> sources(root, reading) } else null
+        val set =
+            if (full) {
+                taskSources.get(Triple(checkout.root, task, classpath?.module)) { (root, reading, module) -> sources(root, reading, module) }
+            } else {
+                null
+            }
         val newer = classpath?.let { newer(target, it) }.orEmpty()
         val behind = classpath?.let { uncompiled(target, it, newer.map { (file, _) -> file }) }.orEmpty()
         val named = classpath?.let { named(target, it) }.orEmpty()
@@ -315,8 +320,8 @@ internal class DetektAnalyzer(
         return Tasked(null, Plan.Skip("classpath", "what $named resolves types against is not known: ${task.unknown ?: UNLINKED}"))
     }
 
-    private fun sources(root: Path, task: DetektTask): TaskSources {
-        val files = task.files(root, host.build::written).sorted()
+    private fun sources(root: Path, task: DetektTask, module: String?): TaskSources {
+        val files = task.files(root) { tree -> walked(root, listOfNotNull(module), listOf(tree)).getValue(tree) }.sorted()
         val named = files.mapNotNull { file -> host.files.sourceName(file)?.let { Named(file, root.relativize(file).toString(), it) } }
         return TaskSources(named, files.toSet(), sha256(named.joinToString("|") { "${it.relPath}:${it.hash}" }))
     }
@@ -350,7 +355,7 @@ internal class DetektAnalyzer(
                 "${set.named} are not built here" + set.builder?.let { " ($it builds them)" }.orEmpty()
             }
                 ?: classpath.entries.firstOrNull { !host.files.exists(it) }?.let { "${shown(it)} is not built here" }
-                ?: behind(target, classpath, shown) { path -> walked.getOrPut(path) { latest(path) } }
+                ?: behind(target, classpath, shown) { path -> walked.getOrPut(path) { latest(root, classpath.uses + classpath.module, path) } }
         }
         val differing = {
             tasks
@@ -395,8 +400,8 @@ internal class DetektAnalyzer(
         }
     }
 
-    private fun latest(path: Path): List<Pair<Path, Long>> =
-        host.build.written(path).sortedByDescending { it.second }.take(LATEST_KEPT)
+    private fun latest(root: Path, modules: List<String>, path: Path): List<Pair<Path, Long>> =
+        walked(root, modules, listOf(path)).getValue(path).sortedByDescending { it.second }.take(LATEST_KEPT)
 
     private fun compiler(checkout: Checkout, reported: CompilerSettings?): DetektCompiler {
         if (reported == null) {
@@ -430,7 +435,7 @@ internal class DetektAnalyzer(
         val root = target.checkout.root
         val own = root.resolve(target.relPath)
         val trees = (classpath.sources + classpath.built.flatMap { it.inputs ?: it.set.sources }).distinct()
-        val walked = trees.zip(host.build.written(trees)).toMap()
+        val walked = walked(root, classpath.uses + classpath.module, trees)
         val beside =
             classpath.sources
                 .flatMap(walked::getValue)
@@ -446,6 +451,16 @@ internal class DetektAnalyzer(
             .distinctBy { it.first }
             .sortedByDescending { it.second }
             .map { (file, written) -> file to FileTime.fromMillis(written) }
+    }
+
+    private fun walked(root: Path, modules: List<String>, trees: List<Path>): Map<Path, List<Pair<Path, Long>>> {
+        val held = modules.map { root.resolve(it).resolve(SOURCES_DIRECTORY) }
+        val holding = trees.associateWith { tree -> held.firstOrNull(tree::startsWith) ?: tree }
+        val holders = holding.values.distinct()
+        val found = holders.zip(host.build.written(holders)).toMap()
+        return holding.mapValues { (tree, holder) ->
+            found.getValue(holder).let { files -> if (holder == tree) files else files.filter { (file, _) -> file.startsWith(tree) } }
+        }
     }
 
     private fun lent(root: Path, file: Path, built: Built): Boolean {
@@ -792,6 +807,8 @@ private val FINDING_ORDER = compareBy<Finding>({ it.line }, { it.column }, { it.
 internal val UNRESOLVED = Regex("""Unresolved reference:? '?(\w+)""")
 private const val ERRORS_SHOWN = 3
 private const val LATEST_KEPT = 2
+
+private const val SOURCES_DIRECTORY = "src"
 private const val UNREAD = "the sync read no classpath of the file's compile task"
 private const val STOOD_FOR = "finds against the classes of its own variant"
 private const val UNLINKED = "its sync found no compile task that compiles against it"
