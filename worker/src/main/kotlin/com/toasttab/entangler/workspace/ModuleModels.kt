@@ -25,7 +25,7 @@ import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.Held
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
-import com.toasttab.entangler.analyzer.api.ListedDirectory
+import com.toasttab.entangler.analyzer.api.ListedEntry
 import com.toasttab.entangler.analyzer.api.MAIN_MANIFEST
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
 import com.toasttab.entangler.analyzer.api.ManifestFacts
@@ -220,7 +220,7 @@ internal class ModuleModels(
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
     private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
-    private val directories = Fresh<Path, ListedDirectory>(Duration.ZERO)
+    private val directories = Fresh<Path, ListedEntry>(Duration.ZERO)
     private val counts = ConcurrentHashMap<String, MutableSet<String>>()
     private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
@@ -380,11 +380,12 @@ internal class ModuleModels(
         reported.takeIf { it.startsWith(PROJECT) }?.removePrefix(PROJECT)?.trim(':')?.replace(':', '/')
 
     private fun listing(entries: List<Path>): ClassListing {
-        val span = Span.current() ?: return ClassListing.of(entries, clock.instant())
-        return ClassListing.of(entries) { entry ->
+        val listed = entries.filter { !it.name.endsWith(JAR) }
+        val span = Span.current() ?: return ClassListing.of(listed, clock.instant())
+        return ClassListing.of(listed) { entry ->
             directories.within(span, entry) {
                 span.count(LISTED)
-                ListedDirectory.of(it, clock.instant())
+                ListedEntry.of(it, clock.instant())
             }
         }
     }

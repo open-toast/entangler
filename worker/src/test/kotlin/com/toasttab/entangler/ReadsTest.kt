@@ -64,9 +64,13 @@ private class Tried(
 private fun unsaid(analyzer: Analyzer, target: Target, vararg changed: String): List<String> =
     changed.filter { !analyzer.reads(target, it) }
 
+/**
+ * Restoring a class file counts as a write even after resetting its modification time. Replan [target] after restoration
+ * or the next comparison can pick up the previous write.
+ */
 private fun tried(analyzer: Analyzer, target: Target, added: List<String>): Tried {
     val root = target.checkout.root
-    val before = told(analyzer.plan(target))
+    var before = told(analyzer.plan(target))
     val changing =
         (files(root) + added).distinct().filter { relPath ->
             val file = root.resolve(relPath)
@@ -83,7 +87,9 @@ private fun tried(analyzer: Analyzer, target: Target, added: List<String>): Trie
                 file.writeBytes(held.first)
                 Files.setLastModifiedTime(file, held.second)
             }
-            after != before
+            val changed = after != before
+            before = told(analyzer.plan(target))
+            changed
         }
     return Tried(changing, changing.filter { !analyzer.reads(target, it) })
 }

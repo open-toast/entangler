@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
@@ -109,20 +110,42 @@ class ClassListingTest {
     }
 
     @Test
-    fun `detects in-place class rewrites and changes the listing key even just after a write`() {
+    fun `rewriting a class in place changes the directory fingerprint`() {
         val compiled = Compiled()
-        val settled = compiled.listed()
-        val unsettled = compiled.listed(JUST_AFTER)
+        val listed = compiled.listed()
 
         Files.setLastModifiedTime(compiled.kept, FileTime.fromMillis(WRITTEN + 9_000))
         val later = compiled.listed()
         compiled.write("app/deep/Kept.class", "longer", WRITTEN + 9_000)
         compiled.settle()
 
-        assertThat(later.contents).isNotEqualTo(settled.contents)
-        assertThat(compiled.listed().contents).isNotIn(listOf(settled.contents, later.contents))
-        assertThat(unsettled.current()).isFalse()
-        assertThat(settled.current()).isTrue()
+        assertThat(later.contents).isNotEqualTo(listed.contents)
+        assertThat(compiled.listed().contents).isNotIn(listOf(listed.contents, later.contents))
+        assertThat(listed.current()).isFalse()
+    }
+
+    @Test
+    fun `detects a same-size class replacement with unchanged file and directory mtimes`() {
+        val compiled = Compiled()
+        val listed = compiled.listed()
+
+        val replacement = compiled.write("app/deep/Kept.class.new", "tpek")
+        Files.move(replacement, compiled.kept, StandardCopyOption.ATOMIC_MOVE)
+        compiled.settle()
+
+        assertThat(listed.current()).isFalse()
+        assertThat(compiled.listed().contents).isNotEqualTo(listed.contents)
+    }
+
+    @Test
+    fun `trusts a directory listing only after 2 s without changes`() {
+        val compiled = Compiled()
+        val written = Instant.now()
+
+        assertThat(ClassListing.of(listOf(compiled.classes), written).unsettled).isEqualTo(compiled.classes)
+        assertThat(ClassListing.of(listOf(compiled.classes), written.plusSeconds(1)).unsettled).isEqualTo(compiled.classes)
+        assertThat(ClassListing.of(listOf(compiled.classes), written.plusSeconds(60)).unsettled).isNull()
+        assertThat(ClassListing.of(listOf(compiled.classes.resolveSibling("unbuilt")), written).unsettled).isNull()
     }
 
     @Test
@@ -137,20 +160,17 @@ class ClassListingTest {
     }
 
     @Test
-    fun `skips jar contents and tracks a non-directory until a build turns it into a directory`() {
+    fun `tracks a non-directory entry until a build turns it into a directory`() {
         val compiled = Compiled()
-        val jar = compiled.classes.resolveSibling("lib.jar").also { it.writeText("first") }
         val unbuilt = compiled.classes.resolveSibling("unbuilt")
         val file = compiled.classes.resolveSibling("classes.txt").also { it.writeText("no directory") }
-        val listed = ClassListing.of(listOf(compiled.classes, jar, unbuilt, file), LONG_AFTER)
+        val listed = ClassListing.of(listOf(compiled.classes, unbuilt, file), LONG_AFTER)
 
-        jar.writeText("rebuilt, and longer")
-        val rebuilt = listed.current()
+        val before = listed.current()
         unbuilt.resolve("app").createDirectories().resolve("New.class").writeText("new")
 
-        assertThat(rebuilt).isTrue()
+        assertThat(before).isTrue()
         assertThat(listed.current()).isFalse()
-        assertThat(ClassListing.of(listOf(jar), LONG_AFTER)).isEqualTo(ClassListing.of(emptyList(), LONG_AFTER))
     }
 
     @Test
