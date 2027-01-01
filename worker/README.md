@@ -126,7 +126,14 @@ A shell command that runs `git commit` or `git push` is an event the worker sees
 entangler: static analysis of <files> is not finished, so what it finds is not known yet. Before you commit or push, run this, which waits for it and then prints what the analyzers find: bin/entangle check <files>
 ```
 
-- The files are those the session changed in the checkouts the command [affects](#guidance-session) whose planning or analyses have not ended, or that wait on a sync under way, and that are there. They are named whichever agent of the session changed them: the commit takes what the checkout holds, and which of them it takes is not known before it runs.
+- The files are those the session changed whose planning or analyses have not ended, or that wait on a sync under way, and that are there, in the checkouts the command [affects](#guidance-session) that are in its agent's [scope](#the-checkouts-an-agent-works-in). A checkout the command only names is left out. They are named whichever agent of the session changed them: the commit takes what the checkout holds, and which of them it takes is not known before it runs.
+- For the same reason a second line names the files there that another agent of the session changed and that hold findings from the session:
+
+  ```text
+  entangler: <files>, which another agent of this session changed, have static-analysis findings that were told to that agent and are still there. A commit takes them as they are. This prints the findings: bin/entangle check <files>
+  ```
+
+  This is the one place an agent hears of [a subagent's files](#subagents), and it is said before each such command while the findings are there. It does not hold the command or a stop.
 - The reply waits no longer than any reply before a shell command does, `ENTANGLER_EDIT_WAIT_MS` for the agent's own files, and the command runs unchanged. Findings that are ready are told as at any reply.
 - The command is read as the shell would run it, as far as its own words say: `git`, by name or path, after variable assignments, `time`, `nohup`, `exec`, `command`, `env` or a shell keyword, with `commit` or `push` as its first word that is no option, in any command of the line or in a command substitution. A commit made by a script, an alias, a function, `eval` or a command passed as a string is not seen, nor is one in a command that leaves a quote, a substitution or a here-document open.
 - The entry's `notices` names the line `committing`.

@@ -286,15 +286,23 @@ internal class Guidance(
     }
 
     private fun uncommitted(session: Session, roots: List<Path>, event: Event): String? {
-        val unfinished =
+        val there =
             session.files.values
-                .filter { it.edited && it.worktree.root in roots && (it.underWay() || syncing(it) != null) }
-                .filter { !it.worktree.root.resolve(it.relPath).notExists() }
+                .filter { it.edited && it.worktree.root in roots && !it.worktree.root.resolve(it.relPath).notExists() }
                 .sortedBy { it.relPath }
-        if (unfinished.isEmpty()) {
-            return null
-        }
-        return wording.unfinished(unfinished.map { it.worktree.root.resolve(it.relPath) }, event.cwd, "you commit or push")
+        val unfinished = there.filter { it.underWay() || syncing(it) != null }
+        val others =
+            (there - unfinished.toSet()).filter { state ->
+                !ownership.owns(session, event.agent, state) &&
+                    unresolved(state, alone(session, state)).values.any { it.isNotEmpty() }
+            }
+        val paths = { states: List<FileState> -> states.map { it.worktree.root.resolve(it.relPath) } }
+        val said =
+            listOfNotNull(
+                unfinished.takeIf { it.isNotEmpty() }?.let { wording.unfinished(paths(it), event.cwd, "you commit or push") },
+                others.takeIf { it.isNotEmpty() }?.let { wording.others(paths(it), event.cwd) },
+            )
+        return said.joinToString("").takeIf { it.isNotEmpty() }
     }
 
     private fun scope(session: Session, event: Event, concerned: List<Checkout>): List<Checkout> {

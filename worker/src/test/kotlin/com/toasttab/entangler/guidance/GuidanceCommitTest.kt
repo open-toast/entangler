@@ -67,4 +67,36 @@ internal class GuidanceCommitTest : GuidanceSetup() {
 
         assertThat(commit).contains("static analysis of $SOURCE is not finished")
     }
+
+    @Test
+    fun `warns the main agent before commit or push about a stopped subagent's findings in that checkout`() {
+        val left =
+            "entangler: $SOURCE, which another agent of this session changed, has static-analysis findings that were told to that " +
+                "agent and are still there. A commit takes it as it is. This prints the findings: ${home.launcher} check $SOURCE\n"
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+        hook("SubagentStop", BY_A + ENDING_AGAIN)
+
+        val other = hook("PreToolUse", shell("git status"))
+        val commit = said(hook("PreToolUse", shell("git commit --all -m done")))
+        val push = said(hook("PreToolUse", shell("git push origin HEAD")))
+
+        assertThat(other).isEqualTo(NOTHING)
+        assertThat(listOf(commit, push)).containsExactly(left, left)
+        assertThat(hook("Stop")).isEqualTo(NOTHING)
+    }
+
+    @Test
+    fun `a committing subagent gets no warning about other agents' files`() {
+        sync()
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", EDIT + BY_A)
+        settle()
+
+        val commit = hook("PreToolUse", shell("git commit --all -m done") + BY_A)
+
+        assertThat(commit).doesNotContain("another agent")
+    }
 }
