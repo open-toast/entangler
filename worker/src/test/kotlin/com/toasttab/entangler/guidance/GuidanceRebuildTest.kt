@@ -157,6 +157,7 @@ internal class GuidanceRebuildTest : GuidanceSetup() {
         settle()
 
         val first = holding(hook("Stop"))
+        settle()
         repeat(RETRIES) { quiet() }
         val during = said(hook("UserPromptSubmit"))
         val entry = events.file.readLines().last()
