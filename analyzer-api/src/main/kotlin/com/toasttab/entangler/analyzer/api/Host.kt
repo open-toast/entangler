@@ -18,6 +18,7 @@ package com.toasttab.entangler.analyzer.api
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 
 /** Worker services available to an analyzer. */
 interface Host {
@@ -145,6 +146,20 @@ interface Build {
      * be requested for it.
      */
     fun standingSync(checkout: Checkout, relPath: String): String?
+
+    /**
+     * Returns true if the file at [relPath] is known to have existed when the sync began at [moment]. To allow for
+     * filesystem timestamp precision, the creation time must be at least two seconds earlier unless the worker already saw
+     * the same file before the sync. Returns null if the file is missing.
+     */
+    fun there(checkout: Checkout, relPath: String, moment: Instant): Boolean?
+
+    /**
+     * Requests a sync to refresh the input list of a task that [may read][Tooling.listing] the target file. The file must
+     * exist now and its presence at the last listing must be uncertain. Skips the request if the file was only
+     * [read][Target.read].
+     */
+    fun relist(target: Target)
 
     /**
      * Returns true if the build script for the project containing [relPath] has changed since sync and the lint model at

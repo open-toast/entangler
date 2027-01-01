@@ -276,7 +276,7 @@ The worker uses the matching model, or the newest model if none matches. Each mo
 | Trigger | Scope |
 |---|---|
 | `bin/entangle sync [<path>]` | Every eligible build in the checkout, immediately |
-| A changed file, `check` or `format` | Background sync of builds whose wiring is outdated for that file |
+| A changed file, `check` or `format` | Background sync of builds whose wiring is outdated for that file, and of the build of a detekt task that [may read the file](../analyzer-detekt/README.md#planning) when the file is not known to have been there as the task's files were listed |
 | A sync that ran with the network, because Gradle had a dependency to fetch, and stored a model | One sync of the same build without the network, right behind it, which reads the compile classpaths the first left `unread`. It is not run when another sync of the build already waits, is never run again with the network, and is not followed by another. When Gradle fails it or it stores nothing, the model the first stored stays and the build's last sync is still the first. When it [breaks off](#after-a-sync-that-failed), the model stays too and the build's last sync is one that failed. The sync log names its trigger `a sync with the network left compile classpaths unread` |
 | A change to the build logic that no session made, such as a `git pull` or an edit in an IDE | Background sync of builds whose wiring is outdated for the files sessions have asked about in that checkout. The worker [watches](../worker/README.md#watched-directories) the directories of the build logic |
 

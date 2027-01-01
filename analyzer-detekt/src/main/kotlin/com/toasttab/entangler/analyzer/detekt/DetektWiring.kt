@@ -78,7 +78,11 @@ class DetektTask(
      * configuration time and the file name must match the task's patterns.
      */
     fun mayRead(relPath: String): Boolean =
-        sources.any { it.listed } && patterns.allow(relPath.substringAfterLast('/'))
+        lists && patterns.allow(relPath.substringAfterLast('/'))
+
+    /** Whether the build listed any of this task's inputs at configuration time. */
+    val lists: Boolean
+        get() = sources.any { it.listed }
 
     /** Returns true if this task and [other] have the same settings, ignoring their inputs. */
     fun configuredLike(other: DetektTask): Boolean =
@@ -139,6 +143,9 @@ class DetektWiring(
      * Builds use a distinct configuration for tasks they run by name.
      */
     val typed: List<DetektTask> = tasks.filter { it.typed && (it.checked || untyped.none(it::configuredLike)) }.sortedBy { it.name }
+
+    /** Whether the build listed inputs for any of these tasks at configuration time. */
+    val lists: Boolean = tasks.any { it.lists }
 
     /** Returns the first of the [tasks] that read [relPath], or null if none do. */
     fun task(relPath: String, typed: Boolean): DetektTask? =

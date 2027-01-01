@@ -90,6 +90,18 @@ fun fetched(name: String, file: String): Versioned? =
 fun builtFrom(artifact: String): String? =
     artifact.takeIf { it.endsWith(".jar") && "/build/" in it }?.substringBefore("/build/")
 
+/**
+ * A task that may read a file missing from its synced input list. The build computes the list at configuration time, so
+ * only another sync can refresh it.
+ *
+ * @property project The project that owns the task.
+ * @property task The task's name.
+ */
+class Lister(
+    val project: ProjectWiring,
+    val task: String
+)
+
 /** The tools and dependencies a build resolves for an analyzer. */
 interface Tooling {
     /** Returns the tools the build resolved for the analyzer in [project]. */
@@ -103,6 +115,14 @@ interface Tooling {
     /** Returns the versions the builds use to run the analyzer. The model tracks the subset pinned by a version catalog. */
     fun versions(reported: Reported): List<Versioned> =
         emptyList()
+
+    /**
+     * Returns a task that may read [relPath] when no task for this analyzer is known to read it, or null if none
+     * qualifies. If the file was missing when the task's inputs were listed, another sync of its build determines
+     * whether the task reads it.
+     */
+    fun listing(wiring: Synced, relPath: String): Lister? =
+        null
 
     /** Empty tooling for an analyzer whose build resolves nothing for it. */
     object None : Tooling

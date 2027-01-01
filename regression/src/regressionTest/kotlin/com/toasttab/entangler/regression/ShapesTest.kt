@@ -589,20 +589,15 @@ class ShapesTest {
 
     @Test
     @Order(32)
-    fun `skips a new settings script, names the root detekt task and matches its analysis after resync`() {
+    fun `checking a new settings script resyncs the build and matches the root detekt task's analysis`() {
         val script = "tools/shared.settings.gradle.kts"
         shapes.worktree.resolve(script).parent.createDirectories()
         try {
             scratch(script, LONG_SCRIPT) {
-                val before = shapes.check(script).getValue(script).getValue(DETEKT)
-                shapes.sync()
-                val after = shapes.check(script).getValue(script).getValue(DETEKT)
+                val checked = shapes.check(script).getValue(script).getValue(DETEKT)
 
-                assertThat(before.outcome).isEqualTo(SKIPPED)
-                assertThat(before.note).startsWith("whether :detekt reads the file is not known here: the sync that began at ")
-                assertThat(before.findings).isEmpty()
-                assertWithMessage(after.note).that(after.outcome).isEqualTo(OK)
-                assertThat(after.findings).containsExactly("MaxLineLength")
+                assertWithMessage(checked.note).that(checked.outcome).isEqualTo(OK)
+                assertThat(checked.findings).containsExactly("MaxLineLength")
                 assertThat(shapes.passes(listOf(":detekt"))).isFalse()
             }
         } finally {

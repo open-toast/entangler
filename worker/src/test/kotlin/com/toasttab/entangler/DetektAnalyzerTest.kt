@@ -24,11 +24,13 @@ import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
+import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
@@ -78,7 +80,7 @@ class DetektAnalyzerTest {
     private fun planned(rootProject: String, began: Instant, written: List<String>, files: List<String>): List<String> {
         val synced = SyncedRepository()
         synced.report(synced.main, rootProject, app(""), emptyMap())
-        val host = hostOver(synced.home, synced.worktree, syncing = { began })
+        val host = hostOver(synced.home, synced.worktree, SyncedOnce(), syncing = { began })
         val analyzer = DetektAnalyzer(false, host, Loaders(DetektSettings::class.java))
         written.forEach { file -> synced.main.resolve(file).also { it.parent.createDirectories() }.writeText("") }
         return files.map { file ->
@@ -91,15 +93,43 @@ class DetektAnalyzerTest {
     fun `names the task when skipping a script created after sync began and leaves older scripts uncovered`() {
         val unknown =
             "whether :detekt reads the file is not known here: the sync that began at <then> listed the files the task reads, and " +
-                "the file is not known to be older than that. Sync again, or run :detekt with Gradle"
+                "the file is not known to be older than that. "
+        val asked = unknown + "A sync that lists them again was asked for: check again once it has ended, or run :detekt with Gradle"
+        val absent = unknown + "The file is not there, so no sync is asked for: check it again once it is, or run :detekt with Gradle"
         val made = "tools/made.settings.gradle.kts"
         val proposed = "tools/proposed.settings.gradle.kts"
 
         val before = planned(scripts(LISTED), Instant.now(), listOf(made), listOf(made, proposed))
         val after = planned(scripts(LISTED), Instant.now() + Duration.ofDays(1), listOf(made), listOf(made, proposed))
 
-        assertThat(before).containsExactly(unknown, unknown)
-        assertThat(after).containsExactly("NotApplicable", unknown).inOrder()
+        assertThat(before).containsExactly(asked, absent).inOrder()
+        assertThat(after).containsExactly("NotApplicable", absent).inOrder()
+    }
+
+    @Test
+    fun `a new script triggers a refresh of the task's file list and gets a verdict after sync`() {
+        val synced = SyncedRepository()
+        synced.report(synced.main, scripts(LISTED), app(""), emptyMap())
+        val start = Instant.now()
+        val ticks = AtomicLong()
+        lateinit var wirings: Wirings
+        val host = hostOver(synced.home, synced.worktree, syncing = { start.plusMillis(ticks.incrementAndGet()) }) { wirings = it }
+        val analyzer = DetektAnalyzer(false, host, Loaders(DetektSettings::class.java))
+        val made = "tools/made.settings.gradle.kts"
+        synced.main.resolve(made).also { it.parent.createDirectories() }.writeText("")
+
+        val read = analyzer.plan(Target(synced.worktree, made, "", read = true)) as Plan.Skip
+        val unasked = wirings.underWay()
+        val before = analyzer.plan(Target(synced.worktree, made, "")) as Plan.Skip
+        wirings.settle(synced.worktree, made, Duration.ofMinutes(2))
+        val after = analyzer.plan(Target(synced.worktree, made, ""))
+
+        assertThat(read.reason).endsWith("is not known to be older than that. Sync again, or run :detekt with Gradle")
+        assertThat(unasked).isEqualTo(0)
+        assertThat(
+            before.reason
+        ).endsWith("A sync that lists them again was asked for: check again once it has ended, or run :detekt with Gradle")
+        assertThat(after).isEqualTo(Plan.NotApplicable)
     }
 
     @Test

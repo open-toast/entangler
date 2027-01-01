@@ -15,10 +15,12 @@
 
 package com.toasttab.entangler.analyzer.detekt
 
+import com.toasttab.entangler.analyzer.api.Lister
 import com.toasttab.entangler.analyzer.api.ProjectWiring
 import com.toasttab.entangler.analyzer.api.Reported
 import com.toasttab.entangler.analyzer.api.ResolvedTool
 import com.toasttab.entangler.analyzer.api.StandIn
+import com.toasttab.entangler.analyzer.api.Synced
 import com.toasttab.entangler.analyzer.api.Tooling
 import com.toasttab.entangler.analyzer.api.Unread
 import com.toasttab.entangler.analyzer.api.Versioned
@@ -63,6 +65,9 @@ internal object DetektTooling : Tooling {
 
     override fun artifacts(reported: Reported): List<String> =
         reported.projects.flatMap { it.detekt?.plugins.orEmpty() }
+
+    override fun listing(wiring: Synced, relPath: String): Lister? =
+        listOf(false, true).firstNotNullOfOrNull { wiring.listing(relPath, it) }
 
     override fun versions(reported: Reported): List<Versioned> =
         reported.projects.flatMap { project ->

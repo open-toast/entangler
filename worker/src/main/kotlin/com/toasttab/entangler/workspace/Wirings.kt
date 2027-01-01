@@ -303,6 +303,7 @@ internal class Wirings(
     private val rested = ConcurrentHashMap<String, Instant>()
 
     private val standing = ConcurrentHashMap<String, Standing>()
+    private val sightings = Sightings(clock)
 
     private val restored = ConcurrentHashMap.newKeySet<String>()
 
@@ -345,12 +346,12 @@ internal class Wirings(
             }
         }
         reread(worktree, relPath)
-        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+        due(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
     fun ask(worktree: Worktree, relPath: String) {
         watched[worktree]?.needed?.put(worktree.moduleOf(relPath).orEmpty(), relPath)
-        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+        due(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
     }
 
     private fun reread(worktree: Worktree, relPath: String) {
@@ -394,7 +395,7 @@ internal class Wirings(
                 watching.looking.set(1)
                 try {
                     watching.needed.values.toList().forEach { relPath ->
-                        outdated(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
+                        due(worktree, relPath).forEach { (build, reason) -> request(worktree, build, relPath, reason) }
                     }
                 } catch (failure: Exception) {
                     quietly { log("look at ${worktree.root} after a change failed: $failure") }
@@ -408,6 +409,21 @@ internal class Wirings(
 
     fun outdated(worktree: Worktree, relPath: String): List<Pair<String, String>> =
         of(worktree).outdated(relPath, worktree.moduleOf(relPath))
+
+    fun there(worktree: Worktree, relPath: String, moment: Instant): Boolean? =
+        sightings.there(worktree.root.resolve(relPath), moment)
+
+    private fun due(worktree: Worktree, relPath: String): List<Pair<String, String>> {
+        val wiring = of(worktree)
+        val outdated = wiring.outdated(relPath, worktree.moduleOf(relPath))
+        val listing = roster.analyzers.firstNotNullOfOrNull { it.tooling.listing(wiring, relPath) } ?: return outdated
+        if (there(worktree, relPath, listing.project.began) != false) {
+            return outdated
+        }
+        val task = listing.project.named(listing.task)
+        val listed = "$task listed the files it reads as the build was configured, when $relPath is not known to have been there"
+        return (outdated + (listing.project.build to listed)).distinctBy { it.first }
+    }
 
     fun rescripted(worktree: Worktree, relPath: String, origin: Path): Boolean {
         val script = of(worktree).rescripted(relPath) ?: return false
@@ -443,7 +459,7 @@ internal class Wirings(
         preferred[worktree.root].orEmpty()
 
     fun syncing(worktree: Worktree, relPath: String): Syncing? =
-        outdated(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
+        due(worktree, relPath).firstNotNullOfOrNull { (build, _) ->
             val key = key(worktree, build)
             attempts[key]
                 ?.takeIf { it.running }
@@ -460,7 +476,7 @@ internal class Wirings(
         }
 
     fun settle(worktree: Worktree, relPath: String, limit: Duration): Boolean {
-        val builds = outdated(worktree, relPath).map { (build, _) -> key(worktree, build) }
+        val builds = due(worktree, relPath).map { (build, _) -> key(worktree, build) }
         builds.forEach(::hurry)
         val under = builds.mapNotNull { finishing[it] }
         for (sync in under) {
@@ -577,7 +593,7 @@ internal class Wirings(
 
     fun standing(worktree: Worktree, relPath: String): String? {
         val module = worktree.moduleOf(relPath)
-        return outdated(worktree, relPath).firstNotNullOfOrNull { (build, reason) ->
+        return due(worktree, relPath).firstNotNullOfOrNull { (build, reason) ->
             left(worktree, build, module, asked(worktree, find(worktree, build), build, module))
                 ?.takeIf { reason in it.reasons }
                 ?.let { "$reason, ${left(it)}" }
@@ -612,7 +628,7 @@ internal class Wirings(
         val left =
             (before.values + relPath)
                 .distinct()
-                .flatMap { file -> outdated(worktree, file).filter { it.first == build }.map { it.second to file } }
+                .flatMap { file -> due(worktree, file).filter { it.first == build }.map { it.second to file } }
                 .toMap()
         synchronized(standing) {
             if (left.isEmpty()) {
@@ -1237,7 +1253,7 @@ internal class Wirings(
         val running = Running(started, found.files.orEmpty())
         if (relPath != null) {
             val wanted = synchronized(line) { line.wanted.toMap() }
-            if (wanted.values.none { file -> outdated(worktree, file).any { it.first == build } }) {
+            if (wanted.values.none { file -> due(worktree, file).any { it.first == build } }) {
                 return unneeded(worktree, build, relPath, started, progress)
             }
             running.own[module.orEmpty()] = asked.own
@@ -1307,7 +1323,7 @@ internal class Wirings(
         }
         views.changed()
         val stored = !failed && result != null && relPath != null
-        val reason = relPath?.takeIf { stored }?.let { file -> outdated(worktree, file).firstOrNull { it.first == build }?.second }
+        val reason = relPath?.takeIf { stored }?.let { file -> due(worktree, file).firstOrNull { it.first == build }?.second }
         val otherwise = reason != null && runner.unsatisfied(root.resolve(build))
         if (reason != null) {
             log("sync of $root ${shown(build)} stored a model that still gives $relPath a reason to sync: $reason")
@@ -1455,7 +1471,7 @@ internal class Wirings(
     }
 
     private fun again(worktree: Worktree, build: String, relPath: String) {
-        outdated(worktree, relPath).firstOrNull {
+        due(worktree, relPath).firstOrNull {
             it.first == build
         }?.let { (_, reason) -> request(worktree, build, relPath, reason, retry = true) }
     }
@@ -1482,7 +1498,7 @@ internal class Wirings(
                 follow
             } ?: return
         try {
-            outdated(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
+            due(worktree, follow).firstOrNull { it.first == build }?.let { (_, reason) -> request(worktree, build, follow, reason) }
         } finally {
             synchronized(line) {
                 if (!line.waiting) {

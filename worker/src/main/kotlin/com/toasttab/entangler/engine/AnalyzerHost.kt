@@ -53,6 +53,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -136,6 +137,15 @@ internal class AnalyzerHost(
             }
         }
         return outdated
+    }
+
+    override fun there(checkout: Checkout, relPath: String, moment: Instant): Boolean? =
+        wirings.there(worktree(checkout), relPath, moment)
+
+    override fun relist(target: Target) {
+        if (!target.read) {
+            wirings.ask(worktree(target.checkout), target.relPath)
+        }
     }
 
     override fun failedSync(checkout: Checkout, relPath: String): String? =
