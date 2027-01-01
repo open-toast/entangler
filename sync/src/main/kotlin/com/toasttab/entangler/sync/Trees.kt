@@ -30,11 +30,14 @@ import java.util.concurrent.Callable
  * Returns the files, directories and filter patterns in a task or extension's file collection. Describes each file tree by
  * its root and patterns without walking it. If a predicate or two include lists apply to the same tree, the result marks it
  * as `inexact` and includes the patterns it can read.
+ *
+ * Marks files determined at configuration time as `listed` when a collection hides its sources or a provider or callable
+ * returns multiple files. The build may select different files when the checkout changes.
  */
 fun ProjectReader.trees(held: Any?): List<Entry> {
     val found = mutableListOf<Entry>()
 
-    fun add(value: Any?) {
+    fun add(value: Any?, listed: Boolean = false) {
         when (value) {
             null -> Unit
 
@@ -50,37 +53,41 @@ fun ProjectReader.trees(held: Any?): List<Entry> {
 
             is Provider<*> ->
                 try {
-                    add(value.orNull)
+                    add(value.orNull, several(value.orNull))
                 } catch (_: Exception) {
                 }
 
             is FileCollection ->
                 value.readOrNull<Iterable<*>>("sources")?.forEach(::add)
-                    ?: value.files.forEach { found += tree(it) }
+                    ?: value.files.forEach { found += tree(it, listed = true) }
 
-            is File -> found += tree(value)
+            is File -> found += tree(value, listed = listed)
 
-            is Path -> found += tree(value.toFile())
+            is Path -> found += tree(value.toFile(), listed = listed)
 
-            is FileSystemLocation -> found += tree(value.asFile)
+            is FileSystemLocation -> found += tree(value.asFile, listed = listed)
 
-            is Iterable<*> -> value.forEach(::add)
+            is Iterable<*> -> value.forEach { add(it, listed) }
 
-            is Array<*> -> value.forEach(::add)
+            is Array<*> -> value.forEach { add(it, listed) }
 
             is Callable<*> ->
                 try {
-                    add(value.call())
+                    val called = value.call()
+                    add(called, several(called))
                 } catch (_: Exception) {
                 }
 
-            is CharSequence -> found += tree(project.file(value.toString()))
+            is CharSequence -> found += tree(project.file(value.toString()), listed = listed)
         }
     }
 
     add(held)
     return found.distinct()
 }
+
+private fun several(given: Any?): Boolean =
+    given is Iterable<*> || given is Array<*>
 
 private fun tests(patterns: Any?): Boolean =
     (patterns as? PatternSet)?.let { it.includeSpecs.isNotEmpty() || it.excludeSpecs.isNotEmpty() } == true
@@ -89,7 +96,8 @@ private fun ProjectReader.tree(
     at: File,
     includes: Collection<String>? = null,
     excludes: Collection<String>? = null,
-    exact: Boolean = true
+    exact: Boolean = true,
+    listed: Boolean = false,
 ): Entry {
     val tree = entry("path" to rel(at))
     if (!includes.isNullOrEmpty()) {
@@ -100,6 +108,9 @@ private fun ProjectReader.tree(
     }
     if (!exact) {
         tree["inexact"] = true
+    }
+    if (listed) {
+        tree["listed"] = true
     }
     return tree
 }

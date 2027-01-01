@@ -18,6 +18,7 @@ package com.toasttab.entangler.sync
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.util.concurrent.Callable
 
 class TreesTest {
     private val checkout = Checkout()
@@ -101,6 +102,26 @@ class TreesTest {
         val filtered = project.files("kept/a.txt", "kept/b.md").filter { it.name.endsWith(".txt") }
 
         assertThat(paths(filtered)).containsExactly("kept/a.txt")
+    }
+
+    @Test
+    fun `marks files discovered during configuration as listed but leaves explicit paths unmarked`() {
+        checkout.file("kept/a.txt")
+        checkout.file("kept/b.md")
+        val filtered = project.files("kept/a.txt", "kept/b.md").filter { it.name.endsWith(".txt") }
+        val matched = project.fileTree("kept").matching { it.include("*.md") }
+        val walked = project.provider { listOf(project.file("kept/a.txt")) }
+        val called = Callable { arrayOf("kept/b.md") }
+        val named = listOf(project.provider { "one.txt" }, listOf("two.txt"), project.file("three.txt"))
+
+        assertThat(reader.trees(filtered)).containsExactly(mapOf("path" to "kept/a.txt", "listed" to true))
+        assertThat(reader.trees(matched)).containsExactly(mapOf("path" to "kept/b.md", "listed" to true))
+        assertThat(reader.trees(project.files(walked, called)))
+            .containsExactly(mapOf("path" to "kept/a.txt", "listed" to true), mapOf("path" to "kept/b.md", "listed" to true))
+            .inOrder()
+        assertThat(reader.trees(named))
+            .containsExactly(mapOf("path" to "one.txt"), mapOf("path" to "two.txt"), mapOf("path" to "three.txt"))
+            .inOrder()
     }
 
     @Test

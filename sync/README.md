@@ -219,6 +219,8 @@ Model contracts:
 
 Trees are represented by paths and include/exclude patterns. A source directory set includes both its own patterns and its filter's patterns. A predicate, or simultaneous include patterns in both, makes the tree `inexact`; a Spotless format covering such a tree is reported as unread.
 
+A file or directory the build worked out as it was configured is `listed`: each file of a collection that does not say what it was built from, such as a tree narrowed with `matching` or a collection narrowed with `filter`, and each of the several a provider or a callable gives. The model holds those the checkout had when Gradle configured the project, so a file made since may be one the build would work out too. What the build names is not `listed`: a path, a directory, a tree with its patterns, a provider of one of them.
+
 ### Which detekt task answers for a file
 
 | Kind | Tasks considered |
