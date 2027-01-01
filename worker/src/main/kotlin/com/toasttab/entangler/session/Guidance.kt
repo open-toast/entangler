@@ -574,7 +574,7 @@ internal class Guidance(
         val holds = { state: FileState -> unresolved(state, alone(session, state)).values.any { it.isNotEmpty() } }
         val suspects = read.filter(holds)
         (suspects + (read - suspects.toSet())).forEach { refreshLater(session, it) }
-        record.resolved = read.filter { it.current != null && it.current === it.baseline }.sumOf { restored(it) }
+        record.resolved = read.filter { it.current != null && it.current === it.baseline }.sumOf { restored(session, it) }
         val mine = { owned().filter { it.worktree in first } }
         val plannable = { states: List<FileState> -> states.filter { !it.unplanned() } }
         val awaited = { states: List<FileState> -> states.filter { it.at(Mark.UNFINISHED) == null || !it.passable() } }
@@ -798,8 +798,9 @@ internal class Guidance(
         )
     }
 
-    private fun restored(state: FileState): Int {
+    private fun restored(session: Session, state: FileState): Int {
         val gone = state.delivered.size
+        session.checkouts[state.worktree.root]?.seen?.remove(state.relPath)
         state.delivered.clear()
         state.unplaced.clear()
         state.unmark()
@@ -1300,8 +1301,8 @@ internal class Guidance(
     }
 
     /**
-     * Recheck the contents of edited files even when [survey] shows no change. A shell command can rewrite a file before the
-     * file system clock ticks again.
+     * Recheck the contents of edited files even when [survey] shows no change. A shell command can rewrite a file before the file
+     * system clock ticks again.
      */
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
@@ -1315,9 +1316,10 @@ internal class Guidance(
         val owner = ownership.commander(session, checkout)
         val root = checkout.worktree.root
         val adopted = mutableSetOf<FileState>()
+        val since = survey.modified.filter { (relPath, stamp) -> taken[relPath]?.let { it >= stamp } == true }.keys
         for ((relPath, before) in survey.changed) {
             val written = survey.modified[relPath]?.toInstant()
-            if (survey.modified[relPath]?.let { stamp -> taken[relPath]?.let { it >= stamp } } == true) {
+            if (relPath in since) {
                 continue
             }
             val claim = sessions.claims.takes(session, root, root.resolve(relPath), written)
@@ -1333,7 +1335,13 @@ internal class Guidance(
             refreshLater(session, state)
             adopted += state
         }
-        val unlisted = session.files.values.filter { it.edited && it.worktree.root == root && it !in adopted && it.relPath !in survey.changed }
+        val unlisted =
+            session.files.values.filter { state ->
+                state.edited &&
+                    state.worktree.root == root &&
+                    state !in adopted &&
+                    (state.relPath !in survey.changed || state.relPath in since)
+            }
         for (state in unlisted) {
             if (readSource(root.resolve(state.relPath)) != state.current?.content) {
                 if (state.relPath in survey.differing) {

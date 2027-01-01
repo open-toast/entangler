@@ -442,6 +442,53 @@ internal class GuidanceLookTest : GuidanceSetup() {
     }
 
     @Test
+    @Timeout(60)
+    fun `a scan started before an edit picks up a later rewrite with the same timestamp as the edit`() {
+        sync()
+        hook("SessionStart")
+        val begun = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        reading = {
+            begun.countDown()
+            gate.await()
+        }
+        hook("PostToolUse", SHELL)
+        begun.await()
+        val file = synced.main.resolve(OTHER)
+        file.writeText(CLEAN)
+        val stamped = Files.getLastModifiedTime(file)
+        hook("PostToolUse", CALLER_EDIT)
+        file.writeText(MARKED)
+        Files.setLastModifiedTime(file, stamped)
+
+        gate.countDown()
+        looked()
+
+        assertThat(hook("UserPromptSubmit")).contains("2:1 detekt Marked")
+    }
+
+    @Test
+    fun `a shell edit with an earlier timestamp puts a reverted file back in the session`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        hook("PostToolUse", SHELL)
+        looked()
+        synced.main.resolve(SOURCE).writeText(BEFORE)
+        hook("PostToolUse", SHELL)
+        looked()
+        val given = hook("Stop")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        Files.setLastModifiedTime(synced.main.resolve(SOURCE), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")))
+
+        hook("PostToolUse", SHELL)
+        looked()
+
+        assertThat(given).isEqualTo(NOTHING)
+        assertThat(holding(hook("Stop"))).isEqualTo(naming(SOURCE, asserted(3)))
+    }
+
+    @Test
     fun `the next shell command waits for the previous edit to be checked and gets its findings`() {
         val patient =
             Guidance(
