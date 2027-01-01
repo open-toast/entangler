@@ -112,6 +112,11 @@ internal class Ownership(
             it.edited && owns(session, actor, it) && !claims.heldByAnother(session, it.worktree.root.resolve(it.relPath))
         }
 
+    fun others(session: Session, findings: (FileState) -> Boolean): Map<String, List<FileState>> =
+        session.files.values
+            .filter { it.edited && it.owner != null && findings(it) }
+            .groupBy { answering(session, it) ?: SOME_SUBAGENT }
+
     fun answering(session: Session, state: FileState): String? =
         if (state.owner == SOME_SUBAGENT) session.running.singleOrNull() else state.owner
 

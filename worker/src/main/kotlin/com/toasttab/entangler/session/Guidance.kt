@@ -270,6 +270,7 @@ internal class Guidance(
                 unconfigured(session, actor, record)?.let { SAID_UNCONFIGURED to it },
                 if (during) awaiting(session, actor, event)?.let { SAID_SYNC to it } else null,
                 if (during) unbuilt(session, actor, event)?.let { SAID_UNBUILT to it } else null,
+                if (during && actor == null) others(session, event, record)?.let { SAID_OTHERS to it } else null,
             )
         val moving = if (during) rebuilt(session, actor, event) else emptyList()
         val after =
@@ -287,6 +288,18 @@ internal class Guidance(
             state.before = null
             refreshLater(session, state)
         }
+    }
+
+    private fun others(session: Session, event: Event, record: Record): String? {
+        val theirs =
+            ownership
+                .others(session) { state -> unresolved(state, alone(session, state)).values.any { it.isNotEmpty() } }
+                .filterKeys { session.told.first(null, Once.OTHERS, it) }
+        record.once += theirs.keys.map { Once.OTHERS to it }
+        val told = { agent: String, states: List<FileState> ->
+            wording.others(agent.takeIf { it != SOME_SUBAGENT }, states.map { it.worktree.root.resolve(it.relPath) }, event.cwd)
+        }
+        return theirs.map { (agent, states) -> told(agent, states) }.joinToString("").takeIf { it.isNotEmpty() }
     }
 
     private fun unconfigured(session: Session, actor: String?, record: Record): String? {

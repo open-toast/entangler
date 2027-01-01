@@ -52,16 +52,22 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
     }
 
     @Test
-    fun `reports a subagent's edit only to that subagent`() {
+    fun `sends findings to the subagent and tells the main agent only who owns them, once`() {
         sync()
         synced.main.resolve(SOURCE).writeText(AFTER)
         val edited = hook("PostToolUse", EDIT + BY_A)
         settle()
 
-        val own = hook("PostToolUse", SEARCH)
+        val own = said(hook("PostToolUse", SEARCH))
+        val again = hook("PostToolUse", SEARCH)
         val subagent = edited + hook("PostToolUse", SEARCH + BY_A)
 
-        assertThat(own).isEqualTo(NOTHING)
+        assertThat(own).isEqualTo(
+            "entangler: $SOURCE, which subagent a changed, has static-analysis findings from this session. That agent is still " +
+                "running: it is told of them at its own tool calls and held for them at its end, so they are not yours to fix. They " +
+                "are yours once it has stopped with them.\n"
+        )
+        assertThat(again).isEqualTo(NOTHING)
         assertThat(subagent).contains("3:1 detekt Marked")
         assertThat(parseObject(events.file.readLines().last())!!.str("agent")).isEqualTo("a")
     }

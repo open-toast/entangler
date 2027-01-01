@@ -284,6 +284,18 @@ internal class Wording(
             "entangler while that is so. $task\n"
     }
 
+    fun others(agent: String?, files: List<Path>, cwd: Path?): String {
+        val within = cwd?.let { runCatching { it.toRealPath() }.getOrDefault(it) }
+        val more = files.size - MAX_NAMED
+        val named = files.take(MAX_NAMED).joinToString(" ") { named(it, within) }
+        val them = if (more > 0) "$named and $more more" else named
+        val have = if (files.size == 1) "has" else "have"
+        val whose = agent?.let { "subagent $it" } ?: "one of the subagents that are running"
+        return "entangler: $them, which $whose changed, $have static-analysis findings from this session. That agent is still " +
+            "running: it is told of them at its own tool calls and held for them at its end, so they are not yours to fix. They are " +
+            "yours once it has stopped with them.\n"
+    }
+
     fun unconfigured(said: String): String =
         "entangler: Gradle cannot configure this build as the checkout is now, so no Gradle task will run and the analyzers here read " +
             "the build as it was before. Gradle says:\n$said\n"
