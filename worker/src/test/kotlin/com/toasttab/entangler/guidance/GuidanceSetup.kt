@@ -632,7 +632,7 @@ internal abstract class GuidanceSetup {
             failed,
         )
 
-    protected fun late(long: Duration): Guidance {
+    protected fun late(long: Duration, settings: Settings = this.settings): Guidance {
         val readings = AtomicInteger()
         return Guidance(
             Worktrees(Unwatched),

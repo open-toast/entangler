@@ -28,6 +28,7 @@ import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Ground
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.sourcesOf
 import com.toasttab.entangler.analyzer.api.unsynced
 import com.toasttab.entangler.engine.Analysis
@@ -125,7 +126,7 @@ internal class Guidance(
                 wake(session)
             }
             val actor = event.agent
-            val before = Before(session, actor)
+            val before = Before(actor)
             val concerned = enter(session, event)
             val named = (event.edited + listOfNotNull(event.read)).mapNotNull { worktrees.find(it)?.first }
             val roots = (concerned.map { it.worktree } + named).map { it.root }
@@ -198,14 +199,14 @@ internal class Guidance(
                         record.released.forEach { ownership.release(session, it) }
                     }
                     if (heard) {
-                        blocked = stop(session, event, record, fresh)
+                        blocked = stop(session, event, record, fresh, before)
                     }
                 }
 
                 Moment.SUBAGENT_STOP ->
                     if (actor != null) {
                         if (heard) {
-                            blocked = stop(session, event, record, fresh)
+                            blocked = stop(session, event, record, fresh, before)
                         }
                         if (blocked == null) {
                             ownership.release(session, actor)
@@ -213,6 +214,7 @@ internal class Guidance(
                     }
             }
             val during = heard && event.moment in DURING
+            before.take(session)
             val unchecked = if (during) unchecked(session, actor, record) else null
             val carrying = session.carried
             val notes = if (blocked == null) notes(session, event, during, advice, unchecked, fresh, record) else emptyList()
@@ -292,23 +294,34 @@ internal class Guidance(
         return wording.unconfigured(said)
     }
 
+    /**
+     * The snapshot must be [taken][take] after the event finishes waiting. Hold the session lock from then until the reply
+     * is decided, or rolling back an unread reply can undo another event's notifications.
+     */
     private class Before(
-        session: Session,
         private val actor: String?,
     ) {
-        private val noted = session.files.values.associateWith { it.noted() }
-        private val awaiting = actor in session.awaiting
-        private val awaited = session.awaited[actor]
-        private val unchecked = session.untoldUnchecked.filterKeys { it.first == actor }
+        private var noted: Map<FileState, FileState.Noted>? = null
+        private var awaiting = false
+        private var unchecked = emptyMap<Pair<String?, String>, Triple<String, Unchecked, String?>>()
+        private var waited: Pair<Set<Any>?, Set<Any>>? = null
+
+        fun take(session: Session) {
+            if (noted == null) {
+                noted = session.files.values.associateWith { it.noted() }
+                awaiting = actor in session.awaiting
+                unchecked = session.untoldUnchecked.filterKeys { it.first == actor }
+            }
+        }
+
+        fun waited(earlier: Set<Any>?, now: Set<Any>) {
+            waited = earlier to now
+        }
 
         fun restore(session: Session, record: Record, own: (FileState) -> Boolean) {
-            noted.filterKeys(own).forEach { (state, noted) -> state.renote(noted) }
+            noted.orEmpty().filterKeys(own).forEach { (state, noted) -> state.renote(noted) }
             session.awaiting = if (awaiting) session.awaiting + actor else session.awaiting - actor
-            if (awaited == null) {
-                session.awaited -= actor
-            } else {
-                session.awaited[actor] = awaited
-            }
+            waited?.takeIf { (_, now) -> session.awaited[actor] === now }?.let { (earlier, _) -> session.awaited[actor] = earlier.orEmpty() }
             val later = session.untoldUnchecked.toMap()
             session.untoldUnchecked.clear()
             session.untoldUnchecked += unchecked
@@ -540,10 +553,10 @@ internal class Guidance(
         }
     }
 
-    private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>): String? =
-        Span().use { span -> span.during { ended(session, event, record, fresh, span) } }
+    private fun stop(session: Session, event: Event, record: Record, fresh: MutableList<Told>, before: Before): String? =
+        Span().use { span -> span.during { ended(session, event, record, fresh, span, before) } }
 
-    private fun ended(session: Session, event: Event, record: Record, fresh: MutableList<Told>, span: Span): String? {
+    private fun ended(session: Session, event: Event, record: Record, fresh: MutableList<Told>, span: Span, before: Before): String? {
         val asked = steady()
         val deadline = asked + settings.stopWait
         val actor = event.agent
@@ -585,7 +598,7 @@ internal class Guidance(
         }
         val planned = steady()
         stats.record("planning at stop µs", planned - rewired)
-        val waited = if (held) emptyList() else settle(session, actor, mine(), deadline)
+        val waited = if (held) emptyList() else settle(session, actor, mine(), deadline, before)
         val synced = steady()
         stats.record("sync wait at stop µs", synced - planned)
         val second = wired(session, mine().map { it.worktree }, deadline)
@@ -593,6 +606,7 @@ internal class Guidance(
         val known = { mine().filter { it.worktree in second } }
         fresh += gather(session, if (held) synced else deadline, record, known) { awaited(known()) - waited.toSet() }
         val rewritten = reread(session, deadline, record, fresh, known)
+        before.take(session)
         val gathered = steady()
         stats.record("gather at stop µs", gathered - synced)
         val edited = known()
@@ -966,11 +980,13 @@ internal class Guidance(
             event.cwd,
         )
 
-    private fun settle(session: Session, actor: String?, states: List<FileState>, deadline: Duration): List<FileState> {
+    private fun settle(session: Session, actor: String?, states: List<FileState>, deadline: Duration, before: Before): List<FileState> {
         val syncing = states.mapNotNull { state -> syncing(state)?.let { state to it } }
-        val before = session.awaited.values.flatten()
-        val waited = syncing.filter { (_, sync) -> sync.pending in before || outlasts(sync, deadline) }.map { it.first }
-        session.awaited[actor] = syncing.map { it.second.pending }.toSet()
+        val earlier = session.awaited.values.flatten()
+        val waited = syncing.filter { (_, sync) -> sync.pending in earlier || outlasts(sync, deadline) }.map { it.first }
+        val now = syncing.map { it.second.pending }.toSet()
+        before.waited(session.awaited[actor], now)
+        session.awaited[actor] = now
         session.away {
             syncing
                 .filter { (state, _) -> state !in waited }

@@ -17,6 +17,7 @@ package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.FAILING_GRADLE
+import com.toasttab.entangler.Settings
 import com.toasttab.entangler.analyzer.api.str
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.linkedTo
@@ -763,6 +764,92 @@ internal class GuidanceSubagentTest : GuidanceSetup() {
         val gate = CountDownLatch(1)
         marked.planning = gate
         val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT + BY_A, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+
+        val told = hook("PostToolUse", SEARCH)
+        gate.countDown()
+        unread.join()
+        val again = hook("PostToolUse", SEARCH)
+
+        assertThat(told).contains("cannot check ListsFiles, WalksFiles in app")
+        assertThat(again).doesNotContain("cannot check")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `discarding a concurrent reply from the same agent does not repeat a delivered sync notice`() {
+        changeBuild()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+        synced.main.resolve(OTHER).writeText(IGNORING)
+
+        val told = hook("PostToolUse", CALLER_EDIT)
+        gate.countDown()
+        unread.join()
+        val again = hook("PostToolUse", SEARCH)
+        letSync()
+
+        assertThat(told).contains("a build file changed, and Gradle is being asked how the build is set up now")
+        assertThat(again).doesNotContain("a build file changed")
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `discarding the agent's concurrent tool reply does not make turn end wait for the same sync again`() {
+        changeBuild()
+        synced.main.resolve(OTHER).writeText(IGNORING)
+        hook("PostToolUse", CALLER_EDIT)
+        settle()
+        glance()
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT, guidance = late(Duration.ofSeconds(6))) }
+        marked.held.acquire()
+        marked.planning = null
+        hook("Stop", guidance = brief())
+        gate.countDown()
+        unread.join()
+
+        val later = assertTimeoutPreemptively(Duration.ofSeconds(10)) { holding(hook("Stop")) }
+
+        assertThat(later).startsWith("entangler: a build file changed, and Gradle is being asked how the build is set up now.")
+    }
+
+    @Test
+    fun `an unread turn end reply does not count a sync wait but the next delivered wait counts`() {
+        changeBuild()
+        hook("PostToolUse", EDIT)
+        settle()
+        glance()
+        val hasty = Settings(home, mapOf("ENTANGLER_EDIT_WAIT_MS" to "0", "ENTANGLER_STOP_WAIT_MS" to "1000"))
+
+        hook("Stop", guidance = late(Duration.ofMinutes(2), hasty))
+        val unread = sessions.get("s").awaited[null]
+        hook("Stop", guidance = brief())
+        val read = sessions.get("s").awaited[null]
+        letSync()
+
+        assertThat(unread).isEmpty()
+        assertThat(read).hasSize(1)
+    }
+
+    @Test
+    @Timeout(60, threadMode = SEPARATE_THREAD)
+    fun `discarding a concurrent reply from the same agent does not repeat a warning about unchecked rules`() {
+        sync()
+        hook("SessionStart")
+        synced.main.resolve(OTHER).writeText(LISTING)
+        hook("PostToolUse", SHELL)
+        looked()
+        hook("Stop")
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        val gate = CountDownLatch(1)
+        marked.planning = gate
+        val unread = CompletableFuture.supplyAsync { hook("PostToolUse", EDIT, guidance = late(Duration.ofSeconds(6))) }
         marked.held.acquire()
         marked.planning = null
 
