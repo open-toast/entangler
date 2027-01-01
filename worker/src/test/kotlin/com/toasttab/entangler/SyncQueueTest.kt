@@ -196,6 +196,9 @@ private class Fragile(
     var heard: (String) -> Unit = {}
 
     @Volatile
+    var listed: () -> Unit = {}
+
+    @Volatile
     var timeless: () -> Boolean = { false }
 
     @Volatile
@@ -207,7 +210,11 @@ private class Fragile(
         synced.asked = { root, arguments ->
             val syncs = Thread.currentThread().name == "sync"
             check(!syncs || (!gitless && gitFailures.getAndUpdate { maxOf(it - 1, 0) } == 0)) { "git cannot run" }
-            gitOutput(root, arguments)
+            gitOutput(root, arguments).also {
+                if ("--others" !in arguments) {
+                    listed()
+                }
+            }
         }
         wirings =
             synced.wirings(gradle, ::read, later) { line ->
@@ -729,6 +736,48 @@ class SyncQueueTest {
         assertThat(fragile.synced.synced.map { it.trigger to it.queueSeconds })
             .containsExactly("its build logic has no synced model" to 0.0, "the sync command asked for it" to 0.0)
             .inOrder()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `a failed start leaves the same build's queued sync ahead of later requests`() {
+        val fragile = Fragile()
+        val main = fragile.synced.worktree
+        val other = linkedTo(fragile.synced.main)
+        val third = linkedTo(fragile.synced.main)
+        fragile.synced.report(other.root, "9.5.1")
+        fragile.synced.report(third.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        third.root.resolve("settings.gradle").writeText("include ':app'\n// a third build logic\n")
+        fragile.wirings.need(other, SOURCE)
+        fragile.gradle.awaitRun()
+        val listed = CountDownLatch(1)
+        fragile.listed = listed::countDown
+        val commanded = Thread { fragile.wirings.sync(main) }
+        commanded.start()
+        listed.await()
+        while (commanded.state != Thread.State.WAITING) {
+            Thread.onSpinWait()
+        }
+        val asker = Thread.currentThread()
+        val armed = AtomicBoolean()
+        fragile.heard = { line -> armed.set(line.startsWith("sync of ${main.root} . asked for: ")) }
+        fragile.timeless = { Thread.currentThread() === asker && armed.getAndSet(false) }
+
+        fragile.need()
+        fragile.wirings.need(third, SOURCE)
+        val behind = fragile.wirings.syncing(third, SOURCE)!!.held
+        repeat(2) {
+            fragile.gradle.finish()
+            fragile.gradle.awaitRun()
+        }
+        fragile.gradle.finish()
+        commanded.join()
+        await { fragile.wirings.underWay() == 0 }
+
+        assertThat(fragile.log.single { "broke off" in it })
+            .isEqualTo("sync of ${main.root} .: broke off: java.lang.IllegalStateException: the clock cannot be read")
+        assertThat(behind).isEqualTo("begins after the sync of ${other.root} ., which has run for 0 s, and after 1 more asked for before it")
     }
 
     @Test

@@ -594,8 +594,7 @@ internal class Wirings(
         return builds.joinToString("") { build ->
             val submitted =
                 synchronized(queue) {
-                    queue += key(worktree, build)
-                    syncing.submit<String> { run(worktree, build, null, followUp = false) }
+                    syncing.submit<String> { run(worktree, build, null, followUp = false) }.also { queue += key(worktree, build) }
                 }
             submitted.get()
         }
@@ -875,15 +874,22 @@ internal class Wirings(
         start()
     }
 
+    private fun begun(key: String, progress: Progress) {
+        if (progress.queued) {
+            progress.queued = false
+            synchronized(queue) { queue -= key }
+        }
+    }
+
     private fun enqueue(key: String, sync: () -> Unit) {
         synchronized(queue) {
-            queue += key
             syncing.execute(sync)
+            queue += key
         }
     }
 
     private fun toward(worktree: Worktree, build: String, relPath: String, step: () -> Unit) {
-        guarded(worktree, build, relPath, followUp = false) {
+        guarded(worktree, build, relPath, followUp = false, queued = false) {
             step()
             ""
         }
@@ -945,13 +951,21 @@ internal class Wirings(
         var passed: String? = null,
         var ask: Pair<String, Instant>? = null,
         var logged: Boolean = false,
+        var queued: Boolean = false,
     )
 
     private fun run(worktree: Worktree, build: String, relPath: String?, followUp: Boolean): String =
-        guarded(worktree, build, relPath, followUp) { progress -> synced(worktree, build, relPath, followUp, progress) }
+        guarded(worktree, build, relPath, followUp, queued = true) { progress -> synced(worktree, build, relPath, followUp, progress) }
 
-    private fun guarded(worktree: Worktree, build: String, relPath: String?, followUp: Boolean, sync: (Progress) -> String): String {
-        val progress = Progress()
+    private fun guarded(
+        worktree: Worktree,
+        build: String,
+        relPath: String?,
+        followUp: Boolean,
+        queued: Boolean,
+        sync: (Progress) -> String
+    ): String {
+        val progress = Progress(queued = queued)
         return try {
             sync(progress)
         } catch (failure: Exception) {
@@ -987,17 +1001,15 @@ internal class Wirings(
         val waited = relPath != null || followUp
         lines[key]?.let { line ->
             synchronized(line) {
-                if (running == null) {
-                    if (waited) {
-                        progress.ask = progress.ask ?: line.ask
-                        line.ask = null
-                        line.waiting = false
-                        line.wanted.clear()
-                        line.hurried = false
-                        line.held = null
-                    }
-                    synchronized(queue) { queue -= key }
+                if (running == null && waited) {
+                    progress.ask = progress.ask ?: line.ask
+                    line.ask = null
+                    line.waiting = false
+                    line.wanted.clear()
+                    line.hurried = false
+                    line.held = null
                 }
+                begun(key, progress)
                 if (running != null && line.running === running) {
                     line.running = null
                 }
@@ -1022,18 +1034,16 @@ internal class Wirings(
         val attempt =
             synchronized(line) {
                 val waited = relPath != null || followUp
-                if (running == null) {
-                    if (waited) {
-                        progress.ask = progress.ask ?: line.ask
-                        line.ask = null
-                        progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
-                        line.waiting = false
-                        line.wanted.clear()
-                        line.hurried = false
-                        line.held = null
-                    }
-                    synchronized(queue) { queue -= key }
+                if (running == null && waited) {
+                    progress.ask = progress.ask ?: line.ask
+                    line.ask = null
+                    progress.passed = line.wanted.values.firstOrNull().takeIf { followUp }
+                    line.waiting = false
+                    line.wanted.clear()
+                    line.hurried = false
+                    line.held = null
                 }
+                begun(key, progress)
                 if (running != null && line.running === running) {
                     line.running = null
                 }
@@ -1120,7 +1130,7 @@ internal class Wirings(
                     line.wanted.clear()
                     line.hurried = false
                 }
-                synchronized(queue) { queue -= key }
+                begun(key, progress)
                 line.running = running
                 progress.running = running
                 val last = attempts[key]
@@ -1242,7 +1252,7 @@ internal class Wirings(
             progress.ask = line.ask
             line.ask = null
             line.waiting = false
-            synchronized(queue) { queue -= key }
+            begun(key, progress)
             line.wanted.clear()
             line.hurried = false
             val before = line.before
