@@ -36,6 +36,7 @@ import com.toasttab.entangler.analyzer.api.Unchecked
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.analyzer.api.classpaths
 import com.toasttab.entangler.analyzer.api.isResource
+import com.toasttab.entangler.analyzer.api.kotlinIn
 import com.toasttab.entangler.analyzer.api.named
 import com.toasttab.entangler.analyzer.api.partial
 import com.toasttab.entangler.analyzer.api.rebuilding
@@ -79,12 +80,22 @@ internal class LintAnalyzer(
         val around: List<String>,
         val beside: List<String>,
         val manifest: LintManifest?,
-        val named: List<LintSource>,
+        val named: List<Named>,
         val resources: String,
         val folders: TestFolders,
         val task: String?,
         val model: Path?,
         val synced: List<String>,
+    )
+
+    private class Named(
+        val file: Path,
+        val hash: String,
+    )
+
+    private data class Merging(
+        val root: Path,
+        val classpath: ModuleClasspath,
     )
 
     private enum class Kind {
@@ -97,6 +108,9 @@ internal class LintAnalyzer(
     private val lintCache = host.scratch.cache.resolve("lint").createDirectories()
     private val mergedFrom = ConcurrentHashMap<Path, String>()
     private val heldResources = host.fresh<List<Path>, String>()
+    private val listings = host.spanned<Path, List<Path>>(LINT_LISTED)
+    private val resourceListings = host.spanned<Path, List<Path>>(LINT_LISTED)
+    private val manifests = host.spanned<Merging, LintManifest?>(LINT_MANIFESTS)
 
     override fun plan(target: Target): Plan {
         val checkout = target.checkout
@@ -148,13 +162,14 @@ internal class LintAnalyzer(
         val half = host.tools.directory.resolve(TOOL_HALF)
         val toolClasspath = tool.files + groovy + listOf(half)
         val toolStamp = sha256("${tool.stamp}|${disk.stamp(listOf(half) + groovy)}")
-        val beside = if (kind == Kind.RESOURCE) resourcesBeside(checkout.root, target.relPath) else emptyList()
+        val listed = { directory: Path -> resourceListings.get(directory, ::entries) }
+        val beside = if (kind == Kind.RESOURCE) resourcesBeside(checkout.root, target.relPath, listed) else emptyList()
         val around = directoryConfigs(target) + listOfNotNull(CATALOG.takeIf { kind == Kind.SCRIPT })
         val synced = owner.compile?.libraries.orEmpty().values.flatten().filter { it.startsWith('/') }.distinct()
         val runs =
             classpaths.map { classpath ->
                 val loaded = checks + classpath.checks
-                val manifest = lintManifest(checkout.root, classpath, disk, mergedFrom)
+                val manifest = manifests.get(Merging(checkout.root, classpath)) { lintManifest(it.root, it.classpath, disk, mergedFrom) }
                 val named = if (kind == Kind.KOTLIN) named(target, classpath) else emptyList()
                 val resources = if (kind == Kind.KOTLIN) held(classpath.facts.resources) else ""
                 val folders = if (kind == Kind.KOTLIN) existing(classpath.facts.tests, disk::exists) else TestFolders.NONE
@@ -180,7 +195,7 @@ internal class LintAnalyzer(
                     )
                 val settings =
                     loaded + listOf(config, baseline) + (around + beside).map { checkout.root.resolve(it) } + manifest?.reads.orEmpty()
-                val read = sha256(named.joinToString("|") { "${it.path}:${sha256(it.content)}" })
+                val read = sha256(named.joinToString("|") { "${it.file}:${it.hash}" })
                 val answered =
                     listOf(folders.unit, folders.instrumented, folders.fixtures).joinToString("#") { directories ->
                         directories.joinToString("|") { checkout.root.relativize(it).toString() }
@@ -202,10 +217,21 @@ internal class LintAnalyzer(
         return Plan.Run(runs.joinToString("+") { it.second }, kept) { together(runs.map { analyze(it.first) }) }
     }
 
-    private fun named(target: Target, classpath: ModuleClasspath): List<LintSource> =
-        named(target.checkout.root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
+    private fun named(target: Target, classpath: ModuleClasspath): List<Named> =
+        named(
+            target.checkout.root.resolve(target.relPath),
+            target.content,
+            classpath.sources,
+            { listings.get(it, ::kotlinIn) },
+        ) { host.files.names(it, ::topLevelNames) }
             .take(MAX_SOURCES_BESIDE)
-            .mapNotNull { file -> host.files.source(file)?.let { LintSource(file.toString(), it) } }
+            .mapNotNull { file -> host.files.sourceName(file)?.let { Named(file, it) } }
+
+    private inline fun read(named: List<Named>, otherwise: (Path) -> Nothing): List<LintSource> =
+        named.map { file ->
+            val content = host.files.source(file.file)?.takeIf { sha256(it) == file.hash } ?: otherwise(file.file)
+            LintSource(file.file.toString(), content)
+        }
 
     private fun checked(classpath: ModuleClasspath): Boolean =
         when {
@@ -277,9 +303,14 @@ internal class LintAnalyzer(
             .toList()
 
     private fun analyze(inputs: Inputs): Verdict {
+        val named =
+            read(inputs.named) {
+                val note = CHANGED_BESIDE.format(inputs.target.checkout.root.relativize(it))
+                return Verdict(Outcome.FAILED, emptyList(), note, unsettled = true, outrun = true)
+            }
         val (reply, prefix) =
             try {
-                run(inputs)
+                run(inputs, named)
             } catch (failure: Throwable) {
                 (unsteady(inputs) ?: rewritten(inputs))?.let {
                     return rebuilding(it.and("and the run failed: ${failure.toString().lineSequence().first().take(NOTE_LENGTH)}"))
@@ -342,7 +373,7 @@ internal class LintAnalyzer(
         return issue.rule == MISSING_CLASS && declaredInSources(module, issue.message, host.files::exists)
     }
 
-    private fun run(inputs: Inputs): Pair<ToolReply, String> =
+    private fun run(inputs: Inputs, named: List<LintSource>): Pair<ToolReply, String> =
         host.scratch.kept(environment(inputs), inputs.target.relPath, inputs.target.content) { shadow ->
             val target = inputs.target
             val classpath = inputs.classpath
@@ -387,7 +418,7 @@ internal class LintAnalyzer(
                     args = args,
                     report = report.toString(),
                     empty = host.scratch.empty.toString(),
-                    beside = inputs.named,
+                    beside = named,
                     checkTestSources = options.checkTestSources,
                     everyResource = inputs.kind == Kind.RESOURCE,
                     manifestUnsure = inputs.manifest?.unsure,
@@ -490,11 +521,11 @@ internal fun resourceRoots(relPath: String): List<String> {
     return listOf(own, "${own.substringBeforeLast('/').substringBeforeLast('/')}/main/res").distinct()
 }
 
-internal fun resourcesBeside(root: Path, relPath: String): List<String> =
+internal fun resourcesBeside(root: Path, relPath: String, listed: (Path) -> List<Path> = ::entries): List<String> =
     resourceRoots(relPath)
         .flatMap { resources ->
-            entries(root.resolve(resources)).flatMap { type ->
-                entries(type).filter { it.name.endsWith(XML) }.map { "$resources/${type.name}/${it.name}" }
+            listed(root.resolve(resources)).flatMap { type ->
+                listed(type).filter { it.name.endsWith(XML) }.map { "$resources/${type.name}/${it.name}" }
             }
         }
         .filter { it != relPath }
@@ -517,6 +548,7 @@ private val SEVERITY_FLAGS = listOf("--fatal" to "FATAL", "--error" to "ERROR", 
 private const val INTERNAL_ERROR = "LintError"
 private const val GROOVY_SCRIPT = ".gradle"
 internal const val XML = ".xml"
+private const val CHANGED_BESIDE = "%s, which the file is read beside, was written while the file waited to be analyzed"
 private const val UNREPORTED = "the build was synced before a sync reported lint's jars: sync again"
 private const val UNRESOLVED = "the build was synced before a sync reported lint's check jars: sync again"
 
@@ -528,6 +560,12 @@ private val SOURCE_DIRECTORIES = listOf("java", "kotlin")
 private val SOURCE_KINDS = listOf(KOTLIN, ".java")
 
 internal const val LINT = "lint"
+
+/** The counter for directories lint plans list for Kotlin files or resources during a span of work. */
+const val LINT_LISTED = "directories listed for lint"
+
+/** The counter for manifests lint plans generate for modules during a span of work. */
+const val LINT_MANIFESTS = "manifests made up for lint"
 
 private const val COST = 50
 private const val TOOL_HALF = "analyzer-lint-tool.jar"

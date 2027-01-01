@@ -33,7 +33,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.io.path.useLines
 
-internal class Stats(
+internal open class Stats(
     private val log: Journal,
     private val clock: InstantSource,
     private val onError: (String, Throwable) -> Unit
@@ -41,7 +41,7 @@ internal class Stats(
     private val series = ConcurrentHashMap<String, Recorder>()
     private val writing = ReentrantLock()
 
-    fun record(name: String, value: Long) {
+    open fun record(name: String, value: Long) {
         series.computeIfAbsent(name) { Recorder(SIGNIFICANT_DIGITS) }.recordValue(value.coerceAtLeast(0))
     }
 

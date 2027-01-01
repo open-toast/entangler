@@ -688,6 +688,29 @@ class LintVerdictTest {
     }
 
     @Test
+    fun `reports outrun if a referenced file in the module changes after lint planning and replans the edit`() {
+        val lint = Linted()
+        val base = lint.root.resolve(BASE).apply { parent.createDirectories() }
+        base.writeText(BASE_CONTENT)
+        lint.build.usual = lint.compiled
+        val content = "package app\n\nclass A : Base()\n"
+        val planned = lint.analyzer.plan(lint.engine.target(SOURCE, content)) as Plan.Run
+        base.writeText("package app\n\nabstract class Base\n")
+
+        val verdict = planned.body()
+        val asked = lint.tools.requests.size
+        val next = lint.analyzer.plan(lint.engine.target(SOURCE, content)) as Plan.Run
+        val after = next.body()
+
+        assertThat(listOf(verdict.outcome, verdict.outrun, verdict.unsettled)).containsExactly(Outcome.FAILED, true, true).inOrder()
+        assertThat(verdict.note).isEqualTo("$BASE, which the file is read beside, was written while the file waited to be analyzed")
+        assertThat(asked).isEqualTo(0)
+        assertThat(next.fingerprint).isNotEqualTo(planned.fingerprint)
+        assertThat(after.outcome).isEqualTo(Outcome.OK)
+        assertThat(lint.tools.requests.single().settings.beside.single().content).isEqualTo("package app\n\nabstract class Base\n")
+    }
+
+    @Test
     fun `passes lint the Kotlin file and all 30 module files it references`() {
         val lint = Linted()
         val main = lint.root.resolve("app/src/main/kotlin/app").createDirectories()

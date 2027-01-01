@@ -44,6 +44,7 @@ import kotlin.io.path.deleteExisting
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+private const val BEGAN = 1_700_000_000L
 private val HELD_BOUND = Duration.ofMinutes(1)
 private val HELD_LIMIT = Duration.ofMinutes(10)
 
@@ -51,7 +52,11 @@ private fun git(root: Path, vararg args: String) {
     git(root, args.toList())
 }
 
-private fun repository(): Path {
+private fun gitAt(root: Path, at: Long, vararg args: String) {
+    gitAt(root, at, args.toList())
+}
+
+private fun repository(at: Long? = null): Path {
     val root = Files.createTempDirectory("tree-state")
     git(root, "init", "--quiet")
     root.resolve("src").createDirectories()
@@ -60,7 +65,11 @@ private fun repository(): Path {
     root.resolve("src/Old Name.kt").writeText("class Renamed\n")
     root.resolve(".gitignore").writeText("build/\n")
     git(root, "add", ".")
-    git(root, "commit", "--quiet", "-m", "first")
+    if (at == null) {
+        git(root, "commit", "--quiet", "-m", "first")
+    } else {
+        gitAt(root, at, "commit", "--quiet", "-m", "first")
+    }
     return root
 }
 
@@ -275,7 +284,7 @@ class TreeStateTest {
     }
 
     @Test
-    fun `returns no scan result if git cannot list new commits or failed to read the initial HEAD`() {
+    fun `returns no scan result if git cannot list commits whether or not the initial HEAD was known`() {
         val root = repository()
         val start = readHead(root)!!
         val entered = FileTime.from(Instant.now())
@@ -283,11 +292,70 @@ class TreeStateTest {
         git(root, "commit", "--quiet", "-am", "second")
 
         val looks =
-            UNANSWERING.map { readSurvey(root, start, entered, null, emptyMap(), silentOn("reflog", it)) } +
-                readSurvey(root, UNREAD_HEAD, entered, null, emptyMap())
+            listOf(start, UNREAD_HEAD).flatMap { since ->
+                UNANSWERING.map { readSurvey(root, since, entered, null, emptyMap(), silentOn("reflog", it)) }
+            }
 
-        assertThat(looks).containsExactly(null, null, null)
+        assertThat(looks).containsExactly(null, null, null, null)
         assertThat(readSurvey(root, start, entered, null, emptyMap())!!.changed.keys).containsExactly("src/Kept.kt")
+    }
+
+    @Test
+    fun `finds commits since session start even if git could not read HEAD at the time`() {
+        val root = repository(BEGAN)
+        val start = readHead(root)!!
+        val entered = FileTime.from(Instant.ofEpochSecond(BEGAN + 10, 500_000_000))
+        root.resolve("src/Kept.kt").writeText("class Kept { }\n")
+        gitAt(root, BEGAN + 20, "commit", "--quiet", "-am", "second")
+        gitAt(root, BEGAN + 30, "checkout", "--quiet", "--detach")
+        root.resolve("src/Gone.kt").writeText("class Gone { }\n")
+        gitAt(root, BEGAN + 40, "commit", "--quiet", "-am", "third")
+
+        val unread = readSurvey(root, UNREAD_HEAD, entered, null, emptyMap())!!
+        val told = readSurvey(root, start, entered, null, emptyMap())!!
+
+        assertThat(unread.changed.keys).containsExactly("src/Kept.kt", "src/Gone.kt").inOrder()
+        assertThat(listOf(unread.commit, unread.changed, unread.modified, unread.unknown, unread.lost))
+            .containsExactly(told.commit, told.changed, told.modified, told.unknown, false)
+            .inOrder()
+        assertThat(unread.commit).isEqualTo(readHead(root))
+    }
+
+    @Test
+    fun `reports lost commits if the reflog lacks the initial HEAD and finds later commits on rescan`() {
+        fun looked(entered: Long, vararg commits: Long): List<Any?> {
+            val root = repository(BEGAN)
+            commits.forEachIndexed { index, at ->
+                root.resolve("src/Kept.kt").writeText("class Kept { val at = $index }\n")
+                gitAt(root, at, "commit", "--quiet", "-am", "next")
+            }
+            val first = readSurvey(root, UNREAD_HEAD, FileTime.from(Instant.ofEpochSecond(entered)), null, emptyMap())!!
+            root.resolve("src/Gone.kt").writeText("class Gone { }\n")
+            gitAt(root, BEGAN + 90, "commit", "--quiet", "-am", "later")
+            val second = readSurvey(root, first.commit, FileTime.from(Instant.ofEpochSecond(entered)), null, emptyMap())!!
+            return listOf(first.lost, first.changed.keys, first.commit == second.commit, second.lost, second.changed.keys)
+        }
+
+        val before = looked(BEGAN - 5, BEGAN + 20)
+        val near = listOf(BEGAN + 19, BEGAN + 20, BEGAN + 21).map { looked(it, BEGAN + 20) }
+        val disordered = looked(BEGAN + 10, BEGAN + 20, BEGAN + 5)
+        val unrecorded = repository(BEGAN).also { gitAt(it, BEGAN + 50, "reflog", "expire", "--expire=all", "--all") }
+        val none = readSurvey(unrecorded, UNREAD_HEAD, FileTime.from(Instant.ofEpochSecond(BEGAN + 10)), null, emptyMap())!!
+
+        (near + listOf(before, disordered)).forEach {
+            assertThat(it).containsExactly(true, emptySet<String>(), false, false, setOf("src/Gone.kt")).inOrder()
+        }
+        assertThat(listOf(none.lost, none.commit)).containsExactly(true, readHead(unrecorded)).inOrder()
+    }
+
+    @Test
+    fun `keeps an unread HEAD marked unread when the checkout still has no commits`() {
+        val unborn = Files.createTempDirectory("tree-state-unborn")
+        git(unborn, "init", "--quiet")
+
+        val look = readSurvey(unborn, UNREAD_HEAD, FileTime.from(Instant.now()), null, emptyMap())!!
+
+        assertThat(listOf(look.commit, look.lost)).containsExactly(null, false).inOrder()
     }
 
     @Test

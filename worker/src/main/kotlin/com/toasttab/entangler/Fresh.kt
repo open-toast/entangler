@@ -302,6 +302,9 @@ internal class Refreshed<K : Any, V : Any>(
         answers.asMap().compute(key) { _, last -> if (first.changed) last else first.value }
     }
 
+    fun kept(key: K): V? =
+        answers.policy().getIfPresentQuietly(key)
+
     /**
      * A read already in progress for [key] can predate the change that made its result stale. Only cached values are checked
      * against [stale].

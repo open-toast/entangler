@@ -45,6 +45,17 @@ internal class Checkout(
 
     var saidUnanswered = false
 
+    private var lost = false
+
+    /**
+     * Call once per [survey] before updating [saidUnanswered]. The previous value determines whether the session still
+     * needs to hear about an earlier Git failure.
+     */
+    fun untold(survey: Survey?): Boolean {
+        lost = survey?.lost == true || (lost && !saidUnanswered)
+        return lost
+    }
+
     var lookStarted: Duration = Duration.ZERO
 
     var rewritten = false

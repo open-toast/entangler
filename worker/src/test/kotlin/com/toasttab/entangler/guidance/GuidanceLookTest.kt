@@ -22,9 +22,11 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.corrupt
+import com.toasttab.entangler.gitAt
 import com.toasttab.entangler.harness.NOTHING
 import com.toasttab.entangler.linkedTo
 import com.toasttab.entangler.session.Guidance
+import com.toasttab.entangler.workspace.UNREAD_HEAD
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -140,6 +142,51 @@ internal class GuidanceLookTest : GuidanceSetup() {
         assertThat(again).isEqualTo(NOTHING)
         assertThat(answered).isEqualTo(NOTHING)
         assertThat(later).isEqualTo(unanswered())
+    }
+
+    @Test
+    fun `finds shell commits once git responds even if git was unavailable at session start`() {
+        sync()
+        heading = { UNREAD_HEAD }
+        time = Instant.now().plusSeconds(60)
+        hook("SessionStart")
+        time = null
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        gitAt(synced.main, Instant.now().plusSeconds(120).epochSecond, listOf("commit", "--quiet", "-am", "later"))
+
+        hook("PostToolUse", SHELL)
+        looked()
+        val reason = held()
+
+        assertThat(reason).contains("3:1 detekt Marked")
+        assertThat(reason).doesNotContain("could not report")
+    }
+
+    @Test
+    fun `reports an unrecoverable gap in the reflog once after git recovers and finds later commits`() {
+        sync()
+        heading = { UNREAD_HEAD }
+        time = Instant.now().minusSeconds(60)
+        hook("SessionStart")
+        time = null
+        synced.main.resolve(SOURCE).writeText(AFTER)
+        synced.git("commit", "--quiet", "-am", "later")
+
+        glance()
+        glance()
+        val first = holding(hook("Stop"))
+        val again = hook("Stop")
+        glance()
+        val answered = hook("Stop")
+        synced.main.resolve(SOURCE).writeText(AFTER + "val more = other!!\n")
+        synced.git("commit", "--quiet", "-am", "later")
+        glance()
+        val later = held()
+
+        assertThat(first).isEqualTo(unanswered())
+        assertThat(listOf(again, answered)).containsExactly(NOTHING, NOTHING)
+        assertThat(later).contains("5:1 detekt Marked")
+        assertThat(later).doesNotContain("could not report")
     }
 
     @Test

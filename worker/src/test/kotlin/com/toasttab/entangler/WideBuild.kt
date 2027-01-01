@@ -22,6 +22,7 @@ import com.toasttab.entangler.analyzer.lint.LintAnalyzer
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.workspace.Wirings
+import com.toasttab.entangler.workspace.Worktree
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -120,8 +121,8 @@ internal class WideBuild(
     fun content(index: Int, more: String = ""): String =
         "package app\n\nimport ${used.first()}.Api1\n\nfun file$index(api: Api1) = api.hashCode() + ${index + 1}\n" + FILLER + more
 
-    fun target(relPath: String, content: String): Target =
-        Target(synced.worktree, relPath, content)
+    fun target(relPath: String, content: String, worktree: Worktree = synced.worktree): Target =
+        Target(worktree, relPath, content)
 
     private fun model(libraries: List<Path>) {
         val model = root.resolve("app/build/model/debug")

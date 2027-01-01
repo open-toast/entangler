@@ -203,6 +203,8 @@ internal class ModuleModels(
     private val resolved = Refreshed<Sources, Resolved>(fresh, UNUSED, refresher, now, ::look)
     private val asked =
         Caffeine.newBuilder().expireAfterWrite(UNUSED).ticker { now().toNanos() }.executor(Runnable::run).build<Sources, Boolean>()
+    private val told =
+        Caffeine.newBuilder().expireAfterAccess(UNUSED).ticker { now().toNanos() }.executor(Runnable::run).build<Worktree, Wiring>()
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
     private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
@@ -252,25 +254,54 @@ internal class ModuleModels(
     }
 
     fun synced(worktree: Worktree) {
-        val used = asked.asMap().keys.filter { it.worktree == worktree }
-        if (used.isEmpty()) {
+        val sharing = asked.asMap().keys.mapTo(mutableSetOf()) { it.worktree }.filter { it.repo.main == worktree.repo.main }
+        if (sharing.isEmpty()) {
             return
         }
         refresher.execute {
-            val wired = wiring(worktree)
-            val renew = {
-                used.forEach { sources ->
-                    try {
-                        resolved.renewed(sources) { it.wiring !== wired }
-                    } catch (_: Exception) {
-                    }
+            sharing.forEach { shared ->
+                try {
+                    val wired = wiring(shared)
+                    turned(shared, wired)?.let { renew(it, wired) }
+                } catch (_: Exception) {
                 }
             }
-            if (Span.current() == null) {
-                Span().use { it.during(renew) }
-            } else {
-                renew()
+        }
+    }
+
+    fun wired(worktree: Worktree, wiring: Wiring) {
+        val used = turned(worktree, wiring) ?: return
+        refresher.execute { renew(used, wiring) }
+    }
+
+    private fun turned(worktree: Worktree, wiring: Wiring): List<Sources>? {
+        if (told.getIfPresent(worktree) === wiring) {
+            return null
+        }
+        if (told.asMap().put(worktree, wiring) === wiring) {
+            return null
+        }
+        val used =
+            asked.asMap().keys.filter { sources ->
+                sources.worktree == worktree &&
+                    resolved.kept(sources)?.let { it.wiring !== wiring } == true
             }
+        return used.takeIf { it.isNotEmpty() }
+    }
+
+    private fun renew(used: List<Sources>, wired: Wiring) {
+        val renew = {
+            used.forEach { sources ->
+                try {
+                    resolved.renewed(sources) { it.wiring !== wired }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (Span.current() == null) {
+            Span().use { it.during(renew) }
+        } else {
+            renew()
         }
     }
 

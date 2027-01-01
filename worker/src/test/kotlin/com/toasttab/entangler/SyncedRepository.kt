@@ -75,9 +75,17 @@ spotless-lib = { module = "com.diffplug.spotless:spotless-lib", version.ref = "s
 """
 
 internal fun git(root: Path, args: List<String>) {
+    gitAt(root, null, args)
+}
+
+internal fun gitAt(root: Path, at: Long?, args: List<String>) {
     val settings =
         listOf("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
-    val process = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true).start()
+    val builder = ProcessBuilder(listOf("git", "-C", root.toString()) + settings + args).redirectErrorStream(true)
+    if (at != null) {
+        builder.environment()["GIT_COMMITTER_DATE"] = "@$at +0000"
+    }
+    val process = builder.start()
     val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
     check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
 }

@@ -24,6 +24,8 @@ The planning half creates a one-module project for the file in a directory tree 
 | Lint environment | Classpath, including lint-model and build-output timestamps and the path, size and modification time of every file under its class directories |
 | Lint's view of a module's resources | The file names in the module's resource directories and the contents of the XML files |
 
+Within one span of work, such as a turn's end, the planning half lists each source and resource directory once and makes up a module's manifest once for all the files it plans. It names each file a Kotlin file is read beside by a hash, and reads a file only when the file system does not show that it holds what it held when last read. What the files hold is read when a run starts. If one holds something else by then, the run does nothing and returns `FAILED`, unsettled and outrun, with a note that names the file, and the worker [plans the file again](../worker/README.md#a-file-written-between-a-plan-and-its-run).
+
 The planning half converts replies to verdicts:
 
 - A report with lint's own `LintError` is `FAILED`, as is a run without a report.

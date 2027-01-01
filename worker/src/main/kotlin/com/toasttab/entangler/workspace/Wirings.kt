@@ -82,6 +82,9 @@ internal class Wirings(
     @Volatile
     var renew: (Worktree) -> Unit = {}
 
+    @Volatile
+    var wired: (Worktree, Wiring) -> Unit = { _, _ -> }
+
     private class Attempt(
         val at: Instant,
         val running: Boolean,
@@ -245,6 +248,7 @@ internal class Wirings(
         if (unanswered.remove(worktree)) {
             views.changed(worktree)
         }
+        wired(worktree, wiring)
         return wiring
     }
 

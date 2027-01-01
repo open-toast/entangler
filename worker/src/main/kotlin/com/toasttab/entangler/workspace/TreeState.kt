@@ -55,6 +55,7 @@ internal class Survey(
     val modified: Map<String, FileTime>,
     val differing: Set<String>,
     val unknown: Set<String>,
+    val lost: Boolean = false,
 ) {
     val whole = changed.size < MAX_DISCOVERED
 }
@@ -136,6 +137,7 @@ internal class Looking(
     val survey: (root: Path, since: String?, entered: FileTime, differed: Differing?, seen: Map<String, FileTime>) -> Survey?,
     val committed: (root: Path, revision: String, paths: List<String>) -> Map<String, String>?,
     val deleted: (root: Path, base: String) -> List<String>?,
+    val head: (root: Path) -> String?,
 )
 
 internal fun readDiffering(root: Path): Differing? =
@@ -165,11 +167,10 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
                 return null
             }
             val tree = readTreeState(root) ?: return null
-            if (since == UNREAD_HEAD) {
-                return null
-            }
-            val made = since != null && tree.commit != null && tree.commit != since
-            val commits = if (made) readCommitsSince(root, since, git) ?: return null else emptyList()
+            val then = if (since == UNREAD_HEAD) tree.commit?.let { readHeadThen(root, entered, it, git) ?: return null } else null
+            val from = if (since == UNREAD_HEAD) then?.commit else since
+            val made = from != null && tree.commit != null && tree.commit != from
+            val commits = if (made) readCommitsSince(root, from, git) ?: return null else emptyList()
             val changed = linkedMapOf<String, String?>()
             val modified = mutableMapOf<String, FileTime>()
             val unknown = mutableSetOf<String>()
@@ -212,7 +213,7 @@ internal fun readSurvey(root: Path, since: String?, entered: FileTime, differed:
                 }
                 passed = passed && (present || taken.size == fresh.size)
             }
-            Survey(tree.commit.takeIf { passed } ?: since, changed, modified, tree.present.toSet(), unknown)
+            Survey(tree.commit.takeIf { passed } ?: from, changed, modified, tree.present.toSet(), unknown, then?.told == false)
         }
     return survey.getOrNull()
 }
@@ -240,6 +241,29 @@ internal fun readHead(root: Path, git: Git): String? {
         1 -> null
         else -> UNREAD_HEAD
     }
+}
+
+internal class HeadThen(
+    val commit: String,
+    val told: Boolean
+)
+
+/**
+ * Within a second of [then], the reflog and file system clocks can disagree about whether HEAD moved before or after the
+ * file changed.
+ */
+internal fun readHeadThen(root: Path, then: FileTime, now: String, git: Git): HeadThen? {
+    val record = git.answered(root, listOf("reflog", "show", "--date=unix", "--format=%H %gd", "HEAD")) ?: return null
+    val second = then.toInstant().epochSecond
+    val moves =
+        record.lines().filter(String::isNotEmpty).map { move ->
+            val at = MOVED_AT.find(move.substringAfter(' '))?.groupValues?.get(1)?.toLongOrNull() ?: return HeadThen(now, false)
+            move.substringBefore(' ') to at
+        }
+    val ordered = moves.zipWithNext().all { (later, earlier) -> later.second >= earlier.second }
+    val near = moves.any { (_, at) -> at in second - 1..second + 1 }
+    val before = moves.firstOrNull { (_, at) -> at < second }?.first
+    return if (ordered && !near && before != null) HeadThen(before, true) else HeadThen(now, false)
 }
 
 internal fun readCommitsSince(root: Path, since: String, git: Git): List<Commit>? {
@@ -418,6 +442,7 @@ private const val GIT_DIRECTORY = "gitdir: "
 private const val INDEX_LOCK = "index.lock"
 private val UNFINISHED = listOf("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 private val COMMIT_ID = Regex("[a-f0-9]{40,64}")
+private val MOVED_AT = Regex("""^HEAD@\{(\d+)}$""")
 private val COMMIT_MOVES = listOf("commit", "cherry-pick")
 
 private val FIELDS_BEFORE_PATH = mapOf('1' to 8, 'u' to 10, UNTRACKED to 1)

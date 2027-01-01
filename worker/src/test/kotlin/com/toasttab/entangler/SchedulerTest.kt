@@ -29,11 +29,13 @@ import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.workspace.Repo
 import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Files
 import java.time.Duration
 import java.time.InstantSource
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -43,6 +45,8 @@ private val RUN = Duration.ofMillis(2)
 private val LIMIT = Duration.ofMillis(50)
 
 private const val HOLDERS = 8
+private const val UNANSWERED_SECONDS = 20L
+private val RUN_SERIES = listOf("wait for a thread", "analysis")
 
 private class Counting : Analyzer {
     val runs = AtomicInteger()
@@ -107,7 +111,7 @@ class SchedulerTest {
 
     private val keeping = Keeping()
 
-    private fun scheduler(warmUpRuns: Int, onError: (String, Throwable) -> Unit): Scheduler =
+    private fun scheduler(warmUpRuns: Int, stats: Stats = this.stats, onError: (String, Throwable) -> Unit): Scheduler =
         Scheduler(
             listOf(counting),
             ResultCache(10),
@@ -158,6 +162,24 @@ class SchedulerTest {
         assertThat(counting.runs.get()).isEqualTo(1)
         assertThat(first.cached).isFalse()
         assertThat(second.cached).isTrue()
+    }
+
+    @Test
+    @Timeout(120)
+    fun `returns and caches the result even if recording run timing fails`() {
+        val unrecorded =
+            object : Stats(Journal(directory, "unrecorded"), InstantSource.system(), { _, _ -> }) {
+                override fun record(name: String, value: Long) {
+                    check(RUN_SERIES.none(name::startsWith)) { "cannot record $name" }
+                }
+            }
+        val scheduler = scheduler(0, unrecorded) { _, _ -> }
+
+        val first = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+        val second = scheduler.submit(target("class A")).getValue("counting").get(UNANSWERED_SECONDS, TimeUnit.SECONDS)
+
+        assertThat(listOf(first.verdict.outcome, second.verdict.outcome)).containsExactly(Outcome.OK, Outcome.OK)
+        assertThat(counting.runs.get()).isEqualTo(1)
     }
 
     private fun over(analyzers: List<Analyzer>): Scheduler =

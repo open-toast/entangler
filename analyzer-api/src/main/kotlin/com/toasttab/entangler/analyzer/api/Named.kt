@@ -29,20 +29,21 @@ import kotlin.io.path.listDirectoryEntries
  *
  * @param own the file containing [content]
  * @param sources the module's source directories available to [own]
+ * @param listed lists Kotlin files directly in a directory, as [kotlinIn] does
  * @param declared returns the top-level names [topLevelNames] finds in a file's text
  */
-fun named(own: Path, content: String, sources: List<Path>, declared: (Path) -> Set<String>): List<Path> {
-    val listed = mutableMapOf<Path, List<Path>>()
+fun named(
+    own: Path,
+    content: String,
+    sources: List<Path>,
+    listed: (Path) -> List<Path> = ::kotlinIn,
+    declared: (Path) -> Set<String>,
+): List<Path> {
+    val known = mutableMapOf<Path, List<Path>>()
 
     fun within(directory: Path, names: Set<String>): List<Path> =
-        listed
-            .getOrPut(directory) {
-                if (directory.isDirectory()) {
-                    runCatching { directory.listDirectoryEntries("*$KOTLIN") }.getOrDefault(emptyList()).sorted()
-                } else {
-                    emptyList()
-                }
-            }
+        known
+            .getOrPut(directory) { listed(directory) }
             .filter { file -> file != own && declared(file).any(names::contains) }
 
     val words = WORD.findAll(content).mapTo(mutableSetOf()) { it.value }
@@ -58,6 +59,14 @@ fun named(own: Path, content: String, sources: List<Path>, declared: (Path) -> S
     val shared = listOfNotNull(own.parent) + sources.flatMap { directory -> packages.map { directory.resolve(it.joinToString("/")) } }
     return (imported + shared.distinct().flatMap { within(it, words) }).distinct()
 }
+
+/** Returns the sorted list of Kotlin files directly in [directory], or an empty list if it isn't a directory or can't be listed. */
+fun kotlinIn(directory: Path): List<Path> =
+    if (directory.isDirectory()) {
+        runCatching { directory.listDirectoryEntries("*$KOTLIN") }.getOrDefault(emptyList()).sorted()
+    } else {
+        emptyList()
+    }
 
 /**
  * Returns the names of top-level Kotlin classes, objects, type aliases, functions and properties declared at the start of

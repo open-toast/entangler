@@ -19,13 +19,17 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Analyzer
 import com.toasttab.entangler.analyzer.api.Plan
 import com.toasttab.entangler.analyzer.detekt.TASK_SOURCES
+import com.toasttab.entangler.analyzer.lint.LINT_LISTED
+import com.toasttab.entangler.analyzer.lint.LINT_MANIFESTS
 import com.toasttab.entangler.engine.REREAD
 import com.toasttab.entangler.engine.WALKED
 import com.toasttab.entangler.workspace.LISTED
 import com.toasttab.entangler.workspace.LOOKED
+import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.Executor
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val JARS = 150
@@ -40,16 +44,22 @@ private class Planned(
     val fingerprints: List<String>
 )
 
-private fun ended(build: WideBuild, analyzers: List<Analyzer>, files: Int = FILES): Planned =
+private fun ended(
+    build: WideBuild,
+    analyzers: List<Analyzer>,
+    worktree: Worktree = build.synced.worktree,
+    more: String = "",
+    counted: List<String> = COUNTED,
+): Planned =
     Span().use { span ->
         val plans =
             span.during {
-                build.sources.take(files).flatMapIndexed { index, source ->
-                    val contents = listOf(build.content(index + 1), build.content(index + 1, "\nfun added$index() = 2\n"))
-                    contents.flatMap { content -> analyzers.map { it.plan(build.target(source, content)) } }
+                build.sources.flatMapIndexed { index, source ->
+                    val contents = listOf(build.content(index + 1, more), build.content(index + 1, "$more\nfun added$index() = 2\n"))
+                    contents.flatMap { content -> analyzers.map { it.plan(build.target(source, content, worktree)) } }
                 }
             }
-        Planned(COUNTED.map(span::counted), plans.map { (it as Plan.Run).fingerprint })
+        Planned(counted.map(span::counted), plans.map { (it as Plan.Run).fingerprint })
     }
 
 private fun wide(refresher: Executor = Executor(Runnable::run)): WideBuild =
@@ -87,6 +97,21 @@ class PlanCostTest {
     }
 
     @Test
+    fun `turn end lint shares one file read, directory scan and manifest and skips reads if unchanged`() {
+        val build = wide()
+        val naming = "\nfun naming(api: Api1) = file1(api)\n"
+        val counted = listOf(SOURCES, LINT_LISTED, LINT_MANIFESTS)
+
+        val first = ended(build, listOf(build.lint), more = naming, counted = counted)
+        val second = ended(build, listOf(build.lint), more = naming, counted = counted)
+
+        assertThat(first.counts).containsExactly(1, 2, 1).inOrder()
+        assertThat(second.counts).containsExactly(0, 2, 1).inOrder()
+        assertThat(second.fingerprints).isEqualTo(first.fingerprints)
+        assertThat(build.lintTools.requests).isEmpty()
+    }
+
+    @Test
     fun `first turn end reuses classpaths and class directory scans from sync across both analyzers`() {
         val resolving = Span()
         val build = wide { task -> resolving.during(task::run) }
@@ -99,5 +124,47 @@ class PlanCostTest {
         assertThat(listOf(LOOKED, LISTED).map(resolving::counted)).containsExactly(2, MODULES + 1).inOrder()
         assertThat(after.counts).containsExactly(MODULES + 1, 0, 1, 0, 0, 0).inOrder()
         assertThat(after.fingerprints).isEqualTo(before.fingerprints)
+    }
+
+    @Test
+    fun `turn end reuses classpaths refreshed by a sync in another worktree sharing the stored model`() {
+        val resolving = Span()
+        val build = wide { task -> resolving.during(task::run) }
+        val analyzers = listOf(build.detekt, build.lint)
+        val linked = linkedTo(build.root)
+        val before = ended(build, analyzers, linked)
+        build.wirings.sync(build.synced.worktree)
+        val resolved = listOf(LOOKED, LISTED).map(resolving::counted)
+
+        val after = ended(build, analyzers, linked)
+
+        assertThat(listOf(LOOKED, LISTED).map { before.counts[COUNTED.indexOf(it)] }).isEqualTo(resolved)
+        assertThat(resolved.first()).isEqualTo(2)
+        assertThat(listOf(LOOKED, LISTED).map { after.counts[COUNTED.indexOf(it)] }).containsExactly(0, 0).inOrder()
+        assertThat(after.fingerprints).isEqualTo(before.fingerprints)
+    }
+
+    @Test
+    fun `turn end reuses classpaths refreshed on the next worktree scan after restoring synced build logic`() {
+        val resolving = Span()
+        val build = wide { task -> resolving.during(task::run) }
+        val analyzers = listOf(build.detekt, build.lint)
+        val worktree = build.synced.worktree
+        val script = build.root.resolve("build.gradle")
+        val first = script.readText()
+        script.writeText("// another root\n")
+        build.wirings.sync(worktree)
+        val before = ended(build, analyzers)
+        val synced = resolving.counted(LOOKED)
+        script.writeText(first)
+
+        build.wirings.need(worktree, build.sources.first())
+        val resolved = resolving.counted(LOOKED) - synced
+        val after = ended(build, analyzers)
+
+        assertThat(resolved).isEqualTo(2)
+        assertThat(listOf(LOOKED, LISTED).map { after.counts[COUNTED.indexOf(it)] }).containsExactly(0, 0).inOrder()
+        assertThat(after.fingerprints).isEqualTo(before.fingerprints)
+        assertThat(build.synced.runs(build.root)).isEqualTo(2)
     }
 }

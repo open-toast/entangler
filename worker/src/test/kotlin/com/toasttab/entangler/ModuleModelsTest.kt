@@ -1090,6 +1090,42 @@ class ModuleModelsTest {
     }
 
     @Test
+    fun `sync revisits only worktrees in the same repository with prior classpath requests`() {
+        val checkout = Checkout()
+        val other = Checkout()
+        val linked = Worktree(checkout.root, Repo(checkout.root, Unwatched))
+        val wirings = mapOf(checkout.worktree to checkout.wiring, linked to checkout.wiring, other.worktree to other.wiring)
+        val looked = mutableListOf<Worktree>()
+        val models =
+            ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) {
+                looked += it
+                wirings.getValue(it)
+            }
+        wirings.keys.forEach { models.find(it, "app", "src/main") }
+        looked.clear()
+
+        models.synced(checkout.worktree)
+
+        assertThat(looked).containsExactly(checkout.worktree, linked)
+    }
+
+    @Test
+    fun `refreshes requested classpaths only when the worktree's wiring changes`() {
+        val checkout = Checkout()
+        var wiring = checkout.wiring
+        val models = ModuleModels(Duration.ofHours(1), Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        models.find(checkout.worktree, "app", "src/main")
+
+        val same = looked { models.wired(checkout.worktree, wiring) }
+        wiring = checkout.rewired()
+        val another = looked { models.wired(checkout.worktree, wiring) }
+        val again = looked { models.wired(checkout.worktree, wiring) }
+        val asked = looked { models.find(checkout.worktree, "app", "src/main") }
+
+        assertThat(listOf(same, another, again, asked)).containsExactly(0, 1, 0, 0).inOrder()
+    }
+
+    @Test
     fun `the next classpath read includes classes written after the sync refresh`() {
         val checkout = Checkout()
         var wiring = checkout.wiring

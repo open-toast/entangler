@@ -45,7 +45,6 @@ import com.toasttab.entangler.workspace.Worktree
 import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.gitDirectory
 import com.toasttab.entangler.workspace.operationUnderWay
-import com.toasttab.entangler.workspace.readHead
 import com.toasttab.entangler.workspace.readSource
 import com.toasttab.entangler.workspace.rewriting
 import java.nio.file.Files
@@ -1222,7 +1221,7 @@ internal class Guidance(
     private fun checkout(session: Session, worktree: Worktree): Checkout =
         session.checkouts.getOrPut(worktree.root) {
             Checkout(worktree, stamps.instant()).also {
-                it.commit = readHead(worktree.root)
+                it.commit = read.head(worktree.root)
                 it.differed = CompletableFuture.supplyAsync({ read.entry(worktree.root) }, background)
             }
         }
@@ -1311,8 +1310,8 @@ internal class Guidance(
     private fun adopt(session: Session, checkout: Checkout, survey: Survey?) {
         checkout.looked = checkout.looked && survey?.whole == true
         checkout.more = survey?.whole == false
-        checkout.unanswered = survey == null && unanswerable(checkout.worktree.root)
-        checkout.saidUnanswered = checkout.saidUnanswered && survey == null
+        checkout.unanswered = checkout.untold(survey) || (survey == null && unanswerable(checkout.worktree.root))
+        checkout.saidUnanswered = checkout.saidUnanswered && survey?.lost != false
         survey ?: return
         checkout.commit = survey.commit ?: checkout.commit
         val taken = checkout.seen.toMap()
