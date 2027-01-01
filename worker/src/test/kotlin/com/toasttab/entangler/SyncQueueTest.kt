@@ -643,7 +643,7 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
-    fun `an offline Gradle error releases waiters and preserves the previous sync result`() {
+    fun `an offline Gradle error fails the sync, releases waiters and lets the next request retry`() {
         val fragile = Fragile()
         fragile.gradle.fetches = true
         fragile.heard = { line ->
@@ -663,9 +663,10 @@ class SyncQueueTest {
         fragile.again()
 
         assertThat(waited).isFalse()
-        assertThat(failed).isEmpty()
+        assertThat(failed.single().why).isEqualTo("java.lang.LinkageError: no such class")
         assertThat(fragile.log.single { "broke off" in it }).endsWith(".: broke off: java.lang.LinkageError: no such class")
         assertThat(fragile.gradle.runs.get()).isEqualTo(4)
+        assertThat(fragile.wirings.failed()).isEmpty()
         assertThat(fragile.wirings.outdated(fragile.synced.worktree, SOURCE)).isEmpty()
     }
 

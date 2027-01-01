@@ -109,9 +109,6 @@ internal class Wirings(
         fun broken(said: String): Attempt =
             Attempt(at, running = false, failed = true, asked, said, failures + 1, at)
 
-        fun over(): Attempt =
-            Attempt(at, running = false, failed, asked, said, failures, ended)
-
         fun under(): Attempt =
             Attempt(at, running = true, failed, asked, said, failures, ended)
 
@@ -1022,7 +1019,6 @@ internal class Wirings(
         val line = lines.computeIfAbsent(key) { Line() }
         val running = progress.running
         val now = clock()
-        val asked = progress.asked ?: Asked(null, "")
         val attempt =
             synchronized(line) {
                 val waited = relPath != null || followUp
@@ -1042,13 +1038,10 @@ internal class Wirings(
                     line.running = null
                 }
                 val prior = progress.prior ?: attempts[key]
+                val asked = progress.asked ?: prior?.asked?.takeIf { followUp } ?: Asked(null, "")
                 val failures = (prior?.failuresFor(asked) ?: 0) + 1
                 line.follow = line.follow ?: progress.passed
-                if (followUp && prior != null) {
-                    prior.over()
-                } else {
-                    Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
-                }
+                Attempt(running?.started ?: now, running = false, failed = true, asked, failure.toString(), failures, now)
             }
         quietly { followed(worktree, build, line, attempt, attempt) }
         if (relPath != null && attempt.retried) {
