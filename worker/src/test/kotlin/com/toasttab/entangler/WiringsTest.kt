@@ -1400,6 +1400,29 @@ class WiringsTest {
     }
 
     @Test
+    fun `the next sync log omits a skipped sync as its predecessor`() {
+        val quieted = Quieted()
+        val before = quieted.script.readText()
+        val other = linkedTo(quieted.synced.main)
+        quieted.synced.report(other.root, "9.5.1")
+        other.root.resolve("settings.gradle").writeText("include ':app'\n// another build logic\n")
+        quieted.write("// changed\n", ago = 0)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        quieted.write(before, ago = 0)
+        quieted.pass(2_000)
+        quieted.later.runNext()
+        await { quieted.synced.synced.any { it.outcome == "unneeded" } }
+
+        quieted.wirings.need(other, SOURCE)
+        quieted.wirings.settle(other, SOURCE, SYNC_LIMIT)
+        await { quieted.wirings.underWay() == 0 }
+
+        val asked = quieted.logged.single { it.startsWith("sync of ${other.root} . asked for: ") }
+        assertThat(asked).isEqualTo("sync of ${other.root} . asked for: its build logic has no synced model")
+        assertThat(quieted.wirings.outdated(other, SOURCE)).isEmpty()
+    }
+
+    @Test
     fun `starts a sync after five quiet periods even if writes continue`() {
         val quieted = Quieted()
 

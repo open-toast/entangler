@@ -1215,6 +1215,7 @@ internal class Wirings(
         val ask = asks.remove(key)
         synchronized(line) {
             line.waiting = false
+            synchronized(queue) { queue -= key }
             line.wanted.clear()
             line.hurried = false
             val before = line.before
