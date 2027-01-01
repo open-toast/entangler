@@ -93,6 +93,9 @@ internal class Commands(
     }
 
     private fun sync(path: Path): String {
+        if (!path.isAbsolute) {
+            return unplaced(path)
+        }
         val worktree = worktrees.at(path) ?: return outside(path)
         return wirings.sync(worktree)
     }

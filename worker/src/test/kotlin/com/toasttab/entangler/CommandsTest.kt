@@ -172,6 +172,15 @@ class CommandsTest {
     }
 
     @Test
+    fun `rejects relative sync paths without resolving them against the worker's working directory`() {
+        val relative = Path.of("").toAbsolutePath().relativize(synced.main.resolve("app"))
+
+        assertThat(run("sync", relative.toString()))
+            .isEqualTo("$relative: not an absolute path, and the worker does not know the directory it was typed in\n")
+        assertThat(synced.runs(synced.main)).isEqualTo(0)
+    }
+
+    @Test
     fun `stats reports the requested number of hours and defaults to one day`() {
         stats.record("plan µs|keeping", 40)
 
