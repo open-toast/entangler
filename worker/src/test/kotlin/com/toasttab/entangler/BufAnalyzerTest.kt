@@ -88,6 +88,13 @@ private fun ended(exit: Int, errors: String): Printed =
 
 class BufAnalyzerTest {
     @Test
+    fun `if git cannot list builds, skips only protobuf files`() {
+        val plans = unlisted(listOf("app/src/main/proto/item.proto", "app/src/main/kotlin/A.kt"), ::BufAnalyzer)
+
+        assertThat(plans).containsExactly(UNLISTED, "NotApplicable").inOrder()
+    }
+
+    @Test
     fun `skips buf and suggests syncing if the Gradle-fetched executable or configured file is missing`() {
         val gone = Scripted(fetchedBuf.resolveSibling("gone.exe"), "") { ended(0, "") }.plan()
         val unconfigured = Scripted(fetchedBuf, """, "config": "config/buf.yaml"""") { ended(0, "") }.plan()

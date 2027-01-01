@@ -35,6 +35,7 @@ import com.toasttab.entangler.analyzer.api.gitReads
 import com.toasttab.entangler.analyzer.api.rewritten
 import com.toasttab.entangler.analyzer.api.sha256
 import com.toasttab.entangler.analyzer.api.unanswered
+import com.toasttab.entangler.analyzer.api.unlisted
 import com.toasttab.entangler.analyzer.api.within
 import com.toasttab.entangler.serialization.SkippedByGeneratedSerializer
 import kotlinx.serialization.SerialName
@@ -166,6 +167,9 @@ internal class BufAnalyzer(
     private inline fun prepare(target: Target, otherwise: (Plan) -> Nothing): Setup {
         val checkout = target.checkout
         val root = checkout.root
+        if (target.relPath.endsWith(".$PROTO")) {
+            host.unlisted(checkout)?.let(otherwise)
+        }
         val (buf, holder) = host.build.wiring(checkout).buf(target.relPath) ?: otherwise(Plan.NotApplicable)
         buf.unable?.let { otherwise(Plan.Skip("sync", "the last sync could not read how the build runs buf: $it")) }
         val exe =
