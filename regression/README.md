@@ -16,6 +16,7 @@ Beside the app, `todo` holds one of each shape of build that entangler once answ
 | A version catalog and an included build of conventions | `gradle/libs.versions.toml`, `conventions` |
 | A detekt rule held by a project of the build, which asks whether the compiler has a called function from source | `rules`, through `detektPlugins` of `app` |
 | Spotless that ratchets from a commit and leaves a lint unreported, over a file that commit has with a violation and such a lint | `agenda` |
+| A detekt task of the root project over the settings scripts of every build in the checkout, which the build works out from a tree as it is configured | The root `build.gradle.kts`, on `settings.gradle.kts` and `conventions/settings.gradle.kts` |
 
 Gradle configures `todo` with projects isolated from each other (`-Dorg.gradle.unsafe.isolated-projects=true`), which `ShapesTest` holds it to: no build script reads another project.
 
@@ -87,6 +88,7 @@ Each case puts the build in the state an answer was wrong in and reads what `che
 | A file that calls a function of a JVM project whose return type the checkout changed since the project's jar was built, and then the same once the jar is built again | Detekt with type resolution says the project's classes are behind the changed file, with the jar and the task that writes it and the error the file has beside that file, and prints no compiler error. Once the jar is built it reports that error as the file's own |
 | A file as the commit Spotless ratchets from has it | Spotless reports nothing, and `spotlessCheck` passes |
 | The same file with a line added | Spotless reports the violation the file held before and not the lint the build leaves unreported, and `spotlessCheck` fails |
+| A settings script made after the sync, in a directory of no build, which the root project's detekt task reads | Detekt skips the file and names `:detekt`, and once the build is synced again reports what `:detekt` fails on |
 
 The rest compare, for one compile task of each shape, what the worker's `classpath` command says of a file with what Gradle gives the task: its libraries, friend paths, output directory and source files, which an init script has a task print without compiling. An entry of one is in the other when it is the same file or when the other holds all its classes among the worktree's own. For the classpaths a sync read from a compile task, the files both name are in one order, and each file of the worktree that Gradle gives the task and a build has written is there under its own name: a jar does not stand in for the class directories it is made from. Every difference is a sentence that names the entry. One comparison covers every shape with the classpath a sync read from the compile task, which detekt with type resolution uses, and allows no difference. The others compare the classpath of the lint model, which lint uses (`classpath <file> lint`). The differences they found when they were written are listed at the end of `ShapesTest.kt`, and a comparison fails on any other.
 

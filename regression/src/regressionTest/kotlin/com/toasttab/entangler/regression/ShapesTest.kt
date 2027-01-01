@@ -60,6 +60,9 @@ private const val URGENCY = "agenda/src/main/kotlin/com/example/todo/agenda/Urge
 private const val SPOTLESS = "spotless"
 private val SPOTLESS_CHECK = listOf(":agenda:spotlessCheck", "--offline", "-q")
 private const val TYPED = "detekt-tr"
+private const val DETEKT = "detekt"
+private const val LONG_SCRIPT =
+    "fun described(name: String) = \"a repository named \" + name + \" that the settings of more than one build of this checkout apply\"\n"
 private const val STALL = "stall/src/main/kotlin/com/example/stall/Stall.kt"
 private const val STALL_RESOURCES =
     "stall/build/intermediates/compile_r_class_jar/harborAudit/generateHarborAuditRFile/R.jar"
@@ -574,6 +577,30 @@ class ShapesTest {
             }
         } finally {
             task.writeText(held)
+        }
+    }
+
+    @Test
+    @Order(32)
+    fun `skips a new settings script, names the root detekt task and matches its analysis after resync`() {
+        val script = "tools/shared.settings.gradle.kts"
+        shapes.worktree.resolve(script).parent.createDirectories()
+        try {
+            scratch(script, LONG_SCRIPT) {
+                val before = shapes.check(script).getValue(script).getValue(DETEKT)
+                shapes.sync()
+                val after = shapes.check(script).getValue(script).getValue(DETEKT)
+
+                assertThat(before.outcome).isEqualTo(SKIPPED)
+                assertThat(before.note).startsWith("whether :detekt reads the file is not known here: the sync that began at ")
+                assertThat(before.findings).isEmpty()
+                assertWithMessage(after.note).that(after.outcome).isEqualTo(OK)
+                assertThat(after.findings).containsExactly("MaxLineLength")
+                assertThat(shapes.passes(listOf(":detekt"))).isFalse()
+            }
+        } finally {
+            shapes.worktree.resolve(script).parent.deleteIfExists()
+            shapes.sync()
         }
     }
 
