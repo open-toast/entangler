@@ -188,8 +188,6 @@ private fun seen(file: Path, root: Boolean): Seen? {
                 Files.readAttributes(file, SEEN, *options)
             } catch (_: UnsupportedOperationException) {
                 return untimed(file, options)
-            } catch (_: IllegalArgumentException) {
-                return untimed(file, options)
             }
         val modified = (facts.getValue("lastModifiedTime") as FileTime).to(TimeUnit.NANOSECONDS)
         val changed = (facts.getValue("ctime") as FileTime).to(TimeUnit.NANOSECONDS)

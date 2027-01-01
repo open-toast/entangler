@@ -17,6 +17,7 @@ package com.toasttab.entangler.analyzer.api
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -161,6 +162,24 @@ class ClassListingTest {
         assertThat(both.settles).isAtMost(written.plusSeconds(2))
         assertThat(both.settles).isAtLeast(ClassListing.of(listOf(first.classes), written).settles)
         assertThat(ClassListing.of(listOf(first.classes, second.classes), written.plusSeconds(60)).settles).isNull()
+    }
+
+    @Test
+    fun `without ctime the listing uses sizes and mtimes but never trusts the directory`() {
+        val archive = Files.createTempDirectory("class-listing").resolve("classes.zip")
+        FileSystems.newFileSystem(archive, mapOf("create" to "true")).use { files ->
+            val classes = files.getPath("/classes")
+            classes.resolve("app").createDirectories().resolve("Kept.class").writeText("kept")
+            val listed = ClassListing.of(listOf(classes), LONG_AFTER)
+
+            val before = listed.current()
+            classes.resolve("app/Kept.class").writeText("longer")
+
+            assertThat(before).isTrue()
+            assertThat(listed.current()).isFalse()
+            assertThat(listed.unsettled).isEqualTo(classes)
+            assertThat(listed.settles).isNull()
+        }
     }
 
     @Test
