@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.analyzer.api.int
 import com.toasttab.entangler.analyzer.api.list
@@ -366,7 +367,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         val readings = AtomicInteger()
         val slow =
             Guidance(
-                Worktrees(Unwatched),
+                Worktrees(Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,
@@ -407,7 +408,7 @@ internal class GuidanceFindingsTest : GuidanceSetup() {
         val readings = AtomicInteger()
         val slow =
             Guidance(
-                Worktrees(Unwatched),
+                Worktrees(Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,

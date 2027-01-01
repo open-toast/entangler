@@ -63,7 +63,7 @@ class StatusTest {
     private val sessions = Sessions(Duration.ofHours(12), settings.agentIdle, { now }, InstantSource.system(), Never, scheduler::released)
     private val fronts = Fronts(emptyList(), { Answer() }, { "" }, { _, _ -> "" }, {}) { _, failure -> throw failure }
     private val extensions = mutableListOf<String>()
-    private val worktrees = Worktrees(Unwatched)
+    private val worktrees = Worktrees(Unwatched, USER_HOME)
     private val wirings = synced.wirings()
     private val status = status(settings, wirings)
 

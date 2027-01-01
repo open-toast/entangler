@@ -27,6 +27,7 @@ import com.toasttab.entangler.Settings
 import com.toasttab.entangler.Span
 import com.toasttab.entangler.Stats
 import com.toasttab.entangler.SyncedRepository
+import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.Watch
 import com.toasttab.entangler.Watching
@@ -551,7 +552,7 @@ internal abstract class GuidanceSetup {
     protected val sessions = Sessions(Duration.ofHours(1), IDLE, steady, clock, Never, scheduler::released)
     protected val guidance =
         Guidance(
-            Worktrees(Unwatched),
+            Worktrees(Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,
@@ -666,7 +667,7 @@ internal abstract class GuidanceSetup {
 
     protected fun brief(more: Map<String, String> = emptyMap()): Guidance =
         Guidance(
-            Worktrees(Unwatched),
+            Worktrees(Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,
@@ -687,7 +688,7 @@ internal abstract class GuidanceSetup {
     protected fun late(long: Duration, settings: Settings = this.settings): Guidance {
         val readings = AtomicInteger()
         return Guidance(
-            Worktrees(Unwatched),
+            Worktrees(Unwatched, USER_HOME),
             wirings,
             scheduler,
             builtIn,

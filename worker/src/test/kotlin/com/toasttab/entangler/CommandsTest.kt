@@ -51,7 +51,7 @@ class CommandsTest {
     private val settings = Settings(home, emptyMap())
     private val stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, failure -> throw failure }
     private val events = Journal(home.logs, "events")
-    private val worktrees = Worktrees(Unwatched)
+    private val worktrees = Worktrees(Unwatched, USER_HOME)
     private val wirings = synced.wirings()
     private val cache = ResultCache(100)
     private val scheduler =

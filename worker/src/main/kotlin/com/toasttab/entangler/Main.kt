@@ -112,7 +112,8 @@ internal class Worker(
 ) {
     private val watching = FileSystems.getDefault().newWatchService()
     private val watcher = DirectoryWatcher(watching, notified(watching), log::failure)
-    private val worktrees = Worktrees(watcher)
+    private val userHome = Path.of(System.getProperty("user.home"))
+    private val worktrees = Worktrees(watcher, userHome)
     private val settings = Settings(home, environment)
     private val toolchain = Toolchain(FRESH)
     private val disk = Disk(FRESH, UNUSED, now, InstantSource.system()::instant)
@@ -242,7 +243,7 @@ internal class Worker(
     private val commands =
         Commands(
             home,
-            Path.of(System.getProperty("user.home")),
+            userHome,
             settings,
             stats,
             events,

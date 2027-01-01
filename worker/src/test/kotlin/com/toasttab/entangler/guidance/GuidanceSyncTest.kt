@@ -18,6 +18,7 @@ package com.toasttab.entangler.guidance
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.FAILING_GRADLE
 import com.toasttab.entangler.Settings
+import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.builtIn
 import com.toasttab.entangler.harness.NOTHING
@@ -105,7 +106,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         changeBuild()
         val hurried =
             Guidance(
-                Worktrees(Unwatched),
+                Worktrees(Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,
@@ -142,7 +143,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         changeBuild()
         val hurried =
             Guidance(
-                Worktrees(Unwatched),
+                Worktrees(Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,
@@ -174,7 +175,7 @@ internal class GuidanceSyncTest : GuidanceSetup() {
         changeBuild()
         val hurried =
             Guidance(
-                Worktrees(Unwatched),
+                Worktrees(Unwatched, USER_HOME),
                 wirings,
                 scheduler,
                 builtIn,

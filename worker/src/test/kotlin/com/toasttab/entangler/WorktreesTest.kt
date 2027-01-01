@@ -23,11 +23,13 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
+internal val USER_HOME: Path = Path.of(System.getProperty("user.home"))
+
 class WorktreesTest {
     private val base: Path = Files.createTempDirectory("worktrees").toRealPath()
     private val main = base.resolve("repo")
     private val linked = base.resolve("pool/slot-1")
-    private val worktrees = Worktrees(Unwatched)
+    private val worktrees = Worktrees(Unwatched, USER_HOME)
 
     init {
         main.resolve(".git/worktrees/slot-1").createDirectories()
@@ -83,7 +85,7 @@ class WorktreesTest {
     @Test
     fun `reloads the worktree list when git's worktree metadata changes`() {
         val watching = FakeWatching()
-        val repo = Worktrees(watching).at(main)!!.repo
+        val repo = Worktrees(watching, USER_HOME).at(main)!!.repo
         val before = repo.checkouts()
         val added = base.resolve("pool/slot-3")
         main.resolve(".git/worktrees/slot-3").createDirectories()
@@ -104,7 +106,7 @@ class WorktreesTest {
         val alone = base.resolve("alone")
         alone.resolve(".git").createDirectories()
         alone.resolve("gradlew").writeText("")
-        val repo = Worktrees(watching).at(alone)!!.repo
+        val repo = Worktrees(watching, USER_HOME).at(alone)!!.repo
         val before = repo.checkouts()
         val added = base.resolve("pool/first").createDirectories()
         alone.resolve(".git/worktrees/first").createDirectories()
@@ -119,7 +121,7 @@ class WorktreesTest {
     @Test
     fun `keeps the cached worktree list when git writes unrelated files in its directory`() {
         val watching = FakeWatching()
-        val repo = Worktrees(watching).at(main)!!.repo
+        val repo = Worktrees(watching, USER_HOME).at(main)!!.repo
         val before = repo.checkouts()
 
         val told = watching.change(main.resolve(".git/index")) + watching.change(main.resolve(".git/worktrees/slot-1/HEAD"))
@@ -269,5 +271,15 @@ class WorktreesTest {
         assertThat(ranIn("cd .. && ./gradlew detekt", linked)).isNull()
         assertThat(ranIn("cd \"\$DIR\" && ./gradlew detekt | tee $linked/out.log", linked)).isNull()
         assertThat(ranIn("./gradlew detekt", base)).isNull()
+    }
+
+    @Test
+    fun `expands ~ and HOME to the supplied home directory in commands`() {
+        val inBase = Worktrees(Unwatched, base)
+        val elsewhere = Worktrees(Unwatched, base.resolve("elsewhere"))
+
+        assertThat(inBase.ranIn("cd ~/repo && ./gradlew detekt", linked)?.root).isEqualTo(main)
+        assertThat(inBase.ranIn("cd \$HOME/repo && ./gradlew detekt", linked)?.root).isEqualTo(main)
+        assertThat(elsewhere.ranIn("cd ~/repo && ./gradlew detekt", linked)).isNull()
     }
 }

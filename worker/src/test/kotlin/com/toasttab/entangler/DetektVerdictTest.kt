@@ -2256,7 +2256,7 @@ class DetektVerdictTest {
         val jar = detekt.root.resolve(resourceClass("HarborDebug")).also { it.parent.createDirectories() }
         jar.writeText("")
         val source = detekt.root.resolve(SOURCE).also { it.parent.createDirectories() }
-        val compiled = Compiled(Worktrees(Unwatched), detekt.engine.wirings, detekt.engine.host, listOf(detekt.analyzer))
+        val compiled = Compiled(Worktrees(Unwatched, USER_HOME), detekt.engine.wirings, detekt.engine.host, listOf(detekt.analyzer))
 
         val said = compiled.print(source, lint = false).lines()
 

@@ -16,6 +16,7 @@
 package com.toasttab.entangler.guidance
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.USER_HOME
 import com.toasttab.entangler.Unwatched
 import com.toasttab.entangler.cli.Check
 import com.toasttab.entangler.cli.Report
@@ -34,7 +35,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         sync()
         branchFromHere()
         synced.main.resolve(OTHER).writeText(MARKED)
-        val check = Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {}
+        val check = Check(Worktrees(Unwatched, USER_HOME), wirings, scheduler, InstantSource.system()) {}
 
         val printed = check.print(listOf(synced.main))
 
@@ -49,7 +50,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         val missing = synced.main.resolve("Gone.kt")
 
         assertThat(
-            Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+            Check(Worktrees(Unwatched, USER_HOME), wirings, scheduler, InstantSource.system()) {
             }.print(listOf(missing))
         ).startsWith("$missing: no such file\n")
     }
@@ -90,7 +91,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
     @Test
     fun `timed checks report per-analyzer findings and cache hits for supplied content even if disk differs`() {
         sync()
-        val check = Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {}
+        val check = Check(Worktrees(Unwatched, USER_HOME), wirings, scheduler, InstantSource.system()) {}
         val file = synced.main.resolve(OTHER).toString()
 
         val first = CheckTimings.read(check.timings(file, MARKED))!!.analyses!!.single { it.analyzer == "detekt" }
@@ -111,7 +112,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
 
         val timings =
             CheckTimings.read(
-                Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+                Check(Worktrees(Unwatched, USER_HOME), wirings, scheduler, InstantSource.system()) {
                 }.timings(relative.toString(), MARKED)
             )!!
 
@@ -125,7 +126,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
 
         val timings =
             CheckTimings.read(
-                Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+                Check(Worktrees(Unwatched, USER_HOME), wirings, scheduler, InstantSource.system()) {
                 }.timings(outside.toString(), MARKED)
             )!!
 

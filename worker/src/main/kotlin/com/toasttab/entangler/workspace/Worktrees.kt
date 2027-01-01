@@ -90,7 +90,8 @@ internal class Worktree(
 }
 
 internal class Worktrees(
-    private val watching: Watching
+    private val watching: Watching,
+    private val userHome: Path,
 ) {
     private val repos = ConcurrentHashMap<Path, Repo>()
     private val byRoot = ConcurrentHashMap<Path, Worktree>()
@@ -143,7 +144,7 @@ internal class Worktrees(
     }
 
     private fun expand(command: String): String =
-        command.replace("~/", "$USER_HOME/").replace("\$HOME/", "$USER_HOME/")
+        command.replace("~/", "$userHome/").replace("\$HOME/", "$userHome/")
 
     private fun checkout(start: Path): Pair<Path, String>? {
         var directory: Path? = start
@@ -163,7 +164,6 @@ internal class Worktrees(
         }
 }
 
-private val USER_HOME: String = System.getProperty("user.home")
 private const val LINKED = "/.git/worktrees/"
 private const val LOCATION = "gitdir"
 

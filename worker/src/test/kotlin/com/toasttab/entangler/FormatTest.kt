@@ -51,7 +51,7 @@ class FormatTest {
 
     private fun format(formatter: (Target) -> Formatting): Format =
         Format(
-            Worktrees(Unwatched),
+            Worktrees(Unwatched, USER_HOME),
             synced.wirings(),
             listOf({ Formatting.NotCovered }, { target -> formatter(target.also(seen::add)) })
         )
@@ -98,7 +98,7 @@ class FormatTest {
             val unsynced = wirings.outdated(synced.worktree, target.relPath).isNotEmpty()
             if (unsynced) Formatting.NotCovered else Formatting.Done(TIDY, emptyList())
         }
-        val format = Format(Worktrees(Unwatched), wirings, listOf(covering))
+        val format = Format(Worktrees(Unwatched, USER_HOME), wirings, listOf(covering))
 
         val rewriting = CompletableFuture.supplyAsync { format.rewrite(listOf(file)) }
         begun.await()
@@ -154,7 +154,7 @@ class FormatTest {
         assertThat(rewrite { Formatting.Unable("the step is not fetched") }).isEqualTo("app/src/A.kt: the step is not fetched\n$UNABLE")
         assertThat(rewrite { error("broke") }).startsWith("app/src/A.kt: java.lang.IllegalStateException: broke")
         assertThat(rewrite { error("broke") }).endsWith("\n$UNABLE")
-        assertThat(Format(Worktrees(Unwatched), synced.wirings(), emptyList()).rewrite(listOf(outside))).isEqualTo(
+        assertThat(Format(Worktrees(Unwatched, USER_HOME), synced.wirings(), emptyList()).rewrite(listOf(outside))).isEqualTo(
             "$outside: not in a git checkout with a Gradle wrapper\n" +
                 "entangler: format failed: 0 files, 0 rewritten, 0 with problems left, 0 not formatted, 1 path not reached\n"
         )

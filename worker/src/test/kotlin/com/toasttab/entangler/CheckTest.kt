@@ -137,7 +137,7 @@ class CheckTest {
             ended = {},
             onError = { _, failure -> throw failure },
         )
-    private val check = Check(Worktrees(Unwatched), synced.wirings(), scheduler, InstantSource.fixed(NOW)) { paused += it }
+    private val check = Check(Worktrees(Unwatched, USER_HOME), synced.wirings(), scheduler, InstantSource.fixed(NOW)) { paused += it }
     private val sources = synced.main.resolve("app/src").createDirectories()
 
     private fun source(name: String, content: String): Path =
