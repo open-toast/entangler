@@ -35,6 +35,7 @@ With type resolution:
   2. Files in the module that the target file references by name.
   3. Files listed in the classpath model as newer than the classes borrowed from another worktree.
   4. The module’s Kotlin files modified since its classes were compiled, and the Kotlin files of each other source set on the classpath written no earlier than the oldest of the files the classpath has of its classes, whatever git says of them. They are found under what a sync read the set's compile task to compile, else under its source directories. For classes borrowed from another worktree, that worktree's copy of the file must also differ, be missing, or be no older than the classes. A class directory the Kotlin compiler left no marker in, as the Java compiler's is, is timed by its class files: the oldest of them is the time compared with. Since a build may leave a class it need not compile again, a source written after that class is supplied though its own class is newer.
+  - When more than 96 files were written since the classes, the compiler is [kept from the classes of them all](#more-files-written-since-the-classes-than-are-read), and of those files only the ones source may lead to are read.
   - A plan hashes these files and a run reads them, as with the task's own. A run that finds one written since its plan does nothing and says `<file>, which the file is read beside, was written while the file waited to be analyzed`.
 - The files a source set's classes are made from are listed by walking their directories, for this and for the check of [other variants](../worker/README.md#findings). One walk of a directory serves every plan of a [stop](../worker/README.md#guidance-session), as does one reading again of a module's classpath, and nothing is kept between plans otherwise. A plan asks for the directories of every source set on its classpath together, and the worker walks eight at a time.
 - If the compiler then reports an unresolved name, and a file not among those supplied declares that name outside every function body, the target is compiled once more with such files ahead of the others, up to the same limit. The files looked at are those the classes may be behind and those under the classpath's source directories that declare a top-level name the target uses. The second answer is the result, and the compile check for other variants uses the same files.
@@ -66,6 +67,22 @@ A changed declaration that still resolves is the other case. A file read as sour
 - The verdict holds none of the compiler errors. Errors on other lines can follow from the unresolved name, and no rule here tells those apart from the file's own, so the file's own errors are reported once the classes are compiled and the file is checked again.
 - Candidate files are found by reading only the directories along the packages the analyzed file names, and only when the compiler reports an unresolved name. The files git says have changed are part of the result cache key, so a later edit to one of them analyzes the file again.
 - The first error of the declaring file is asked of the tool half with that file as the one analyzed, beside the same sources.
+
+### More files written since the classes than are read
+
+Up to 96 files are read as source beside the analyzed file. When more than that were written since the classes it compiles against were compiled, a declaration one of the others changed would resolve from the old class with nothing to say so. The compiler is then given none of the classes those files compile to, whichever of them are read, so that nothing it says rests on a class that is behind its source.
+
+| Step | What is read |
+|---|---|
+| Classes withheld | For each Kotlin file the classes may be behind, other than those of the file's detekt task: the class its top-level functions and properties compile to, by the name the file takes or gives itself with `@file:JvmName`, the part it is of a class several files make up, and a class for each name it declares at the top level. They are withheld wherever the classpath has them, with the classes nested in them |
+| Files read as source | Of those files, the ones that declare at the top level a name that is a word of the analyzed file, of a file it is read beside, or of a file so found. The files the plan listed by their dates alone are not read |
+| A class reached another way | A member of a class the file does not name, a supertype, or the type of what it calls. The compiler then says that it cannot access the class, or cannot resolve the name, and the file is compiled once more beside the file that declares it |
+
+- A file that compiles so is in order: the compiler had no class that is behind a file written since.
+- A file that source may lead from to more than 96 of the files is not analyzed yet, and the tool is not asked. The note names the source set, the newest of the files, each jar or class directory with the task that writes it, and says `<count> files were written since the classes the file compiles against were compiled: source may lead from the file to <count> of them, and <count> are read as source.`
+- A file that has compiler errors so is not analyzed yet, with no compiler error and no finding: nothing says that a class kept from it is not their cause. The note ends `kept from their classes and read beside <count> of them as source, the file has <count> compiler errors, first at <line>:<column> <message>`. An unresolved name a file written since the classes declares is told as under [Classes behind their sources](#classes-behind-their-sources).
+- A plan reads nothing more for this. A run reads each of the files once while it stays as it is, for the names it declares, and as source only those it is read beside.
+- A setup that is given other classes to withhold than it last was is built again, so the files of a module share one while the same files are behind.
 
 ### Resource classes behind their resources
 
@@ -139,6 +156,8 @@ See [shared helpers](../tool-shared/README.md) for compiler state.
 - A resource class is only known to be behind a file written after its jar. After a checkout that keeps older file times, or for a class a sync named no task of, an unresolved resource name is reported as a compiler error of the file.
 - A resource declared only in a directory the build generates resources into is not looked for.
 - A declaration is read from the file's text a line at a time: one that does not start its line is not seen.
+- A class is read from the classes, old as they are, when its own file was not written since they were compiled, though what it compiles to follows another file that was: a function whose return type is inferred from one that file declares, a sealed class that gained a subclass there, or a type alias it names. Its callers are then judged from the old class.
+- A class that a file written since the classes no longer declares, or whose file is gone, is still read from them.
 - The compile check for other variants relies on package references in the file. It misses dependencies on the usual variant that do not reference one of its packages, such as a member of a type accessed through another library. It covers only variants built by lint-only tasks. For dependency modules, every variant uses the classes built for the dependency’s usual variant.
 
 See the [worker](../worker/README.md#limits) for limits that type resolution shares with lint.

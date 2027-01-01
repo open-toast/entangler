@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestMethodOrder
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.appendText
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -51,6 +52,12 @@ private const val CORE_TASK = "core/src/main/kotlin/com/example/todo/core/Task.k
 private const val SHOWN =
     "package com.example.todo\n\nimport com.example.todo.core.Task\n\n/** Shows a task. */\nclass Shown {\n" +
         "    /** The title of [task]. */\n    fun shown(task: Task): String = task.rawTitle()\n}\n"
+private const val SHOWN_FIRST =
+    "package com.example.todo\n\nimport com.example.todo.core.TodoList\n\n/** Shows the first task. */\nclass ShownFirst {\n" +
+        "    /** The title of the first task of [list]. */\n    fun shown(list: TodoList): String = list.all().first().rawTitle()\n}\n"
+private const val MISMATCHED_FIRST = "8:41 Return type mismatch: expected 'String', actual 'Int'."
+private const val EXTRAS = 100
+private const val EXTRA = "core/src/main/kotlin/com/example/todo/core/extra"
 private const val MISMATCHED = "8:37 Return type mismatch: expected 'String', actual 'Int'."
 private const val UNBUILT_CORE = "not built here: the classes of core (:core:compileKotlin builds them)."
 private const val UNCHECKED_RELEASE =
@@ -642,6 +649,53 @@ class ShapesTest {
         @AfterAll
         fun stop() {
             shapes.stop()
+        }
+    }
+
+    @Test
+    @Order(34)
+    fun `defers calls to a changed JVM function on an inferred type when edits exceed the source limit`() {
+        val file = "app/src/main/kotlin/com/example/todo/ShownFirst.kt"
+        val task = shapes.worktree.resolve(CORE_TASK)
+        val held = task.readText()
+        val extra = shapes.worktree.resolve(EXTRA)
+        val build = listOf(":core:jar", "--offline")
+        shapes.gradle(build)
+        task.writeText(held.replace("fun rawTitle(): String = title", "fun rawTitle(): Int = title.length"))
+        val written = Files.getLastModifiedTime(task).toMillis()
+        extra.createDirectories()
+        repeat(EXTRAS) { number ->
+            val added = extra.resolve("Extra$number.kt")
+            added.writeText("package com.example.todo.core.extra\n\n/** The number $number. */\nfun extra$number(): Int = $number\n")
+            Files.setLastModifiedTime(added, FileTime.fromMillis(written + 1_000 + number))
+        }
+        try {
+            scratch(file, SHOWN_FIRST) {
+                shapes.assembled(file)
+                val behind = shapes.check(file).getValue(file).getValue(TYPED)
+                shapes.gradle(build)
+                shapes.assembled(file)
+                val built = shapes.check(file).getValue(file).getValue(TYPED)
+
+                assertThat(behind.outcome).isEqualTo("DEGRADED")
+                assertThat(behind.note)
+                    .startsWith(
+                        "not analyzed yet: the classes of core are behind $EXTRA/Extra${EXTRAS - 1}.kt, " +
+                            "in core/build/libs/core.jar (:core:jar writes it). "
+                    )
+                assertThat(behind.note)
+                    .endsWith(
+                        "kept from their classes and read beside 1 of them as source, the file has 1 compiler errors, " +
+                            "first at $MISMATCHED_FIRST Check again once they are compiled."
+                    )
+                assertThat(behind.findings).isEmpty()
+                assertThat(
+                    listOf(built.outcome, built.note.substringBefore(" A build"))
+                ).containsExactly("DEGRADED", "1 compiler errors, first at $MISMATCHED_FIRST").inOrder()
+            }
+        } finally {
+            task.writeText(held)
+            deleteTree(extra)
         }
     }
 }

@@ -64,6 +64,7 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektCompiler
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import com.toasttab.entangler.analyzer.detekt.settings.UNRESOLVED_REFERENCE
+import com.toasttab.entangler.analyzer.detekt.settings.compiledAs
 import java.io.InputStream
 import java.lang.ref.WeakReference
 import java.nio.file.Files
@@ -103,6 +104,15 @@ internal class DetektAnalyzer(
         val unrun: Unchecked?,
         val java: List<Outpaced> = emptyList(),
         val outrun: List<Path> = emptyList(),
+        val withheld: List<String> = emptyList(),
+        val unfit: Int = 0,
+    )
+
+    private class Kept(
+        val classes: List<String>,
+        val outrun: List<Outrun>,
+        val texts: Map<Path, String>,
+        val rest: List<DetektSource>,
     )
 
     private class Outpaced(
@@ -657,19 +667,8 @@ internal class DetektAnalyzer(
         if (reply.apart.isEmpty() || files.isEmpty()) {
             return null
         }
-        val made = inputs.classpath?.built.orEmpty() + listOfNotNull(inputs.classpath?.itself)
-        val placed =
-            files
-                .mapNotNull { file ->
-                    made.firstOrNull { built -> (built.inputs ?: built.set.sources).any(file::startsWith) }?.let { file to it }
-                }
-                .distinctBy { (_, built) -> built.set.named }
-                .map { (file, built) -> Triple(root.relativize(file).toString(), built.set, holding(Behind(built.set, file, ""), built)) }
-        val sets =
-            placed.joinToString(", ") { (relPath, set, entries) ->
-                val compiler = set.builder?.let { " ($it compiles them)" }.orEmpty()
-                "${set.named} are behind $relPath" + if (entries.isEmpty()) compiler else within(root, set, entries)
-            }
+        val placed = placed(inputs, files)
+        val sets = behindSets(root, placed)
         val first = root.relativize(files.first()).toString()
         val behind = sets.ifEmpty { "the classes the file compiles against are behind $first" }
         val error = reply.apart.minWith(compareBy({ it.line }, { it.column }))
@@ -683,6 +682,51 @@ internal class DetektAnalyzer(
                 "${reply.apart.size} compiler errors that it does not have against those classes, first at $shown " +
                 "Check again once they are compiled.",
             !reply.reused,
+            unbuilt = waiting,
+            against = inputs.classpath?.described(host.files::exists),
+        )
+    }
+
+    private fun placed(inputs: Inputs, files: List<Path>): List<Triple<String, Unbuilt, List<Held>>> {
+        val root = inputs.target.checkout.root
+        val made = inputs.classpath?.built.orEmpty() + listOfNotNull(inputs.classpath?.itself)
+        return files
+            .mapNotNull { file ->
+                made.firstOrNull { built -> (built.inputs ?: built.set.sources).any(file::startsWith) }?.let { file to it }
+            }
+            .distinctBy { (_, built) -> built.set.named }
+            .map { (file, built) -> Triple(root.relativize(file).toString(), built.set, holding(Behind(built.set, file, ""), built)) }
+    }
+
+    private fun behindSets(root: Path, placed: List<Triple<String, Unbuilt, List<Held>>>): String =
+        placed.joinToString(", ") { (relPath, set, entries) ->
+            val compiler = set.builder?.let { " ($it compiles them)" }.orEmpty()
+            "${set.named} are behind $relPath" + if (entries.isEmpty()) compiler else within(root, set, entries)
+        }
+
+    private fun rested(inputs: Inputs, errors: List<CompileError>, cold: Boolean): Verdict {
+        val root = inputs.target.checkout.root
+        val tasked = inputs.own.named.mapTo(mutableSetOf()) { it.file }
+        val files = inputs.outrun.filter { it !in tasked }
+        val placed = placed(inputs, files)
+        val behind = behindSets(root, placed).ifEmpty { "the classes the file compiles against are behind ${root.relativize(files.first())}" }
+        val read = inputs.beside.count { root.resolve(it.relPath) in files }
+        val why =
+            if (inputs.unfit > 0) {
+                "source may lead from the file to ${read + inputs.unfit} of them, and $read are read as source."
+            } else {
+                val error = errors.minWith(compareBy({ it.line }, { it.column }))
+                "kept from their classes and read beside $read of them as source, the file has ${errors.size} compiler errors, " +
+                    "first at ${error.line}:${error.column} ${error.message.replace(LINE_BREAKS, " ").take(SHOWN_LENGTH)}"
+            }
+        val waiting =
+            placed.map { (relPath, set, entries) -> set.copy(task = entries.firstNotNullOfOrNull { it.writer } ?: set.task, behind = relPath) }
+        return Verdict(
+            Outcome.DEGRADED,
+            emptyList(),
+            "not analyzed yet: $behind. ${files.size} files were written since the classes the file compiles against were compiled: " +
+                "$why Check again once they are compiled.",
+            cold,
             unbuilt = waiting,
             against = inputs.classpath?.described(host.files::exists),
         )
@@ -832,12 +876,52 @@ internal class DetektAnalyzer(
 
     private fun usual(inputs: Inputs): Pair<Verdict, List<DetektSource>> {
         val whole = inputs.classpath?.entries?.all(host.files::exists) == true
-        val first = asked(inputs, whole) { return rebuilding(it) to inputs.beside }
-        val sourced = sourced(inputs, first.errors)
-        val more = unsupplied(inputs, first.errors, sourced)
-        val again = inputs.copy(beside = (more + inputs.beside).distinctBy { it.relPath }.take(MAX_SOURCES_BESIDE).sortedBy { it.relPath })
-        val reply = if (more.isEmpty()) first else asked(again, whole) { return rebuilding(it) to inputs.beside }
+        val kept = kept(inputs)
+        val start = kept?.let { beside(inputs, it, emptyList()) } ?: inputs
+        if (start.unfit > 0) {
+            return rested(start, emptyList(), cold = false) to start.beside
+        }
+        val first = asked(start, whole) { return rebuilding(it) to start.beside }
+        val sourced = sourced(start, first.errors)
+        val more = unsupplied(start, first.errors, sourced)
+        val again =
+            when {
+                more.isEmpty() -> start
+                kept != null -> beside(inputs, kept, more)
+                else -> start.copy(beside = (more + start.beside).distinctBy { it.relPath }.take(MAX_SOURCES_BESIDE).sortedBy { it.relPath })
+            }
+        if (again.unfit > 0) {
+            return rested(again, emptyList(), !first.reused) to again.beside
+        }
+        val reply = if (more.isEmpty()) first else asked(again, whole) { return rebuilding(it) to start.beside }
         return told(again, reply, whole, sourced) to again.beside
+    }
+
+    private fun kept(inputs: Inputs): Kept? {
+        val root = inputs.target.checkout.root
+        val read = inputs.beside.mapTo(mutableSetOf()) { root.resolve(it.relPath) }
+        val tasked = inputs.own.named.mapTo(mutableSetOf()) { it.file }
+        val files = inputs.outrun.filter { it !in tasked }
+        if (files.all { it in read }) {
+            return null
+        }
+        val texts = files.mapNotNull { file -> host.files.text(file)?.let { file to it } }.toMap()
+        val outrun = texts.keys.map { Outrun(it, host.files.names(it, ::topLevelNames)) }
+        val classes = outrun.flatMap { compiledAs(root.relativize(it.file).toString(), texts.getValue(it.file), it.names) }
+        return Kept(classes.distinct().sorted(), outrun, texts, inputs.beside.filter { root.resolve(it.relPath) !in texts })
+    }
+
+    private fun beside(inputs: Inputs, kept: Kept, pulled: List<DetektSource>): Inputs {
+        val root = inputs.target.checkout.root
+        val seeds = pulled + kept.rest
+        val reached = reached(listOf(inputs.target.content) + seeds.map { it.content }, kept.outrun, kept.texts::get)
+        val sources = reached.map { source(root, it) }
+        val all = (pulled + sources.filterNotNull() + kept.rest).distinctBy { it.relPath }
+        return inputs.copy(
+            beside = all.take(MAX_SOURCES_BESIDE).sortedBy { it.relPath },
+            withheld = kept.classes,
+            unfit = (all.size - MAX_SOURCES_BESIDE).coerceAtLeast(0) + sources.count { it == null },
+        )
     }
 
     private inline fun asked(inputs: Inputs, whole: Boolean, rebuilt: (Rewritten) -> Nothing): ToolReply =
@@ -935,6 +1019,9 @@ internal class DetektAnalyzer(
                 unbuilt = stale,
                 against = against,
             )
+        }
+        if (inputs.withheld.isNotEmpty()) {
+            return rested(inputs, reply.errors, !reply.reused)
         }
         val steady = classpath != null && host.steady(target, classpath)
         val unsure = classpath?.unsure.orEmpty()
@@ -1073,6 +1160,7 @@ internal class DetektAnalyzer(
                     host.baselines.slice(it, target.relPath.substringAfterLast('/'), ::detektBaseline).toString()
                 },
                 sought = full && generating(inputs) != null,
+                withheld = inputs.withheld,
             )
         val request =
             ToolRequest(

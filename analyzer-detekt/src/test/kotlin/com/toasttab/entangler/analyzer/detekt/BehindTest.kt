@@ -198,6 +198,19 @@ class BehindTest {
     }
 
     @Test
+    fun `treats missing class files as unresolved names but excludes private member access`() {
+        val missing = "Check your module classpath for missing or conflicting dependencies."
+        val errors =
+            listOf(
+                "Cannot access class 'lib.deep.Task'. $missing",
+                "Cannot access 'lib.Mid' which is a supertype of 'lib.Book'. $missing",
+                "Cannot access 'val title: String': it is private in 'lib/Task'.",
+            )
+
+        assertThat(unresolved(errors)).containsExactly("Task", "Mid").inOrder()
+    }
+
+    @Test
     fun `reads only files that declare the unresolved name outside function bodies`() {
         val member = file("lib/src/main/kotlin/lib/Shapes.kt", "package lib\n\nclass Shape {\n    fun area() = 1\n}\n", COMPILED)
         val local =

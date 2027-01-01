@@ -170,6 +170,7 @@ private const val RERUN =
         "and running the task with --rerun, which Gradle 7.6 and later have, writes them again."
 private const val SET_FILES = 40
 private const val OUTRUN = MAX_SOURCES_BESIDE + 6
+private const val OUTRUN_IN = "lib/src/main/kotlin/lib"
 private const val LARGE_SET = 300
 private const val ENDED = 4
 private const val CHANGED = "lib/src/main/kotlin/lib/Api.kt"
@@ -1158,6 +1159,21 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `above the source limit, hides all stale classes and reads only referenced sources`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(OUTRUN)
+        detekt.tools.reply = { told() }
+
+        val verdict = detekt.run("package app\n\nfun two(): Long = lib.Api3.two()\n")
+
+        val settings = detekt.tools.requests.single().settings
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(verdict.note).isNull()
+        assertThat(settings.beside.map { it.relPath }).containsExactly("$OUTRUN_IN/Api3.kt")
+        assertThat(settings.withheld).containsExactlyElementsIn((0 until OUTRUN).flatMap { listOf("lib/Api$it", "lib/Api${it}Kt") })
+    }
+
+    @Test
     fun `reads only planned files and skips declaration lookups when all names resolve`() {
         val detekt = TypedDetekt()
         detekt.outrun(OUTRUN)
@@ -1172,6 +1188,114 @@ class DetektVerdictTest {
 
         assertThat(read).isEqualTo(MAX_SOURCES_BESIDE)
         assertThat(detekt.tools.requests).hasSize(1)
+    }
+
+    @Test
+    fun `hides no classes when all newer sources fit within the limit`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(MAX_SOURCES_BESIDE)
+        detekt.tools.reply = { told() }
+
+        val verdict = detekt.run("package app\n\nfun two(): Long = lib.Api3.two()\n")
+
+        val settings = detekt.tools.requests.single().settings
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(settings.beside).hasSize(MAX_SOURCES_BESIDE)
+        assertThat(settings.withheld).isEmpty()
+    }
+
+    @Test
+    fun `loads the source for a hidden class used through an inferred type`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(OUTRUN)
+        val kept =
+            CompileError(
+                3,
+                30,
+                "Cannot access class 'lib.Api7'. Check your module classpath for missing or conflicting dependencies.",
+                "MISSING_DEPENDENCY_CLASS"
+            )
+        detekt.tools.reply = { request -> if (request.settings.beside.any { it.relPath.endsWith("/Api7.kt") }) told() else erring(kept) }
+
+        val verdict = detekt.run("package app\n\nfun two(): Long = lib.Api3.made().two()\n")
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.map { request -> request.settings.beside.map { it.relPath } })
+            .containsExactly(listOf("$OUTRUN_IN/Api3.kt"), listOf("$OUTRUN_IN/Api3.kt", "$OUTRUN_IN/Api7.kt"))
+            .inOrder()
+    }
+
+    @Test
+    fun `defers analysis and withholds compiler errors while classes are hidden`() {
+        val detekt = TypedDetekt()
+        val lib = detekt.outrun(OUTRUN)
+        detekt.tools.reply = { erring(MISMATCH) }
+
+        val verdict = detekt.run("package app\n\nfun two(): Int = lib.Api3.two()\n")
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $OUTRUN_IN/Api${OUTRUN - 1}.kt (:lib:compileKotlin compiles them). " +
+                    "$OUTRUN files were written since the classes the file compiles against were compiled: kept from their classes and " +
+                    "read beside 1 of them as source, the file has 1 compiler errors, first at 5:1 Return type mismatch: expected 'Int'. " +
+                    "Check again once they are compiled."
+            )
+        assertThat(verdict.unbuilt).containsExactly(lib.copy(behind = "$OUTRUN_IN/Api${OUTRUN - 1}.kt"))
+        assertThat(verdict.findings + verdict.errors + verdict.compiler).isEmpty()
+    }
+
+    @Test
+    fun `defers analysis without calling the tool if reachable newer sources exceed the limit`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(OUTRUN)
+        detekt.tools.reply = { told() }
+        val content = "package app\n\nfun all() = listOf(${(0 until OUTRUN).joinToString { "lib.Api$it" }})\n"
+
+        val verdict = detekt.run(content)
+
+        assertThat(verdict.outcome).isEqualTo(Outcome.DEGRADED)
+        assertThat(verdict.note)
+            .isEqualTo(
+                "not analyzed yet: the classes of lib are behind $OUTRUN_IN/Api${OUTRUN - 1}.kt (:lib:compileKotlin compiles them). " +
+                    "$OUTRUN files were written since the classes the file compiles against were compiled: source may lead from the file " +
+                    "to $OUTRUN of them, and $MAX_SOURCES_BESIDE are read as source. Check again once they are compiled."
+            )
+        assertThat(detekt.tools.requests).isEmpty()
+    }
+
+    @Test
+    fun `with classes hidden, reads transitive sources and skips extra lookups on the next run`() {
+        val detekt = TypedDetekt()
+        detekt.outrun(OUTRUN)
+        val directory = detekt.root.resolve(OUTRUN_IN)
+        directory.resolve("Api3.kt").writeText("package lib\n\nobject Api3 : Api9Base() {\n    fun two(): Long = 2\n}\n")
+        directory.resolve("Api9.kt").writeText("package lib\n\nopen class Api9Base\n")
+        detekt.still()
+        detekt.tools.reply = { told() }
+        val counted = { work: () -> Unit ->
+            Span().use { span ->
+                span.during(work)
+                span.counted(SOURCES)
+            }
+        }
+        val checked = {
+            lateinit var plan: Plan.Run
+            val planning =
+                counted {
+                    plan =
+                        detekt.analyzer.plan(detekt.engine.target(SOURCE, "package app\n\nval three = lib.Api3\n")) as Plan.Run
+                }
+            listOf(planning, counted { assertThat(plan.body().outcome).isEqualTo(Outcome.OK) })
+        }
+
+        val first = checked()
+        val second = checked()
+
+        assertThat(detekt.tools.requests.map { request -> request.settings.beside.map { it.relPath } }.distinct())
+            .containsExactly(listOf("$OUTRUN_IN/Api3.kt", "$OUTRUN_IN/Api9.kt"))
+        assertThat(first).containsExactly(MAX_SOURCES_BESIDE, MAX_SOURCES_BESIDE + 2).inOrder()
+        assertThat(second).containsExactly(0, 2).inOrder()
     }
 
     @Test

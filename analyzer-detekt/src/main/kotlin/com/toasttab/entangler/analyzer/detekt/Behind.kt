@@ -165,7 +165,7 @@ internal fun unknownPackage(content: String, text: String, name: String, errors:
 }
 
 internal fun unresolved(errors: List<String>): List<String> =
-    errors.mapNotNull { UNRESOLVED.find(it)?.groupValues?.get(1) }.distinct()
+    errors.mapNotNull { (UNRESOLVED.find(it) ?: INACCESSIBLE.find(it))?.groupValues?.get(1) }.distinct()
 
 internal fun declarers(errors: List<String>, files: List<Path>, read: (Path) -> String?): List<Path> {
     val names = unresolved(errors)
@@ -213,4 +213,6 @@ private val ANONYMOUS = Regex("""^object\s*[:{]""")
 private val DELEGATED = Regex("""^[^={]*\b(?:val|var)\s+(\w+)\s+by\b""")
 private val PROPERTY = Regex("""\b(?:val|var)\s+(\w+)""")
 private val IMPORTED = Regex("""(?m)^import\s+(?:([\w.]+)\.)?(\w+)(?:\s+as\s+\w+)?\s*$""")
+private val INACCESSIBLE =
+    Regex("""Cannot access (?:class )?'(?:\w+\.)*(\w+)'(?: which is a supertype of '[^']*')?\. Check your module classpath""")
 private val FILE_PACKAGE = Regex("""(?m)^package\s+([\w.]+)""")
