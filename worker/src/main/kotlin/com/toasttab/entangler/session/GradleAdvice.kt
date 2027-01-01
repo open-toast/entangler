@@ -177,12 +177,13 @@ internal class GradleAdvice(
         val older = mutableMapOf<String, Int>()
         for ((relPath, now, then) in runs) {
             for (analyzer in asked.filter { it in now.analyses && it !in failed }) {
-                when (val reading = now.introduced(analyzer, then, { await(it, deadline, ::monotonic) }, sources.size == 1)) {
-                    Reading.Pending -> failed[analyzer] = "$analyzer did not finish in time"
+                val reading = now.introduced(analyzer, then, { await(it, deadline, ::monotonic) }, sources.size == 1)
+                when {
+                    reading == Reading.Pending -> failed[analyzer] = "$analyzer did not finish in time"
 
-                    is Reading.Unreliable -> failed[analyzer] = "$analyzer could not check $relPath"
+                    reading !is Reading.Findings || reading.doubt != null -> failed[analyzer] = "$analyzer could not check $relPath"
 
-                    is Reading.Findings -> {
+                    else -> {
                         val reported = reading.list + reading.unplaced
                         findings += reported.map { analyzer to Told(relPath, root.resolve(relPath), it) }
                         val all = now.analyses.getValue(analyzer).join().verdict.findings.size

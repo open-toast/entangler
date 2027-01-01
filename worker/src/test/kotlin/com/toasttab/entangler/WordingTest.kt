@@ -77,6 +77,37 @@ class WordingTest {
     }
 
     @Test
+    fun `lists the file, compiler errors and affected analyzers after the findings`() {
+        val lint =
+            Told(
+                "app/A.kt",
+                Path.of("/work/app/A.kt"),
+                Finding("lint", "Hardcoded", "names a currency", 4, 1),
+                "2 compiler errors, first at 3:1."
+            )
+        val findings =
+            listOf(told("app/A.kt", "Marked", 1), lint, lint.copy(finding = lint.finding.copy(line = 5)), told("app/B.kt", "Marked", 1))
+
+        val lines = wording.introduced(findings, 1).lines()
+
+        assertThat(lines.drop(1))
+            .containsExactly(
+                "app/A.kt",
+                "  1:3 detekt Marked: says so",
+                "  4:1 lint Hardcoded: names a currency",
+                "  5:1 lint Hardcoded: names a currency",
+                "app/B.kt",
+                "  1:3 detekt Marked: says so",
+                "and 1 more",
+                "app/A.kt has compiler errors here (2 compiler errors, first at 3:1), and lint read the names in them as unresolved. " +
+                    "What lint found in it is what it finds in the file as it is. A check that needs one of those names may find " +
+                    "something else once the file compiles.",
+                "",
+            )
+            .inOrder()
+    }
+
+    @Test
     fun `groups findings by file and counts the rest`() {
         val findings = (1..2).map { told("app/A.kt", "Marked", it) } + told("app/B.kt", "Marked", 1)
 

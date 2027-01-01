@@ -26,7 +26,8 @@ import java.time.Duration
 internal data class Told(
     val relPath: String,
     val file: Path,
-    val finding: Finding
+    val finding: Finding,
+    val doubt: String? = null,
 )
 
 internal class Wording(
@@ -324,6 +325,12 @@ internal class Wording(
                 list.forEach { append("  ${it.line}:${it.column} ${it.analyzer} ${it.rule}: ${it.message.take(MAX_MESSAGE)}\n") }
             }
             append(rest)
+            findings.filter { it.doubt != null }.groupBy(called).forEach { (path, list) ->
+                val readers = list.map { it.finding.analyzer }.distinct().joinToString(", ")
+                append("$path has compiler errors here (${list.first().doubt.orEmpty().trimEnd('.')}), and $readers read the names in ")
+                append("them as unresolved. What $readers found in it is what it finds in the file as it is. A check that needs one ")
+                append("of those names may find something else once the file compiles.\n")
+            }
             val unformatted = findings.filter { it.finding.rule == UNFORMATTED }.map { it.file }.distinct()
             if (unformatted.isNotEmpty()) {
                 append("A formatter changes more than the line shown. Run this command and do not format by hand.\n")

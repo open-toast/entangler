@@ -18,6 +18,7 @@ package com.toasttab.entangler
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Finding
 import com.toasttab.entangler.analyzer.api.Outcome
+import com.toasttab.entangler.analyzer.api.Unbuilt
 import com.toasttab.entangler.analyzer.api.Verdict
 import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.session.AT_ONCE
@@ -49,6 +50,19 @@ private fun ended(
 ) =
     CompletableFuture.completedFuture(Analysis(Verdict(outcome, findings, note, unsettled = unsettled, tasks = tasks), Duration.ZERO, false))
 
+private val hardcoded = Finding("lint", "Hardcoded", "names a currency", 2, 1)
+private val unresolvable = Finding("kotlin", "UNRESOLVED_REFERENCE", "Unresolved reference 'b'.", 2, 9)
+private val fixtures = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "")
+
+private fun uncompiled(note: String, compiler: List<Finding> = emptyList(), unbuilt: List<Unbuilt> = emptyList(), unsettled: Boolean = false,) =
+    CompletableFuture.completedFuture(
+        Analysis(
+            Verdict(Outcome.DEGRADED, emptyList(), note, unsettled = unsettled, unbuilt = unbuilt, compiler = compiler),
+            Duration.ZERO,
+            false
+        )
+    )
+
 private fun snapshot(vararg analyses: Pair<String, CompletableFuture<Analysis>>) =
     Snapshot(TEXT, nowhere, mapOf(*analyses), builtIn)
 
@@ -79,6 +93,56 @@ class StandingTest {
         val found = now.unresolved(null, alone = true, unsynced = false, resolves = resolving)
 
         assertThat(found).containsExactly("detekt", emptyList<Finding>(), "detekt-tr", emptyList<Finding>())
+    }
+
+    @Test
+    fun `includes compiler errors with findings from an analyzer that cannot detect compilation failures`() {
+        val errors =
+            snapshot(
+                "lint" to ended(Outcome.OK, listOf(hardcoded)),
+                "detekt-tr" to uncompiled("1 compiler errors", listOf(unresolvable))
+            )
+        val absent =
+            snapshot(
+                "lint" to ended(Outcome.OK, listOf(hardcoded)),
+                "detekt-tr" to uncompiled("not built here", unbuilt = listOf(fixtures))
+            )
+
+        val read =
+            listOf(errors, absent).map {
+                it.introduced("lint", snapshot("lint" to ended(Outcome.OK)), AT_ONCE, alone = true) as Reading.Findings
+            }
+
+        assertThat(read.map { it.list }).containsExactly(listOf(hardcoded), listOf(hardcoded))
+        assertThat(read.map { it.doubt }).containsExactly("1 compiler errors", "not built here").inOrder()
+        assertThat(errors.unresolved(null, alone = true, unsynced = false, resolves = resolving)).containsEntry("lint", listOf(hardcoded))
+    }
+
+    @Test
+    fun `reports just the analyzer's findings once the input compiles`() {
+        val now = snapshot("lint" to ended(Outcome.OK, listOf(hardcoded)), "detekt-tr" to ended(Outcome.OK))
+
+        val read = now.reading("lint", AT_ONCE) as Reading.Findings
+
+        assertThat(read.list).containsExactly(hardcoded)
+        assertThat(read.doubt).isNull()
+    }
+
+    @Test
+    fun `withholds lint findings if compilation fails, is unsettled or uses stale classes`() {
+        val stale = fixtures.copy(behind = "lib/src/F.kt, which declares F")
+        val unbelieved =
+            listOf(
+                uncompiled("not analyzed yet", unbuilt = listOf(stale)),
+                uncompiled("1 compiler errors", listOf(unresolvable), unsettled = true),
+                uncompiled("the build generates more"),
+                ended(Outcome.FAILED, note = "a build was rewriting the classes"),
+                ended(Outcome.SKIPPED, note = "the module has no classes yet"),
+            )
+
+        val read = unbelieved.map { snapshot("lint" to ended(Outcome.OK, listOf(hardcoded)), "detekt-tr" to it).reading("lint", AT_ONCE) }
+
+        assertThat(read.map { (it as? Reading.Unreliable)?.withheld }).containsExactly(1, 1, 1, 1, 1)
     }
 
     @Test

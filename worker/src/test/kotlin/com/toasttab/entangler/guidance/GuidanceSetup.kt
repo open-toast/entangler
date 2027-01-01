@@ -127,6 +127,9 @@ internal const val ELSEWHERE = "lib/src/C.kt"
 internal const val ELSEWHERE_EDIT = ""","tool_name":"Edit","tool_input":{"file_path":"$ELSEWHERE","old_string":"a","new_string":"b"}"""
 internal const val LACKING = "class A {\n    val fixture = Fixture()\n}\n"
 internal val FIXTURES = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "")
+internal const val HARDCODED = "class A {\n    fun use() {\n        mistyped()\n        hardcoded()\n    }\n}\n"
+internal const val UNHARDCODED = "class A {\n    // hardcoded\n}\n"
+internal const val STALE_SOURCE = "lib/src/Stale.kt, which declares Stale"
 internal const val MISTYPED = "class A {\n    fun use() {\n        mistyped()\n    }\n}\n"
 internal const val TYPED_PROJECT =
     """{"path": ":app", "dir": "app", "script": "app/build.gradle", "compile": {"models": []}, "sections": {"lint": {"agp": "9.5.1"}}, "tasks": {"detektMain": ["detekt-tr"]}}"""
@@ -306,6 +309,16 @@ internal class Defaults : Analyzer {
                 )
             }
         }
+        if ("hardcoded" in target.content) {
+            return Plan.Run("hardcoded", null) {
+                Verdict(
+                    Outcome.OK,
+                    target.content.lines().mapIndexedNotNull { index, line ->
+                        if ("hardcoded()" in line) Finding("lint", "Hardcoded", "names a currency", index + 1, 1) else null
+                    }
+                )
+            }
+        }
         if ("/res/layout-" !in target.relPath) {
             return Plan.NotApplicable
         }
@@ -345,6 +358,8 @@ internal class Typed(
                     }
                 if ("Fixture()" in target.content) {
                     Verdict(Outcome.DEGRADED, emptyList(), "not built here", unbuilt = listOf(FIXTURES))
+                } else if ("Stale()" in target.content) {
+                    Verdict(Outcome.DEGRADED, emptyList(), "not analyzed yet", unbuilt = listOf(FIXTURES.copy(behind = STALE_SOURCE)))
                 } else if ("onlyDebug()" in target.content) {
                     val module = target.relPath.substringBefore('/')
                     val unchecked = Unchecked(module, listOf("compiler errors for release"), ":$module:compileReleaseKotlin")

@@ -1625,7 +1625,12 @@ internal class Guidance(
     }
 
     private fun told(state: FileState, finding: Finding): Told =
-        Told(state.relPath, state.worktree.root.resolve(state.relPath), finding)
+        Told(
+            state.relPath,
+            state.worktree.root.resolve(state.relPath),
+            finding,
+            (state.current?.reading(finding.analyzer, AT_ONCE) as? Reading.Findings)?.doubt,
+        )
 }
 
 internal val SETTLE: Duration = Duration.ofSeconds(2)

@@ -36,6 +36,7 @@ internal sealed interface Reading {
     class Findings(
         val list: List<Finding>,
         val unplaced: List<Finding> = emptyList(),
+        val doubt: String? = null,
     ) : Reading
 }
 
@@ -78,15 +79,22 @@ internal class Snapshot(
 
     fun reading(analyzer: String, wait: Wait): Reading {
         val said = (wait(analyses[analyzer] ?: return Reading.Unreliable(0)) ?: return Reading.Pending).verdict
-        val grounded = grounded(analyzer, wait) ?: return Reading.Pending
-        return if (said.outcome == Outcome.OK && grounded) Reading.Findings(said.findings) else Reading.Unreliable(said.findings.size)
+        val unmet = under(analyzer, wait)?.filter { (ground, verdict) -> !ground.holds(verdict.outcome) } ?: return Reading.Pending
+        val unresolved = unmet.all { (ground, verdict) -> ground == Ground.COMPILES && verdict.unresolved() }
+        return if (said.outcome == Outcome.OK && unresolved) {
+            Reading.Findings(said.findings, doubt = unmet.firstOrNull()?.second?.note)
+        } else {
+            Reading.Unreliable(said.findings.size)
+        }
     }
 
     fun grounded(analyzer: String, wait: Wait): Boolean? =
+        under(analyzer, wait)?.all { (ground, verdict) -> ground.holds(verdict.outcome) }
+
+    private fun under(analyzer: String, wait: Wait): List<Pair<Ground, Verdict>>? =
         roster
             .under(analyzer)
-            .mapNotNull { (ground, by) -> analyses[by]?.let { ground to (wait(it) ?: return null).verdict.outcome } }
-            .all { (ground, outcome) -> ground.holds(outcome) }
+            .mapNotNull { (ground, by) -> analyses[by]?.let { ground to (wait(it) ?: return null).verdict } }
 
     /**
      * Type resolution uses the current contents of other files even for [baseline]. Unless this file is [alone] among the
@@ -102,7 +110,7 @@ internal class Snapshot(
             return now
         }
         if (shared) {
-            return Reading.Findings(emptyList(), now.list)
+            return Reading.Findings(emptyList(), now.list, now.doubt)
         }
         if (!known) {
             return Reading.Unreliable(now.list.size)
@@ -111,15 +119,21 @@ internal class Snapshot(
         return when (val before = baseline?.reading(analyzer, wait) ?: Reading.Findings(emptyList())) {
             Reading.Pending -> before
 
-            is Reading.Unreliable -> if (beside) Reading.Findings(emptyList(), now.list) else Reading.Unreliable(now.list.size)
+            is Reading.Unreliable -> if (beside) Reading.Findings(emptyList(), now.list, now.doubt) else Reading.Unreliable(now.list.size)
 
             is Reading.Findings -> {
                 val (fresh, accounted) = placed(now.list, content, before.list, baseline?.content)
-                Reading.Findings(fresh, if (beside) accounted else emptyList())
+                Reading.Findings(fresh, if (beside) accounted else emptyList(), now.doubt)
             }
         }
     }
 }
+
+private fun Verdict.unresolved(): Boolean =
+    outcome == Outcome.DEGRADED &&
+        !unsettled &&
+        unbuilt.none { it.behind != null } &&
+        (compiler.isNotEmpty() || errors.isNotEmpty() || unbuilt.isNotEmpty())
 
 private fun Verdict.says(other: Verdict): Boolean =
     outcome == other.outcome &&
