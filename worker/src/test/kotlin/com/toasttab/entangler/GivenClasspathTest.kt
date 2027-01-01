@@ -232,6 +232,42 @@ class GivenClasspathTest {
     }
 
     @Test
+    fun `cannot check JVM or Android fixture jars without a compile task linked to sources by sync`() {
+        val moved =
+            GIVEN
+                .replace("app/build/jars/debugTestFixtures/fixtures.jar", "app/build/jars/shared/fixtures.jar")
+                .replace(
+                    """"compileKotlin", "compileTestFixturesKotlin", "compileTestKotlin"""",
+                    """"compileJava", "compileKotlin", "compileTestKotlin""""
+                )
+        val wiring =
+            Wiring(listOf(WiringReader(builtIn.parsers).build("", StoredModel.read(moved)!!)), emptyList(), builtIn, {
+                NO_SCRIPT
+            }) { Instant.EPOCH }
+        val models = ModuleModels(Duration.ZERO, Runnable::run, ::monotonic, InstantSource.system(), { emptyList() }) { wiring }
+        file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
+        file("app/build/jars/debug/classes.jar")
+        file("app/build/jars/shared/fixtures.jar")
+        file("lib/build/libs/lib.jar")
+        file("plain/build/classes/kotlin/main/META-INF/plain.kotlin_module")
+        file("plain/build/libs/plain.jar")
+        file("plain/build/libs/plain-test-fixtures.jar")
+
+        val android = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+        val jvm = checkNotNull(models.compiled(worktree, "plain", "compileIntegrationTestKotlin"))
+
+        assertThat(android.unsure)
+            .containsExactly(
+                "cannot tell whether the debug test fixtures of app are behind their sources, as no sync read what they are compiled from",
+                "cannot tell whether the classes of lib are behind their sources, as no sync read what they are compiled from",
+            )
+        assertThat(jvm.unsure)
+            .containsExactly(
+                "cannot tell whether the test fixtures of plain are behind their sources, as no sync read what they are compiled from"
+            )
+    }
+
+    @Test
     fun `lists class files in a markerless directory once per span and again outside a span`() {
         file("app/build/out/debugUnitTest/META-INF/app.kotlin_module")
         file("plain/build/classes/java/main/plain/Old.class", WRITTEN - 3_000)
