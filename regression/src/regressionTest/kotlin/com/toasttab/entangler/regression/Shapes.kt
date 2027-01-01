@@ -233,6 +233,11 @@ internal class Shapes(
             ?.let { (held, named) -> "the worker's classpath has ${named(held)} where Gradle gives the compiler ${named(named)}" }
     }
 
+    fun unnamed(assembled: Assembled, given: Given): List<String> =
+        given.libraries
+            .filter { it.startsWith(worktree) && it.exists() && it !in assembled.entries }
+            .map { "Gradle gives the compiler ${named(it)}, and the worker's classpath names no such file" }
+
     private fun lacking(entries: List<Path>, others: List<Path>, own: Set<String>): List<String> {
         val hashes by lazy { others.filter { it.isRegularFile() }.mapTo(mutableSetOf(), ::hash) }
         val local by lazy { others.filter { it.startsWith(worktree) }.flatMapTo(own.toMutableSet(), ::classes) }

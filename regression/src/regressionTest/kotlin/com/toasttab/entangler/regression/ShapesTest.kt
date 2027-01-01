@@ -359,9 +359,11 @@ class ShapesTest {
 
         val differing = compiled.associate { (file, project, task) -> file to differences(file, project, task) }.filterValues { it.isNotEmpty() }
         val misplaced = compiled.mapNotNull { (file, project, task) -> shapes.misplaced(shapes.assembled(file), shapes.given(project, task)) }
+        val unnamed = compiled.flatMap { (file, project, task) -> shapes.unnamed(shapes.assembled(file), shapes.given(project, task)) }
 
         assertThat(differing).isEmpty()
         assertThat(misplaced).isEmpty()
+        assertThat(unnamed).isEmpty()
     }
 
     @Test
@@ -409,7 +411,8 @@ class ShapesTest {
         val held = properties.readText()
         val apart = { assembled: Assembled, given: Given ->
             shapes.differences(assembled, given) +
-                listOfNotNull(shapes.misplaced(assembled, given))
+                listOfNotNull(shapes.misplaced(assembled, given)) +
+                shapes.unnamed(assembled, given)
         }
         val unbuilt = shapes.check(FORMATTER).getValue(FORMATTER).getValue(TYPED)
         shapes.gradle(build)
