@@ -160,7 +160,21 @@ private class Queued {
 
     @Volatile
     var now: Instant = START
-    val wirings: Wirings = synced.wirings(gradle, { now }, log::add)
+
+    @Volatile
+    var listed: () -> Unit = {}
+    val wirings: Wirings
+
+    init {
+        synced.asked = { root, arguments ->
+            gitOutput(root, arguments).also {
+                if ("--others" !in arguments) {
+                    listed()
+                }
+            }
+        }
+        wirings = synced.wirings(gradle, { now }, log::add)
+    }
 
     fun need(relPath: String = SOURCE) {
         wirings.need(synced.worktree, relPath)
@@ -1067,7 +1081,10 @@ class SyncQueueTest {
         queued.wirings.need(other, SOURCE)
         queued.gradle.awaitRun()
         queued.now = START.plusSeconds(40)
+        val listed = CountDownLatch(1)
+        queued.listed = listed::countDown
         val commanded = Thread { queued.wirings.sync(main) }.also { it.start() }
+        listed.await()
         while (commanded.state != Thread.State.WAITING) {
             Thread.onSpinWait()
         }
@@ -1436,9 +1453,16 @@ class SyncQueueTest {
         queued.synced.main.resolve("app/build.gradle").writeText("// changed while the sync ran\n")
         queued.need()
         queued.gradle.awaitRun()
-        val settled = CompletableFuture.supplyAsync { queued.wirings.settle(queued.synced.worktree, SOURCE, Duration.ofMinutes(2)) }
+        queued.wirings.outdated(queued.synced.worktree, SOURCE)
+        val settled = AtomicBoolean()
+        val waiter = Thread { settled.set(queued.wirings.settle(queued.synced.worktree, SOURCE, Duration.ofMinutes(2))) }
+        waiter.start()
+        while (waiter.state != Thread.State.TIMED_WAITING) {
+            Thread.onSpinWait()
+        }
 
         queued.gradle.finish()
+        waiter.join()
 
         assertThat(settled.get()).isTrue()
         assertThat(queued.wirings.outdated(queued.synced.worktree, SOURCE)).isEmpty()

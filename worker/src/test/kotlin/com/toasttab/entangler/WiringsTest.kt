@@ -809,6 +809,7 @@ class WiringsTest {
         script.writeText("// changed once\n")
         wirings.need(synced.worktree, SOURCE)
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        await { wirings.underWay() == 0 }
         assertThat(wirings.outdated(synced.worktree, SOURCE)).isEmpty()
         wirings.need(synced.worktree, SOURCE)
         assertThat(wirings.underWay()).isEqualTo(0)
@@ -1243,6 +1244,7 @@ class WiringsTest {
         standIn(synced.main)
         wirings.need(synced.worktree, SOURCE)
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        await { wirings.underWay() == 0 }
         assertThat(synced.models()).hasSize(1)
         assertThat(synced.runs(synced.main)).isEqualTo(2)
         assertThat(synced.synced.map { it.outcome }).containsExactly("changed", "stored").inOrder()
@@ -1266,6 +1268,7 @@ class WiringsTest {
 
         wirings.need(synced.worktree, SOURCE)
         wirings.settle(synced.worktree, SOURCE, SYNC_LIMIT)
+        await { wirings.underWay() == 0 }
         val entry = synced.synced.single()
 
         assertThat(entry.trigger).isEqualTo(reason)
@@ -1406,6 +1409,7 @@ class WiringsTest {
         quieted.pass(1_500)
         quieted.later.runNext()
         quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+        await { quieted.wirings.underWay() == 0 }
 
         assertThat(asked).isEqualTo(1)
         assertThat(early).isEqualTo(1)
