@@ -16,6 +16,7 @@
 package com.toasttab.entangler.analyzer.api
 
 import java.nio.file.Path
+import java.time.Instant
 
 /**
  * Returns a skip plan if Git couldn't list the Gradle builds in [checkout] and no previous listing is available to determine
@@ -240,15 +241,18 @@ inline fun Host.classpaths(target: Target, otherwise: (Plan.Skip) -> Nothing): L
  * @property path The class directory that changed or the entry that disappeared, or null if neither was observed.
  * @property unsynced The reason the file needs a build sync to restore its classpath, or null if a rebuild caused the
  *     change or no sync is needed.
+ * @property settles The earliest time to replan if analysis was skipped because [path] changed too recently to trust the
+ *     listing, or null otherwise.
  */
 class Rewritten(
     val why: String,
     val path: Path?,
-    val unsynced: Plan.Skip? = null
+    val unsynced: Plan.Skip? = null,
+    val settles: Instant? = null,
 ) {
     /** Returns a copy with [more] appended to the explanation. */
     fun and(more: String): Rewritten =
-        Rewritten("$why, $more", path, unsynced)
+        Rewritten("$why, $more", path, unsynced, settles)
 
     companion object {
         /** Returns a record of the missing classpath with the reason from [skip]. */
@@ -266,7 +270,15 @@ class Rewritten(
  */
 fun rebuilding(seen: Rewritten): Verdict =
     seen.unsynced?.let { Verdict(Outcome.SKIPPED, emptyList(), it.reason, tasks = it.tasks, sync = it.sync) }
-        ?: Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true, against = seen.why, watch = seen.path)
+        ?: Verdict(
+            Outcome.FAILED,
+            emptyList(),
+            REBUILDING_NOTE,
+            unsettled = true,
+            against = seen.why,
+            watch = seen.path,
+            settles = seen.settles,
+        )
 
 /** The verdict from [rebuilding] without details about what changed. */
 val REBUILDING = Verdict(Outcome.FAILED, emptyList(), REBUILDING_NOTE, unsettled = true)

@@ -251,9 +251,11 @@ private class TypedDetekt(
 class DetektVerdictTest {
     @Test
     fun `skips analysis and reports a rebuild if classes changed less than 2 s before listing`() {
+        val began = Instant.now()
         val detekt = TypedDetekt()
         compiledPackage(detekt.classes)
-        detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), Instant.now()))
+        val listed = Instant.now()
+        detekt.build.usual = detekt.compiled.copy(classes = ClassListing.of(listOf(detekt.classes), listed))
 
         val plan = detekt.analyzer.plan(detekt.engine.target(SOURCE, CONTENT)) as Plan.Run
         val verdict = plan.body()
@@ -263,6 +265,8 @@ class DetektVerdictTest {
         assertThat(verdict.unsettled).isTrue()
         assertThat(verdict.watch).isEqualTo(detekt.classes)
         assertThat(verdict.against).isEqualTo("${detekt.classes} was changed less than two seconds before it was listed")
+        assertThat(verdict.settles).isGreaterThan(began.plusSeconds(1))
+        assertThat(verdict.settles).isAtMost(listed.plusSeconds(2))
         assertThat(plan.session).isNull()
         assertThat(detekt.tools.requests).isEmpty()
         assertThat(detekt.build.rereads).containsExactly("compileDebugKotlin")
@@ -295,6 +299,7 @@ class DetektVerdictTest {
 
         assertThat(verdict.note).isEqualTo(REBUILDING)
         assertThat(verdict.watch).isEqualTo(other)
+        assertThat(verdict.settles).isNotNull()
         assertThat(detekt.tools.requests).isEmpty()
         assertThat(detekt.build.rereads).containsExactly("compileReleaseKotlin")
     }

@@ -149,6 +149,21 @@ class ClassListingTest {
     }
 
     @Test
+    fun `reports that the listing settles 2 s after the last change to any unsettled entry`() {
+        val began = Instant.now()
+        val first = Compiled()
+        val second = Compiled()
+        val written = Instant.now()
+
+        val both = ClassListing.of(listOf(first.classes, second.classes), written)
+
+        assertThat(both.settles).isGreaterThan(began.plusSeconds(1))
+        assertThat(both.settles).isAtMost(written.plusSeconds(2))
+        assertThat(both.settles).isAtLeast(ClassListing.of(listOf(first.classes), written).settles)
+        assertThat(ClassListing.of(listOf(first.classes, second.classes), written.plusSeconds(60)).settles).isNull()
+    }
+
+    @Test
     fun `detects a class added in the same clock tick as the listing despite an unchanged directory timestamp`() {
         val compiled = Compiled()
         val listed = compiled.listed(JUST_AFTER)

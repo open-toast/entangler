@@ -96,7 +96,7 @@ class CommandsTest {
             worktrees,
             wirings,
             status,
-            Check(worktrees, wirings, scheduler),
+            Check(worktrees, wirings, scheduler, InstantSource.system()) {},
             Format(worktrees, wirings, emptyList()),
             Compiled(worktrees, elsewhere.wirings, elsewhere.host, emptyList()),
             listOf(ClaudeCode()),

@@ -50,6 +50,17 @@ data class ClassListing(
     val unsettled: Path? = entries.firstOrNull { it.unsettled }?.root
 
     /**
+     * The earliest time a fresh listing can verify every entry if nothing else changes. Null if all entries have
+     * already settled or the file system omits a change timestamp, in which case waiting won't help.
+     */
+    val settles: Instant? =
+        entries
+            .filter { it.unsettled }
+            .map { it.settles }
+            .takeIf { times -> times.isNotEmpty() && times.none { it == null } }
+            ?.maxOf { checkNotNull(it) }
+
+    /**
      * Returns true if the classpath entries still match the listing. Each call checks every file on disk. If [unsettled]
      * is null, a true result means nothing has been written to the entries since they were listed.
      */
@@ -82,11 +93,14 @@ data class ClassListing(
  * @property contents the identifier for [root] and every file under it, as described by [ClassListing.contents]
  * @property unsettled true if the entry or anything under it changed less than two seconds before the listing or lacks a
  *     change timestamp
+ * @property settles the time two seconds after the last change to an [unsettled] entry, or null if any change timestamp is
+ *     missing or the entry has already settled
  */
 data class ListedEntry(
     val root: Path,
     val contents: String,
-    val unsettled: Boolean
+    val unsettled: Boolean,
+    val settles: Instant?,
 ) {
     internal fun current(): Boolean =
         Listing(root).read() == contents
@@ -97,7 +111,9 @@ data class ListedEntry(
             val listing = Listing(root)
             val contents = listing.read()
             val settled = now.minus(SETTLED).let { TimeUnit.SECONDS.toNanos(it.epochSecond) + it.nano }
-            return ListedEntry(root, contents, listing.untimed || listing.latest >= settled)
+            val unsettled = listing.untimed || listing.latest >= settled
+            val settles = Instant.ofEpochSecond(0, listing.latest).plus(SETTLED).takeIf { unsettled && !listing.untimed }
+            return ListedEntry(root, contents, unsettled, settles)
         }
     }
 }

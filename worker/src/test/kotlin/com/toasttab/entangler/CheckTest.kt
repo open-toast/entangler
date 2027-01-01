@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.time.InstantSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -44,7 +45,9 @@ private const val NAMED = "Next: name paths that exist in a checkout, then run i
 private const val LISTED = "Next: name the files to check, then run it again."
 private const val PASSED = "entangler: check passed: 1 file, 0 findings, 0 files not analyzed\n"
 
-private class Reading : Analyzer {
+private class Reading(
+    private val waited: () -> Boolean
+) : Analyzer {
     override val id = "reading"
 
     override fun plan(target: Target): Plan =
@@ -84,6 +87,10 @@ private class Reading : Analyzer {
                                 unsettled = true
                             )
 
+                        "// unsettled" in target.content && !waited() -> unsettled(SETTLES)
+
+                        "// restless" in target.content -> unsettled(NOW.plus(Duration.ofHours(1)))
+
                         "// unanswered" in target.content ->
                             Verdict(Outcome.FAILED, emptyList(), "git did not say", unsettled = true, unanswered = true)
 
@@ -100,6 +107,12 @@ private class Reading : Analyzer {
         }
 }
 
+private val NOW: Instant = Instant.parse("2027-01-01T00:00:00Z")
+private val SETTLES: Instant = NOW.plusMillis(1_500)
+
+private fun unsettled(settles: Instant): Verdict =
+    Verdict(Outcome.FAILED, emptyList(), "a build was rewriting the classes", unsettled = true, settles = settles)
+
 private val FIXTURES = Unbuilt("lib", "debug test fixtures", emptyList(), ":lib:compileDebugTestFixturesKotlin", "tools")
 
 private fun tasks(content: String): List<String> =
@@ -108,9 +121,10 @@ private fun tasks(content: String): List<String> =
 class CheckTest {
     private val synced = SyncedRepository()
     private val home = synced.home
+    private val paused = mutableListOf<Duration>()
     private val scheduler =
         Scheduler(
-            analyzers = listOf(Reading()),
+            analyzers = listOf(Reading { paused.isNotEmpty() }),
             cache = ResultCache(100),
             warmUpRuns = 0,
             stats = Stats(Journal(home.logs, "stats"), InstantSource.system()) { _, failure -> throw failure },
@@ -123,7 +137,7 @@ class CheckTest {
             ended = {},
             onError = { _, failure -> throw failure },
         )
-    private val check = Check(Worktrees(Unwatched), synced.wirings(), scheduler)
+    private val check = Check(Worktrees(Unwatched), synced.wirings(), scheduler, InstantSource.fixed(NOW)) { paused += it }
     private val sources = synced.main.resolve("app/src").createDirectories()
 
     private fun source(name: String, content: String): Path =
@@ -340,6 +354,24 @@ class CheckTest {
         assertThat(check.print(listOf(one, same, fixtures, many))).endsWith(
             "4 files not analyzed, 1 compiler error. Next: run $tasks, :lib1:jar and 2 more with Gradle, then run it again.\n"
         )
+    }
+
+    @Test
+    fun `waits for recently written classes to settle and reports the check result`() {
+        val printed = check.print(listOf(source("A.kt", "// unsettled\n")))
+
+        assertThat(paused).containsExactly(Duration.ofMillis(1_500))
+        assertThat(printed).startsWith("app/src/A.kt\n  reading    OK ")
+        assertThat(printed).endsWith("entangler: check passed: 1 file, 0 findings, 0 files not analyzed\n")
+    }
+
+    @Test
+    fun `waits once for up to 2 s and reports a rebuild if classes are still unsettled`() {
+        val printed = check.print(listOf(source("A.kt", "// restless\n"), source("B.kt", TIDY)))
+
+        assertThat(paused).containsExactly(Duration.ofSeconds(2))
+        assertThat(printed).contains("  reading    FAILED ")
+        assertThat(printed).endsWith("1 file not analyzed. Next: let the build that is running end, then run it again.\n")
     }
 
     @Test

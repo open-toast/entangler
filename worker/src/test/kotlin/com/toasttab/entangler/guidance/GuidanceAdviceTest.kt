@@ -25,6 +25,7 @@ import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.workspace.Worktrees
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.time.InstantSource
 import kotlin.io.path.writeText
 
 internal class GuidanceAdviceTest : GuidanceSetup() {
@@ -33,7 +34,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         sync()
         branchFromHere()
         synced.main.resolve(OTHER).writeText(MARKED)
-        val check = Check(Worktrees(Unwatched), wirings, scheduler)
+        val check = Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {}
 
         val printed = check.print(listOf(synced.main))
 
@@ -47,7 +48,10 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
     fun `check reports that the file does not exist`() {
         val missing = synced.main.resolve("Gone.kt")
 
-        assertThat(Check(Worktrees(Unwatched), wirings, scheduler).print(listOf(missing))).startsWith("$missing: no such file\n")
+        assertThat(
+            Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+            }.print(listOf(missing))
+        ).startsWith("$missing: no such file\n")
     }
 
     @Test
@@ -86,7 +90,7 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
     @Test
     fun `timed checks report per-analyzer findings and cache hits for supplied content even if disk differs`() {
         sync()
-        val check = Check(Worktrees(Unwatched), wirings, scheduler)
+        val check = Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {}
         val file = synced.main.resolve(OTHER).toString()
 
         val first = CheckTimings.read(check.timings(file, MARKED))!!.analyses!!.single { it.analyzer == "detekt" }
@@ -105,7 +109,11 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
         sync()
         val relative = Path.of("").toAbsolutePath().relativize(synced.main.resolve(OTHER))
 
-        val timings = CheckTimings.read(Check(Worktrees(Unwatched), wirings, scheduler).timings(relative.toString(), MARKED))!!
+        val timings =
+            CheckTimings.read(
+                Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+                }.timings(relative.toString(), MARKED)
+            )!!
 
         assertThat(timings.error).isEqualTo("$relative: not an absolute path, and the worker does not know the directory it was typed in")
         assertThat(timings.analyses).isNull()
@@ -115,7 +123,11 @@ internal class GuidanceAdviceTest : GuidanceSetup() {
     fun `timed checks report paths outside checkouts and skip analysis`() {
         val outside = synced.base.resolve("Outside.kt")
 
-        val timings = CheckTimings.read(Check(Worktrees(Unwatched), wirings, scheduler).timings(outside.toString(), MARKED))!!
+        val timings =
+            CheckTimings.read(
+                Check(Worktrees(Unwatched), wirings, scheduler, InstantSource.system()) {
+                }.timings(outside.toString(), MARKED)
+            )!!
 
         assertThat(timings.error).isEqualTo("$outside: not in a git checkout with a Gradle wrapper")
         assertThat(timings.analyses).isNull()

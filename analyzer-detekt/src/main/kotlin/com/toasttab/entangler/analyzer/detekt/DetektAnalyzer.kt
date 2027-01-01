@@ -67,6 +67,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import java.time.Instant
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -209,7 +210,7 @@ internal class DetektAnalyzer(
         val tasked = stood.tasked
         tasked?.rewriting?.let { seen -> return Plan.Run("rewriting|${seen.path}", null) { rebuilding(seen) } }
         val classpath = if (full) settled(target, host.compiled(target, tasked) { return it }) { return it } else null
-        classpath?.classes?.unsettled?.let { return unsettled(it) }
+        classpath?.classes?.unsettled?.let { return unsettled(it, classpath.classes.settles) }
         val configs = task.configs.map { checkout.root.resolve(it) }
         configs.firstOrNull { !disk.exists(it) }?.let { return Plan.Skip("config", "$it is gone, a config of ${task.name}") }
         val baseline = task.baseline?.let { checkout.root.resolve(it) }?.takeIf(disk::exists)
@@ -277,9 +278,10 @@ internal class DetektAnalyzer(
                 java.filter { it.held },
             )
         val known = if (classpath == null || generating == null) Others(emptyList(), null, null, "", null) else others(target, wiring, classpath)
-        val recent = known.checked.firstNotNullOfOrNull { (_, other) -> other.classes.unsettled?.also { host.reread(target, other) } }
+        val recent = known.checked.firstOrNull { (_, other) -> other.classes.unsettled != null }?.second
         if (recent != null) {
-            return unsettled(recent)
+            host.reread(target, recent)
+            return unsettled(checkNotNull(recent.classes.unsettled), recent.classes.settles)
         }
         val others =
             known.checked.map { (name, other) ->
@@ -322,8 +324,10 @@ internal class DetektAnalyzer(
      * A session can read a newer version of [entry] than the listing shows and cache its result under the older version's
      * key.
      */
-    private fun unsettled(entry: Path): Plan =
-        Plan.Run("unsettled|$entry", null) { rebuilding(Rewritten("$entry was changed less than two seconds before it was listed", entry)) }
+    private fun unsettled(entry: Path, settles: Instant?): Plan =
+        Plan.Run("unsettled|$entry", null) {
+            rebuilding(Rewritten("$entry was changed less than two seconds before it was listed", entry, settles = settles))
+        }
 
     override fun reads(target: Target, changed: String): Boolean {
         val checkout = target.checkout

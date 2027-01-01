@@ -237,7 +237,7 @@ internal class Worker(
         Updates(BuildConfig.COMMIT, home.update, home.launcher, InstantSource.system()) {
             if (home.source && gitDirectory(home.root) != null) mainCommit(home.root) else null
         }
-    private val check = Check(worktrees, wirings, scheduler)
+    private val check = Check(worktrees, wirings, scheduler, InstantSource.system()) { Thread.sleep(it) }
     private val fronts: Fronts = Fronts(HARNESSES, ::hook, ::command, check::timings, { idle.resume() }, log::failure)
     private val commands =
         Commands(

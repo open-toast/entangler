@@ -18,6 +18,7 @@ package com.toasttab.entangler.cli
 import com.toasttab.entangler.MICROS_PER_MILLI
 import com.toasttab.entangler.analyzer.api.Outcome
 import com.toasttab.entangler.analyzer.api.Target
+import com.toasttab.entangler.engine.Analysis
 import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.log.CheckTimings
 import com.toasttab.entangler.log.TimedAnalysis
@@ -29,6 +30,7 @@ import com.toasttab.entangler.workspace.Worktrees
 import com.toasttab.entangler.workspace.isSource
 import java.nio.file.Path
 import java.time.Duration
+import java.time.InstantSource
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -39,6 +41,8 @@ internal class Check(
     private val worktrees: Worktrees,
     private val wirings: Wirings,
     private val scheduler: Scheduler,
+    private val clock: InstantSource,
+    private val pause: (Duration) -> Unit,
 ) {
     fun print(paths: List<Path>): String {
         val tally = Tally()
@@ -83,11 +87,7 @@ internal class Check(
         if (named || isSource(relPath) || wirings.outdated(worktree, relPath).isNotEmpty()) {
             synced(worktree, relPath)
         }
-        val analyses =
-            scheduler.submit(Target(worktree, relPath, content)).map { (analyzer, future) ->
-                analyzer to
-                    future.get(LIMIT.toMinutes(), TimeUnit.MINUTES)
-            }
+        val analyses = settled(Target(worktree, relPath, content))
         if (!named && analyses.isEmpty()) {
             return null
         }
@@ -119,6 +119,16 @@ internal class Check(
         }
     }
 
+    private fun settled(target: Target): List<Pair<String, Analysis>> {
+        val first = analyzed(target)
+        val settles = first.mapNotNull { it.second.verdict.settles }.maxOrNull() ?: return first
+        pause(Duration.between(clock.instant(), settles).coerceIn(Duration.ZERO, SETTLE))
+        return analyzed(target)
+    }
+
+    private fun analyzed(target: Target): List<Pair<String, Analysis>> =
+        scheduler.submit(target).map { (analyzer, future) -> analyzer to future.get(LIMIT.toMinutes(), TimeUnit.MINUTES) }
+
     fun timings(path: String, content: String): String {
         val file = Path.of(path)
         if (!file.isAbsolute) {
@@ -147,6 +157,8 @@ internal class Check(
 }
 
 private val LIMIT = Duration.ofMinutes(5)
+
+private val SETTLE = Duration.ofSeconds(2)
 
 private class Tally {
     val seen = mutableSetOf<Path>()

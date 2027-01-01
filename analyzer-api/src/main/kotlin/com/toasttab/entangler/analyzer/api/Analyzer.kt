@@ -17,6 +17,7 @@ package com.toasttab.entangler.analyzer.api
 
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 
 /**
  * A problem reported by an analyzer. [line] and [column] are 1-based, or 0 when unknown.
@@ -253,6 +254,8 @@ interface AnalyzerProvider {
  *     The worker replans immediately. The run is also [unsettled] and stays that way if the same race exhausts the retries.
  * @property unanswered whether the analyzer skipped the run because a program queried during planning, such as git, didn't
  *     respond. The run is also [unsettled]. Replanning later may get a response.
+ * @property settles the earliest time a new plan can proceed if there are no further writes, or null. Applies to an [unsettled]
+ *     run skipped because [watch] changed too recently.
  */
 class Verdict(
     val outcome: Outcome,
@@ -272,6 +275,7 @@ class Verdict(
     val whole: Boolean = false,
     val outrun: Boolean = false,
     val unanswered: Boolean = false,
+    val settles: Instant? = null,
 )
 
 /**
