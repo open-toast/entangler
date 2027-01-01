@@ -16,20 +16,26 @@
 package com.toasttab.entangler.analyzer.lint.tool
 
 import com.google.common.truth.Truth.assertThat
+import com.toasttab.entangler.analyzer.api.Watched
+import com.toasttab.entangler.analyzer.api.held
 import com.toasttab.entangler.analyzer.api.tool.ToolHalf
 import com.toasttab.entangler.analyzer.lint.settings.LintSettings
 import com.toasttab.entangler.analyzer.lint.tool.copies.CopyChecks
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.w3c.dom.Element
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.copyTo
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.outputStream
 import kotlin.io.path.readBytes
+import kotlin.io.path.writeText
 
 private const val STALE = "com.toasttab.entangler.analyzer.lint.tool.stale"
 private const val RULE = "ReadsCalls"
@@ -102,6 +108,13 @@ private val HELD =
     }
     """.trimIndent() + "\n"
 
+private val MARKED =
+    """
+    package $STALE
+
+    annotation class Marked
+    """.trimIndent() + "\n"
+
 private val HOLDS =
     """
     package app
@@ -135,6 +148,38 @@ private fun jar(jar: Path): Path {
     return jar
 }
 
+private fun built(half: ToolHalf<LintSettings>, root: Path, checks: Path, sources: Map<Path, String>): List<String> {
+    val report = root.resolve("stock.xml")
+    val listed = (sources.keys + root.resolve("app/src/main/kotlin/Marked.kt")).joinToString("\n") { "<src file=\"$it\"/>" }
+    val descriptor =
+        """
+        <project incomplete="true">
+        <root dir="$root"/>
+        <module name="app" android="false" library="false" compute_source_roots="false">
+        $listed
+        <lint-checks jar="$checks"/>
+        </module>
+        </project>
+        """.trimIndent()
+    val project = root.resolve("stock-project.xml").also { it.writeText(descriptor) }
+    (sources + (root.resolve("app/src/main/kotlin/Marked.kt") to MARKED)).forEach { (file, content) ->
+        file.parent.createDirectories()
+        file.writeText(content.replace(STALE, "fresh"))
+    }
+    val cache = root.resolve("stock-cache").createDirectories()
+    val arguments = arrayOf("--project", "$project", "--xml", "$report", "--quiet", "--offline", "--fullpath", "--cache-dir", "$cache")
+    val main = half.javaClass.classLoader.loadClass("com.android.tools.lint.Main")
+    main.getMethod("run", Array<String>::class.java).invoke(main.getConstructor().newInstance(), arguments)
+    val first = sources.keys.first().toString()
+    val issues = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(report.toFile()).getElementsByTagName("issue")
+    return (0 until issues.length)
+        .map { issues.item(it) as Element }
+        .filter { it.getAttribute("id") == RULE }
+        .map { it to it.getElementsByTagName("location").item(0) as Element }
+        .filter { (_, location) -> location.getAttribute("file") == first }
+        .map { (issue, location) -> "${location.getAttribute("line")} ${issue.getAttribute("message")}" }
+}
+
 private fun <T> lint(half: String? = null, block: (ToolHalf<LintSettings>) -> T): T =
     withLint(half = half, block = block)
 
@@ -149,13 +194,14 @@ class CompiledCopyTest {
     private val uses by lazy { sources.resolve("Uses.kt") }
 
     @Test
-    fun `lint resolves a call to the file's own function even when the jar's copy has different parameters`() {
+    fun `lint matches the build for a same-file call when the jar's copy has different parameters`() {
         val copies = jar(root.resolve("copies.jar"))
 
-        val (first, again) =
+        val (first, again, build) =
             lint { half ->
-                half.lintMain(root, checks, own, OWN, classes = listOf(copies), environment = "jar") to
-                    half.lintMain(root, checks, own, OWN, classes = listOf(copies), environment = "jar")
+                val first = half.lintMain(root, checks, own, OWN, classes = listOf(copies), environment = "jar")
+                val again = half.lintMain(root, checks, own, OWN, classes = listOf(copies), environment = "jar")
+                Triple(first, again, built(half, root, checks, mapOf(own to OWN)))
             }
 
         assertThat(told(first, RULE))
@@ -164,15 +210,20 @@ class CompiledCopyTest {
                 "14 probedBare is read from source, marked true, with 1 parameters",
                 "14 probedSame is read from source, marked false, with 0 parameters",
             )
-        assertThat(told(again, RULE)).containsExactlyElementsIn(told(first, RULE))
+        assertThat(told(first, RULE)).containsExactlyElementsIn(build)
+        assertThat(told(again, RULE)).containsExactlyElementsIn(build)
         assertThat(listOf(first.reused, again.reused)).containsExactly(false, true).inOrder()
     }
 
     @Test
-    fun `lint resolves a call to another source file even when a class directory has a compiled copy`() {
+    fun `lint matches the build for a call to another source file also compiled in a class directory`() {
         val copies = directory(root.resolve("classes"))
 
-        val here = lint { it.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)) }
+        val (here, build) =
+            lint { half ->
+                half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)) to
+                    built(half, root, checks, mapOf(uses to USES, own to OWN))
+            }
 
         assertThat(told(here, RULE))
             .containsExactly(
@@ -180,6 +231,7 @@ class CompiledCopyTest {
                 "8 probedBare is read from source, marked true, with 1 parameters",
                 "8 probedSame is read from source, marked false, with 0 parameters",
             )
+        assertThat(told(here, RULE)).containsExactlyElementsIn(build)
     }
 
     @Test
@@ -249,17 +301,36 @@ class CompiledCopyTest {
     }
 
     @Test
-    fun `lint resolves a multifile function call to source even with a compiled copy in a class directory`() {
+    fun `lint matches the build for a multifile function call with a compiled copy in a class directory`() {
         val copies = directory(root.resolve("classes"))
         val named = sources.resolve("StepsNamed.kt")
         val other = sources.resolve("StepsOther.kt")
 
-        val here = lint { it.lintMain(root, checks, named, NAMED, classes = listOf(copies), beside = mapOf(other to OTHER)) }
+        val (here, build) =
+            lint { half ->
+                half.lintMain(root, checks, named, NAMED, classes = listOf(copies), beside = mapOf(other to OTHER)) to
+                    built(half, root, checks, mapOf(named to NAMED, other to OTHER))
+            }
 
         assertThat(told(here, RULE))
             .containsExactly(
                 "11 probedNamed is read from source, marked false, with 1 parameters",
                 "11 probedOther is read from source, marked true, with 1 parameters",
             )
+        assertThat(told(here, RULE)).containsExactlyElementsIn(build)
+    }
+
+    @Test
+    fun `lint's class loader can be collected after it closes following a retry with a compiled copy hidden`() {
+        val copies = directory(root.resolve("classes"))
+        val made = mutableListOf<Watched>()
+
+        val told =
+            withLint({ URLClassLoader(it, SharedParent()).also { loader -> made += Watched(loader) } }) { half ->
+                told(half.lintMain(root, checks, uses, USES, classes = listOf(copies), beside = mapOf(own to OWN)), RULE).map { "" + it }
+            }
+
+        assertThat(told).contains("8 probedOwn is read from source, marked false, with 1 parameters")
+        assertThat(held(made)).isEmpty()
     }
 }
