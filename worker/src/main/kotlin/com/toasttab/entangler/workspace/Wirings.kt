@@ -1023,9 +1023,12 @@ internal class Wirings(
                 catalogs(build) +
                 line.wanted.keys.flatMap { own(build, it.ifEmpty { null }) } +
                 listOfNotNull(line.moved)
-        val written = files.maxOfOrNull { worktree.root.resolve(it).toFile().lastModified() } ?: 0
-        return quiet.minus(Duration.between(Instant.ofEpochMilli(written), now)).coerceIn(Duration.ZERO, quiet)
+        val unwritten = files.mapNotNull { unwritten(worktree.root.resolve(it), now) }.minOrNull() ?: return Duration.ZERO
+        return quiet.minus(unwritten).coerceIn(Duration.ZERO, quiet)
     }
+
+    private fun unwritten(file: Path, now: Instant): Duration? =
+        disk.unchanged(file) ?: file.toFile().lastModified().takeIf { it > 0 }?.let { Duration.between(Instant.ofEpochMilli(it), now) }
 
     private fun waiting(key: String): List<String>? =
         synchronized(queue) { if (key in queue) queue.takeWhile { it != key } else null }

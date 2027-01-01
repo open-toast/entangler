@@ -113,6 +113,9 @@ internal class Disk(
     fun held(file: Path): String? =
         told(file)?.stamp
 
+    fun unchanged(file: Path): Duration? =
+        seen(file)?.let { Duration.between(it.changed, clock()) }
+
     fun differing(was: String, now: String?): String {
         val before = was.split(FACTS)
         val after = now?.split(FACTS)

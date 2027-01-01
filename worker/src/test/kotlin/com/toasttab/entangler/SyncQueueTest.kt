@@ -44,7 +44,6 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
 import kotlin.io.path.createDirectories
@@ -220,10 +219,14 @@ private class Fragile(
 
     @Volatile
     var now: Instant = START
+
+    @Volatile
+    private var ahead: Duration = WITHIN
     val wirings: Wirings
 
     init {
         synced.quiet = quiet
+        synced.stamped = { Instant.now().plus(ahead).plus(Duration.between(START, now)) }
         synced.asked = { root, arguments ->
             val syncs = Thread.currentThread().name == "sync"
             check(!syncs || (!gitless && gitFailures.getAndUpdate { maxOf(it - 1, 0) } == 0)) { "git cannot run" }
@@ -253,6 +256,11 @@ private class Fragile(
         script.writeText(content)
         Files.setLastModifiedTime(script, FileTime.from(now.plusSeconds(1)))
         now = now.plusSeconds(2).plus(quiet)
+    }
+
+    fun unquiet() {
+        Files.setLastModifiedTime(synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        ahead = Duration.ZERO
     }
 
     fun need() {
@@ -503,7 +511,7 @@ class SyncQueueTest {
     fun `git failure during the quiet period cancels the wait, releases waiters and allows a new sync`() {
         val later = Deferred()
         val fragile = Fragile(QUIET, later)
-        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.unquiet()
         fragile.need()
         val begun = fragile.gradle.runs.get()
         fragile.gitless = true
@@ -523,7 +531,7 @@ class SyncQueueTest {
     @Timeout(120)
     fun `git failure on an early start for a waiter releases waiters and allows a new sync`() {
         val fragile = Fragile(QUIET, Deferred())
-        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.unquiet()
         fragile.need()
         val begun = fragile.gradle.runs.get()
         fragile.gitless = true
@@ -544,7 +552,7 @@ class SyncQueueTest {
     fun `a quiet period scheduling failure releases waiters and allows retries without throwing to the caller`() {
         val later = Refusing()
         val fragile = Fragile(QUIET, later)
-        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.unquiet()
 
         val thrown = runCatching { fragile.need() }.exceptionOrNull()
         val waited = fragile.waited()
@@ -565,7 +573,7 @@ class SyncQueueTest {
     fun `logs failed cleanup after a quiet period abort, cancels the wait, releases waiters and allows retries`() {
         val later = Deferred()
         val fragile = Fragile(QUIET, later)
-        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.unquiet()
         fragile.need()
         fragile.timeless = { Thread.currentThread().name == "sync" }
 
@@ -621,10 +629,10 @@ class SyncQueueTest {
         fragile.gradle.finish()
         await { fragile.wirings.underWay() == 0 }
         script.writeText("// changed\n")
-        Files.setLastModifiedTime(script, FileTime.from(START))
+        fragile.unquiet()
         fragile.need()
         script.writeText(before)
-        Files.setLastModifiedTime(script, FileTime.from(START))
+        fragile.unquiet()
         fragile.unwritable = { " not run, " in it }
         fragile.now = START.plus(QUIET)
 
@@ -901,7 +909,7 @@ class SyncQueueTest {
     fun `logs command and file triggers separately when a command sync arrives while a file sync waits`() {
         val later = Deferred()
         val fragile = Fragile(QUIET, later)
-        Files.setLastModifiedTime(fragile.synced.main.resolve("app/build.gradle"), FileTime.from(START))
+        fragile.unquiet()
         val reason = fragile.wirings.outdated(fragile.synced.worktree, SOURCE).single().second
         fragile.need()
 
@@ -1514,18 +1522,18 @@ class SyncQueueTest {
 
     @Test
     @Timeout(120)
-    fun `stops sync without a new request if an unverified input has an mtime after sync started`() {
+    fun `stops sync without a new request when an input unverified at startup changes`() {
         val synced = SyncedRepository()
         val gradle = Held()
+        val catalog = synced.main.resolve("gradle/libs.versions.toml")
+        Files.setLastModifiedTime(catalog, Files.getLastModifiedTime(catalog))
         synced.quiet = QUIET
-        synced.stamped = { Instant.EPOCH }
-        val now = AtomicReference(START)
-        val wirings = synced.wirings(gradle, now::get) {}
+        synced.stamped = { (Files.getAttribute(catalog, "unix:ctime") as FileTime).toInstant().plus(QUIET) }
+        val wirings = synced.wirings(gradle, { START }) {}
         wirings.need(synced.worktree, SOURCE)
         gradle.awaitRun()
 
-        Files.setLastModifiedTime(synced.main.resolve("gradle/libs.versions.toml"), FileTime.from(START.plusSeconds(1)))
-        now.set(START.plus(QUIET).plusSeconds(1))
+        Files.setLastModifiedTime(catalog, FileTime.from(START.plusSeconds(1)))
         gradle.awaitRun()
         val stopped = gradle.stopped.get()
         gradle.finish()

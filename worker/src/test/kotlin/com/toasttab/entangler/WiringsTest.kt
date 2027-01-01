@@ -118,21 +118,24 @@ private class Quieted {
     val logged = CopyOnWriteArrayList<String>()
     private val began: Instant = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS)
     private val passed = AtomicLong()
+    private val age = AtomicLong()
     val wirings: Wirings
 
     init {
         synced.quiet = QUIET
+        synced.stamped = { (Files.getAttribute(script, "unix:ctime") as FileTime).toInstant().plusMillis(age.get()) }
         wirings = synced.wirings(GradleProcess, { began.plusMillis(passed.get()) }, later, logged::add)
         wirings.sync(synced.worktree)
     }
 
     fun pass(millis: Long) {
         passed.addAndGet(millis)
+        age.addAndGet(millis)
     }
 
     fun write(content: String, ago: Long) {
         script.writeText(content)
-        script.toFile().setLastModified(began.plusMillis(passed.get() - ago).toEpochMilli())
+        age.set(ago)
     }
 
     fun runs(): Int =
@@ -1529,6 +1532,37 @@ class WiringsTest {
         assertThat(quieted.runs()).isEqualTo(2)
         assertThat(quieted.wirings.outdated(quieted.synced.worktree, SOURCE)).isEmpty()
         assertThat(quieted.synced.synced.count { it.triggerPath != null }).isEqualTo(1)
+    }
+
+    @Test
+    fun `waits for the quiet period after a backdated build script replacement`() {
+        val quieted = Quieted()
+
+        quieted.write("// replaced\n", ago = 0)
+        Files.setLastModifiedTime(quieted.script, FileTime.from(Instant.EPOCH))
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        val asked = quieted.runs()
+        quieted.pass(2_000)
+        quieted.later.runNext()
+        quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(asked).isEqualTo(1)
+        assertThat(quieted.later.delays).containsExactly(Duration.ofMillis(2_000))
+        assertThat(quieted.runs()).isEqualTo(2)
+    }
+
+    @Test
+    fun `skips the wait for a future-dated script unchanged throughout the quiet period`() {
+        val quieted = Quieted()
+
+        quieted.write("// dated ahead\n", ago = 0)
+        Files.setLastModifiedTime(quieted.script, FileTime.from(Instant.now().plus(SETTLED)))
+        quieted.pass(2_000)
+        quieted.wirings.need(quieted.synced.worktree, SOURCE)
+        quieted.wirings.settle(quieted.synced.worktree, SOURCE, SYNC_LIMIT)
+
+        assertThat(quieted.later.delays).isEmpty()
+        assertThat(quieted.runs()).isEqualTo(2)
     }
 
     @Test

@@ -304,7 +304,7 @@ For each build in a worktree, at most one sync runs and one waits:
 
 | A request arrives while | What happens |
 |---|---|
-| A sync of the build waits | Nothing: the waiting sync reads the current files when it starts. It starts once the build files it reads have gone unwritten for [two seconds](../bin/README.md#settings), at once when a check or a stop waits on it, and ten seconds after it was asked for at the latest. When its turn comes and no file it was asked for needs it any more, it is not run |
+| A sync of the build waits | Nothing: the waiting sync reads the current files when it starts. It starts once the build files it reads have gone unwritten for [two seconds](../bin/README.md#settings), going by when the file system last changed each, which a file replaced by one with an earlier date does not escape and a file dated ahead does not prolong, at once when a check or a stop waits on it, and ten seconds after it was asked for at the latest. When its turn comes and no file it was asked for needs it any more, it is not run |
 | A sync of the build runs with unchanged inputs | The worker remembers the request once and retries it when the sync ends. It queues another sync only if the build is still outdated for the requested file |
 | A sync of the build runs and its inputs have changed | The worker stops the sync, kills Gradle and its child processes, and stores nothing. The remembered request then queues a replacement sync using the current files |
 
