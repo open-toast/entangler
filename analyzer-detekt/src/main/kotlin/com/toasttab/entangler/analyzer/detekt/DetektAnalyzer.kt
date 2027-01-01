@@ -181,7 +181,7 @@ internal class DetektAnalyzer(
         if (SCRIPTS.any(target.relPath::endsWith)) {
             host.unlisted(checkout)?.let { return it }
         }
-        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return Plan.NotApplicable
+        val (detekt, plain) = wiring.detekt(target.relPath, full) ?: return uncovered(target, wiring, full)
         if (detekt.classpath.isEmpty()) {
             return Plan.Skip(
                 "tool",

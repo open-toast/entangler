@@ -1555,7 +1555,8 @@ internal class Wirings(
                     project +
                         mapOf(
                             "scriptHash" to JsonPrimitive(report.read ?: held ?: NO_SCRIPT),
-                            "synced" to JsonPrimitive(now.toEpochMilli())
+                            "synced" to JsonPrimitive(now.toEpochMilli()),
+                            "began" to JsonPrimitive(started.toEpochMilli())
                         )
                 )
             }

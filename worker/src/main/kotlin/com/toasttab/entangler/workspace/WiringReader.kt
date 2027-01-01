@@ -109,6 +109,7 @@ internal class WiringReader(
             unread = report.unread,
             awaited = report.awaited,
             unvisited = report.unvisited,
+            began = Instant.ofEpochMilli(report.began.takeIf { it > 0 } ?: report.synced),
         )
 
     private fun sections(reported: Map<String, JsonObject>): Map<String, Any> =
@@ -146,7 +147,7 @@ internal class WiringReader(
     }
 
     override fun trees(reported: List<TreeReport>): List<Tree> =
-        reported.map { Tree(text(it.path), patterns(it.includes, it.excludes)) }
+        reported.map { Tree(text(it.path), patterns(it.includes, it.excludes), it.listed) }
 
     override fun patterns(includes: List<String>, excludes: List<String>): Patterns =
         patterns.getOrPut(includes to excludes) { Patterns(includes, excludes) }
@@ -261,6 +262,8 @@ internal class ProjectReport @SkippedByGeneratedSerializer constructor() {
     val sets: List<String>? = null
 
     val synced: Long = 0
+
+    val began: Long = 0
     val included: List<String> = emptyList()
     val compile: CompileReport? = null
     val sections: Map<String, JsonObject> = emptyMap()

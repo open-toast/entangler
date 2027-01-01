@@ -73,6 +73,13 @@ class DetektTask(
             .distinct()
             .filter { it.toString().endsWith(KOTLIN) && covers(root.relativize(it).toString()) }
 
+    /**
+     * Returns true if the task may read [relPath] even though the sync missed it. The build must have listed inputs at
+     * configuration time and the file name must match the task's patterns.
+     */
+    fun mayRead(relPath: String): Boolean =
+        sources.any { it.listed } && patterns.allow(relPath.substringAfterLast('/'))
+
     /** Returns true if this task and [other] have the same settings, ignoring their inputs. */
     fun configuredLike(other: DetektTask): Boolean =
         configs == other.configs && baseline == other.baseline && buildUponDefaultConfig == other.buildUponDefaultConfig
@@ -143,6 +150,13 @@ class DetektWiring(
      */
     fun tasks(relPath: String, typed: Boolean): List<DetektTask> =
         tasks(typed).filter { it.covers(relPath) }
+
+    /**
+     * Returns the first task by name that [may read][DetektTask.mayRead] the file at [relPath], or null if none qualifies. Set [typed]
+     * to true for tasks with type resolution or false for tasks without it.
+     */
+    fun listing(relPath: String, typed: Boolean): DetektTask? =
+        tasks(typed).firstOrNull { it.mayRead(relPath) }
 
     override fun lacks(relPath: String): String? =
         tasks(relPath, true)

@@ -14,6 +14,8 @@ See the [analyzer API](../analyzer-api/README.md#the-two-halves-of-an-analyzer) 
 
 The detekt task covering the file supplies its configuration files, baseline, default-config choice and JVM target through [sync](../sync/README.md#which-detekt-task-answers-for-a-file). The baseline is a [slice](../worker/README.md#baselines-and-git) of the task's baseline containing ids with the same file name.
 
+A Kotlin file or script that no synced task reads is not covered, with one exception. Where the sync could only [list](../sync/README.md#what-the-model-holds) the files of a task of a project above the file, the task may read a file that was not there when that sync began, and the file is skipped with the task named. The task in question is the first by name, of the nearest such project, whose patterns pass a file of that name. A file was there when the file system says it was made at least two seconds before the sync began: macOS tells that time to the second, and a file system that keeps no such time tells when the file was last written.
+
 Setups are cached by mode, rule jars, configs, default-config choice, classpath and JVM target. With type resolution, the key also includes compiler arguments, plugins and plugin options.
 
 Worktrees with the same rules and build outputs share a setup because setups belong to a configuration and classpath.

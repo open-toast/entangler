@@ -17,12 +17,15 @@ package com.toasttab.entangler
 
 import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.analyzer.api.Plan
+import com.toasttab.entangler.analyzer.api.Target
 import com.toasttab.entangler.analyzer.detekt.DetektAnalyzer
 import com.toasttab.entangler.analyzer.detekt.settings.DetektSettings
 import com.toasttab.entangler.engine.Loaders
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
@@ -39,6 +42,15 @@ private fun app(configs: String, resolved: String = """"classpath": ["$CLI"]""")
     """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sections": {"detekt": {"version": "2.0.0", "plugins": [], $resolved, "tasks": [
         {"name": "detekt", "typed": false, "checked": true, "configs": [$configs], "sources": [{"path": "app/src/main/kotlin"}]}
     ]}}}"""
+
+private fun scripts(source: String): String =
+    """{"path": ":", "dir": "", "script": "build.gradle", "sections": {"detekt": {"version": "2.0.0", "plugins": [], "classpath": ["$CLI"], "tasks": [
+        {"name": "detekt", "typed": false, "checked": false, "configs": [], "sources": [$source],
+         "includes": ["**/*.kt", "**/*.kts"], "excludes": ["**/*.draft.kts"]}
+    ]}}}"""
+
+private const val NAMED = """{"path": "settings.gradle.kts"}"""
+private const val LISTED = """{"path": "settings.gradle.kts", "listed": true}"""
 
 class DetektAnalyzerTest {
     private fun plan(
@@ -58,6 +70,44 @@ class DetektAnalyzerTest {
         }
         val tools = Loaders(DetektSettings::class.java)
         return DetektAnalyzer(false, engine.host, tools).plan(engine.target(SOURCE, "class A\n"))
+    }
+
+    private fun planned(rootProject: String, began: Instant, written: List<String>, files: List<String>): List<String> {
+        val synced = SyncedRepository()
+        synced.report(synced.main, rootProject, app(""), emptyMap())
+        val host = hostOver(synced.home, synced.worktree, syncing = { began })
+        val analyzer = DetektAnalyzer(false, host, Loaders(DetektSettings::class.java))
+        written.forEach { file -> synced.main.resolve(file).also { it.parent.createDirectories() }.writeText("") }
+        return files.map { file ->
+            val plan = analyzer.plan(Target(synced.worktree, file, ""))
+            (plan as? Plan.Skip)?.reason?.replace(Regex("""\d{4}-[\d:T-]+Z"""), "<then>") ?: plan.toString()
+        }
+    }
+
+    @Test
+    fun `names the task when skipping a script created after sync began and leaves older scripts uncovered`() {
+        val unknown =
+            "whether :detekt reads the file is not known here: the sync that began at <then> listed the files the task reads, and " +
+                "the file is not known to be older than that. Sync again, or run :detekt with Gradle"
+        val made = "tools/made.settings.gradle.kts"
+        val proposed = "tools/proposed.settings.gradle.kts"
+
+        val before = planned(scripts(LISTED), Instant.now(), listOf(made), listOf(made, proposed))
+        val after = planned(scripts(LISTED), Instant.now() + Duration.ofDays(1), listOf(made), listOf(made, proposed))
+
+        assertThat(before).containsExactly(unknown, unknown)
+        assertThat(after).containsExactly("NotApplicable", unknown).inOrder()
+    }
+
+    @Test
+    fun `leaves new files uncovered for explicit paths, excluded names or non-Kotlin files`() {
+        val made = "tools/made.settings.gradle.kts"
+        val others = listOf("tools/made.draft.kts", "tools/notes.md")
+
+        val named = planned(scripts(NAMED), Instant.now(), listOf(made), listOf(made))
+        val listed = planned(scripts(LISTED), Instant.now(), others, others)
+
+        assertThat(named + listed).containsExactly("NotApplicable", "NotApplicable", "NotApplicable")
     }
 
     @Test

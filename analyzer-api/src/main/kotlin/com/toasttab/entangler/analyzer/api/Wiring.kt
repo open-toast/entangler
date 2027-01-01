@@ -53,9 +53,16 @@ fun antRegex(pattern: String): Regex {
     )
 }
 
+/**
+ * Files a Gradle task reads, either the file at [path] or the files under that directory that match [patterns].
+ *
+ * @property listed Whether the build selected this file at configuration time from a list that depends on which files are
+ *     in the checkout.
+ */
 class Tree(
     val path: String,
-    val patterns: Patterns
+    val patterns: Patterns,
+    val listed: Boolean = false,
 ) {
     /** Returns [relPath] relative to this tree, or null if the tree doesn't include it. */
     fun inside(relPath: String): String? {
@@ -219,6 +226,8 @@ private const val LINT_MODEL = "LintModel"
  * @property unvisited first reason the sync fell back to resolving a Kotlin compile classpath as a whole through Gradle, or
  *     null if it read every classpath one file set at a time. When reading by file set, the sync marks a task's classpath as
  *     unread if the build hasn't produced a file it depends on.
+ * @property began start time of the sync that collected this project's configuration, or [synced] if the sync omitted the start
+ *     time. Gradle didn't have files created since then when it configured the project.
  */
 class ProjectWiring(
     val build: String,
@@ -246,6 +255,7 @@ class ProjectWiring(
     val unread: Map<String, String> = emptyMap(),
     val awaited: Map<String, String> = emptyMap(),
     val unvisited: String? = null,
+    val began: Instant = synced,
 ) {
     /**
      * Returns the names of Kotlin compile tasks in this project whose source directories contain [relPath] and whose

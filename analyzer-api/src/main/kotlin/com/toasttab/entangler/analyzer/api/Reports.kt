@@ -29,12 +29,16 @@ import kotlinx.serialization.json.decodeFromJsonElement
 inline fun <reified T> JsonObject.reported(): T =
     REPORTS.decodeFromJsonElement<T>(this)
 
-/** Files the sync reports under [path] that match [includes] but don't match [excludes]. The path is relative to the checkout. */
+/**
+ * Files reported by a sync under [path], relative to the checkout. Files must match [includes] and match none of
+ * [excludes]. If [listed] is true, [path] identifies a single file the build listed at configuration time.
+ */
 @Serializable
 class TreeReport @SkippedByGeneratedSerializer constructor() {
     val path: String = ""
     val includes: List<String> = emptyList()
     val excludes: List<String> = emptyList()
+    val listed: Boolean = false
 }
 
 @PublishedApi
