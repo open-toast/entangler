@@ -58,7 +58,11 @@ data class ClassListing(
     companion object {
         /** Lists the class directories in [entries] as of [now]. Skips jars. */
         fun of(entries: List<Path>, now: Instant): ClassListing =
-            ClassListing(entries.filter { !it.toString().endsWith(JAR) }.map { listed(it, now) })
+            of(entries) { ListedDirectory.of(it, now) }
+
+        /** Lists the class directories in [entries] using [listed] for each directory. Skips jars. */
+        fun of(entries: List<Path>, listed: (Path) -> ListedDirectory): ClassListing =
+            ClassListing(entries.filter { !it.toString().endsWith(JAR) }.map(listed))
     }
 }
 
@@ -81,6 +85,16 @@ data class ListedDirectory(
 ) {
     internal fun current(): Boolean =
         if (settled) written.all { (file, time) -> writtenAt(file, file == root) == time } else Listing(root).read() == contents
+
+    companion object {
+        /** Lists the class directory at [root] as of [now]. */
+        fun of(root: Path, now: Instant): ListedDirectory {
+            val listing = Listing(root)
+            val contents = listing.read()
+            val settled = now.minus(SETTLED).let { TimeUnit.SECONDS.toNanos(it.epochSecond) + it.nano }
+            return ListedDirectory(root, contents, listing.written, listing.written.values.all { it < settled })
+        }
+    }
 }
 
 private class Listing(
@@ -130,13 +144,6 @@ private class Listing(
         }
         digest.update(END)
     }
-}
-
-private fun listed(root: Path, now: Instant): ListedDirectory {
-    val listing = Listing(root)
-    val contents = listing.read()
-    val settled = now.minus(SETTLED).let { TimeUnit.SECONDS.toNanos(it.epochSecond) + it.nano }
-    return ListedDirectory(root, contents, listing.written, listing.written.values.all { it < settled })
 }
 
 private fun writtenAt(file: Path, root: Boolean): Long =

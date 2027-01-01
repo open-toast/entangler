@@ -25,10 +25,12 @@ import com.toasttab.entangler.analyzer.api.classpath
 import com.toasttab.entangler.analyzer.api.compiled
 import com.toasttab.entangler.engine.AnalyzerHost
 import com.toasttab.entangler.engine.SYNC_ASKED
+import com.toasttab.entangler.engine.WALKED
 import com.toasttab.entangler.workspace.GradleProcess
 import com.toasttab.entangler.workspace.SyncRunner
 import com.toasttab.entangler.workspace.Wirings
 import org.junit.jupiter.api.Test
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.time.Duration
@@ -48,6 +50,7 @@ private fun missingClasspath(app: String): String? =
     missing(app)?.reason
 
 private const val WRITTEN = 1_700_000_000_000L
+private const val TREES = 12
 
 private fun tasked(classpath: String, more: String = ""): String =
     """{"path": ":app", "dir": "app", "compiles": ["compileDebugKotlin"], "sources": {"compileDebugKotlin": ["app/src/main/kotlin"]},
@@ -168,6 +171,32 @@ class HostTest {
         assertThat(after).containsExactly(first, second)
         assertThat(build.written(first)).containsExactly(first to WRITTEN)
         assertThat(build.written(sources.resolve("gone"))).isEmpty()
+    }
+
+    @Test
+    fun `walks each tree once per span, returns them in request order and fails if any walk fails`() {
+        val engine = SyncedEngine(ROOT, """{"path": ":app", "dir": "app"}""")
+        val root = engine.synced.worktree.root
+        val trees = (1..TREES).map { root.resolve("lib$it/src").createDirectories() }
+        val files = trees.map { tree -> tree.resolve("A.kt").also { it.writeText("class A\n") } }
+        val closed = root.resolve("closed/src/inner").createDirectories()
+        val build = engine.host.build
+
+        val (walked, counted) =
+            Span().use { span ->
+                span.during {
+                    build.written(trees + trees.take(1))
+                    build.written(trees.reversed())
+                } to span.counted(WALKED)
+            }
+        closed.toFile().setReadable(false)
+        val failure = runCatching { build.written(listOf(trees.first(), closed.parent)) }.exceptionOrNull()
+        closed.toFile().setReadable(true)
+
+        assertThat(walked.map { found -> found.map { it.first } }).isEqualTo(files.reversed().map(::listOf))
+        assertThat(counted).isEqualTo(TREES)
+        assertThat(failure).isInstanceOf(UncheckedIOException::class.java)
+        assertThat(build.written(listOf(trees.first())).single().map { it.first }).containsExactly(files.first())
     }
 
     @Test

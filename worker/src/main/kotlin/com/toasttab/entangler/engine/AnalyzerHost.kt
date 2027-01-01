@@ -51,7 +51,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 
@@ -195,6 +200,19 @@ internal class AnalyzerHost(
             found
         }
 
+    override fun written(paths: List<Path>): List<List<Pair<Path, Long>>> {
+        val span = Span.current()
+        val reads =
+            paths.distinct().associateWith { path ->
+                CompletableFuture.supplyAsync({ if (span == null) written(path) else span.during { written(path) } }, WALKERS)
+            }
+        try {
+            return paths.map { reads.getValue(it).join() }
+        } catch (failure: CompletionException) {
+            throw failure.cause ?: failure
+        }
+    }
+
     override fun generatedFrom(directory: Path): Long =
         written.get(directory) { module ->
             val scripts = runCatching { module.listDirectoryEntries("*.gradle*") }.getOrDefault(emptyList())
@@ -224,6 +242,20 @@ internal class AnalyzerHost(
     private fun worktree(checkout: Checkout): Worktree =
         checkout as Worktree
 }
+
+private const val WALKS_AT_ONCE = 8
+private const val WALKER_IDLE_SECONDS = 10L
+
+private val WALKERS =
+    ThreadPoolExecutor(
+        WALKS_AT_ONCE,
+        WALKS_AT_ONCE,
+        WALKER_IDLE_SECONDS,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+        Thread.ofPlatform().daemon().name("walk-", 0).factory(),
+    )
+        .also { it.allowCoreThreadTimeOut(true) }
 
 internal const val WALKED = "walked"
 

@@ -219,6 +219,10 @@ interface Build {
      */
     fun written(path: Path): List<Pair<Path, Long>>
 
+    /** Returns the result of [written] for each of [paths] in input order. Paths the current span hasn't read yet may be scanned in parallel. */
+    fun written(paths: List<Path>): List<List<Pair<Path, Long>>> =
+        paths.map(::written)
+
     /**
      * Returns the latest modification time of the code generation inputs for the module at [directory], in epoch
      * milliseconds, or 0 if there are no inputs. Inputs include the build scripts and all directories and non-Kotlin files

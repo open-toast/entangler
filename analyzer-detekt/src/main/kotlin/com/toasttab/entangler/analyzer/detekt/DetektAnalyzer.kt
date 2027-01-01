@@ -58,7 +58,6 @@ import com.toasttab.entangler.analyzer.detekt.settings.DetektSource
 import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.util.Collections
@@ -129,7 +128,8 @@ internal class DetektAnalyzer(
     }
 
     private class Changed(
-        val relPath: String
+        val relPath: String,
+        val tasked: Boolean,
     ) : RuntimeException()
 
     private class Variant(
@@ -217,7 +217,7 @@ internal class DetektAnalyzer(
                 .asSequence()
                 .distinct()
                 .filter { set == null || it !in set.files }
-                .mapNotNull { source(checkout.root, it) }
+                .mapNotNull { named(checkout.root, it) }
                 .take(MAX_SOURCES_BESIDE)
                 .sortedBy { it.relPath }
                 .toList()
@@ -232,8 +232,8 @@ internal class DetektAnalyzer(
                 baseline,
                 task.buildUponDefaultConfig,
                 classpath,
-                Own(set?.named.orEmpty().filter { it.relPath != target.relPath }, ::read),
-                beside,
+                Own(set?.named.orEmpty().filter { it.relPath != target.relPath }) { read(it, tasked = true) },
+                emptyList(),
                 generating,
                 candidates,
                 task.jvmTarget,
@@ -247,7 +247,8 @@ internal class DetektAnalyzer(
             known.checked.map { (name, other) ->
                 Variant(name, inputs.copy(classpath = other, setup = sha256("$rest|${other.identity}")))
             }
-        val written = sha256(beside.joinToString("|") { "${it.relPath}:${sha256(it.content)}" })
+        val around = Own(beside) { read(it, tasked = false) }
+        val written = sha256(beside.joinToString("|") { "${it.relPath}:${it.hash}" })
         val setups = listOf(setup) + others.map { it.inputs.setup }
         val times = (newer + edited).joinToString("|") { (file, time) -> "$file:${time.toMillis()}" }
         val read =
@@ -268,7 +269,7 @@ internal class DetektAnalyzer(
             classpath?.let {
                 Plan.Session("detekt:$setup", "$id:${it.origin}", setups)
             }
-        ) { both(inputs, others, known) }
+        ) { both(inputs, around, others, known) }
     }
 
     override fun against(target: Target): Against? {
@@ -320,11 +321,11 @@ internal class DetektAnalyzer(
         return TaskSources(named, files.toSet(), sha256(named.joinToString("|") { "${it.relPath}:${it.hash}" }))
     }
 
-    private fun read(named: List<Named>): List<DetektSource> =
-        named.map { file -> held[file.file]?.get()?.takeIf { it.relPath == file.relPath && hashes[it] == file.hash } ?: read(file) }
+    private fun read(named: List<Named>, tasked: Boolean): List<DetektSource> =
+        named.map { file -> held[file.file]?.get()?.takeIf { it.relPath == file.relPath && hashes[it] == file.hash } ?: read(file, tasked) }
 
-    private fun read(named: Named): DetektSource {
-        val content = host.files.source(named.file)?.takeIf { sha256(it) == named.hash } ?: throw Changed(named.relPath)
+    private fun read(named: Named, tasked: Boolean): DetektSource {
+        val content = host.files.source(named.file)?.takeIf { sha256(it) == named.hash } ?: throw Changed(named.relPath, tasked)
         val source = DetektSource(named.relPath, content)
         hashes[source] = named.hash
         held[named.file] = WeakReference(source)
@@ -428,25 +429,23 @@ internal class DetektAnalyzer(
     private fun newer(target: Target, classpath: ModuleClasspath): List<Pair<Path, FileTime>> {
         val root = target.checkout.root
         val own = root.resolve(target.relPath)
+        val trees = (classpath.sources + classpath.built.flatMap { it.inputs ?: it.set.sources }).distinct()
+        val walked = trees.zip(host.build.written(trees)).toMap()
         val beside =
-            classpath.sources.flatMap { directory ->
-                val found =
-                    runCatching {
-                        Files
-                            .find(directory, Int.MAX_VALUE, { file, facts -> file != own && written(file, facts, classpath.compiled) })
-                            .use { files -> files.map { it to Files.getLastModifiedTime(it) }.toList() }
-                    }
-                found.getOrDefault(emptyList())
-            }
+            classpath.sources
+                .flatMap(walked::getValue)
+                .filter { (file, written) -> file != own && written > classpath.compiled && file.toString().endsWith(KOTLIN) }
         val made =
             classpath.built.flatMap { built ->
                 (built.inputs ?: built.set.sources)
-                    .flatMap(host.build::written)
+                    .flatMap(walked::getValue)
                     .filter { (file, written) -> file != own && written >= built.oldest && file.toString().endsWith(KOTLIN) }
                     .filter { (file, _) -> built.root == root || lent(root, file, built) }
-                    .map { (file, written) -> file to FileTime.fromMillis(written) }
             }
-        return (beside + made).distinctBy { it.first }.sortedByDescending { it.second }
+        return (beside + made)
+            .distinctBy { it.first }
+            .sortedByDescending { it.second }
+            .map { (file, written) -> file to FileTime.fromMillis(written) }
     }
 
     private fun lent(root: Path, file: Path, built: Built): Boolean {
@@ -476,6 +475,9 @@ internal class DetektAnalyzer(
     private fun source(root: Path, file: Path): DetektSource? =
         host.files.source(file)?.let { DetektSource(root.relativize(file).toString(), it) }
 
+    private fun named(root: Path, file: Path): Named? =
+        host.files.sourceName(file)?.let { Named(file, root.relativize(file).toString(), it) }
+
     private fun named(target: Target, classpath: ModuleClasspath): List<Path> =
         named(target.checkout.root.resolve(target.relPath), target.content, classpath.sources) { host.files.names(it, ::topLevelNames) }
 
@@ -490,15 +492,15 @@ internal class DetektAnalyzer(
         return changed || modules.any { host.build.generatedFrom(checkout.root.resolve(it)) > classpath.compiled }
     }
 
-    private fun written(file: Path, facts: BasicFileAttributes, since: Long): Boolean =
-        facts.isRegularFile && facts.lastModifiedTime().toMillis() > since && file.toString().endsWith(KOTLIN)
-
-    private fun both(inputs: Inputs, others: List<Variant>, known: Others): Verdict {
-        try {
-            inputs.own.sources
-        } catch (changed: Changed) {
-            return Verdict(Outcome.FAILED, emptyList(), CHANGED_SINCE.format(changed.relPath), unsettled = true, outrun = true)
-        }
+    private fun both(planned: Inputs, around: Own, others: List<Variant>, known: Others): Verdict {
+        val inputs =
+            try {
+                planned.own.sources
+                planned.copy(beside = around.sources)
+            } catch (changed: Changed) {
+                val note = (if (changed.tasked) CHANGED_SINCE else CHANGED_BESIDE).format(changed.relPath)
+                return Verdict(Outcome.FAILED, emptyList(), note, unsettled = true, outrun = true)
+            }
         val (usual, beside) = usual(inputs)
         if (usual.outcome == Outcome.DEGRADED && inputs.stands != null) {
             return Verdict(
@@ -796,6 +798,7 @@ private const val UNLINKED = "its sync found no compile task that compiles again
 private const val BEHIND_UNCHECKED = "findings that depend on classes that may be behind their sources"
 private const val LIGHT_SETUP_LIMIT = 4
 private const val CHANGED_SINCE = "%s, which the file's detekt task reads with it, was written while the file waited to be analyzed"
+private const val CHANGED_BESIDE = "%s, which the file is read beside, was written while the file waited to be analyzed"
 private const val UNREPORTED = "the build was synced before a sync reported detekt's jars: sync again"
 
 internal const val DETEKT = "detekt"

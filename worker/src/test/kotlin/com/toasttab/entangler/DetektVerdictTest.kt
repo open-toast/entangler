@@ -715,6 +715,29 @@ class DetektVerdictTest {
     }
 
     @Test
+    fun `reports outrun when an input outside the detekt task changes after planning`() {
+        val detekt = TypedDetekt()
+        val debug = detekt.root.resolve("app/src/debug/kotlin")
+        val helper = debug.resolve("app").createDirectories().resolve("Helper.kt")
+        helper.writeText("package app\n\nfun helper() = 1\n")
+        detekt.build.usual = checkNotNull(detekt.build.usual).let { it.copy(sources = it.sources + listOf(debug)) }
+        val content = "package app\n\nfun checks() = helper()\n"
+        val planned = detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run
+        helper.writeText("package app\n\nfun helper() = 22\n")
+
+        val verdict = planned.body()
+        val asked = detekt.tools.requests.size
+        val after = (detekt.analyzer.plan(detekt.engine.target(SOURCE, content)) as Plan.Run).body()
+
+        assertThat(listOf(verdict.outcome, verdict.outrun, verdict.unsettled)).containsExactly(Outcome.FAILED, true, true).inOrder()
+        assertThat(verdict.note)
+            .isEqualTo("app/src/debug/kotlin/app/Helper.kt, which the file is read beside, was written while the file waited to be analyzed")
+        assertThat(asked).isEqualTo(0)
+        assertThat(after.outcome).isEqualTo(Outcome.OK)
+        assertThat(detekt.tools.requests.single().settings.beside.single().content).isEqualTo("package app\n\nfun helper() = 22\n")
+    }
+
+    @Test
     fun `uses the updated file if another file in the same detekt task changes after planning`() {
         val detekt = TypedDetekt()
         val helper = detekt.root.resolve("app/src/main/kotlin/app").createDirectories().resolve("Helper.kt")

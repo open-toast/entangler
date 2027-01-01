@@ -31,6 +31,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.InstantSource
+import java.util.concurrent.Executor
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import com.github.benmanes.caffeine.cache.Scheduler as CacheScheduler
@@ -40,14 +41,17 @@ internal fun hostOver(
     worktree: Worktree,
     runner: SyncRunner = GradleProcess,
     clock: () -> Instant = Instant::now,
+    fresh: Duration = Duration.ZERO,
+    classpaths: Duration = fresh,
+    refresher: Executor = Executor(Runnable::run),
     made: (Wirings) -> Unit = {},
 ): AnalyzerHost {
     home.tools.createDirectories()
     System.getProperty("entangler.tools").split(File.pathSeparator).map(Path::of).forEach {
         Files.createSymbolicLink(home.tools.resolve(it.name), it)
     }
-    val disk = Disk(Duration.ZERO, UNUSED, ::monotonic, clock)
-    val toolchain = Toolchain(Duration.ZERO)
+    val disk = Disk(fresh, UNUSED, ::monotonic, clock)
+    val toolchain = Toolchain(fresh)
     val wirings =
         Wirings(
             home,
@@ -69,7 +73,7 @@ internal fun hostOver(
         Settings(home, emptyMap()),
         toolchain,
         wirings,
-        ModuleModels(Duration.ZERO, Runnable::run, InstantSource.system(), wirings::preferred, wirings::of),
+        ModuleModels(classpaths, refresher, InstantSource.system(), wirings::preferred, wirings::of),
         BaselineSlices(home.scratch, disk),
         Shadows(home.scratch, disk, Duration.ofMinutes(30), ::monotonic),
         disk

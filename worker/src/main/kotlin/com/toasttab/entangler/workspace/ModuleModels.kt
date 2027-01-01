@@ -18,11 +18,13 @@ package com.toasttab.entangler.workspace
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.toasttab.entangler.Fresh
 import com.toasttab.entangler.Refreshed
+import com.toasttab.entangler.Span
 import com.toasttab.entangler.UNUSED
 import com.toasttab.entangler.analyzer.api.Built
 import com.toasttab.entangler.analyzer.api.ClassListing
 import com.toasttab.entangler.analyzer.api.KOTLIN
 import com.toasttab.entangler.analyzer.api.LintOptions
+import com.toasttab.entangler.analyzer.api.ListedDirectory
 import com.toasttab.entangler.analyzer.api.MAIN_MANIFEST
 import com.toasttab.entangler.analyzer.api.MAIN_SOURCES
 import com.toasttab.entangler.analyzer.api.ManifestFacts
@@ -191,6 +193,7 @@ internal class ModuleModels(
     private val coverages = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<Path, Coverage>()
     private val offers = Fresh<String, Offered>(fresh)
     private val listings = Fresh<List<Path>, Pair<Long, Long>>(Duration.ZERO)
+    private val directories = Fresh<Path, ListedDirectory>(Duration.ZERO)
     private val counts = ConcurrentHashMap<String, MutableSet<String>>()
     private val markers = Caffeine.newBuilder().expireAfterAccess(UNUSED).build<String, Marked>()
 
@@ -258,7 +261,7 @@ internal class ModuleModels(
             return null
         }
         val gained = difference.has.mapNotNull(::directory).flatMap { offer(worktree, worktree.root, it).entries } + jars
-        val listed = ClassListing.of(gained - usual.entries.toSet(), clock.instant())
+        val listed = listing(gained - usual.entries.toSet())
         return usual.of(variant, (gained + usual.entries.filter { it !in removed }).distinct(), listed)
     }
 
@@ -268,7 +271,18 @@ internal class ModuleModels(
     private fun directory(reported: String): String? =
         reported.takeIf { it.startsWith(PROJECT) }?.removePrefix(PROJECT)?.trim(':')?.replace(':', '/')
 
+    private fun listing(entries: List<Path>): ClassListing {
+        val span = Span.current() ?: return ClassListing.of(entries, clock.instant())
+        return ClassListing.of(entries) { entry ->
+            directories.within(span, entry) {
+                span.count(LISTED)
+                ListedDirectory.of(it, clock.instant())
+            }
+        }
+    }
+
     private fun look(sources: Sources, known: Resolved?): Resolved {
+        Span.current()?.count(LOOKED)
         val wired = wiring(sources.worktree)
         val project = wired.at(sources.module)
         if (sources.task != null) {
@@ -617,7 +631,7 @@ internal class ModuleModels(
                         self +
                         befriended(worktree, friendly, fixed, project?.fixtures.orEmpty())
             }
-        val classes = ClassListing.of(entries.toList(), clock.instant())
+        val classes = listing(entries.toList())
         val generated = generated(worktree, entries)
         val stamp =
             listOf(
@@ -829,7 +843,7 @@ internal class ModuleModels(
         count(UNTIMED, root, untimed)
         count(UNREAD, root, unread)
         val stale = standing.values.flatMap { it.stale }.distinct()
-        val listed = ClassListing.of(entries, clock.instant())
+        val listed = listing(entries)
         val generated = generated(worktree, entries)
         val written = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) }.map { it.toFile().lastModified() }
         val absent = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) && !it.exists() }
@@ -1396,6 +1410,10 @@ private const val LINT_CHECKS = "lint:"
 private const val RESOURCE_CLASSES = "R.jar"
 
 private const val LOCAL = ":@@"
+
+internal const val LOOKED = "classpaths looked at"
+
+internal const val LISTED = "class directories listed"
 
 private fun keyOf(name: String): String =
     if (name.startsWith(LOCAL)) {
