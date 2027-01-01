@@ -23,10 +23,12 @@ import org.openjdk.jmh.annotations.TearDown
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 private const val CLASSPATH_FILES = 300
 private const val CONTENT_LINES = 600
+private const val MODULES = 1400
 
 @State(Scope.Benchmark)
 class DiskBenchmark {
@@ -35,6 +37,9 @@ class DiskBenchmark {
     private val disk = Disk(FRESH, UNUSED, ::monotonic, Instant::now)
     private val unbelieving = Disk(Duration.ZERO, UNUSED, ::monotonic, Instant::now)
     private val content = "    val answer = compute(41) + 1\n".repeat(CONTENT_LINES)
+    private val modules = List(MODULES) { index -> directory.resolve("module-$index").createDirectories() }
+    private val scripts = modules.map { module -> module.resolve("build.gradle.kts").also { it.writeText("// a build script") } }
+    private val absent = modules.map { it.resolve("build.gradle") }
 
     @TearDown
     fun delete() {
@@ -52,6 +57,14 @@ class DiskBenchmark {
     @Benchmark
     fun stampOfDirectoryReadFromDisk(): String =
         unbelieving.stamp(directory)
+
+    @Benchmark
+    fun heldOfScriptsThere(): Int =
+        scripts.count { disk.held(it) != null }
+
+    @Benchmark
+    fun heldOfScriptsNotThere(): Int =
+        absent.count { disk.held(it) != null }
 
     @Benchmark
     fun hashOfContent(): String =

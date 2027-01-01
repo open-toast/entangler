@@ -139,6 +139,20 @@ class DiskTest {
     }
 
     @Test
+    fun `a missing file is stable immediately and becomes unsettled when created`() {
+        val script = directory.resolve("build.gradle")
+
+        val absent = disk.settled(script)
+        script.writeText("// a build script\n")
+
+        assertThat(absent).isNotNull()
+        assertThat(absent).isEqualTo(disk.held(directory.resolve("build.gradle.kts")))
+        assertThat(disk.held(script)).isNotEqualTo(absent)
+        assertThat(disk.settled(script)).isNull()
+        assertThat(later.settled(script)).isEqualTo(disk.held(script))
+    }
+
+    @Test
     fun `reuses the hash of an unchanged source file first read well after its last edit`() {
         val source = directory.resolve("A.kt").also { it.writeText("class A\n") }
 

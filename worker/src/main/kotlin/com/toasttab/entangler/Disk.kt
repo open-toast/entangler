@@ -23,6 +23,7 @@ import com.toasttab.entangler.workspace.readSource
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
@@ -45,11 +46,6 @@ internal class Disk(
     private class Read<V>(
         val stamp: String,
         val value: V
-    )
-
-    private class Seen(
-        val stamp: String,
-        val changed: Instant
     )
 
     private val stamps = Fresh<Path, String>(fresh)
@@ -115,12 +111,12 @@ internal class Disk(
     }
 
     fun held(file: Path): String? =
-        seen(file)?.stamp ?: MISSING.takeIf { Files.notExists(file) }
+        told(file)?.stamp
 
     fun settled(file: Path): String? {
         val now = clock()
-        val seen = seen(file) ?: return MISSING.takeIf { Files.notExists(file) }
-        return seen.stamp.takeIf { seen.changed.plus(SETTLED).isBefore(now) }
+        val seen = told(file) ?: return null
+        return seen.stamp.takeIf { seen === GONE || seen.changed.plus(SETTLED).isBefore(now) }
     }
 
     override fun names(file: Path, told: (String) -> Set<String>): Set<String> =
@@ -154,7 +150,10 @@ internal class Disk(
         }
 
     private fun seen(file: Path): Seen? =
-        runCatching {
+        told(file)?.takeIf { it !== GONE }
+
+    private fun told(file: Path): Seen? =
+        try {
             val facts = Files.readAttributes(file, SEEN)
             val changed = facts.getValue("ctime") as FileTime
             val modified = facts.getValue("lastModifiedTime") as FileTime
@@ -162,7 +161,11 @@ internal class Disk(
                 listOf(facts["dev"], facts["ino"], facts["size"], modified.to(TimeUnit.NANOSECONDS), changed.to(TimeUnit.NANOSECONDS))
                     .joinToString(":")
             Seen(stamp, changed.toInstant())
-        }.getOrNull()
+        } catch (_: NoSuchFileException) {
+            GONE
+        } catch (_: Exception) {
+            GONE.takeIf { Files.notExists(file) }
+        }
 
     private fun entries(directory: Path): String =
         Files.newDirectoryStream(directory).use { entries ->
@@ -171,6 +174,13 @@ internal class Disk(
 }
 
 private const val MISSING = "-"
+
+private class Seen(
+    val stamp: String,
+    val changed: Instant
+)
+
+private val GONE = Seen(MISSING, Instant.MIN)
 private const val SEEN = "unix:dev,ino,size,lastModifiedTime,ctime"
 
 private val SETTLED: Duration = Duration.ofSeconds(2)
