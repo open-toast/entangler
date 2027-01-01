@@ -369,7 +369,7 @@ internal class ModuleModels(
             return null
         }
         val gained = difference.has.mapNotNull(::directory).flatMap { offer(worktree, worktree.root, it).entries } + jars
-        val listed = listing(gained - usual.entries.toSet())
+        val listed = listing(gained - usual.entries.toSet(), worktree.root, emptyList(), emptyList())
         return usual.of(variant, (gained + usual.entries.filter { it !in removed }).distinct(), listed)
     }
 
@@ -379,12 +379,15 @@ internal class ModuleModels(
     private fun directory(reported: String): String? =
         reported.takeIf { it.startsWith(PROJECT) }?.removePrefix(PROJECT)?.trim(':')?.replace(':', '/')
 
-    private fun listing(entries: List<Path>): ClassListing {
-        val listed = entries.filter { !it.name.endsWith(JAR) }
+    private fun listing(entries: List<Path>, root: Path, built: List<Built>, generated: List<ResourceClass>): ClassListing {
+        val written = built.flatMapTo(mutableSetOf()) { set -> set.held.map { it.path } } + generated.map { it.jar }
+        val listed = entries.filter { !it.name.endsWith(JAR) || it.startsWith(root) || it in written }
         val span = Span.current() ?: return ClassListing.of(listed, clock.instant())
         return ClassListing.of(listed) { entry ->
             directories.within(span, entry) {
-                span.count(LISTED)
+                if (!it.name.endsWith(JAR)) {
+                    span.count(LISTED)
+                }
                 ListedEntry.of(it, clock.instant())
             }
         }
@@ -774,8 +777,8 @@ internal class ModuleModels(
                         self +
                         befriended(worktree, friendly, fixed, project?.fixtures.orEmpty())
             }
-        val classes = listing(entries.toList())
         val generated = generated(worktree, entries)
+        val classes = listing(entries.toList(), worktree.root, built, generated)
         val stamp =
             listOf(
                 place.directory,
@@ -1015,8 +1018,8 @@ internal class ModuleModels(
         count(UNTIMED, root, untimed)
         count(UNREAD, root, unread)
         val stale = standing.values.flatMap { it.stale }.distinct()
-        val listed = listing(entries)
         val generated = generated(worktree, entries)
+        val listed = listing(entries, root, built, generated)
         val written = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) }.map { it.toFile().lastModified() }
         val absent = entries.filter { it.startsWith(root) && it.name.endsWith(JAR) && !it.exists() }
         val vanished = absent.filter { last != null && it in last.entries && it !in last.absent }

@@ -28,6 +28,7 @@ import com.toasttab.entangler.workspace.Worktree
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
@@ -482,5 +483,21 @@ class GivenClasspathTest {
 
         assertThat(again.stamp).isEqualTo(first.stamp)
         assertThat(rebuilt.stamp).isNotEqualTo(first.stamp)
+    }
+
+    @Test
+    fun `detects same-size checkout jar replacements with unchanged mtime and flags fresh jars as unsettled`() {
+        val classes = file("app/build/jars/debug/classes.jar")
+        val first = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        val before = first.classes.current()
+        Files.move(file("app/build/jars/debug/classes.jar.new"), classes, StandardCopyOption.ATOMIC_MOVE)
+        models.reread(worktree, "app", "src/test", UNIT_TESTS)
+        val replaced = checkNotNull(models.compiled(worktree, "app", UNIT_TESTS))
+
+        assertThat(first.classes.unsettled).isEqualTo(classes)
+        assertThat(before).isTrue()
+        assertThat(first.classes.changed()).isEqualTo(classes)
+        assertThat(replaced.stamp).isNotEqualTo(first.stamp)
     }
 }
