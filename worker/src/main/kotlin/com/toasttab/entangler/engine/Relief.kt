@@ -15,6 +15,7 @@
 
 package com.toasttab.entangler.engine
 
+import com.sun.management.GarbageCollectorMXBean
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.lang.management.MemoryUsage
@@ -121,14 +122,26 @@ internal class Relief(
 internal fun metaspace(): MemoryUsage? =
     ManagementFactory.getMemoryPoolMXBeans().firstOrNull { it.name == METASPACE }?.usage
 
-internal fun heapAfterCollection(): MemoryUsage? {
-    val parts = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP }.mapNotNull { it.collectionUsage }
+internal fun heapAfterCollection(collectors: List<GarbageCollectorMXBean>): MemoryUsage? {
+    val parts = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP }.mapNotNull { left(it.name, collectors) }
     if (parts.isEmpty()) {
         return null
     }
-    val used = parts.sumOf { it.used }
+    val used = parts.sum()
     return MemoryUsage(0, used, used, maxOf(used, Runtime.getRuntime().maxMemory()))
 }
+
+private fun left(part: String, collectors: List<GarbageCollectorMXBean>): Long? =
+    collectors
+        .filter { part in it.memoryPoolNames }
+        .mapNotNull { it.lastGcInfo }
+        .maxByOrNull { it.endTime }
+        ?.memoryUsageAfterGc
+        ?.getValue(part)
+        ?.used
+
+internal fun collectors(): List<GarbageCollectorMXBean> =
+    ManagementFactory.getPlatformMXBeans(GarbageCollectorMXBean::class.java)
 
 internal fun collected(): Long =
     ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionCount.coerceAtLeast(0) }

@@ -30,6 +30,7 @@ import com.toasttab.entangler.engine.Scheduler
 import com.toasttab.entangler.engine.SessionHistory
 import com.toasttab.entangler.engine.Shadows
 import com.toasttab.entangler.engine.collected
+import com.toasttab.entangler.engine.collectors
 import com.toasttab.entangler.engine.heapAfterCollection
 import com.toasttab.entangler.engine.metaspace
 import com.toasttab.entangler.engine.unloaded
@@ -153,7 +154,7 @@ internal class Worker(
         Relief(
             ::metaspace,
             ::unloaded,
-            ::heapAfterCollection,
+            { heapAfterCollection(collectors()) },
             ::collected,
             scheduler::kept,
             { scheduler.trim(Duration.ZERO) },

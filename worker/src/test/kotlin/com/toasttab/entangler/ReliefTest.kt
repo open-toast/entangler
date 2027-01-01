@@ -19,6 +19,7 @@ import com.google.common.truth.Truth.assertThat
 import com.toasttab.entangler.engine.Relief
 import com.toasttab.entangler.engine.Spared
 import com.toasttab.entangler.engine.collected
+import com.toasttab.entangler.engine.collectors
 import com.toasttab.entangler.engine.heapAfterCollection
 import com.toasttab.entangler.engine.metaspace
 import org.junit.jupiter.api.Test
@@ -135,10 +136,15 @@ class ReliefTest {
 
     @Test
     fun `the current JVM reports a GC count and post-GC heap usage within its limit`() {
-        val heap = heapAfterCollection()
+        val heap = heapAfterCollection(collectors())
 
         assertThat(collected()).isAtLeast(0)
         assertThat(heap?.used ?: 0).isAtMost(heap?.max ?: 0)
+    }
+
+    @Test
+    fun `post-GC heap usage is unknown when no collector reports it`() {
+        assertThat(heapAfterCollection(emptyList())).isNull()
     }
 
     @Test
