@@ -389,6 +389,29 @@ case "${1:-}" in
         [ -z "$missing" ] || exit 1
         [ "$command" = sync ] || ended "$command"
         ;;
+    classpath)
+        words=classpath
+        if [ $# -gt 1 ]; then
+            file=$2
+            case "$file" in
+                -*)
+                    ask "CMD help"
+                    exit
+                    ;;
+                /*) ;;
+                *) file="$PWD/$file" ;;
+            esac
+            case "$file" in
+                *"$tab"* | *"$newline"*)
+                    echo "entangler: a path with a tab or a line break in it cannot be sent to the worker: $file" >&2
+                    exit 2
+                    ;;
+            esac
+            words="$words$tab$file"
+            [ $# -lt 3 ] || words="$words$tab$3"
+        fi
+        ask "CMD $words"
+        ;;
     "")
         ask "CMD help"
         ;;

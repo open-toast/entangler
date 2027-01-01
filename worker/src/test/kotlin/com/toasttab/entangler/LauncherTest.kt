@@ -426,6 +426,29 @@ class LauncherTest {
     }
 
     @Test
+    fun `classpath makes the file path absolute and preserves trailing arguments`() {
+        listen()
+
+        run("", "classpath", "a/B.kt")
+        run("", "classpath", "a b/C.kt", "lint")
+        run("", "classpath", "/abs/D.kt", "lint")
+        run("", "classpath")
+        run("", "classpath", "--help")
+        val tabbed = run("", "classpath", "a\t/other/checkout/B.kt")
+
+        assertThat(commands)
+            .containsExactly(
+                listOf("classpath", "$elsewhere/a/B.kt"),
+                listOf("classpath", "$elsewhere/a b/C.kt", "lint"),
+                listOf("classpath", "/abs/D.kt", "lint"),
+                listOf("classpath"),
+                listOf("help"),
+            )
+            .inOrder()
+        assertThat(tabbed.exit).isEqualTo(2)
+    }
+
+    @Test
     fun `passes a path with spaces to the worker as one argument`() {
         listen()
 
