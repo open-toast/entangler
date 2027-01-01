@@ -1255,6 +1255,45 @@ class SyncQueueTest {
     }
 
     @Test
+    fun `retries a previous worker's sync trigger after another sync replaces the model`() {
+        val queued = Queued()
+        val extra = "app/src/extra/kotlin/E.kt"
+        val report = { sets: String ->
+            queued.synced.report(
+                queued.synced.main,
+                """{"path": ":", "dir": "", "script": "build.gradle"}""",
+                """{"path": ":app", "dir": "app", "script": "app/build.gradle", "sets": [$sets]}""",
+                emptyMap()
+            )
+        }
+        report(""""main"""")
+        queued.synced.main.resolve(extra).createParentDirectories().writeText("class E\n")
+        queued.need(extra)
+        queued.gradle.awaitRun()
+        queued.finishAll()
+        listOf(""""main", "extra"""", """"main"""").forEach { sets ->
+            report(sets)
+            val forced = CompletableFuture.supplyAsync { queued.wirings.sync(queued.synced.worktree) }
+            queued.gradle.awaitRun()
+            queued.finishAll()
+            forced.join()
+        }
+        val model = queued.synced.models().single()
+        val kept = model.resolveSibling("${model.name.removeSuffix(".json")}.standing").exists()
+        val asked = queued.asked()
+        val later = queued.synced.wirings(queued.gradle, { queued.now }, queued.log::add)
+
+        assertThat(kept).isTrue()
+        assertThat(later.standing(queued.synced.worktree, extra)).isNull()
+        later.need(queued.synced.worktree, extra)
+        queued.gradle.awaitRun()
+        queued.gradle.finish()
+        await { later.underWay() == 0 }
+
+        assertThat(queued.asked()).isEqualTo(asked + 1)
+    }
+
+    @Test
     fun `syncs immediately for a new reason even if the last successful sync had the same inputs`() {
         val queued = Queued()
         queued.synced.report(

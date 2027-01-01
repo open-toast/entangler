@@ -43,7 +43,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -175,8 +177,17 @@ internal class StoredStanding(
     val own: String,
     val at: String,
     val reasons: Map<String, String>,
+    val model: String = "",
 ) {
     companion object {
+        fun storedAs(file: Path): String? =
+            runCatching {
+                val facts = Files.readAttributes(file, "unix:dev,ino,size,lastModifiedTime,ctime")
+                val times = listOf("lastModifiedTime", "ctime").map { (facts.getValue(it) as FileTime).to(TimeUnit.NANOSECONDS) }
+                (listOf(facts["dev"], facts["ino"], facts["size"]) + times).joinToString(":")
+            }
+                .getOrNull()
+
         fun read(file: Path): Map<String, StoredStanding> =
             runCatching { STORED.decodeFromString<Map<String, StoredStanding>>(file.readText()) }.getOrDefault(emptyMap())
 

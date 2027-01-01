@@ -531,7 +531,9 @@ internal class Wirings(
             if (!restored.add("$name|$logic")) {
                 return null
             }
-            val stored = StoredStanding.read(stood(worktree, build, logic))[name]?.takeIf { it.own == asked.own } ?: return null
+            val file = stood(worktree, build, logic)
+            val model = StoredStanding.storedAs(modelOf(file))
+            val stored = StoredStanding.read(file)[name]?.takeIf { it.own == asked.own && it.model == model } ?: return null
             val at = runCatching { Instant.parse(stored.at) }.getOrNull() ?: return null
             return Standing(asked, at, stored.reasons).also { standing[name] = it }
         }
@@ -539,6 +541,9 @@ internal class Wirings(
 
     private fun stood(worktree: Worktree, build: String, logic: String): Path =
         store(worktree.repo.main, build).resolve("$logic$STANDING")
+
+    private fun modelOf(stood: Path): Path =
+        stood.resolveSibling(stood.name.removeSuffix(STANDING) + JSON)
 
     private fun stand(worktree: Worktree, build: String, relPath: String, asked: Asked, at: Instant) {
         val name = module(key(worktree, build), worktree.moduleOf(relPath))
@@ -560,7 +565,8 @@ internal class Wirings(
 
     private fun keep(file: Path, name: String, left: Standing?) {
         val others = StoredStanding.read(file) - name
-        val all = if (left == null) others else others + (name to StoredStanding(left.asked.own, left.at.toString(), left.reasons))
+        val model = StoredStanding.storedAs(modelOf(file)).orEmpty()
+        val all = if (left == null) others else others + (name to StoredStanding(left.asked.own, left.at.toString(), left.reasons, model))
         quietly { if (all.isEmpty()) file.deleteIfExists() else StoredStanding.write(file, all) }
     }
 
